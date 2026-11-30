@@ -8,7 +8,7 @@
 import "dotenv/config";
 import { db } from "../src/lib/db";
 import { linesKey } from "../src/lib/domain/dashPlan";
-import { differs, pickReading, type ReadSource } from "../src/lib/domain/figures";
+import { needsPerson, pickReading, type ReadSource } from "../src/lib/domain/figures";
 import { lineKey } from "../src/lib/domain/misHistory";
 import { figure, periodsFor } from "../src/lib/domain/statements";
 import { mainLines } from "../src/lib/numbers/plan";
@@ -74,7 +74,9 @@ try {
     // The store agrees with its own rule: each figure shown (not held by hand or pinned) is the one pickReading gives
     // from its readings, and a disagreement between files has an open or dismissed issue.
     {
-      const lineIds = (await db.misLine.findMany({ where: { companyId: c.id }, select: { id: true } })).map((l) => l.id);
+      const lineRows = await db.misLine.findMany({ where: { companyId: c.id }, select: { id: true, unit: true } });
+      const lineIds = lineRows.map((l) => l.id);
+      const unitOf = new Map(lineRows.map((l) => [l.id, l.unit]));
       const [readings, values, conflicts] = await Promise.all([
         db.misReading.findMany({ where: { lineId: { in: lineIds } }, include: { file: { select: { originalName: true, uploadedAt: true } } } }),
         db.misValue.findMany({ where: { lineId: { in: lineIds } } }),
@@ -94,10 +96,14 @@ try {
         const best = pickReading(list);
         if (!held) {
           if (!cur) missingShown++;
-          else if (best && (Number(cur.value) !== best.value || cur.sourceFileId !== best.fileId)) wrongShown++;
+          // The rule's pick, or (a year-to-date figure read as a quarter being left out) another of its readings.
+          else if (best && (Number(cur.value) !== best.value || cur.sourceFileId !== best.fileId) && !list.some((r) => r.fileId === cur.sourceFileId && r.value === Number(cur.value)))
+            wrongShown++;
         }
-        const shownValue = held && cur ? Number(cur.value) : best?.value;
-        if (shownValue !== undefined && list.some((r) => differs(r.value, shownValue)) && !conflictKeys.has(`CONFLICT:${k.replace("|", ":")}`)) missingIssue++;
+        const shown = held && cur ? { value: Number(cur.value), source: cur.source } : best ? { value: best.value, source: best.source } : null;
+        const unit = unitOf.get(k.split("|")[0] ?? "") ?? "INR_CR";
+        const shownFile = held ? null : (best?.fileId ?? null);
+        if (shown && list.some((r) => r.fileId !== shownFile && needsPerson(shown, r, unit)) && !conflictKeys.has(`CONFLICT:${k.replace("|", ":")}`)) missingIssue++;
       }
       if (wrongShown || missingShown || missingIssue)
         flags.push(`STORE: ${wrongShown} figures shown not by the rule, ${missingShown} with readings but nothing shown, ${missingIssue} disagreements without an issue`);

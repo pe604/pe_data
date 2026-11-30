@@ -150,7 +150,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     // An Invested company's numbers open full page (SPEC §15.17), wherever the link comes from.
     if ((tab === "numbers" || tab === "mis") && rowsRef.current.find((c) => c.id === id)?.status === "INVESTED") {
       setOpenId(null);
-      setNumbers({ companyId: id, entity: "", grain: "Q", from: null, to: null, tab: tab === "mis" ? "files" : "pnl" });
+      setNumbers({ companyId: id, entity: "", grain: "Q", from: null, to: null, tab: tab === "mis" ? "files" : "summary" });
       setSide("numbers");
       return;
     }
@@ -212,7 +212,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
       },
       openNumbers: (companyId) => {
         setOpenId(null);
-        setNumbers({ companyId, entity: "", grain: "Q", from: null, to: null, tab: "pnl" });
+        setNumbers({ companyId, entity: "", grain: "Q", from: null, to: null, tab: "summary" });
         setSide("numbers");
       },
       openAdd: () => setAddOpen(true),

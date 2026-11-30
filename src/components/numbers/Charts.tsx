@@ -1,0 +1,181 @@
+"use client";
+
+import { useMemo } from "react";
+import { chartSet, fmtMetric, keyFigures, monthsOf, type ChartDef, type KeyFigure, type Metric, type MetricUnit } from "@/lib/domain/dashPlan";
+import { periodLabel } from "@/lib/domain/misHistory";
+import type { Grain, StatementLine } from "@/lib/domain/statements";
+import { Sparkline, SPLIT_COLOURS } from "../charts/charts";
+import { PairChart, SeriesChart, SeriesLegend, type Series } from "../charts/series";
+
+// Company numbers (SPEC §15.17, 2026-12-01): the key figures at the top and the Charts section. Every figure is
+// worked out by code from the lines for the periods picked at the top; nothing blank or zero is drawn.
+
+const PRIMARY = "var(--green)";
+const PERCENT = "var(--gold)";
+const colourAt = (k: number) => SPLIT_COLOURS[k % (SPLIT_COLOURS.length - 1)] ?? PRIMARY;
+
+/** Axis labels: ₹ Cr and counts grouped the Indian way, percentages with %. */
+const axisFor = (unit: MetricUnit) => (v: number) => {
+  const a = Math.abs(v);
+  const s = a >= 1000 ? Math.round(v).toLocaleString("en-IN") : `${Math.round(v * 10) / 10}`;
+  return unit === "PCT" ? `${s}%` : unit === "TIMES" ? `${s}x` : s;
+};
+
+function Change({ c, vs }: { c: { text: string; up: boolean } | null; vs: string }) {
+  if (!c) return null;
+  return (
+    <span className={"nb-chg" + (c.up ? " up" : " down")}>
+      {c.text} <span className="muted">{vs}</span>
+    </span>
+  );
+}
+
+const PREV: Record<Grain, string> = { M: "MoM", Q: "QoQ", Y: "YoY" };
+
+/** Key figures: the same for every company, then its business KPIs; only what it has. */
+export function KeyFigures({ lines, periods, grain, kpis }: { lines: StatementLine[]; periods: string[]; grain: Grain; kpis: Metric[] }) {
+  const figs: KeyFigure[] = useMemo(() => keyFigures(lines, periods, grain, kpis), [lines, periods, grain, kpis]);
+  if (!figs.length) return <p className="muted">No figures in this range.</p>;
+  return (
+    <div className="kf" role="group" aria-label="Key figures">
+      {figs.map((f) => (
+        <div key={f.id} className="kf-tile">
+          <span className="kf-lab">{f.label}</span>
+          <strong className="kf-v">
+            {fmtMetric(f.value, f.unit)}
+            {f.unit === "INR_CR" && <span className="kf-unit"> Cr</span>}
+            {f.unitLabel && <span className="kf-unit"> {f.unitLabel}</span>}
+          </strong>
+          <span className="kf-foot">
+            <span className="nb-chgs">
+              {f.prev && <Change c={f.prev} vs={PREV[grain]} />}
+              <Change c={f.yoy} vs="YoY" />
+            </span>
+            <Sparkline values={f.trend.slice(-12)} />
+          </span>
+          <span className="kf-p">{periodLabel(f.period)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The Charts section: the standard set, then a small chart per business KPI. */
+export function NumbersCharts({
+  lines,
+  periods,
+  grain,
+  kpis,
+  onDrill,
+}: {
+  lines: StatementLine[];
+  periods: string[];
+  grain: Grain;
+  kpis: Metric[];
+  onDrill: (range: { from: string; to: string }) => void;
+}) {
+  const defs = useMemo(() => chartSet(lines, periods, kpis), [lines, periods, kpis]);
+  const headers = useMemo(() => periods.map(periodLabel), [periods]);
+  if (!defs.length) return <p className="muted">No figures to chart in this range.</p>;
+  const pick =
+    grain === "M"
+      ? undefined
+      : (i: number) => {
+          const r = monthsOf(periods[i] ?? "");
+          if (r) onDrill(r);
+        };
+  const main = defs.filter((d) => d.kind !== "kpi");
+  const small = defs.filter((d) => d.kind === "kpi");
+  return (
+    <>
+      <div className="cg">
+        {main.map((d) => (
+          <ChartCard key={d.id} d={d} headers={headers} onPick={pick} />
+        ))}
+      </div>
+      {small.length > 0 && (
+        <>
+          <h3 className="cg-h">Business KPIs</h3>
+          <div className="cg small">
+            {small.map((d) => (
+              <ChartCard key={d.id} d={d} headers={headers} onPick={pick} />
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function latestOf(s: { values: (number | null)[] } | undefined, headers: string[]) {
+  if (!s) return null;
+  for (let i = s.values.length - 1; i >= 0; i--) if (s.values[i] !== null) return { v: s.values[i] as number, at: headers[i] ?? "" };
+  return null;
+}
+
+function ChartCard({ d, headers, onPick }: { d: ChartDef; headers: string[]; onPick?: (i: number) => void }) {
+  const fmt = (u: MetricUnit) => (v: number | null) => fmtMetric(v, u);
+  if (d.kind === "pair") {
+    const top: Series[] = d.top.map((s, k) => ({ ...s, colour: d.stacked ? colourAt(k) : PRIMARY }));
+    const bottom: Series[] = d.bottom.map((s) => ({ ...s, colour: PERCENT }));
+    const last = d.stacked ? null : latestOf(d.top[0], headers);
+    const lastPct = latestOf(d.bottom[0], headers);
+    return (
+      <figure className={"cg-card" + (d.stacked ? " wide" : "")}>
+        <figcaption>
+          <span className="cg-title">{d.title}</span>
+          {last && (
+            <span className="cg-latest">
+              <strong>{fmtMetric(last.v, d.unit)}</strong>
+              {lastPct && (
+                <span className="muted">
+                  {" "}
+                  · {d.bottom[0]?.label} {fmtMetric(lastPct.v, "PCT")}
+                </span>
+              )}
+              <span className="muted"> · {last.at}</span>
+            </span>
+          )}
+          <span className="cg-unit">₹ Cr</span>
+        </figcaption>
+        {d.stacked && <SeriesLegend series={top} />}
+        <PairChart
+          title={d.title}
+          headers={headers}
+          top={{ series: top, type: d.stacked ? "stack" : "bar", fmt: fmt(d.unit) }}
+          bottom={bottom.length ? { series: bottom, fmt: fmt("PCT"), axisFmt: axisFor("PCT") } : null}
+          onPick={onPick}
+        />
+      </figure>
+    );
+  }
+  const series: Series[] = d.series.map((s, k) => ({ ...s, colour: d.kind === "kpi" ? PRIMARY : colourAt(k) }));
+  const bars = d.kind === "kpi" && (d.unit === "INR_CR" || d.unit === "NUM");
+  const last = latestOf(d.series[0], headers);
+  return (
+    <figure className={"cg-card" + (d.kind === "kpi" ? " kpi" : "")}>
+      <figcaption>
+        <span className="cg-title">{d.title}</span>
+        {d.kind === "kpi" && last && (
+          <span className="cg-latest">
+            <strong>{fmtMetric(last.v, d.unit)}</strong>
+            <span className="muted"> · {last.at}</span>
+          </span>
+        )}
+        {d.unit === "INR_CR" && <span className="cg-unit">₹ Cr</span>}
+      </figcaption>
+      <SeriesLegend series={series} />
+      <SeriesChart
+        title={d.title}
+        headers={headers}
+        series={series}
+        type={bars ? "bar" : "line"}
+        fmt={fmt(d.unit)}
+        axisFmt={axisFor(d.unit)}
+        height={d.kind === "kpi" ? 190 : 200}
+        vw={d.kind === "kpi" ? 380 : 600}
+        onPick={bars ? onPick : undefined}
+      />
+    </figure>
+  );
+}

@@ -4,7 +4,8 @@
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { comparePeriods, isPeriodKey, LINE_KINDS, LINE_UNITS, lineKey, matchLine, MONEY_SCALES, parsePastedTable, periodLabel } from "@/lib/domain/misHistory";
+import { stdFor } from "@/lib/domain/figures";
+import { comparePeriods, isPeriodKey, LINE_KINDS, LINE_UNITS, lineKey, matchLine, MONEY_SCALES, parsePastedTable, periodLabel, type LineKind, type LineUnit } from "@/lib/domain/misHistory";
 import type { MisLineItem, MisReadJobItem, MisReadView } from "@/lib/domain/types";
 import { aiConfigured } from "@/lib/env";
 import { queueRead, type StoredRead } from "@/lib/mis/readJobs";
@@ -12,6 +13,15 @@ import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 
 const id = z.string().min(1).max(40);
+
+/**
+ * The standard line a typed or pasted line is (SPEC §15.17): "Revenue" → revenue from operations, as a read file's
+ * row would be, unless the company already has that standard line, so the key figures and charts find it.
+ */
+function freeStd(label: string, unit: string, kind: string, section: string, lines: { std: string | null; entity: string }[]): string | null {
+  const s = stdFor(label, unit as LineUnit, kind as LineKind, section);
+  return s && !lines.some((l) => l.entity === "" && l.std === s.code) ? s.code : null;
+}
 const period = z.string().refine(isPeriodKey, "Invalid period");
 const value = z.number().finite().min(-1e15).max(1e15);
 const lineFields = {
@@ -220,6 +230,7 @@ export async function saveMisFigures(companyId: string, fileId: string | null, r
                 kind: r.kind,
                 sortOrder: ++order,
                 aliases: [],
+                std: freeStd(r.label, r.unit, r.kind, r.section, lines),
               },
             });
             lines.push(line);
@@ -307,7 +318,18 @@ export async function saveMisLine(companyId: string, lineId: string | null, inpu
       } else {
         const last = await tx.misLine.aggregate({ where: { companyId: cid }, _max: { sortOrder: true } });
         await tx.misLine.create({
-          data: { companyId: cid, label: p.label, key, section: p.section, unit: p.unit, unitLabel: p.unit === "NUM" ? p.unitLabel : null, kind: p.kind, sortOrder: (last._max.sortOrder ?? -1) + 1, aliases: [] },
+          data: {
+            companyId: cid,
+            label: p.label,
+            key,
+            section: p.section,
+            unit: p.unit,
+            unitLabel: p.unit === "NUM" ? p.unitLabel : null,
+            kind: p.kind,
+            sortOrder: (last._max.sortOrder ?? -1) + 1,
+            aliases: [],
+            std: freeStd(p.label, p.unit, p.kind, p.section, await tx.misLine.findMany({ where: { companyId: cid }, select: { std: true, entity: true } })),
+          },
         });
         await audit(tx, cid, me.id, [{ note: `Added MIS line ${p.label}` }]);
       }

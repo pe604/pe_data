@@ -421,10 +421,10 @@ test("quarterly tracker: upload MIS and result note from the table, view them in
   // No MIS due date in the tracker any more.
   await expect(page.getByRole("button", { name: /MIS due/ })).toHaveCount(0);
 
-  // The company's numbers open full page on Files and figures (SPEC §15.17): both files under the quarter, viewable.
+  // The company's numbers open full page at its Files (SPEC §15.17): both files under the quarter, viewable.
   await page.getByRole("button", { name: "Mokobara", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Files and figures" })).toHaveAttribute("aria-selected", "true");
-  const q = page.locator(".np .qfiles-q").first();
+  await expect(page).toHaveURL(/t=files/);
+  const q = page.locator("#np-files .qfiles-q").first();
   await expect(q).toContainText(quarterLabel(lastEndedQuarter(todayISO())));
   await expect(q).toContainText("mokobara-mis.pdf");
   await expect(q).toContainText("mokobara-result-note.pdf");
@@ -557,7 +557,6 @@ test("MIS figures: upload from the company file, build the figures history by ha
   await expect(drawer.getByRole("tab")).toHaveText(["Overview", "Numbers", "Updates", /Files/]);
   await drawer.getByRole("tab", { name: "Numbers" }).click();
   await expect(page.getByRole("heading", { name: "No figures yet" })).toBeVisible();
-  await page.getByRole("tab", { name: "Files and figures" }).click();
   const np = page.locator(".np");
   await expect(np.getByRole("heading", { name: "Quarterly files" })).toBeVisible();
 
@@ -643,7 +642,6 @@ test("results: figures pasted in the company file build a live preview; the form
   const drawer = page.locator(".drawer.open");
   await drawer.getByRole("tab", { name: "Numbers" }).click();
   const np = page.locator(".np");
-  await page.getByRole("tab", { name: "Files and figures" }).click();
 
   // Made-up figures (tests are public), pasted for the last two ended quarters.
   const q = lastEndedQuarter(todayISO());
@@ -660,18 +658,18 @@ test("results: figures pasted in the company file build a live preview; the form
   await page.getByRole("dialog", { name: /Review figures/ }).getByRole("button", { name: "Save 5 lines" }).click();
   await expect(page.locator(".toast")).toContainText("Saved 10 figures");
 
-  // Numbers dashboard (SPEC §15.13), now the full page's Overview: the new figures redraw tiles, charts, split and table.
-  await page.getByRole("tab", { name: "Overview" }).click();
-  await expect(np.locator(".nb-tile").first()).toContainText("250.00");
-  const revCard = np.locator(".nb-card:not(.nb-split)", { hasText: "Revenue" });
-  await expect(revCard).toContainText("25.00% QoQ");
-  await expect(revCard.getByRole("img")).toHaveAttribute("aria-label", `Revenue: ${quarterLabel(prev)} 200.00, ${quarterLabel(q)} 250.00`);
-  await expect(np.locator(".nb-card", { hasText: "EBITDA margin" })).toContainText(`EBITDA margin: (4.0%) in ${quarterLabel(q)}`);
-  const split = np.locator(".nb-split");
-  await expect(split).toContainText(`Revenue split, ${quarterLabel(q)}`);
-  await expect(split.locator("tr", { hasText: "Online" })).toContainText("60.0%");
-  await expect(np.locator(".nb-table tr.part")).toHaveCount(2);
-  await expect(np.locator(".nb-table")).toContainText("COGS");
+  // The one-scroll page redraws from the pasted figures (SPEC §15.17): pasted lines are standard lines too, so the key
+  // figures, the P&L with its parts and the charts all show them.
+  const kf = np.getByRole("group", { name: "Key figures" });
+  await expect(kf).toContainText("250.00");
+  await expect(kf).toContainText("+25.0% QoQ");
+  const pnl = np.locator("#np-pnl");
+  await expect(pnl.locator("tr", { hasText: "EBITDA margin %" })).toContainText("(4.0%)");
+  await expect(pnl.getByText("Online")).toHaveCount(0);
+  await pnl.getByRole("button", { name: /^Revenue/ }).first().click();
+  await expect(pnl.getByText("Online")).toBeVisible();
+  await expect(np.locator("#np-charts .sc-svg").first()).toHaveAttribute("aria-label", `Revenue: Revenue ${quarterLabel(prev)} 200.00, ${quarterLabel(q)} 250.00`);
+  await expect(np.locator("#np-charts .cg-card", { hasText: "Revenue mix" })).toBeVisible();
   // The company file's Overview has the key numbers; All numbers opens the full page again.
   await page.getByRole("button", { name: "Back to Invested" }).click();
   await openCompany(page, a);

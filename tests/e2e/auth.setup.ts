@@ -120,11 +120,13 @@ async function resetTestDb() {
     ["e2e-l-svc", "P&L – Revenue from operations", "Sale of services", "FLOW", null, [3, 3, 3, 4, 4, 4]],
     ["e2e-l-ebitda", "P&L", "EBITDA", "FLOW", "EBITDA", [2, 2, 2, 3, 3, 3]],
     ["e2e-l-debt", "Debt", "Total debt", "STOCK", "DEBT", [50, 49, 48, 47, 46, 45]],
+    ["e2e-l-stores", "Operations", "Stores open", "STOCK", null, [10, 10, 11, 12, 12, 13]],
   ];
   for (const [i, [id, section, label, kind, std, vals]] of figLines.entries()) {
+    const count = id === "e2e-l-stores";
     await db.query(
-      `insert into "MisLine"(id, "companyId", label, key, section, unit, kind, "sortOrder", aliases, std, entity, "updatedAt") values ($1, 'e2e-mokobara', $2, lower($2), $3, 'INR_CR', $4, $5, '{}', $6, '', now())`,
-      [id, label, section, kind, i, std],
+      `insert into "MisLine"(id, "companyId", label, key, section, unit, "unitLabel", kind, "sortOrder", aliases, std, entity, "updatedAt") values ($1, 'e2e-mokobara', $2, lower($2), $3, $7, $8, $4, $5, '{}', $6, '', now())`,
+      [id, label, section, kind, i, std, count ? "NUM" : "INR_CR", count ? "stores" : null],
     );
     for (const [k, m] of months.entries()) {
       await db.query(`insert into "MisValue"(id, "lineId", period, value, source, "updatedById", "updatedAt") values ($1, $2, $3, $4, 'MIS', $5, now())`, [`${id}-${m}`, id, m, vals[k], user]);
@@ -140,6 +142,7 @@ async function resetTestDb() {
     metrics: [
       { id: "rev", label: "Revenue", as: "VALUE", line: "e2e-l-rev", num: null, den: null, why: "Scale" },
       { id: "margin", label: "EBITDA margin", as: "PCT", line: null, num: "e2e-l-ebitda", den: "e2e-l-rev", why: "Profitability" },
+      { id: "stores", label: "Stores open", as: "VALUE", line: "e2e-l-stores", num: null, den: null, why: "Reach" },
     ],
     charts: [
       { type: "TREND", title: "Revenue trend", metric: "rev", total: null, parts: [], why: "Growth" },

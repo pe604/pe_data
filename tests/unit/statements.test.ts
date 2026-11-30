@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTable, defaultRange, endMonth, inRange, periodsFor, quarterOfMonth, tabOf, visibleRows, yearOfMonth, type StatementLine } from "@/lib/domain/statements";
+import { buildRatios, buildTable, defaultRange, endMonth, inRange, periodsFor, quarterOfMonth, tabOf, visibleRows, yearOfMonth, type StatementLine } from "@/lib/domain/statements";
 
 // A made-up company: six months of P&L, a revenue split, a debt balance and one operating metric.
 let order = 0;
@@ -60,7 +60,23 @@ describe("tables", () => {
     // An issue on a month shows on its quarter
     const monthly = buildTable(lines, "pnl", ["FY27-Q1", "FY27-Q2"], new Set(["ebitda|2026-09"]));
     expect(monthly.find((r) => r.id === "ebitda")?.cells.map((c) => c.issue)).toEqual([false, true]);
-    expect(rows.map((r) => r.id).slice(0, 4)).toEqual(["rev", "goods", "svc", "ebitda"]);
+    // As Screener: YoY growth under revenue (none here: no year-earlier figures), then the parts.
+    expect(rows.map((r) => r.id).slice(0, 5)).toEqual(["rev", "rev:growth", "goods", "svc", "ebitda"]);
+    expect(rows.find((r) => r.id === "rev:growth")?.cells.every((c) => c.value === null)).toBe(true);
+  });
+  it("opens total expenses to its standard parts, and works out ratios from the balance sheet", () => {
+    const more: StatementLine[] = [
+      ...lines,
+      line({ id: "exp", label: "Total expenses", std: "TOTAL_EXP", values: series([8, 8, 8, 9, 9, 9]) }),
+      line({ id: "emp", label: "Employee cost", std: "EMPLOYEE", values: series([3, 3, 3, 3, 3, 3]) }),
+      line({ id: "recv", section: "Working capital", label: "Trade receivables", std: "RECEIVABLES", kind: "STOCK", values: series([10, 10, 10, 12, 12, 12]) }),
+    ];
+    const t = buildTable(more, "pnl", ["FY27-Q2"]);
+    expect(t.find((r) => r.id === "exp")?.children).toEqual(["emp"]);
+    const r = buildRatios(more, ["FY27-Q2"]);
+    // Receivables 12 over revenue 36 a quarter (144 a year), × 365
+    expect(r.find((x) => x.label === "Debtor days")?.cells[0]?.value).toBeCloseTo((12 / 144) * 365);
+    expect(r.find((x) => x.label === "ROE %")).toBeUndefined(); // no net worth: not shown
   });
   it("shows balances at the period's last month and hides parts until opened", () => {
     const bs = buildTable(lines, "bs", ["FY27-Q1", "FY27-Q2"]);

@@ -4,10 +4,14 @@ import type { MisReadDraft } from "@/lib/ai/misRead";
 import { proposeTargets } from "@/lib/ai/misMap";
 import {
   cleanEntity,
-  differs,
   entityFromFileName,
   joinProblem,
+  isYearToDate,
+  needsPerson,
   pickReading,
+  SOURCE_RANK,
+  quietFlag,
+  sameFigure,
   placeRow,
   sourceOfFile,
   stdByCode,
@@ -16,7 +20,8 @@ import {
   type ReadSource,
   type RowRef,
 } from "@/lib/domain/figures";
-import { comparePeriods, lineKey, periodLabel } from "@/lib/domain/misHistory";
+import { comparePeriods, lineKey, periodLabel, type LineKind } from "@/lib/domain/misHistory";
+import { periodValue, quarterKey } from "@/lib/domain/resultCalc";
 import { audit } from "@/lib/server/company";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -69,6 +74,42 @@ export async function settle(tx: Tx, companyId: string, lineId: string, period: 
 }
 
 /**
+ * Merges a line into another (a possible duplicate, by a person or by the rules): its readings and names move there,
+ * figures typed or pasted move unless the line kept has its own, and it is removed. The issue is kept as a record.
+ */
+export async function mergeLineInto(
+  tx: Tx,
+  companyId: string,
+  from: { id: string; label: string; aliases: string[] },
+  into: { id: string; label: string; aliases: string[] },
+  issueId: string | null,
+  userId: string,
+) {
+  const readings = await tx.misReading.findMany({ where: { lineId: from.id } });
+  const there = new Set((await tx.misReading.findMany({ where: { lineId: into.id }, select: { period: true, fileId: true } })).map((r) => `${r.period}|${r.fileId}`));
+  const moved = readings.filter((r) => !there.has(`${r.period}|${r.fileId}`));
+  if (moved.length)
+    await tx.misReading.createMany({ data: moved.map((r) => ({ lineId: into.id, period: r.period, value: r.value, source: r.source, fileId: r.fileId, rowLabel: r.rowLabel })) });
+  // Figures typed or pasted into the old line move too, unless the line kept has its own for that period.
+  const own = await tx.misValue.findMany({ where: { lineId: from.id, source: { in: ["MANUAL", "IMPORT"] } } });
+  for (const v of own) {
+    const taken = await tx.misValue.findUnique({ where: { lineId_period: { lineId: into.id, period: v.period } } });
+    if (!taken || (taken.source !== "MANUAL" && taken.source !== "IMPORT")) {
+      await tx.misValue.upsert({
+        where: { lineId_period: { lineId: into.id, period: v.period } },
+        create: { lineId: into.id, period: v.period, value: v.value, source: v.source, updatedById: userId },
+        update: { value: v.value, source: v.source, sourceFileId: null, updatedById: userId },
+      });
+    }
+  }
+  const aliases = [...new Set([...into.aliases, from.label, ...from.aliases])].filter((a) => lineKey(a) !== lineKey(into.label)).slice(-20);
+  await tx.misLine.update({ where: { id: into.id }, data: { aliases } });
+  if (issueId) await tx.misIssue.update({ where: { id: issueId }, data: { status: "RESOLVED", lineId: into.id, resolvedById: userId, resolvedAt: new Date() } });
+  await tx.misLine.delete({ where: { id: from.id } }); // its values, readings and other issues go with it
+  await settleMany(tx, companyId, [...new Set(readings.map((r) => r.period))].map((period) => ({ lineId: into.id, period })), userId);
+}
+
+/**
  * settle() for many line-periods at once, with a few bulk queries instead of several per figure (a 300-figure MIS
  * made thousands of round trips to the database). Same rule. Returns how many conflicts are open.
  */
@@ -82,6 +123,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
     include: { file: { select: { originalName: true, uploadedAt: true } } },
   });
   const values = await tx.misValue.findMany({ where: { lineId: { in: lineIds }, period: { in: periods } } });
+  const unitOf = new Map((await tx.misLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, unit: true } })).map((l) => [l.id, l.unit]));
   const keyOf = (k: string) => `CONFLICT:${k.replace("|", ":")}`;
   const issues = await tx.misIssue.findMany({ where: { companyId, key: { in: [...want.keys()].map(keyOf) } }, select: { key: true, status: true, detail: true } });
   const readingsAt = new Map<string, typeof readings>();
@@ -92,19 +134,57 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   const valueAt = new Map(values.map((v) => [`${v.lineId}|${v.period}`, v]));
   const issueAt = new Map(issues.map((i) => [i.key, i]));
 
+  // Year-to-date figures read as a quarter (Q2–Q4 only): for the few suspects, the line's other figures decide.
+  const kindOf = new Map((await tx.misLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, kind: true } })).map((l) => [l.id, l.kind]));
+  const toRs = (k: string) =>
+    (readingsAt.get(k) ?? []).map((r) => ({ value: Number(r.value), source: r.source as ReadSource, fileId: r.fileId, fileName: r.file.originalName, uploadedAt: r.file.uploadedAt.toISOString() }));
+  const suspect = (k: string, period: string) => {
+    const q = /^FY(\d{2})-Q([2-4])$/.exec(period);
+    if (!q) return null;
+    const rs = toRs(k);
+    const best = pickReading(rs);
+    if (!best || best.source === "MIS") return null;
+    const low = pickReading(rs.filter((r) => SOURCE_RANK[r.source] < SOURCE_RANK[best.source]));
+    return low && low.value && Math.abs(best.value) >= Math.abs(low.value) * 1.5 ? { fy: Number(q[1]), n: Number(q[2]), low } : null;
+  };
+  const suspects = [...want].map(([k, p]) => ({ k, p, s: suspect(k, p.period) })).filter((x) => x.s);
+  const ytdOut = new Map<string, Set<string>>(); // line|period → file ids left out
+  if (suspects.length) {
+    const sLines = [...new Set(suspects.map((x) => x.p.lineId))];
+    const all = await tx.misValue.findMany({ where: { lineId: { in: sLines } }, select: { lineId: true, period: true, value: true } });
+    const byLine = new Map<string, Map<string, number>>();
+    for (const v of all) byLine.set(v.lineId, (byLine.get(v.lineId) ?? new Map()).set(v.period, Number(v.value)));
+    for (const { k, p, s } of suspects) {
+      if (!s) continue;
+      const vals = byLine.get(p.lineId) ?? new Map<string, number>();
+      const kind = (kindOf.get(p.lineId) ?? "FLOW") as LineKind;
+      const earlier = Array.from({ length: s.n - 1 }, (_, j) => periodValue(kind, vals, quarterKey(s.fy, j + 1))?.value ?? null);
+      const unit = unitOf.get(p.lineId) ?? "INR_CR";
+      const out = toRs(k).filter((r) => SOURCE_RANK[r.source] > SOURCE_RANK[s.low.source] && isYearToDate(r.value, s.low.value, earlier, unit));
+      if (out.length) ytdOut.set(k, new Set(out.map((r) => r.fileId)));
+    }
+    // A file that gave the year to date for one line did so for every line of that period (the same table).
+    const ytdFiles = new Map<string, Set<string>>(); // period → file ids
+    for (const [k, files] of ytdOut) {
+      const period = k.split("|")[1] ?? "";
+      ytdFiles.set(period, new Set([...(ytdFiles.get(period) ?? []), ...files]));
+    }
+    for (const [k, p] of want) {
+      const files = ytdFiles.get(p.period);
+      if (!files) continue;
+      const hit = toRs(k).filter((r) => files.has(r.fileId));
+      if (hit.length) ytdOut.set(k, new Set([...(ytdOut.get(k) ?? []), ...hit.map((r) => r.fileId)]));
+    }
+  }
+
   const createValues: Prisma.MisValueCreateManyInput[] = [];
   const deleteValues: string[] = [];
   const createIssues: Prisma.MisIssueCreateManyInput[] = [];
   const resolve: string[] = [];
   let open = 0;
   for (const [k, { lineId, period }] of want) {
-    const rs = (readingsAt.get(k) ?? []).map((r) => ({
-      value: Number(r.value),
-      source: r.source as ReadSource,
-      fileId: r.fileId,
-      fileName: r.file.originalName,
-      uploadedAt: r.file.uploadedAt.toISOString(),
-    }));
+    const left = ytdOut.get(k);
+    const rs = toRs(k).filter((r) => !left?.has(r.fileId));
     const current = valueAt.get(k);
     const held = current && (current.pinned || current.source === "MANUAL" || current.source === "IMPORT");
     const best = pickReading(rs);
@@ -118,7 +198,10 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
       } else if (current) deleteValues.push(current.id);
     }
     const shown = held && current ? { value: Number(current.value), source: current.source, fileName: null as string | null } : best ? { value: best.value, source: best.source, fileName: best.fileName } : null;
-    const others = shown ? rs.filter((r) => differs(r.value, shown.value)) : [];
+    // Only disagreements a person must look at (SPEC §15.17 issue rules); restatements and rounding settle quietly.
+    const unit = unitOf.get(lineId) ?? "INR_CR";
+    const shownFile = held ? null : (best?.fileId ?? null);
+    const others = shown ? rs.filter((r) => r.fileId !== shownFile && needsPerson(shown, r, unit)) : [];
     const key = keyOf(k);
     const existing = issueAt.get(key);
     if (shown && others.length) {
@@ -228,7 +311,8 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           else if (std && !proposed && std.unit === r.unit && (std.kind === r.kind || r.unit === "PCT")) line = await newLine(r, std);
           else {
             line = await newLine(r);
-            if (proposed && why) {
+            // Another entity's line is kept apart by design (consolidated main, the rest separate): not a question.
+            if (proposed && why && why !== "a different entity") {
               await upsertIssue(tx, companyId, `MAYBE_SAME:${line.id}:${proposed.id}`, {
                 kind: "MAYBE_SAME",
                 lineId: line.id,
@@ -246,8 +330,15 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
         }
         // A money figure off by 10x, 100x, 1000x from what the line shows: a unit read wrongly. Flagged, not saved.
         if (r.unit === "INR_CR") {
+          const known = r.values.filter((v) => line?.values[v.period] !== undefined);
           const off = r.values.map((v) => ({ v, f: line?.values[v.period] !== undefined ? unitFactor(v.value, line.values[v.period] ?? 0) : null })).filter((x) => x.f);
-          if (off.length) {
+          // Clear-cut (SPEC §15.17 issue rules): every figure the line already has is off by the same power of ten
+          // (lakh read as crore): the row is converted and saved, no question asked.
+          const f = off[0]?.f ?? null;
+          if (f && off.length === known.length && off.every((x) => x.f === f)) {
+            r.values = r.values.map((v) => ({ ...v, value: v.value / f }));
+            r.flags = [...r.flags, `Converted: the file's figures were ${f >= 1 ? `${f}x` : `1/${Math.round(1 / f)}`} the other files', in another unit.`];
+          } else if (off.length) {
             await upsertIssue(tx, companyId, `UNIT:${line.id}:${fileId}`, {
               kind: "UNIT",
               lineId: line.id,
@@ -261,7 +352,7 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
         rowLine.set(r.ref, line);
         const clash = r.values.filter((v) => {
           const w = written.get(`${line?.id}|${v.period}`);
-          return w && differs(w.value, v.value);
+          return w && !sameFigure(w.value, v.value, r.unit);
         });
         if (clash.length) {
           // Two rows of this file landed on one line with different figures: the first stays, the analyst decides.
@@ -283,9 +374,11 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           touched.set(`${line.id}|${v.period}`, { lineId: line.id, period: v.period });
           sum.figures++;
         }
-        // Checks the reader raised (months not adding up to a quarter, a balance unlike its last month, …).
-        if (r.flags.length) {
-          await upsertIssue(tx, companyId, `SUM:${line.id}:${fileId}`, { kind: "SUM", lineId: line.id, detail: { fileName: file.originalName, row: r.label, flags: r.flags.slice(0, 5) } });
+        // Checks the reader raised (months not adding up to a quarter, a balance unlike its last month, …). Notes that
+        // only say how sure the reading was, or sums off by rounding, are not issues (SPEC §15.17 issue rules).
+        const loud = r.flags.filter((x) => !quietFlag(x));
+        if (loud.length) {
+          await upsertIssue(tx, companyId, `SUM:${line.id}:${fileId}`, { kind: "SUM", lineId: line.id, detail: { fileName: file.originalName, row: r.label, flags: loud.slice(0, 5) } });
           sum.issues++;
         }
       }

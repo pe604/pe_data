@@ -3,21 +3,32 @@
 // period come from the period calculator (a quarter from its months, a year from its quarters, …).
 // Unit-tested in tests/unit/statements.test.ts.
 import { isStatementSection, STD_LINES, stdByCode } from "./figures";
-import { lineKey, periodMonths, type LineKind, type LineUnit } from "./misHistory";
+import { lineKey, periodLabel, periodMonths, type LineKind, type LineUnit } from "./misHistory";
 import { findSplits } from "./numbers";
 import { periodValue, quarterKey, yearKey } from "./resultCalc";
 import type { LineData } from "./resultFormat";
 
 export type Grain = "M" | "Q" | "Y";
 export const GRAIN_LABELS: Record<Grain, string> = { M: "Monthly", Q: "Quarterly", Y: "Annual" };
-/** How many periods a fresh view shows (SPEC §15.17): 12 months, 8 quarters or 5 years. */
-export const DEFAULT_SPAN: Record<Grain, number> = { M: 12, Q: 8, Y: 5 };
+/** How many periods a fresh view shows (SPEC §15.17, as Screener): 12 months, 12 quarters or 10 years. */
+export const DEFAULT_SPAN: Record<Grain, number> = { M: 12, Q: 12, Y: 10 };
 
-export const TABS = ["overview", "pnl", "bs", "cf", "ops", "issues", "files"] as const;
+/** The sections of the one-scroll numbers page, in page order (SPEC §15.17, 2026-12-01). */
+export const TABS = ["summary", "pnl", "bs", "cf", "ratios", "ops", "charts", "issues", "files"] as const;
 export type Tab = (typeof TABS)[number];
-/** The tabs that are statement tables. */
-export type TableTab = Exclude<Tab, "overview" | "issues" | "files">;
-export const TAB_LABELS: Record<Tab, string> = { overview: "Overview", pnl: "P&L", bs: "Balance sheet", cf: "Cash flow", ops: "Operating metrics", issues: "Data issues", files: "Files and figures" };
+/** The sections that are statement tables built from lines (Ratios is worked out from them). */
+export type TableTab = "pnl" | "bs" | "cf" | "ops";
+export const TAB_LABELS: Record<Tab, string> = {
+  summary: "Key figures",
+  pnl: "Profit & loss",
+  bs: "Balance sheet",
+  cf: "Cash flow",
+  ratios: "Ratios",
+  ops: "Business KPIs",
+  charts: "Charts",
+  issues: "Data issues",
+  files: "Files",
+};
 
 /** A line as the tables need it. */
 export interface StatementLine extends LineData {
@@ -85,7 +96,31 @@ export function periodsFor(grain: Grain, lines: LineData[]): string[] {
   return all.filter((p) => money.some((l) => figure(l, p) !== null));
 }
 
-/** The default range: the last 12 months, 8 quarters or 5 years the company has. */
+/** The period `back` steps before p at its own grain: 2026-07 back 12 → 2025-07; FY27-Q2 back 4 → FY26-Q2. */
+export function periodBefore(p: string, back: number): string | null {
+  if (/^\d{4}-\d{2}$/.test(p)) return monthOf(monthIndex(p) - back);
+  const q = /^FY(\d{2})-Q([1-4])$/.exec(p);
+  if (q) {
+    const i = Number(q[1]) * 4 + Number(q[2]) - 1 - back;
+    return quarterKey(Math.floor(i / 4), (i % 4) + 1);
+  }
+  const y = /^FY(\d{2})$/.exec(p);
+  if (y) return yearKey(Number(y[1]) - back);
+  return null;
+}
+
+/** Steps back to the same period a year earlier at each grain. */
+export const YEAR_BACK: Record<Grain, number> = { M: 12, Q: 4, Y: 1 };
+
+/** The grain of a period key ("2026-07" → M, "FY27-Q2" → Q, "FY27" → Y), or null for halves and YTD. */
+export function grainOf(p: string): Grain | null {
+  if (/^\d{4}-\d{2}$/.test(p)) return "M";
+  if (/^FY\d{2}-Q[1-4]$/.test(p)) return "Q";
+  if (/^FY\d{2}$/.test(p)) return "Y";
+  return null;
+}
+
+/** The default range: the last 12 months, 12 quarters or 10 years the company has. */
 export function defaultRange(grain: Grain, periods: string[]): { from: string; to: string } | null {
   if (!periods.length) return null;
   const to = periods[periods.length - 1] ?? "";
@@ -149,6 +184,8 @@ export interface TableRow {
   cells: Cell[];
   /** Trailing twelve months (quarterly view, flows only) */
   ttm: number | null;
+  /** A margin row's line (it shows whenever that line shows) */
+  owner?: string | null;
 }
 
 const KEY_STD = new Set(["REV_OPS", "GROSS_PROFIT", "EBITDA", "PBT", "PAT", "NET_WORTH", "DEBT", "CASH", "CFO"]);
@@ -173,7 +210,21 @@ export function partsTree(lines: StatementLine[], periods: string[]): Map<string
     kids.set(parent, list);
   };
   const taken = new Set<string>();
+  // As Screener's "Expenses +": total expenses opens to materials, employee cost and other expenses (one entity).
+  for (const entity of new Set(lines.map((l) => l.entity))) {
+    const own = lines.filter((l) => l.entity === entity);
+    const total = own.find((l) => l.std === "TOTAL_EXP");
+    if (!total) continue;
+    for (const code of ["COGS", "EMPLOYEE", "OTHER_EXP"]) {
+      const part = own.find((l) => l.std === code);
+      if (part && !taken.has(part.id)) {
+        add(total.id, part.id);
+        taken.add(part.id);
+      }
+    }
+  }
   for (const l of lines) {
+    if (taken.has(l.id)) continue;
     const i = l.section.lastIndexOf(" – ");
     if (i < 0) continue;
     const head = lineKey(l.section.slice(0, i));
@@ -208,6 +259,8 @@ export function buildTable(
   periods: string[],
   issues: ReadonlySet<string> = new Set(),
   ttm = false,
+  /** Fold the company's own lines under one "More lines from the files" row, keeping these (and standard lines) */
+  fold?: { keep: ReadonlySet<string> },
 ): TableRow[] {
   const lines = all.filter((l) => tabOf(l) === tab);
   const kids = partsTree(all, periods);
@@ -252,6 +305,8 @@ export function buildTable(
     return sa - sb || a.sortOrder - b.sortOrder;
   });
 
+  // A margin the files give (EBITDA margin %) sits under its line, not at the foot of the table.
+  const ownedPct = new Set(MARGINS.filter(([amount, pct]) => byStd.has(amount) && byStd.has(pct)).map(([, pct]) => byStd.get(pct)?.id ?? ""));
   const out: TableRow[] = [];
   const emit = (l: StatementLine, depth: number) => {
     if (!hasAny(l)) return;
@@ -270,6 +325,50 @@ export function buildTable(
       cells: cellsOf(l),
       ttm: ttmOf(l),
     });
+    // As Screener: growth on a year earlier under revenue, and Tax % under tax.
+    if (l.std === "REV_OPS") {
+      out.push({
+        id: `${l.id}:growth`,
+        label: "YoY growth %",
+        unit: "PCT",
+        unitLabel: null,
+        kind: "MARGIN",
+        depth: depth + 1,
+        key: false,
+        children: [],
+        parent: null,
+        group: l.section,
+        cells: periods.map((p) => {
+          const g = grainOf(p);
+          const before = g ? periodBefore(p, YEAR_BACK[g]) : null;
+          const a = figure(l, p)?.value;
+          const b = before ? figure(l, before)?.value : undefined;
+          return { value: a != null && b != null && b > 0 && a >= 0 ? ((a - b) / b) * 100 : null, how: before ? `Against ${periodLabel(before)}` : null, issue: false };
+        }),
+        ttm: null,
+      });
+    }
+    const pbt = byStd.get("PBT");
+    if (l.std === "TAX" && pbt && !byStd.has("TAX_PCT")) {
+      out.push({
+        id: `${l.id}:margin`,
+        label: "Tax %",
+        unit: "PCT",
+        unitLabel: null,
+        kind: "MARGIN",
+        depth: depth + 1,
+        key: false,
+        children: [],
+        parent: null,
+        group: l.section,
+        cells: periods.map((p) => {
+          const t = figure(l, p)?.value;
+          const b = figure(pbt, p)?.value;
+          return { value: t != null && b && b > 0 ? (t / b) * 100 : null, how: "Tax over profit before tax", issue: false };
+        }),
+        ttm: null,
+      });
+    }
     // A margin under gross profit, EBITDA and PAT when the company's files don't give one.
     const m = MARGINS.find(([code]) => code === l.std);
     if (m && revenue && !byStd.has(m[1])) {
@@ -291,13 +390,168 @@ export function buildTable(
         }),
         ttm: null,
       });
+    } else if (m) {
+      const pct = byStd.get(m[1]);
+      if (pct && hasAny(pct))
+        out.push({
+          id: pct.id,
+          label: pct.label,
+          unit: pct.unit,
+          unitLabel: pct.unitLabel,
+          kind: "MARGIN",
+          depth: depth + 1,
+          key: false,
+          children: [],
+          parent: null,
+          group: l.section,
+          cells: cellsOf(pct),
+          ttm: null,
+          owner: l.id,
+        });
     }
     for (const c of children) emit(c, depth + 1);
   };
-  for (const l of ordered) if (!parentOf.has(l.id)) emit(l, 0);
+  for (const l of ordered) if (!parentOf.has(l.id) && !ownedPct.has(l.id)) emit(l, 0);
   // Parts whose total sits in another tab still show here, at the top level.
   for (const l of ordered) if (parentOf.has(l.id) && !out.some((r) => r.id === l.id) && tabOf(all.find((x) => x.id === parentOf.get(l.id)) ?? l) !== tab) emit(l, 0);
-  return out;
+  return fold ? foldOwn(out, tab, new Set([...all.filter((l) => l.std).map((l) => l.id), ...fold.keep])) : out;
+}
+
+/**
+ * As Screener's short tables: the standard lines (and the KPIs picked) stay on view; the company's own lines from its
+ * files fold under one "More lines from the files" row at the foot, opened with its +. Not when that would leave
+ * fewer than 3 rows on view.
+ */
+function foldOwn(rows: TableRow[], tab: TableTab, keep: ReadonlySet<string>): TableRow[] {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  // A top-level row and everything under it (parts, margins) move together.
+  const rootOf = (r: TableRow): TableRow => {
+    let cur = r;
+    for (let i = 0; i < 20; i++) {
+      const up = cur.owner ? byId.get(cur.owner) : cur.parent ? byId.get(cur.parent) : cur.kind === "MARGIN" ? byId.get(cur.id.replace(/:(margin|growth)$/, "")) : undefined;
+      if (!up || up === cur) break;
+      cur = up;
+    }
+    return cur;
+  };
+  const folded = (r: TableRow) => !keep.has(rootOf(r).id);
+  const stay = rows.filter((r) => !folded(r));
+  const go = rows.filter(folded);
+  if (stay.filter((r) => r.depth === 0).length < 3 || !go.length) return rows;
+  const id = `${tab}:more`;
+  const tops = go.filter((r) => rootOf(r) === r).map((r) => r.id);
+  return [
+    ...stay,
+    { id, label: `More lines from the files (${tops.length})`, unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 0, key: false, children: tops, parent: null, group: "", cells: (rows[0]?.cells ?? []).map(() => ({ value: null, how: null, issue: false })), ttm: null },
+    ...go.map((r) => ({ ...r, depth: r.depth + 1, parent: rootOf(r) === r ? id : r.parent })),
+  ];
+}
+
+/**
+ * The Ratios table (SPEC §15.17, as Screener's): worked out from the standard lines, a flow annualised for the
+ * period's length (a quarter × 4) against the balance at its end. A row shows only when it has a figure in range:
+ * debtor, inventory and payable days, cash conversion cycle, net debt to EBITDA, ROCE and ROE.
+ */
+export function buildRatios(all: StatementLine[], periods: string[]): TableRow[] {
+  const std = (code: string) => all.find((l) => l.std === code && l.kind !== "RATIO");
+  const at = (code: string, p: string) => {
+    const l = std(code);
+    return l ? (figure(l, p)?.value ?? null) : null;
+  };
+  const yearly = (code: string, p: string) => {
+    const v = at(code, p);
+    const n = periodMonths(p).length;
+    return v === null || !n ? null : (v * 12) / n;
+  };
+  const days = (bal: string, flow: string) => (p: string) => {
+    const b = at(bal, p);
+    const f = yearly(flow, p);
+    return b !== null && f ? (b / f) * 365 : null;
+  };
+  const debtor = days("RECEIVABLES", "REV_OPS");
+  const inventory = days("INVENTORY", "COGS");
+  const payable = days("PAYABLES", "COGS");
+  const netDebt = (p: string) => {
+    const nd = at("NET_DEBT", p);
+    if (nd !== null) return nd;
+    const d = at("DEBT", p);
+    return d === null ? null : d - (at("CASH", p) ?? 0);
+  };
+  const rows: { id: string; label: string; unit: LineUnit; unitLabel: string | null; how: string; f: (p: string) => number | null }[] = [
+    { id: "ratio:debtor", label: "Debtor days", unit: "NUM", unitLabel: "days", how: "Receivables over revenue, a year's worth", f: debtor },
+    { id: "ratio:inventory", label: "Inventory days", unit: "NUM", unitLabel: "days", how: "Inventory over cost of materials, a year's worth", f: inventory },
+    { id: "ratio:payable", label: "Days payable", unit: "NUM", unitLabel: "days", how: "Payables over cost of materials, a year's worth", f: payable },
+    {
+      id: "ratio:ccc",
+      label: "Cash conversion cycle",
+      unit: "NUM",
+      unitLabel: "days",
+      how: "Debtor days + inventory days − days payable",
+      f: (p) => {
+        const a = debtor(p);
+        const b = inventory(p);
+        const c = payable(p);
+        return a !== null && b !== null && c !== null ? a + b - c : null;
+      },
+    },
+    {
+      id: "ratio:leverage",
+      label: "Net debt / EBITDA",
+      unit: "NUM",
+      unitLabel: "x",
+      how: "Net debt at the period's end over EBITDA, a year's worth",
+      f: (p) => {
+        const nd = netDebt(p);
+        const e = yearly("EBITDA", p);
+        return nd !== null && e && e > 0 ? nd / e : null;
+      },
+    },
+    {
+      id: "ratio:roce",
+      label: "ROCE %",
+      unit: "PCT",
+      unitLabel: null,
+      how: "Profit before interest and tax, a year's worth, over net worth + borrowings",
+      f: (p) => {
+        const pbt = yearly("PBT", p);
+        const fin = yearly("FIN_COST", p) ?? 0;
+        const nw = at("NET_WORTH", p);
+        const d = at("DEBT", p) ?? 0;
+        return pbt !== null && nw !== null && nw + d > 0 ? ((pbt + Math.abs(fin)) / (nw + d)) * 100 : null;
+      },
+    },
+    {
+      id: "ratio:roe",
+      label: "ROE %",
+      unit: "PCT",
+      unitLabel: null,
+      how: "PAT, a year's worth, over net worth",
+      f: (p) => {
+        const pat = yearly("PAT", p);
+        const nw = at("NET_WORTH", p);
+        return pat !== null && nw && nw > 0 ? (pat / nw) * 100 : null;
+      },
+    },
+  ];
+  return rows
+    .map((r) => ({
+      id: r.id,
+      label: r.label,
+      unit: r.unit,
+      unitLabel: r.unitLabel,
+      kind: "RATIO" as const,
+      depth: 0,
+      key: false,
+      children: [],
+      parent: null,
+      group: "Ratios",
+      cells: periods.map((p) => {
+        const v = r.f(p);
+        return { value: v !== null && Number.isFinite(v) ? v : null, how: r.how, issue: false };
+      }),
+      ttm: null,
+    }))
+    .filter((r) => r.cells.some((c) => c.value !== null));
 }
 
 /** Which rows show, given the ones opened: top-level rows, and children of opened rows (recursively). */
@@ -310,7 +564,7 @@ export function visibleRows(rows: TableRow[], open: ReadonlySet<string>): TableR
     return !!p && open.has(p.id) && visible(p);
   };
   return rows.filter((r) => {
-    const v = r.kind === "MARGIN" ? visible(byId.get(r.id.replace(/:margin$/, "")) ?? r) : visible(r);
+    const v = r.kind === "MARGIN" ? visible(byId.get(r.owner ?? r.id.replace(/:(margin|growth)$/, "")) ?? r) : visible(r);
     if (v) shown.add(r.id);
     return v;
   });

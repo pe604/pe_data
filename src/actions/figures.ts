@@ -5,13 +5,13 @@
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { comparePeriods, lineKey, periodLabel } from "@/lib/domain/misHistory";
+import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
 import { SOURCE_LABELS } from "@/lib/domain/figures";
 import { AiError } from "@/lib/ai/provider";
 import { defaultPlan, type DashPlan } from "@/lib/domain/dashPlan";
 import type { StatementLine } from "@/lib/domain/statements";
 import { aiConfigured } from "@/lib/env";
-import { settle } from "@/lib/mis/store";
+import { mergeLineInto } from "@/lib/mis/store";
 import { mainLines, makePlan, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
@@ -299,32 +299,7 @@ export async function fixIssue(companyId: string, issueIds: string[], fix: z.inp
         const from = issue.line;
         const into = await tx.misLine.findFirst({ where: { id: d.candidateId, companyId: cid } });
         if (!from || !into) throw new UserError("One of the lines no longer exists. Reload the page.");
-        const readings = await tx.misReading.findMany({ where: { lineId: from.id } });
-        for (const r of readings) {
-          await tx.misReading.upsert({
-            where: { lineId_period_fileId: { lineId: into.id, period: r.period, fileId: r.fileId } },
-            create: { lineId: into.id, period: r.period, value: r.value, source: r.source, fileId: r.fileId, rowLabel: r.rowLabel },
-            update: {},
-          });
-        }
-        // Figures typed or pasted into the new line move too, unless the old line has its own for that period.
-        const own = await tx.misValue.findMany({ where: { lineId: from.id, source: { in: ["MANUAL", "IMPORT"] } } });
-        for (const v of own) {
-          const taken = await tx.misValue.findUnique({ where: { lineId_period: { lineId: into.id, period: v.period } } });
-          if (!taken || (taken.source !== "MANUAL" && taken.source !== "IMPORT")) {
-            await tx.misValue.upsert({
-              where: { lineId_period: { lineId: into.id, period: v.period } },
-              create: { lineId: into.id, period: v.period, value: v.value, source: v.source, updatedById: me.id },
-              update: { value: v.value, source: v.source, sourceFileId: null, updatedById: me.id },
-            });
-          }
-        }
-        const aliases = [...new Set([...into.aliases, from.label, ...from.aliases])].filter((a) => lineKey(a) !== lineKey(into.label)).slice(-20);
-        await tx.misLine.update({ where: { id: into.id }, data: { aliases } });
-        // Kept as a record, pointing at the line it was merged into (the old line's other issues go with it).
-        await tx.misIssue.update({ where: { id: issue.id }, data: { status: "RESOLVED", lineId: into.id, resolvedById: me.id, resolvedAt: new Date() } });
-        await tx.misLine.delete({ where: { id: from.id } }); // its values and readings go with it
-        for (const p of new Set(readings.map((r) => r.period))) await settle(tx, cid, into.id, p, me.id);
+        await mergeLineInto(tx, cid, from, into, issue.id, me.id);
         await audit(tx, cid, me.id, [{ note: `Data issue fixed: "${from.label}" merged into "${into.label}"` }]);
       },
       { timeout: 120_000 },

@@ -105,6 +105,72 @@ export function differs(a: number, b: number): boolean {
   return d > 0.005 && d > 0.005 * Math.max(Math.abs(a), Math.abs(b));
 }
 
+/**
+ * Close enough to be the same figure (SPEC §15.17, issue rules 2026-12-01): within 2%, or within ₹0.05 Cr for money
+ * (0.005 otherwise). Rounding and small restatements, never a data issue.
+ */
+export function sameFigure(a: number, b: number, unit: string): boolean {
+  return Math.abs(a - b) <= Math.max(0.02 * Math.max(Math.abs(a), Math.abs(b)), unit === "INR_CR" ? 0.05 : 0.005);
+}
+
+/**
+ * Whether a disagreement between two files needs a person (SPEC §15.17, issue rules 2026-12-01). The rule already
+ * decides which figure shows (statements, then result notes, then the latest MIS); a person is asked only when:
+ * - two files of the same kind that are not MIS (two statements, two result notes) disagree beyond rounding; or
+ * - a statement or result note and another kind of file are more than 50% apart (a misread or a different
+ *   definition; for a percentage, also more than 5 points).
+ * A later MIS restating an earlier one (a cost moved to another line, a profit near breakeven revised) is the
+ * company's own correction: settled quietly, as is an audited figure differing from a provisional one by less.
+ * Both figures stay in the history.
+ */
+export function needsPerson(shown: { value: number; source: string }, other: { value: number; source: string }, unit: string): boolean {
+  if (sameFigure(shown.value, other.value, unit)) return false;
+  if (shown.source === "MIS" && other.source === "MIS") return false;
+  if (shown.source === other.source && READ_SOURCES.includes(shown.source as ReadSource)) return true;
+  const gap = Math.abs(shown.value - other.value);
+  const base = Math.max(Math.abs(shown.value), Math.abs(other.value));
+  if (unit === "PCT" && gap <= 5) return false;
+  return base > 0 && gap / base > 0.5;
+}
+
+/**
+ * A reader's note that only says how sure the reading was ("read once only", "found in only one of two readings",
+ * "taken from the file's text line", "not found in the file's text"): kept on the reading, never a data issue. A sum
+ * that is off by less than rounding is quiet too.
+ */
+export function quietFlag(flag: string): boolean {
+  if (/^(read once only|found in only one of two readings|taken from the file's text|not found in the file's text|converted:)/i.test(flag.trim())) return true;
+  // The same row twice in one file: the first is kept, as a later file would settle it.
+  if (/both look like this line/i.test(flag)) return true;
+  // Months that don't add up to the file's quarter, or a quarter's balance unlike its last month: only more than 10%
+  // out is worth a person's time.
+  const num = (s: string | undefined) => {
+    const t = (s ?? "").replace(/[,\s]/g, "");
+    const neg = /^\(.*\)$/.test(t);
+    const n = Number(t.replace(/[()]/g, ""));
+    return neg ? -n : n;
+  };
+  const m = /add up to\s*(\(?-?[\d.,]+\)?).*?shows\s*(\(?-?[\d.,]+\)?)/i.exec(flag) ?? /:\s*(\(?-?[\d.,]+\)?)\s+but\s+\w+\s+\d*\s*shows\s*(\(?-?[\d.,]+\)?)/i.exec(flag);
+  if (m) {
+    const a = num(m[1]);
+    const b = num(m[2]);
+    if (Number.isFinite(a) && Number.isFinite(b)) return Math.abs(a - b) <= Math.max(0.1 * Math.max(Math.abs(a), Math.abs(b)), 0.05);
+  }
+  return false;
+}
+
+/**
+ * A quarter's figure that is really the year to date (a result note's "nine months ended December" read as Q3): it is
+ * well above the quarter's own figure from a lower-ranked file, and equals that figure plus the year's earlier
+ * quarters (SPEC §15.17 issue rules). Such a reading is left out of the quarter, so it neither wins nor raises an issue.
+ */
+export function isYearToDate(value: number, quarter: number, earlier: (number | null)[], unit: string): boolean {
+  if (!earlier.length || earlier.some((v) => v === null) || !quarter) return false;
+  if (Math.abs(value) < Math.abs(quarter) * 1.5) return false;
+  const ytd = quarter + (earlier as number[]).reduce((a, b) => a + b, 0);
+  return sameFigure(value, ytd, unit);
+}
+
 /** The reading shown for a line and period: the best source, then the latest file. */
 export function pickReading<R extends Reading>(rs: R[]): R | undefined {
   return [...rs].sort((a, b) => SOURCE_RANK[b.source] - SOURCE_RANK[a.source] || b.uploadedAt.localeCompare(a.uploadedAt) || a.fileId.localeCompare(b.fileId))[0];
@@ -183,9 +249,19 @@ export function joinProblem(row: RowRef, line: LineRef): string | null {
   if (row.entity !== line.entity) return "a different entity";
   if (row.unit !== line.unit) return "a different unit";
   if (row.kind !== line.kind) return "a different kind of figure";
+  // The same name (once a money tag such as "(Rs. Cr)" is set aside: money is kept in ₹ Cr anyway): the same line,
+  // and figures that differ are a restatement for the disagreement rules, not a reason for a second line.
+  if ([line.label, ...line.aliases].some((n) => sameName(n, row.label))) return null;
   const clash = row.values.filter((v) => line.values[v.period] !== undefined && differs(v.value, line.values[v.period] ?? 0));
   if (clash.length) return `figures differ for ${clash.length === 1 ? "1 period" : `${clash.length} periods`}`;
   return null;
+}
+
+/** A line's name without a money tag: "Net Loan Book (Rs. Cr)" → "net loan book". Count scales ("in lakhs") stay. */
+const moneyTag = /\(\s*(in\s+)?(rs\.?|₹|inr)?\s*(cr|crs|crore|crores)\.?\s*\)|\b(rs\.?|₹|inr)\s*(cr|crore)s?\.?$/gi;
+export function sameName(a: string, b: string): boolean {
+  const k = (s: string) => lineKey(s.replace(moneyTag, " "));
+  return k(a) !== "" && k(a) === k(b);
 }
 
 // ─── What kind of file ──────────────────────────────────────────────────────

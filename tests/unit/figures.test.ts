@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanEntity, differs, entityFromFileName, isStatementSection, joinProblem, pickReading, placeRow, sourceOfFile, stdFor, unitFactor, type LineRef, type RowRef } from "@/lib/domain/figures";
+import { cleanEntity, differs, entityFromFileName, isStatementSection, isYearToDate, joinProblem, needsPerson, pickReading, placeRow, quietFlag, sameFigure, sourceOfFile, stdFor, unitFactor, type LineRef, type RowRef } from "@/lib/domain/figures";
 
 // Made-up lines and figures only.
 const line = (p: Partial<LineRef>): LineRef => ({ id: p.label ?? "x", entity: "", section: "P&L", label: "x", aliases: [], std: null, unit: "INR_CR", kind: "FLOW", values: {}, ...p });
@@ -109,5 +109,42 @@ describe("files and entities", () => {
     expect(cleanEntity("Consolidated", "Acme")).toBe("");
     expect(cleanEntity("Acme", "Acme")).toBe("");
     expect(cleanEntity(" Singapore ", "Acme")).toBe("Singapore");
+  });
+});
+
+describe("data issue rules: only what needs a person (SPEC 15.17, 2026-12-01)", () => {
+  it("treats rounding as the same figure", () => {
+    expect(sameFigure(100, 101.5, "INR_CR")).toBe(true);
+    expect(sameFigure(1.2, 1.24, "INR_CR")).toBe(true); // within Rs 0.05 Cr
+    expect(sameFigure(100, 104, "INR_CR")).toBe(false);
+  });
+  it("settles a later MIS restating an earlier one, however far, and asks about two result notes or statements", () => {
+    expect(needsPerson({ value: 10, source: "MIS" }, { value: 3, source: "MIS" }, "INR_CR")).toBe(false);
+    expect(needsPerson({ value: 0, source: "MIS" }, { value: 3, source: "MIS" }, "INR_CR")).toBe(false);
+    expect(needsPerson({ value: 10, source: "RESULT" }, { value: 11, source: "RESULT" }, "INR_CR")).toBe(true);
+    expect(needsPerson({ value: 10, source: "STATEMENT" }, { value: 10.1, source: "STATEMENT" }, "INR_CR")).toBe(false);
+  });
+  it("asks across kinds only when more than 50% apart (and 5 points for a percentage)", () => {
+    expect(needsPerson({ value: 100, source: "STATEMENT" }, { value: 80, source: "MIS" }, "INR_CR")).toBe(false);
+    expect(needsPerson({ value: 100, source: "STATEMENT" }, { value: 40, source: "MIS" }, "INR_CR")).toBe(true);
+    expect(needsPerson({ value: 4, source: "RESULT" }, { value: 1, source: "MIS" }, "PCT")).toBe(false);
+    expect(needsPerson({ value: 20, source: "RESULT" }, { value: 6, source: "MIS" }, "PCT")).toBe(true);
+  });
+  it("keeps notes on how sure a reading was out of the issues", () => {
+    expect(quietFlag("Read once only (the second reading failed): check against the file")).toBe(true);
+    expect(quietFlag("Not found in the file's text: Q2 FY27 3.4")).toBe(true);
+    expect(quietFlag("Converted: the file's figures were 100x the other files', in another unit.")).toBe(true);
+    expect(quietFlag("H1 FY26: months add up to 10.02, file shows 10.05")).toBe(true);
+    expect(quietFlag("H1 FY26: months add up to 10.0, file shows 12.5")).toBe(false);
+    expect(quietFlag("A balance unlike its last month")).toBe(false);
+  });
+});
+describe("a year-to-date figure read as a quarter", () => {
+  it("is spotted when it equals the quarter plus the year's earlier quarters", () => {
+    // Smallcase-like: Q1 23.80, Q2 24.41, Q3 26.88 from the MIS; a result note's nine months 75.26 read as Q3
+    expect(isYearToDate(75.26, 26.88, [23.8, 24.41], "INR_CR")).toBe(true);
+    expect(isYearToDate(30, 26.88, [23.8, 24.41], "INR_CR")).toBe(false); // a real (if different) quarter
+    expect(isYearToDate(75.26, 26.88, [23.8, null], "INR_CR")).toBe(false); // can't tell without the earlier quarters
+    expect(isYearToDate(60, 26.88, [23.8, 24.41], "INR_CR")).toBe(false); // big, but not the year to date
   });
 });
