@@ -191,6 +191,7 @@ model Company {
   misFigures  MisFigure[]
   misLines    MisLine[]
   misIssues   MisIssue[]
+  dashPlan    DashPlan?
   resultFormat ResultFormat?
   misReadJobs  MisReadJob[]
   reminders   ReminderLog[]
@@ -825,6 +826,22 @@ model MisIssue {
 
   @@unique([companyId, key])
   @@index([companyId, status])
+}
+
+/// A company's dashboard plan (SPEC §15.17 phase 3): what the business is, the metrics that matter and the charts.
+/// Written by a model from the line list (no figures), checked by code; the team can remove items or plan again.
+model DashPlan {
+  companyId   String   @id
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// DashPlan (src/lib/domain/dashPlan.ts), already checked against the lines
+  plan        Json
+  /// linesKey() of the consolidated lines it was made for; differs → the plan is out of date
+  linesKey    String
+  /// The model that wrote it, or "code" for the default plan
+  model       String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  updatedById String?
 }
 
 /// A background read of an MIS or result file into draft figures (SPEC §15.11). `result` holds the draft rows

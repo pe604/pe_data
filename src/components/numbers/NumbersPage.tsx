@@ -20,8 +20,8 @@ import { getCompanyDetail } from "@/actions/companies";
 import type { FileItem } from "@/lib/domain/types";
 import { DataIssues } from "../drawer/DataIssues";
 import { MisSection } from "../drawer/MisSection";
-import { NumbersTab } from "../drawer/NumbersTab";
 import { useStore } from "../store";
+import { Dashboard } from "./Dashboard";
 
 /** The view's state, kept in the address (SPEC §15.17) so a link opens the same view. */
 export interface NumbersState {
@@ -203,7 +203,17 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
         </div>
       ) : state.tab === "overview" ? (
         <div className="np-body">
-          <NumbersTab companyId={state.companyId} companyName={d.company} embedded />
+          <Dashboard
+            companyId={state.companyId}
+            lines={lines}
+            entity={entity}
+            periods={shown}
+            grain={state.grain}
+            stored={d.plan}
+            canPlan={d.canPlan}
+            onDrill={(r) => set({ grain: "M", from: r.from, to: r.to })}
+            onChanged={() => setVersion((n) => n + 1)}
+          />
         </div>
       ) : rows.length ? (
         <div className="np-body">

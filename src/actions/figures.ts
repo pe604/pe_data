@@ -7,8 +7,12 @@ import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { comparePeriods, lineKey, periodLabel } from "@/lib/domain/misHistory";
 import { SOURCE_LABELS } from "@/lib/domain/figures";
+import { AiError } from "@/lib/ai/provider";
+import { defaultPlan, type DashPlan } from "@/lib/domain/dashPlan";
 import type { StatementLine } from "@/lib/domain/statements";
+import { aiConfigured } from "@/lib/env";
 import { settle } from "@/lib/mis/store";
+import { mainLines, makePlan, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 import { investedCompany } from "@/lib/server/results";
@@ -76,6 +80,10 @@ export interface StatementsData {
   /** "<lineId>|<period>" with an open data issue */
   issueKeys: string[];
   openIssues: number;
+  /** The dashboard plan (phase 3), re-checked against today's consolidated lines; null until one is made */
+  plan: { plan: DashPlan; model: string; updatedAt: string; stale: boolean } | null;
+  /** Whether Plan again can run (an AI key is set) */
+  canPlan: boolean;
 }
 
 /** Everything the full-page numbers view needs (SPEC §15.17): every entity's lines with the figures shown. */
@@ -89,10 +97,7 @@ export async function getStatements(companyId: string) {
       loadIssues(cid, true),
     ]);
     const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-    return {
-      company: c.name,
-      entities: entities.length ? entities : [""],
-      lines: lines.map((l) => ({
+    const all: StatementLine[] = lines.map((l) => ({
         id: l.id,
         section: l.section,
         label: l.label,
@@ -103,7 +108,14 @@ export async function getStatements(companyId: string) {
         entity: l.entity,
         sortOrder: l.sortOrder,
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
-      })),
+      }));
+    const main = all.filter((l) => l.entity === "" && Object.keys(l.values).length);
+    return {
+      company: c.name,
+      entities: entities.length ? entities : [""],
+      lines: all,
+      plan: await storedPlan(cid, main),
+      canPlan: aiConfigured,
       issueKeys: issues.filter((i) => i.lineId && i.period).map((i) => `${i.lineId}|${i.period}`),
       openIssues: toItems(issues).length,
     };
@@ -318,5 +330,53 @@ export async function fixIssue(companyId: string, issueIds: string[], fix: z.inp
       { timeout: 120_000 },
     );
     return null;
+  });
+}
+
+/** Plan again (SPEC §15.17 phase 3): the model reads the consolidated line list and proposes the dashboard; code checks it. */
+export async function planDashboard(companyId: string) {
+  return run<{ dropped: number }>(async () => {
+    const me = await requireRole();
+    const cid = id.parse(companyId);
+    await investedCompany(cid);
+    if (!aiConfigured) throw new UserError("AI is not set up. Add an OPENROUTER_API_KEY to plan dashboards.");
+    try {
+      const r = await makePlan(cid, me.id);
+      return { dropped: r.dropped };
+    } catch (e) {
+      if (e instanceof AiError) throw new UserError(e.code === "no_credits" ? e.message : "The plan could not be made. Try again in a minute.");
+      throw e;
+    }
+  });
+}
+
+const removeZ = z.discriminatedUnion("what", [
+  z.object({ what: z.literal("metric"), id: z.string().min(1).max(60) }),
+  z.object({ what: z.literal("chart"), index: z.number().int().min(0).max(20) }),
+]);
+
+/** Removes a metric (and its trend) or a chart from the company's dashboard, with a History row. */
+export async function removeFromDashboard(companyId: string, item: z.input<typeof removeZ>) {
+  return run<DashPlan>(async () => {
+    const me = await requireRole();
+    const cid = id.parse(companyId);
+    const it = removeZ.parse(item);
+    await investedCompany(cid);
+    const lines = await mainLines(cid);
+    const current = (await storedPlan(cid, lines))?.plan ?? defaultPlan(lines);
+    let note: string;
+    let next: DashPlan;
+    if (it.what === "metric") {
+      const m = current.metrics.find((x) => x.id === it.id);
+      if (!m) throw new UserError("That metric is no longer on the dashboard. Reload the page.");
+      next = { ...current, metrics: current.metrics.filter((x) => x.id !== it.id), charts: current.charts.filter((c) => c.metric !== it.id) };
+      note = `Numbers dashboard: removed the metric "${m.label}"`;
+    } else {
+      const c = current.charts[it.index];
+      if (!c) throw new UserError("That chart is no longer on the dashboard. Reload the page.");
+      next = { ...current, charts: current.charts.filter((_, i) => i !== it.index) };
+      note = `Numbers dashboard: removed the chart "${c.title}"`;
+    }
+    return savePlan(cid, next, me.id, note);
   });
 }

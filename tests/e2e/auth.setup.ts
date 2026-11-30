@@ -134,6 +134,20 @@ async function resetTestDb() {
     `insert into "MisIssue"(id, "companyId", "lineId", period, kind, key, detail, "updatedAt") values ('e2e-issue', 'e2e-mokobara', 'e2e-l-ebitda', '2026-09', 'SUM', 'SUM:e2e', $1, now())`,
     [JSON.stringify({ fileName: "made-up-mis.xlsx", row: "EBITDA", flags: ["Months don't add up to the printed quarter"] })],
   );
+  // A made-up dashboard plan (phase 3), as the model would leave it after code's checks.
+  const plan = {
+    business: "Sells made-up luggage online and through its own stores.",
+    metrics: [
+      { id: "rev", label: "Revenue", as: "VALUE", line: "e2e-l-rev", num: null, den: null, why: "Scale" },
+      { id: "margin", label: "EBITDA margin", as: "PCT", line: null, num: "e2e-l-ebitda", den: "e2e-l-rev", why: "Profitability" },
+    ],
+    charts: [
+      { type: "TREND", title: "Revenue trend", metric: "rev", total: null, parts: [], why: "Growth" },
+      { type: "TREND", title: "EBITDA margin trend", metric: "margin", total: null, parts: [], why: "" },
+      { type: "MIX", title: "Revenue by channel", metric: null, total: "e2e-l-rev", parts: ["e2e-l-goods", "e2e-l-svc"], why: "" },
+    ],
+  };
+  await db.query(`insert into "DashPlan"("companyId", plan, "linesKey", model, "updatedAt") values ('e2e-mokobara', $1, 'e2e', 'anthropic/claude-opus-5.5', now())`, [JSON.stringify(plan)]);
   // Kestrel has a deck and no read, so it is on the "Waiting for a read" list. The file is never opened.
   await db.query(
     // Times in UTC, as Prisma writes them (the local test server's clock may not be UTC).

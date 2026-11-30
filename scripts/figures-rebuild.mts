@@ -1,7 +1,9 @@
 // SPEC §15.17: rebuilds a company's figures from every uploaded MIS, statement and result file, oldest first, through
 // the same save the app uses (no review). Keeps figures typed or pasted by hand, and lines a saved result format uses.
 //   npx tsx --conditions=react-server scripts/figures-rebuild.mts --company "Kimbal" [--cap 3] [--dry-run]
-//   npx tsx --conditions=react-server scripts/figures-rebuild.mts --all --cap 12
+//   npx tsx --conditions=react-server scripts/figures-rebuild.mts --company "Mokobara|Navitas" --cap 4   (a batch)
+//   npx tsx --conditions=react-server scripts/figures-rebuild.mts --all --cap 12 [--skip "Kimbal|Regain"]
+// The cap is checked before each file and before each company: a company is never cleared once the cap is reached.
 // Back up first: npx tsx scripts/db-data.mts export backup/before-figures.json
 // Prints file names, counts and costs only: never figures or labels from a file.
 import "dotenv/config";
@@ -22,6 +24,8 @@ const all = process.argv.includes("--all");
 const dry = process.argv.includes("--dry-run");
 const only = arg("company");
 const cap = Number(arg("cap") ?? "3");
+// --skip "Kimbal|Regain": companies already rebuilt.
+const skip = new Set((arg("skip") ?? "").split("|").map((s) => s.trim().toLowerCase()).filter(Boolean));
 if (!all && !only) {
   console.error('Usage: --company "<name>" or --all [--cap <US$>] [--dry-run]');
   process.exit(1);
@@ -30,11 +34,15 @@ if (!all && !only) {
 try {
   const me = await currentUser();
   if (!me) throw new Error("No Team user");
-  const companies = await db.company.findMany({
-    where: { status: "INVESTED", ...(only ? { name: { equals: only, mode: "insensitive" } } : {}) },
-    select: { id: true, name: true, resultFormat: { select: { spec: true } } },
-    orderBy: { name: "asc" },
-  });
+  // --company takes one name or several ("A|B|C"), so batches can run side by side.
+  const names = only ? new Set(only.split("|").map((s) => s.trim().toLowerCase()).filter(Boolean)) : null;
+  const companies = (
+    await db.company.findMany({
+      where: { status: "INVESTED" },
+      select: { id: true, name: true, resultFormat: { select: { spec: true } } },
+      orderBy: { name: "asc" },
+    })
+  ).filter((c) => !names || names.has(c.name.toLowerCase()));
   if (!companies.length) throw new Error("No such Invested company");
   for (const c of companies) {
     const files = (
@@ -44,6 +52,12 @@ try {
       // Oldest first, so a later file (and its fixes) is the latest of its kind.
       .sort((a, b) => (a.quarter ?? "").localeCompare(b.quarter ?? "") || a.uploadedAt.getTime() - b.uploadedAt.getTime());
     if (!files.length) continue;
+    if (skip.has(c.name.toLowerCase())) continue;
+    // Never clear a company the cap would stop part-way into.
+    if (!dry && aiUsage.costUsd >= cap) {
+      console.log(`\n== ${c.name}: not started (cap of US$${cap} reached)`);
+      continue;
+    }
     console.log(`\n== ${c.name}: ${files.length} files`);
     if (dry) {
       for (const f of files) console.log(`  ${f.quarter ?? "-"}  ${f.originalName}`);

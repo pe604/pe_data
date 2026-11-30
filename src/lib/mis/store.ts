@@ -118,10 +118,15 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
   const before = (await loadLines(db, companyId)).map(toRef);
   const unplaced = rows.filter((r) => !placeRow(r, before));
   let proposals = new Map<string, string>();
-  try {
-    proposals = await proposeTargets(company.name, unplaced, before);
-  } catch (e) {
-    console.error("[mis-store] mapping failed", (e as { code?: string })?.code ?? (e as Error)?.name); // rows become new lines
+  // One retry: an empty or failed answer is usually a passing provider hiccup, and without the mapping a row named
+  // differently becomes a second line for a figure the company already has.
+  for (let attempt = 1; attempt <= 2 && unplaced.length; attempt++) {
+    try {
+      proposals = await proposeTargets(company.name, unplaced, before);
+      break;
+    } catch (e) {
+      console.error("[mis-store] mapping failed", attempt, (e as { code?: string })?.code ?? (e as Error)?.name); // rows become new lines
+    }
   }
 
   const sum: SaveSummary = { figures: 0, lines: 0, newLines: 0, issues: 0 };

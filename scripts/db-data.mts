@@ -15,7 +15,7 @@ const ORDER = [
   "SummaryJob", "Rejection", "AuditLog", "WhatsAppIntake", "DeletionLog",
   // Portfolio, news and reminders (SPEC §15)
   "InvestmentRound", "QuarterSetting", "QuarterCheck", "Meeting", "CompanyContact", "CompanyUpdate", "ReminderRun",
-  "ReminderLog", "NewsWatch", "NewsItem", "MisLine", "MisValue", "MisReading", "MisIssue", "MisFigure", "MisReadJob", "ResultFormat",
+  "ReminderLog", "NewsWatch", "NewsItem", "MisLine", "MisValue", "MisReading", "MisIssue", "DashPlan", "MisFigure", "MisReadJob", "ResultFormat",
   // Events and funding (SPEC §15.14–15.16)
   "EventSector", "Event", "EventSeen", "FundingDeal", "FundingSeen", "FundingNote",
   // Thesis and fit rating (SPEC §17)

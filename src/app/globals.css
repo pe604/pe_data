@@ -1436,3 +1436,24 @@ table.grid{min-width:1240px}
 .np-unit{font-size:11.5px}
 .np-dot{background:none;border:0;padding:0 0 0 4px;color:var(--amber);font-weight:700;cursor:pointer;font-size:14px;line-height:1}
 @media (max-width:760px){.np{padding:12px 16px 20px}.np-table .np-label{min-width:150px}.np-scroll{max-height:none}}
+/* Company numbers dashboard, phase 3 (SPEC §15.17) */
+.db{display:flex;flex-direction:column;gap:12px}
+.db-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 16px}
+.db-biz{margin:0;flex:1 1 380px;font-family:var(--serif,inherit);font-size:15px;line-height:1.45;color:var(--ink)}
+.db-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12.5px}
+.db-tile,.db-card{position:relative}
+.db-tile{padding-right:26px}
+.db-x{position:absolute;top:4px;right:4px;width:22px;height:22px;border:0;border-radius:4px;background:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;opacity:.55}
+.db-x:hover,.db-x:focus-visible{opacity:1;background:var(--surface)}
+.db-x:focus-visible,.chart-pick:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.db-card figcaption{padding-right:24px}
+.db-parts{font-size:12.5px;margin-left:auto}
+.db-why{margin:4px 0 0;font-size:12px;color:var(--muted)}
+.db-key{display:inline-flex;align-items:center;gap:5px;margin-right:10px}
+.chart-pick{cursor:pointer;outline:none}
+.chart-hit{fill:transparent}
+.chart-pick:hover .chart-bar{fill:var(--green)}
+.bridge-up{fill:var(--green);opacity:.6}
+.bridge-down{fill:var(--brick);opacity:.55}
+.bridge-link{stroke:var(--rule);stroke-width:1;stroke-dasharray:2 2}
+@media (prefers-reduced-motion:no-preference){.chart-pick .chart-bar{transition:fill .12s}}

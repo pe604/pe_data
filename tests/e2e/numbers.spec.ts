@@ -51,11 +51,34 @@ test("numbers: full page, quarterly and monthly, a range, parts and data issues"
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(page.getByText("No open data issues")).toBeVisible();
 
-  // Files and figures: the uploads and reads; Overview: the quarterly dashboard
+  // Files and figures: the uploads and reads
   await page.getByRole("tab", { name: "Files and figures" }).click();
   await expect(page.getByRole("button", { name: /Upload/ }).first()).toBeVisible();
-  await page.getByRole("tab", { name: "Overview" }).click();
-  await expect(page.getByText("Quarterly trend")).toBeVisible();
+});
+
+// Phase 3: the dashboard the plan describes, figures worked out by code; drill to months; remove a chart.
+test("numbers: the planned dashboard, drill to months, remove a chart", async ({ page }) => {
+  await page.goto("/?view=numbers&co=e2e-mokobara&t=overview");
+  await expect(page.getByText("Sells made-up luggage online")).toBeVisible();
+  const tiles = page.getByRole("group", { name: "Key metrics" });
+  await expect(tiles).toContainText("Revenue");
+  await expect(tiles).toContainText("36.00"); // Q2 FY27 = 12 + 12 + 12
+  await expect(tiles).toContainText("+20.0%"); // against Q1's 30
+  await expect(tiles).toContainText("25.0%"); // EBITDA 9 over revenue 36
+  await expect(page.getByText("Revenue by channel")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "66.7%" })).toBeVisible(); // goods 24 of 36
+  // A bar opens its quarter's months
+  await page.getByRole("button", { name: /Q2 FY27: 36\.00, open its months/ }).click();
+  await expect(page).toHaveURL(/g=M/);
+  await expect(page).toHaveURL(/from=2026-07/);
+  await expect(page).toHaveURL(/to=2026-09/);
+  await expect(tiles).toContainText("12.00");
+  // Remove a chart: it goes, and stays gone after a reload
+  await page.getByRole("button", { name: "Remove EBITDA margin trend from the dashboard" }).click();
+  await expect(page.getByText("EBITDA margin trend")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("Revenue trend")).toBeVisible();
+  await expect(page.getByText("EBITDA margin trend")).toHaveCount(0);
 });
 
 test.describe("numbers on a phone", () => {
@@ -65,5 +88,10 @@ test.describe("numbers on a phone", () => {
     await expect(page.locator(".np-table")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
+    // The dashboard too
+    await page.goto("/?view=numbers&co=e2e-mokobara&t=overview");
+    await expect(page.getByRole("group", { name: "Key metrics" })).toBeVisible();
+    const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow2).toBeLessThanOrEqual(0);
   });
 });

@@ -1,0 +1,343 @@
+// Company numbers, version 2, phase 3 (SPEC §15.17): the dashboard plan. A strong model reads a company's line list
+// (names, units, kinds; never figures) and proposes how its numbers should be shown: the business in a sentence, the
+// metrics that matter for it and the charts. Code checks every item against the lines that exist and works out every
+// figure; the model never supplies one. Pure and client-safe; unit-tested in tests/unit/dashPlan.test.ts.
+import { z } from "zod";
+import { stdByCode } from "./figures";
+import { lineKey, type LineUnit } from "./misHistory";
+import { quarterKey, yearKey } from "./resultCalc";
+import { endMonth, figure, partsTree, type Grain, type StatementLine } from "./statements";
+
+/** How a metric is worked out: a line as is, or one line over another. */
+export const METRIC_AS = ["VALUE", "PCT", "TIMES", "PER_UNIT"] as const;
+export type MetricAs = (typeof METRIC_AS)[number];
+export const CHART_TYPES = ["TREND", "MIX", "BRIDGE"] as const;
+export type ChartType = (typeof CHART_TYPES)[number];
+
+const idZ = z.string().trim().min(1).max(60);
+export const metricZ = z.object({
+  id: idZ,
+  label: z.string().trim().min(1).max(80),
+  as: z.enum(METRIC_AS),
+  /** VALUE: the line shown */
+  line: idZ.nullable(),
+  /** PCT, TIMES, PER_UNIT: numerator and denominator lines */
+  num: idZ.nullable(),
+  den: idZ.nullable(),
+  why: z.string().trim().max(300),
+});
+export const chartZ = z.object({
+  type: z.enum(CHART_TYPES),
+  title: z.string().trim().min(1).max(80),
+  /** TREND: the metric charted */
+  metric: idZ.nullable(),
+  /** MIX: the total line and its parts */
+  total: idZ.nullable(),
+  parts: z.array(idZ).max(8),
+  why: z.string().trim().max(300),
+});
+export const planZ = z.object({
+  business: z.string().trim().max(400),
+  metrics: z.array(metricZ).max(12),
+  charts: z.array(chartZ).max(12),
+});
+export type Metric = z.infer<typeof metricZ>;
+export type PlanChart = z.infer<typeof chartZ>;
+export type DashPlan = z.infer<typeof planZ>;
+
+/** The JSON schema the model answers in (strict: every field required, nulls where a field doesn't apply). */
+export const PLAN_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["business", "metrics", "charts"],
+  properties: {
+    business: { type: "string", description: "How the company makes money, in one plain sentence" },
+    metrics: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "label", "as", "line", "num", "den", "why"],
+        properties: {
+          id: { type: "string", description: "Short id, e.g. m1" },
+          label: { type: "string", description: "Sentence case, e.g. 'Paid AUM' or 'Revenue per subscriber'" },
+          as: { type: "string", enum: [...METRIC_AS] },
+          line: { type: ["string", "null"], description: "VALUE: the line id" },
+          num: { type: ["string", "null"], description: "PCT, TIMES, PER_UNIT: numerator line id" },
+          den: { type: ["string", "null"], description: "PCT, TIMES, PER_UNIT: denominator line id" },
+          why: { type: "string", description: "Why it matters for this business, a few words" },
+        },
+      },
+    },
+    charts: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["type", "title", "metric", "total", "parts", "why"],
+        properties: {
+          type: { type: "string", enum: [...CHART_TYPES] },
+          title: { type: "string" },
+          metric: { type: ["string", "null"], description: "TREND: a metric id from metrics" },
+          total: { type: ["string", "null"], description: "MIX: the total's line id" },
+          parts: { type: "array", items: { type: "string" }, description: "MIX: the parts' line ids (2 to 8)" },
+          why: { type: "string" },
+        },
+      },
+    },
+  },
+};
+
+/** A short fingerprint of a line list, so a plan made for other lines shows as out of date. */
+export function linesKey(lines: Pick<StatementLine, "id" | "label">[]): string {
+  const s = lines
+    .map((l) => `${l.id}:${lineKey(l.label)}`)
+    .sort()
+    .join("|");
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return `${lines.length}-${(h >>> 0).toString(36)}`;
+}
+
+/** The unit a metric's figures are in: a line's own unit, %, times, or rupees per unit. */
+export type MetricUnit = LineUnit | "TIMES" | "INR";
+
+export function metricUnit(m: Metric, byId: ReadonlyMap<string, StatementLine>): MetricUnit {
+  if (m.as === "VALUE") return byId.get(m.line ?? "")?.unit ?? "NUM";
+  return m.as === "PCT" ? "PCT" : m.as === "TIMES" ? "TIMES" : "INR";
+}
+
+/**
+ * Keeps only what can be shown (SPEC §15.17: the plan uses only lines that exist): every line id must be one of the
+ * company's lines; a percentage divides like by like; a per-unit figure divides money by a count; a mix's parts share
+ * the total's unit; a trend charts a kept metric; one bridge, and only when revenue and PAT exist. At most 8 metrics
+ * and 8 charts. Returns null when no metric survives.
+ */
+export function checkPlan(raw: DashPlan, lines: StatementLine[]): { plan: DashPlan; dropped: number } | null {
+  const byId = new Map(lines.map((l) => [l.id, l]));
+  let dropped = 0;
+  const metrics: Metric[] = [];
+  const ids = new Set<string>();
+  for (const m of raw.metrics) {
+    const ok = (() => {
+      if (ids.has(m.id) || metrics.length >= 8) return false;
+      if (m.as === "VALUE") return !!m.line && byId.has(m.line);
+      const n = byId.get(m.num ?? "");
+      const d = byId.get(m.den ?? "");
+      if (!n || !d || n.id === d.id) return false;
+      if (n.unit === "PCT" || d.unit === "PCT") return false;
+      if (m.as === "PCT") return n.unit === d.unit;
+      if (m.as === "PER_UNIT") return n.unit === "INR_CR" && d.unit === "NUM";
+      return true;
+    })();
+    if (!ok) {
+      dropped++;
+      continue;
+    }
+    ids.add(m.id);
+    metrics.push(m.as === "VALUE" ? { ...m, num: null, den: null } : { ...m, line: null });
+  }
+  if (!metrics.length) return null;
+  const charts: PlanChart[] = [];
+  const hasStd = (code: string) => lines.some((l) => l.std === code);
+  for (const c of raw.charts) {
+    const ok = (() => {
+      if (charts.length >= 8) return false;
+      if (c.type === "TREND") return !!c.metric && ids.has(c.metric) && !charts.some((x) => x.type === "TREND" && x.metric === c.metric);
+      if (c.type === "BRIDGE") return hasStd("REV_OPS") && hasStd("PAT") && !charts.some((x) => x.type === "BRIDGE");
+      const t = byId.get(c.total ?? "");
+      const parts = [...new Set(c.parts)].filter((p) => p !== t?.id);
+      return !!t && parts.length >= 2 && parts.every((p) => byId.get(p)?.unit === t.unit);
+    })();
+    if (!ok) {
+      dropped++;
+      continue;
+    }
+    charts.push(
+      c.type === "TREND"
+        ? { ...c, total: null, parts: [] }
+        : c.type === "BRIDGE"
+          ? { ...c, metric: null, total: null, parts: [] }
+          : { ...c, metric: null, parts: [...new Set(c.parts)].filter((p) => p !== c.total) },
+    );
+  }
+  return { plan: { business: raw.business, metrics, charts }, dropped };
+}
+
+/**
+ * The plan code makes when there is no model plan yet: revenue, EBITDA and its margin, PAT, gross margin; a trend of
+ * each; revenue's parts when it has them; the bridge.
+ */
+export function defaultPlan(lines: StatementLine[], periods: string[] = []): DashPlan {
+  const std = (code: string) => lines.find((l) => l.std === code && l.kind !== "RATIO");
+  const rev = std("REV_OPS");
+  const metrics: Metric[] = [];
+  const add = (code: string, label: string) => {
+    const l = std(code);
+    if (l) metrics.push({ id: code.toLowerCase(), label, as: "VALUE", line: l.id, num: null, den: null, why: "" });
+  };
+  const margin = (code: string, label: string) => {
+    const l = std(code);
+    if (l && rev) metrics.push({ id: `${code.toLowerCase()}_pct`, label, as: "PCT", line: null, num: l.id, den: rev.id, why: "" });
+  };
+  add("REV_OPS", "Revenue");
+  margin("GROSS_PROFIT", "Gross margin");
+  add("EBITDA", "EBITDA");
+  margin("EBITDA", "EBITDA margin");
+  add("PAT", "PAT");
+  if (!metrics.length) {
+    // No standard lines: the first few money lines that have figures.
+    for (const l of lines.filter((x) => x.unit === "INR_CR" && x.kind !== "RATIO").slice(0, 4)) {
+      metrics.push({ id: l.id, label: l.label, as: "VALUE", line: l.id, num: null, den: null, why: "" });
+    }
+  }
+  const charts: PlanChart[] = metrics.map((m) => ({ type: "TREND", title: m.label, metric: m.id, total: null, parts: [], why: "" }));
+  if (rev) {
+    const parts = partsTree(lines, periods).get(rev.id) ?? [];
+    if (parts.length >= 2) charts.push({ type: "MIX", title: "Revenue mix", metric: null, total: rev.id, parts: parts.slice(0, 8), why: "" });
+  }
+  if (rev && std("PAT")) charts.push({ type: "BRIDGE", title: "Revenue to PAT", metric: null, total: null, parts: [], why: "" });
+  return { business: "", metrics, charts };
+}
+
+// ─── Figures ────────────────────────────────────────────────────────────────
+
+/** A metric's figure for a period, worked out from its lines (a ratio from the period's own figures). */
+export function metricValue(m: Metric, byId: ReadonlyMap<string, StatementLine>, period: string): number | null {
+  if (m.as === "VALUE") {
+    const l = byId.get(m.line ?? "");
+    return l ? (figure(l, period)?.value ?? null) : null;
+  }
+  const n = byId.get(m.num ?? "");
+  const d = byId.get(m.den ?? "");
+  if (!n || !d) return null;
+  const a = figure(n, period)?.value;
+  const b = figure(d, period)?.value;
+  if (a == null || b == null || b === 0) return null;
+  if (m.as === "PCT") return (a / b) * 100;
+  if (m.as === "PER_UNIT") return (a * 1e7) / b; // ₹ Cr per unit → ₹ per unit
+  return a / b;
+}
+
+const monthIdx = (m: string) => {
+  const [y, mo] = m.split("-").map(Number);
+  return (y ?? 0) * 12 + (mo ?? 1) - 1;
+};
+
+/** The period `back` steps before p at its own grain: 2026-07 back 12 → 2025-07; FY27-Q2 back 4 → FY26-Q2. */
+export function periodBefore(p: string, back: number): string | null {
+  if (/^\d{4}-\d{2}$/.test(p)) {
+    const i = monthIdx(p) - back;
+    return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`;
+  }
+  const q = /^FY(\d{2})-Q([1-4])$/.exec(p);
+  if (q) {
+    const i = Number(q[1]) * 4 + Number(q[2]) - 1 - back;
+    return quarterKey(Math.floor(i / 4), (i % 4) + 1);
+  }
+  const y = /^FY(\d{2})$/.exec(p);
+  if (y) return yearKey(Number(y[1]) - back);
+  return null;
+}
+
+/** Steps back to the same period a year earlier at each grain. */
+export const YEAR_BACK: Record<Grain, number> = { M: 12, Q: 4, Y: 1 };
+
+/** Change from b to a: percentage points for percentages, else %; null when it means nothing (from 0 or a sign flip). */
+export function change(a: number | null, b: number | null, unit: MetricUnit): { text: string; up: boolean } | null {
+  if (a == null || b == null) return null;
+  if (unit === "PCT") {
+    const d = a - b;
+    return { text: `${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)} pp`, up: d >= 0 };
+  }
+  if (b === 0 || (a < 0) !== (b < 0)) return null;
+  const pct = ((a - b) / Math.abs(b)) * 100;
+  return { text: `${pct >= 0 ? "+" : "−"}${Math.abs(pct).toFixed(1)}%`, up: pct >= 0 };
+}
+
+/** A metric's figure for display: ₹ Cr with 2 decimals, % to 1, times to 2 ("1.25x"), rupees grouped, counts grouped. */
+export function fmtMetric(v: number | null, unit: MetricUnit): string {
+  if (v === null || !Number.isFinite(v)) return "–";
+  const neg = v < 0;
+  const a = Math.abs(v);
+  let s: string;
+  if (unit === "PCT") s = `${a.toFixed(1)}%`;
+  else if (unit === "TIMES") s = `${a.toFixed(2)}x`;
+  else if (unit === "INR") s = `₹${a.toLocaleString("en-IN", { maximumFractionDigits: a >= 100 ? 0 : 2 })}`;
+  else if (unit === "INR_CR") s = a.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  else s = a.toLocaleString("en-IN", { maximumFractionDigits: a >= 100 ? 0 : 2 });
+  return neg ? `(${s})` : s;
+}
+
+// ─── Bridge ─────────────────────────────────────────────────────────────────
+
+export interface BridgeStep {
+  label: string;
+  /** For a step, the change (negative for a cost); for a total, the total */
+  value: number;
+  total: boolean;
+}
+
+/**
+ * Revenue to PAT for one period, from the standard lines the company has (SPEC §15.17): revenue, less cost of
+ * materials, employee cost and other expenses, to EBITDA; plus other income, less depreciation, finance cost and tax,
+ * to PAT. Costs count as costs whatever sign the file printed them with. Whatever the listed lines don't explain shows
+ * as "Other items", so the bridge always lands on the PAT the files give. Null without revenue and PAT.
+ */
+export function bridgeSteps(lines: StatementLine[], period: string): BridgeStep[] | null {
+  const v = (code: string) => {
+    const l = lines.find((x) => x.std === code && x.kind !== "RATIO");
+    return l ? (figure(l, period)?.value ?? null) : null;
+  };
+  const rev = v("REV_OPS");
+  const pat = v("PAT");
+  if (rev == null || pat == null) return null;
+  const steps: BridgeStep[] = [{ label: "Revenue", value: rev, total: true }];
+  let run = rev;
+  const cost = (code: string, label: string) => {
+    const x = v(code);
+    if (x == null || x === 0) return;
+    steps.push({ label, value: -Math.abs(x), total: false });
+    run -= Math.abs(x);
+  };
+  const other = (label: string, to: number) => {
+    const gap = to - run;
+    if (Math.abs(gap) > Math.max(0.005, Math.abs(rev) * 0.001)) steps.push({ label, value: gap, total: false });
+    run = to;
+  };
+  cost("COGS", stdByCode("COGS")?.label ?? "Cost of materials");
+  cost("EMPLOYEE", "Employee cost");
+  cost("OTHER_EXP", "Other expenses");
+  const ebitda = v("EBITDA");
+  if (ebitda != null) {
+    other("Other costs", ebitda);
+    steps.push({ label: "EBITDA", value: ebitda, total: true });
+  }
+  const oi = v("OTHER_INC");
+  if (oi != null && oi !== 0) {
+    steps.push({ label: "Other income", value: oi, total: false });
+    run += oi;
+  }
+  cost("DEP", "Depreciation");
+  cost("FIN_COST", "Finance cost");
+  cost("TAX", "Tax");
+  other("Other items", pat);
+  steps.push({ label: "PAT", value: pat, total: true });
+  return steps;
+}
+
+/** The last period in the list where a metric has a figure. */
+export function lastWith(periods: string[], f: (p: string) => number | null): string | null {
+  for (let i = periods.length - 1; i >= 0; i--) if (f(periods[i] ?? "") !== null) return periods[i] ?? null;
+  return null;
+}
+
+/** The months under a quarter or year that have figures, so a click can open them (drill to months). */
+export function monthsOf(p: string): { from: string; to: string } | null {
+  const end = endMonth(p);
+  if (!end || /^\d{4}-\d{2}$/.test(p)) return null;
+  const n = /^FY\d{2}-Q/.test(p) ? 3 : /^FY\d{2}$/.test(p) ? 12 : 0;
+  if (!n) return null;
+  const i = monthIdx(end) - (n - 1);
+  return { from: `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`, to: end };
+}
