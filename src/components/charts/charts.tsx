@@ -29,8 +29,8 @@ function scale(values: Vals, line: boolean) {
   return (v: number) => PAD.top + ((hi - v) / (hi - lo)) * plotH;
 }
 
-/** "Q2 FY27" → "Q2 27", so 8 labels fit. */
-const shortLabel = (h: string) => h.replace(/^(Q\d) FY/, "$1 ");
+/** "Q2 FY27" → "Q2 27" and "Nov 2025" → "Nov 25", so 8 labels fit. */
+const shortLabel = (h: string) => h.replace(/^(Q\d) FY/, "$1 ").replace(/^([A-Z][a-z]{2}) 20(\d{2})$/, "$1 $2");
 
 const slotX = (n: number) => {
   const slot = (W - PAD.left - PAD.right) / n;
@@ -53,13 +53,18 @@ function segments(values: Vals, x: (i: number) => number, y: (v: number) => numb
 
 function XLabels({ headers }: { headers: string[] }) {
   const { cx } = slotX(headers.length);
+  // More than 8 periods: every second (or third) label, always the last, so they never overlap.
+  const every = Math.ceil(headers.length / 8);
+  const last = headers.length - 1;
   return (
     <>
-      {headers.map((h, i) => (
-        <text key={h} className="chart-x" x={cx(i)} y={H - 6} textAnchor="middle">
-          {shortLabel(h)}
-        </text>
-      ))}
+      {headers.map((h, i) =>
+        (last - i) % every === 0 ? (
+          <text key={h} className="chart-x" x={cx(i)} y={H - 6} textAnchor="middle">
+            {shortLabel(h)}
+          </text>
+        ) : null,
+      )}
     </>
   );
 }
@@ -263,7 +268,8 @@ export function Sparkline({ values }: { values: Vals }) {
  */
 export function Bridge({ label, steps, fmt }: { label: string; steps: { label: string; value: number; total: boolean }[]; fmt: (v: number) => string }) {
   if (steps.length < 2) return null;
-  const BW = 420;
+  // About 56 units a step, so short labels sit under their bars without touching.
+  const BW = Math.max(420, steps.length * 56);
   const BH = 190;
   const pad = { top: 12, bottom: 40, left: 6, right: 6 };
   // Running level before and after each step.

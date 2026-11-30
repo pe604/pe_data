@@ -54,6 +54,9 @@ const schema = z.object({
   // "funding" = a separate, read-only deployment showing only the Funding tab (SPEC §15.16): every other page, action
   // and file route is refused and no background jobs run. Default "full" = the whole dashboard.
   APP_MODE: z.enum(["full", "funding"]).optional().default("full"),
+  // "off" = start no background jobs (no workers, pollers or schedulers): for a local preview against the real
+  // database while the deployed app runs them. Default "on".
+  JOBS: z.enum(["on", "off"]).optional().default("on"),
   NODE_ENV: z.string().optional().default("development"),
 });
 
@@ -85,6 +88,8 @@ export const eventsWhatsappTo = env.EVENTS_WHATSAPP_GROUP;
 export const fundingWhatsappTo = env.FUNDING_WHATSAPP_GROUP || env.NEWS_WHATSAPP_GROUP;
 /** True in the funding-only deployment (APP_MODE=funding). */
 export const fundingOnly = env.APP_MODE === "funding";
+/** False when JOBS=off: no background jobs in this process. */
+export const jobsOn = env.JOBS === "on";
 /** The dashboard's address without a trailing slash, or null. */
 export const appUrl = env.APP_URL ? env.APP_URL.replace(/\/+$/, "") : null;
 

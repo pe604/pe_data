@@ -62,6 +62,7 @@ export function numbersFromQuery(search: string): NumbersState | null {
 /** ₹ Cr with Indian grouping and 2 decimals, negatives in brackets; percentages to 1 decimal; counts grouped. */
 function fmt(v: number | null, unit: TableRow["unit"]): string {
   if (v === null || !Number.isFinite(v)) return "";
+  if (Math.abs(v) < 0.005) v = 0; // a rounding speck, not "(0.00)"
   if (unit === "PCT") return `${v < 0 ? "(" : ""}${Math.abs(v).toFixed(1)}%${v < 0 ? ")" : ""}`;
   const digits = unit === "INR_CR" ? 2 : Math.abs(v) >= 100 ? 0 : 2;
   const s = Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });

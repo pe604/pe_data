@@ -252,7 +252,10 @@ export function change(a: number | null, b: number | null, unit: MetricUnit): { 
   }
   if (b === 0 || (a < 0) !== (b < 0)) return null;
   const pct = ((a - b) / Math.abs(b)) * 100;
-  return { text: `${pct >= 0 ? "+" : "−"}${Math.abs(pct).toFixed(1)}%`, up: pct >= 0 };
+  const n = Math.abs(pct);
+  // From a tiny base the change is huge: whole numbers, grouped ("+5,261%").
+  const s = n >= 100 ? Math.round(n).toLocaleString("en-IN") : n.toFixed(1);
+  return { text: `${pct >= 0 ? "+" : "−"}${s}%`, up: pct >= 0 };
 }
 
 /** A metric's figure for display: ₹ Cr with 2 decimals, % to 1, times to 2 ("1.25x"), rupees grouped, counts grouped. */
@@ -305,23 +308,24 @@ export function bridgeSteps(lines: StatementLine[], period: string): BridgeStep[
     if (Math.abs(gap) > Math.max(0.005, Math.abs(rev) * 0.001)) steps.push({ label, value: gap, total: false });
     run = to;
   };
-  cost("COGS", stdByCode("COGS")?.label ?? "Cost of materials");
-  cost("EMPLOYEE", "Employee cost");
-  cost("OTHER_EXP", "Other expenses");
+  // Short names: they sit under narrow bars.
+  cost("COGS", "Materials");
+  cost("EMPLOYEE", "Employees");
+  cost("OTHER_EXP", "Other exp.");
   const ebitda = v("EBITDA");
   if (ebitda != null) {
-    other("Other costs", ebitda);
+    other("Other", ebitda);
     steps.push({ label: "EBITDA", value: ebitda, total: true });
   }
   const oi = v("OTHER_INC");
   if (oi != null && oi !== 0) {
-    steps.push({ label: "Other income", value: oi, total: false });
+    steps.push({ label: "Other inc.", value: oi, total: false });
     run += oi;
   }
-  cost("DEP", "Depreciation");
-  cost("FIN_COST", "Finance cost");
+  cost("DEP", "D&A");
+  cost("FIN_COST", "Finance");
   cost("TAX", "Tax");
-  other("Other items", pat);
+  other("Other", pat);
   steps.push({ label: "PAT", value: pat, total: true });
   return steps;
 }

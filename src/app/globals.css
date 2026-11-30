@@ -1443,6 +1443,7 @@ table.grid{min-width:1240px}
 .db-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12.5px}
 .db-tile,.db-card{position:relative}
 .db-tile{padding-right:26px}
+.db-tile .lab{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.3;min-height:2.6em}
 .db-x{position:absolute;top:4px;right:4px;width:22px;height:22px;border:0;border-radius:4px;background:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;opacity:.55}
 .db-x:hover,.db-x:focus-visible{opacity:1;background:var(--surface)}
 .db-x:focus-visible,.chart-pick:focus-visible{outline:2px solid var(--green);outline-offset:2px}

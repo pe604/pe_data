@@ -106,6 +106,7 @@ describe("dashboard figures", () => {
     expect(change(36, 30, "INR_CR")).toEqual({ text: "+20.0%", up: true });
     expect(change(-2, -4, "INR_CR")?.text).toBe("+50.0%");
     expect(change(25, 20, "PCT")).toEqual({ text: "+5.0 pp", up: true });
+    expect(change(8.32, 0.155, "INR_CR")?.text).toBe("+5,268%");
     expect(change(5, 0, "INR_CR")).toBeNull();
     expect(change(5, -1, "INR_CR")).toBeNull();
     expect(fmtMetric(240000, "INR")).toBe("₹2,40,000");
@@ -155,11 +156,11 @@ describe("bridge from revenue to PAT", () => {
     const s = bridgeSteps(lines, "FY27-Q2");
     expect(s?.map((x) => [x.label, Math.round(x.value * 100) / 100])).toEqual([
       ["Revenue", 36],
-      ["Employee cost", -12],
-      ["Other expenses", -15],
+      ["Employees", -12],
+      ["Other exp.", -15],
       ["EBITDA", 9],
-      ["Depreciation", -1.5],
-      ["Other items", -3],
+      ["D&A", -1.5],
+      ["Other", -3],
       ["PAT", 4.5],
     ]);
     // Revenue + steps = PAT

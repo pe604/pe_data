@@ -301,6 +301,8 @@ function ChartCard({
     if (!m) return null;
     const unit = metricUnit(m, byId);
     const values = periods.map((p) => metricValue(m, byId, p));
+    // Nothing to see (all zero or blank in this range): the tile still shows the figure.
+    if (values.every((v) => v === null || v === 0)) return null;
     const last = lastWith(periods, (p) => metricValue(m, byId, p));
     const partIds = m.as === "VALUE" && m.line ? (kids.get(m.line) ?? []).filter((id) => byId.has(id)) : [];
     const ids = linesOf(m);
