@@ -148,3 +148,13 @@ describe("a year-to-date figure read as a quarter", () => {
     expect(isYearToDate(60, 26.88, [23.8, 24.41], "INR_CR")).toBe(false); // big, but not the year to date
   });
 });
+describe("a named company's own statements are another entity", () => {
+  it("reads the name before '- Financials', and drops the company's own name", () => {
+    expect(entityFromFileName("Dhanvikas - Financials (Dec 2025).xlsx")).toBe("Dhanvikas");
+    expect(entityFromFileName("Consolidated Financials (Dec 2025).xlsx")).toBe("");
+    expect(entityFromFileName("Provisional - Financial Statements.pdf")).toBe("");
+    expect(cleanEntity("Solfin", "Solfin")).toBe("");
+    expect(cleanEntity("Kimbal Technologies", "Kimbal")).toBe("");
+    expect(cleanEntity("Dhanvikas", "Solfin")).toBe("Dhanvikas");
+  });
+});

@@ -203,8 +203,11 @@ const STD_ORDER = new Map(STD_LINES.map((s, i) => [s.code, i]));
  */
 export function partsTree(lines: StatementLine[], periods: string[]): Map<string, string[]> {
   const kids = new Map<string, string[]>();
+  const stdOf = new Map(lines.map((l) => [l.id, l.std]));
   const add = (parent: string, child: string) => {
     if (parent === child) return;
+    // A standard line (revenue, EBITDA, …) is never a part of the company's own line, however the figures add up.
+    if (stdOf.get(child) && !stdOf.get(parent)) return;
     const list = kids.get(parent) ?? [];
     if (!list.includes(child)) list.push(child);
     kids.set(parent, list);
@@ -240,6 +243,9 @@ export function partsTree(lines: StatementLine[], periods: string[]): Map<string
   }
   const free = lines.filter((l) => !taken.has(l.id));
   for (const s of findSplits(free, (l) => periods.map((p) => figure(l, p)?.value ?? null))) {
+    // Revenue from operations "adding up" with a component line to the company's own total is a coincidence of
+    // figures, not a split: left as it is.
+    if (!stdOf.get(s.total.id) && s.parts.some((p) => stdOf.get(p.id))) continue;
     for (const p of s.parts) if (!taken.has(p.id)) {
       add(s.total.id, p.id);
       taken.add(p.id);

@@ -64,6 +64,17 @@ describe("tables", () => {
     expect(rows.map((r) => r.id).slice(0, 5)).toEqual(["rev", "rev:growth", "goods", "svc", "ebitda"]);
     expect(rows.find((r) => r.id === "rev:growth")?.cells.every((c) => c.value === null)).toBe(true);
   });
+  it("never makes a standard line a part of the company's own line, however the figures add up", () => {
+    // Kimbal-like: "Revenue from metering" = revenue from operations + component sales, figure for figure
+    const own: StatementLine[] = [
+      line({ id: "rev", label: "Revenue from operations", std: "REV_OPS", values: series([10, 10, 10, 12, 12, 12]) }),
+      line({ id: "comp", label: "Sale of components", values: series([1, 1, 1, 1, 1, 1]) }),
+      line({ id: "meter", label: "Revenue from metering", values: series([11, 11, 11, 13, 13, 13]) }),
+    ];
+    const t = buildTable(own, "pnl", ["FY27-Q1", "FY27-Q2"], new Set(), false, { keep: new Set() });
+    expect(t.find((r) => r.id === "rev")?.depth).toBe(0);
+    expect(t.find((r) => r.id === "rev")?.parent).toBeNull();
+  });
   it("opens total expenses to its standard parts, and works out ratios from the balance sheet", () => {
     const more: StatementLine[] = [
       ...lines,

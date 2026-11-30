@@ -282,13 +282,22 @@ export function entityFromFileName(fileName: string): string {
   const n = fileName.replace(/\.[a-z0-9]+$/i, "");
   if (/\bconsolidated\b/i.test(n)) return "";
   if (/\bstandalone\b/i.test(n)) return "Standalone";
-  return PLACES.find((p) => new RegExp(`\\b${p}\\b`, p.length <= 3 ? "" : "i").test(n)) ?? "";
+  const place = PLACES.find((p) => new RegExp(`\\b${p}\\b`, p.length <= 3 ? "" : "i").test(n));
+  if (place) return place;
+  // "Dhanvikas - Financials (Dec 2025)": a named company's own statements (a subsidiary, unless the name is the
+  // company's own: cleanEntity drops that).
+  const named = /^(.{2,40}?)\s+[-–]\s+(provisional\s+|audited\s+)?(financials|financial statements|fs)\b/i.exec(n);
+  const who = named?.[1]?.trim() ?? "";
+  return who && !/^(provisional|audited|annual|quarterly|mis|results?|financials?|statements?)$/i.test(who) ? who : "";
 }
 
 /** An entity name from the reader ("" for consolidated, the main company or when unsure). */
 export function cleanEntity(entity: string | null | undefined, company: string): string {
   const e = (entity ?? "").trim().replace(/\s+/g, " ");
   if (!e || /^(consolidated|group|main|company|india|overall|total)$/i.test(e)) return "";
-  if (lineKey(e) === lineKey(company)) return "";
+  // The company itself, however named ("Kimbal Technologies" for Kimbal).
+  const a = lineKey(e);
+  const b = lineKey(company);
+  if (a === b || (b && a.startsWith(`${b} `)) || (a && b.startsWith(`${a} `))) return "";
   return e.slice(0, 40);
 }
