@@ -18,7 +18,6 @@ import { normaliseTab, useStore, type DrawerTab } from "../store";
 import { IconX } from "../ui/icons";
 import { Popover, ReasonModal } from "../ui/overlay";
 import { fmtCr } from "@/lib/domain/money";
-import { NumbersTab } from "./NumbersTab";
 import { CommentsTab, HistoryTab } from "./CommentsHistory";
 import { InvestmentTab } from "./InvestmentTab";
 import { UpdatesTab } from "./UpdatesTab";
@@ -329,7 +328,13 @@ function DrawerBody({
         ) : current === "overview" ? (
           <InvestmentTab detail={detail} reload={reload} goUpdates={() => setTab("updates")} goNumbers={() => openNumbers(c.id)} />
         ) : current === "numbers" ? (
-          <NumbersTab companyId={c.id} companyName={c.name} files={detail.files} reload={reload} />
+          // Numbers open full page (SPEC §15.17); this shows only if the tab was reached some other way.
+          <div className="empty">
+            <p>The numbers open in the full view.</p>
+            <button className="btn" type="button" onClick={() => openNumbers(c.id)}>
+              Open numbers
+            </button>
+          </div>
         ) : current === "files" ? (
           <>
             <MaterialsTab detail={detail} reload={reload} />
