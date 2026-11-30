@@ -78,7 +78,7 @@ try {
         issues += s.issues;
         console.log(`  ok  ${f.originalName}: ${s.figures} figures, ${s.lines} lines (${s.newLines} new), ${s.issues} issues, US$${(aiUsage.costUsd - before).toFixed(3)}, ${Math.round((Date.now() - t0) / 1000)}s`);
       } catch (e) {
-        console.log(`  --  ${f.originalName}: ${(e as { code?: string })?.code ?? (e as Error)?.name} ${(e as Error)?.message?.slice(0, 80) ?? ""}`);
+        console.log(`  --  ${f.originalName}: ${(e as { code?: string })?.code ?? (e as Error)?.name} ${(e as Error)?.message?.replace(/\s+/g, " ").slice(-400) ?? ""} ${JSON.stringify((e as { meta?: unknown })?.meta ?? null).slice(0, 300)}`);
       }
     }
     const [lines, values, open] = await Promise.all([
