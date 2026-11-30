@@ -126,9 +126,10 @@ export function sameFigure(a: number, b: number, unit: string): boolean {
 export function needsPerson(shown: { value: number; source: string }, other: { value: number; source: string }, unit: string): boolean {
   if (sameFigure(shown.value, other.value, unit)) return false;
   if (shown.source === "MIS" && other.source === "MIS") return false;
-  if (shown.source === other.source && READ_SOURCES.includes(shown.source as ReadSource)) return true;
   const gap = Math.abs(shown.value - other.value);
   const base = Math.max(Math.abs(shown.value), Math.abs(other.value));
+  // Two statements or two result notes: the latest wins; a person is asked only when they are more than 10% apart.
+  if (shown.source === other.source && READ_SOURCES.includes(shown.source as ReadSource)) return base > 0 && gap / base > 0.1;
   if (unit === "PCT" && gap <= 5) return false;
   return base > 0 && gap / base > 0.5;
 }
@@ -139,7 +140,7 @@ export function needsPerson(shown: { value: number; source: string }, other: { v
  * that is off by less than rounding is quiet too.
  */
 export function quietFlag(flag: string): boolean {
-  if (/^(read once only|found in only one of two readings|taken from the file's text|not found in the file's text|converted:)/i.test(flag.trim())) return true;
+  if (/^(read once only|found in only one of two readings|two readings of the image differ|taken from the file's text|not found in the file's text|converted:)/i.test(flag.trim())) return true;
   // The same row twice in one file: the first is kept, as a later file would settle it.
   if (/both look like this line/i.test(flag)) return true;
   // Months that don't add up to the file's quarter, or a quarter's balance unlike its last month: only more than 10%
@@ -154,7 +155,8 @@ export function quietFlag(flag: string): boolean {
   if (m) {
     const a = num(m[1]);
     const b = num(m[2]);
-    if (Number.isFinite(a) && Number.isFinite(b)) return Math.abs(a - b) <= Math.max(0.1 * Math.max(Math.abs(a), Math.abs(b)), 0.05);
+    // The company's own sheet not adding up: the figure it printed is used; only a gross mismatch is worth asking.
+    if (Number.isFinite(a) && Number.isFinite(b)) return Math.abs(a - b) <= Math.max(0.5 * Math.max(Math.abs(a), Math.abs(b)), 0.05);
   }
   return false;
 }
@@ -169,6 +171,31 @@ export function isYearToDate(value: number, quarter: number, earlier: (number | 
   if (Math.abs(value) < Math.abs(quarter) * 1.5) return false;
   const ytd = quarter + (earlier as number[]).reduce((a, b) => a + b, 0);
   return sameFigure(value, ytd, unit);
+}
+
+/**
+ * Files that are the odd one out for a period (SPEC §15.17, issue rules 2026-12-01): on the lines where at least two
+ * other files agree with each other, this file disagrees on most (60% of at least 3), so it was read for the wrong
+ * period or column. Its figures for that period are left out. Input: line → readings of one period.
+ */
+export function oddFiles(byLine: { fileId: string; value: number }[][], unit: (line: number) => string): Set<string> {
+  const compared = new Map<string, number>();
+  const off = new Map<string, number>();
+  byLine.forEach((rs, li) => {
+    if (rs.length < 3) return;
+    // The largest group of files that agree.
+    let best: string[] = [];
+    for (const r of rs) {
+      const group = rs.filter((x) => sameFigure(x.value, r.value, unit(li))).map((x) => x.fileId);
+      if (group.length > best.length) best = group;
+    }
+    if (best.length < 2) return;
+    for (const r of rs) {
+      compared.set(r.fileId, (compared.get(r.fileId) ?? 0) + 1);
+      if (!best.includes(r.fileId)) off.set(r.fileId, (off.get(r.fileId) ?? 0) + 1);
+    }
+  });
+  return new Set([...off].filter(([f, n]) => (compared.get(f) ?? 0) >= 3 && n >= 0.6 * (compared.get(f) ?? 0)).map(([f]) => f));
 }
 
 /** The reading shown for a line and period: the best source, then the latest file. */
@@ -255,6 +282,99 @@ export function joinProblem(row: RowRef, line: LineRef): string | null {
   const clash = row.values.filter((v) => line.values[v.period] !== undefined && differs(v.value, line.values[v.period] ?? 0));
   if (clash.length) return `figures differ for ${clash.length === 1 ? "1 period" : `${clash.length} periods`}`;
   return null;
+}
+
+// ─── Renamed lines ──────────────────────────────────────────────────────────
+
+/** A line as the rename check needs it. */
+export interface SeriesRef {
+  label: string;
+  unit: string;
+  kind: string;
+  entity: string;
+  std: string | null;
+  values: Record<string, number>;
+}
+
+const STOP = new Set(["the", "and", "of", "for", "in", "on", "rs", "inr", "cr", "crore", "crores", "lakh", "lakhs", "mn", "no", "nos", "number", "net", "gross"]);
+const words = (s: string) =>
+  new Set(
+    lineKey(s.replace(moneyTag, " "))
+      .split(" ")
+      .filter((w) => !STOP.has(w))
+      .map((w) => w.replace(/(ies)$/, "y").replace(/s$/, ""))
+      .filter((w) => w.length >= 3 && !STOP.has(w)),
+  );
+/** How alike two line names are: shared words over all words (stems, ignoring filler words), 0 to 1. */
+export function nameLikeness(a: string, b: string): number {
+  const A = words(a);
+  const B = words(b);
+  if (!A.size || !B.size) return 0;
+  const shared = [...A].filter((w) => B.has(w)).length;
+  // One name inside the other ("Meters produced" / "Total meters produced"), when the shorter says more than one word.
+  const inner = shared === Math.min(A.size, B.size) && Math.min(A.size, B.size) >= 2 ? 0.15 : 0;
+  return Math.min(1, shared / new Set([...A, ...B]).size + inner);
+}
+
+const monthAt = (p: string): number | null => {
+  const m = /^(\d{4})-(\d{2})$/.exec(p);
+  if (m) return Number(m[1]) * 12 + Number(m[2]) - 1;
+  const q = /^FY(\d{2})-Q([1-4])$/.exec(p);
+  if (q) return (2000 + Number(q[1]) - 1) * 12 + 3 + Number(q[2]) * 3 - 1;
+  const y = /^FY(\d{2})$/.exec(p);
+  if (y) return (2000 + Number(y[1])) * 12 + 2;
+  return null;
+};
+
+/**
+ * Whether two lines are one line renamed between files (SPEC §15.17, issue rules 2026-12-01): "Meters produced" in
+ * the older MIS, "Total meter production" in the newer. Same entity, unit and kind; not two different standard lines;
+ * names alike; one picks up where the other stops (within a quarter), the periods they share agree, and the figures
+ * run on (the last of one and the first of the other within a factor of 2.5, or 15 points for a percentage).
+ */
+export function isRename(a: SeriesRef, b: SeriesRef): boolean {
+  if (a.entity !== b.entity || a.unit !== b.unit || a.kind !== b.kind) return false;
+  if (a.std && b.std && a.std !== b.std) return false;
+  if (nameLikeness(a.label, b.label) < 0.55) return false;
+  const span = (s: SeriesRef) => {
+    const ms = Object.keys(s.values)
+      .map((p) => ({ p, m: monthAt(p) }))
+      .filter((x): x is { p: string; m: number } => x.m !== null)
+      .sort((x, y) => x.m - y.m);
+    return ms.length ? { first: ms[0] as { p: string; m: number }, last: ms[ms.length - 1] as { p: string; m: number } } : null;
+  };
+  const sa = span(a);
+  const sb = span(b);
+  if (!sa || !sb) return false;
+  const [older, newer, so, sn] = sa.first.m <= sb.first.m ? [a, b, sa, sb] : [b, a, sb, sa];
+  // The newer one starts no later than a quarter after the older one stops, and runs on past it.
+  if (sn.first.m > so.last.m + 3 || sn.last.m <= so.last.m) return false;
+  const shared = Object.keys(older.values).filter((p) => newer.values[p] !== undefined);
+  if (shared.some((p) => !sameFigure(older.values[p] ?? 0, newer.values[p] ?? 0, a.unit))) return false;
+  const x = older.values[so.last.p] ?? 0;
+  const y = newer.values[sn.first.p] ?? 0;
+  if (a.unit === "PCT") return Math.abs(x - y) <= 15;
+  if (!x || !y || x < 0 !== y < 0) return false;
+  const r = Math.abs(x / y);
+  return r >= 0.4 && r <= 2.5;
+}
+
+/**
+ * Whether a possible duplicate the model proposed is the same line after all: the periods both have mostly agree
+ * (at least half within rounding) and none are more than 50% apart (a restatement, not another figure).
+ */
+export function mostlyAgree(a: Record<string, number>, b: Record<string, number>, unit: string): boolean {
+  const shared = Object.keys(a).filter((p) => b[p] !== undefined);
+  if (!shared.length) return true;
+  const same = shared.filter((p) => sameFigure(a[p] ?? 0, b[p] ?? 0, unit)).length;
+  const far = shared.some((p) => {
+    const x = a[p] ?? 0;
+    const y = b[p] ?? 0;
+    const base = Math.max(Math.abs(x), Math.abs(y));
+    return base > 0 && Math.abs(x - y) / base > 0.5;
+  });
+  // One or two shared periods that differ (but not by half) are a restatement.
+  return (same * 2 >= shared.length || shared.length <= 2) && !far;
 }
 
 /** A line's name without a money tag: "Net Loan Book (Rs. Cr)" → "net loan book". Count scales ("in lakhs") stay. */

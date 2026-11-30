@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { readMisHistory, type MisReadDraft } from "@/lib/ai/misRead";
 import { AiError, aiUsage } from "@/lib/ai/provider";
 import { storage } from "@/lib/storage";
-import { saveRead, type SaveSummary } from "./store";
+import { saveRead, tidyLines, type SaveSummary } from "./store";
 import type { Prisma } from "@/generated/prisma/client";
 
 // Background MIS reads (SPEC §15.11). A large MIS takes minutes, longer than a request can wait, so Read figures
@@ -51,6 +51,8 @@ async function runJob(jobId: string) {
     if (!draft.rows.length) throw new AiError("failed", "No P&L or business figures found in this file.");
     // No review (SPEC §15.17): saved straight away; anything doubtful becomes a data issue.
     const saved = await saveRead(job.companyId, job.file.id, draft, job.createdById);
+    // A line this file renamed joins the line it continues (no AI); a failure here never loses the read.
+    await tidyLines(job.companyId, job.createdById).catch((e) => console.error("[mis-read-job] tidy failed", jobId, (e as { code?: string })?.code ?? (e as Error)?.name));
     console.log("[mis-read-job] saved", jobId, saved.figures, "figures", saved.issues, "issues", `$${(aiUsage.costUsd - before).toFixed(4)}`);
     const result: SavedRead = { fileName: job.file.originalName, saved };
     await db.misReadJob.updateMany({

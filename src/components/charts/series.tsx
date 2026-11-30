@@ -176,13 +176,26 @@ export function SeriesChart({
               if (v === null) pts.push([]);
               else pts[pts.length - 1]?.push(`${cx(i).toFixed(1)},${y(v).toFixed(1)}`);
             });
+            // A period with no figure is bridged by a dashed link, so the line reads on without inventing a point.
+            const known = s.values.map((v, i) => (v === null ? null : { x: cx(i), y: y(v) })).filter((p): p is { x: number; y: number } => !!p);
+            const links: { x1: number; y1: number; x2: number; y2: number }[] = [];
+            let prev: { x: number; y: number; i: number } | null = null;
+            s.values.forEach((v, i) => {
+              if (v === null) return;
+              if (prev && i - prev.i > 1) links.push({ x1: prev.x, y1: prev.y, x2: cx(i), y2: y(v) });
+              prev = { x: cx(i), y: y(v), i };
+            });
             return (
               <g key={k}>
-                {pts
-                  .filter((p) => p.length > 1)
-                  .map((p) => (
-                    <polyline key={p[0]} className="sc-line" points={p.join(" ")} style={{ stroke: s.colour }} />
-                  ))}
+                {links.map((l) => (
+                  <line key={`${l.x1}-${l.x2}`} className="sc-link" x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} style={{ stroke: s.colour }} />
+                ))}
+                {known.length > 0 &&
+                  pts
+                    .filter((p) => p.length > 1)
+                    .map((p) => (
+                      <polyline key={p[0]} className="sc-line" points={p.join(" ")} style={{ stroke: s.colour }} />
+                    ))}
                 {s.values.map((v, i) =>
                   v === null ? null : <circle key={i} className="sc-dot" cx={cx(i)} cy={y(v)} r={at === i ? 4.5 : 3} style={{ stroke: s.colour, fill: at === i ? s.colour : undefined }} />,
                 )}

@@ -276,6 +276,8 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
     const p = lastWith(periods, at);
     const v = at(p);
     if (!p || v === null || v === 0) continue;
+    // Current only: a figure last reported more than a period before the range ends is not a key figure.
+    if (periods.indexOf(p) < periods.length - 2) continue;
     const unit = metricUnit(m, byId);
     out.push({
       id: m.id,
@@ -380,12 +382,15 @@ export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric
   if (revLine) {
     const kids = (partsTree(lines, periods).get(revLine.id) ?? []).map((id) => lines.find((l) => l.id === id)).filter((l): l is StatementLine => !!l && l.unit === revLine.unit);
     const parts = kids.map((l) => series(l)).filter((s): s is ChartSeries => !!s && hasData(s));
-    if (parts.length >= 2) out.push({ kind: "pair", id: "mix", title: "Revenue mix", unit: "INR_CR", top: parts.slice(0, 7), stacked: true, bottom: [] });
+    // Only a current mix: parts that stopped being reported a while ago would show a stale picture.
+    const n = periods.length;
+    const current = parts.filter((s) => s.values.slice(Math.max(0, n - 2)).some((v) => v !== null)).length >= 2;
+    if (parts.length >= 2 && current) out.push({ kind: "pair", id: "mix", title: "Revenue mix", unit: "INR_CR", top: parts.slice(0, 7), stacked: true, bottom: [] });
   }
   const costs = (
     [
       ["COGS", "Materials"],
-      ["EMPLOYEE", "Employees"],
+      ["EMPLOYEE", "Employee cost"],
       ["OTHER_EXP", "Other expenses"],
     ] as const
   )
@@ -411,6 +416,29 @@ export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric
     if (hasData(s)) out.push({ kind: "kpi", id: `kpi:${m.id}`, title: m.label, unit: metricUnit(m, byId), series: [s] });
   }
   return out;
+}
+
+/**
+ * Whether a business KPI's figures are fit to put on top and in a chart (SPEC §15.17): reported in at least 60% of the
+ * periods from its first to its last, no ten-fold jump between neighbouring figures (a unit changed between files),
+ * and, for a percentage the plan worked out, nothing above 150% (a ratio of mismatched figures). It stays in the
+ * Business KPIs table either way.
+ */
+export function kpiUsable(m: Metric, byId: ReadonlyMap<string, StatementLine>, periods: string[]): boolean {
+  const vs = periods.map((p) => metricValue(m, byId, p));
+  const idx = vs.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0);
+  if (idx.length < 2) return idx.length === 1 && idx[0] === periods.length - 1;
+  const first = idx[0] ?? 0;
+  const last = idx[idx.length - 1] ?? 0;
+  if (idx.length < 0.6 * (last - first + 1)) return false;
+  const known = idx.map((i) => vs[i] as number);
+  for (let i = 1; i < known.length; i++) {
+    const a = Math.abs(known[i - 1] ?? 0);
+    const b = Math.abs(known[i] ?? 0);
+    if (a > 0 && b > 0 && (a / b > 10 || b / a > 10)) return false;
+  }
+  if (m.as === "PCT" && known.some((v) => v > 150)) return false;
+  return true;
 }
 
 /** The plan's metrics that are the company's own (not a standard P&L or balance-sheet figure, which always show). */

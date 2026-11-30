@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanEntity, differs, entityFromFileName, isStatementSection, isYearToDate, joinProblem, needsPerson, pickReading, placeRow, quietFlag, sameFigure, sourceOfFile, stdFor, unitFactor, type LineRef, type RowRef } from "@/lib/domain/figures";
+import { cleanEntity, differs, entityFromFileName, isRename, isStatementSection, isYearToDate, mostlyAgree, nameLikeness, oddFiles, joinProblem, needsPerson, pickReading, placeRow, quietFlag, sameFigure, sourceOfFile, stdFor, unitFactor, type LineRef, type RowRef } from "@/lib/domain/figures";
 
 // Made-up lines and figures only.
 const line = (p: Partial<LineRef>): LineRef => ({ id: p.label ?? "x", entity: "", section: "P&L", label: "x", aliases: [], std: null, unit: "INR_CR", kind: "FLOW", values: {}, ...p });
@@ -121,7 +121,8 @@ describe("data issue rules: only what needs a person (SPEC 15.17, 2026-12-01)", 
   it("settles a later MIS restating an earlier one, however far, and asks about two result notes or statements", () => {
     expect(needsPerson({ value: 10, source: "MIS" }, { value: 3, source: "MIS" }, "INR_CR")).toBe(false);
     expect(needsPerson({ value: 0, source: "MIS" }, { value: 3, source: "MIS" }, "INR_CR")).toBe(false);
-    expect(needsPerson({ value: 10, source: "RESULT" }, { value: 11, source: "RESULT" }, "INR_CR")).toBe(true);
+    expect(needsPerson({ value: 10, source: "RESULT" }, { value: 12, source: "RESULT" }, "INR_CR")).toBe(true);
+    expect(needsPerson({ value: 10, source: "RESULT" }, { value: 10.6, source: "RESULT" }, "INR_CR")).toBe(false); // within 10%: the latest wins
     expect(needsPerson({ value: 10, source: "STATEMENT" }, { value: 10.1, source: "STATEMENT" }, "INR_CR")).toBe(false);
   });
   it("asks across kinds only when more than 50% apart (and 5 points for a percentage)", () => {
@@ -135,7 +136,8 @@ describe("data issue rules: only what needs a person (SPEC 15.17, 2026-12-01)", 
     expect(quietFlag("Not found in the file's text: Q2 FY27 3.4")).toBe(true);
     expect(quietFlag("Converted: the file's figures were 100x the other files', in another unit.")).toBe(true);
     expect(quietFlag("H1 FY26: months add up to 10.02, file shows 10.05")).toBe(true);
-    expect(quietFlag("H1 FY26: months add up to 10.0, file shows 12.5")).toBe(false);
+    expect(quietFlag("H1 FY26: months add up to 10.0, file shows 12.5")).toBe(true); // the printed figure is used
+    expect(quietFlag("H1 FY26: months add up to 10.0, file shows 25")).toBe(false);
     expect(quietFlag("A balance unlike its last month")).toBe(false);
   });
 });
@@ -156,5 +158,44 @@ describe("a named company's own statements are another entity", () => {
     expect(cleanEntity("Solfin", "Solfin")).toBe("");
     expect(cleanEntity("Kimbal Technologies", "Kimbal")).toBe("");
     expect(cleanEntity("Dhanvikas", "Solfin")).toBe("Dhanvikas");
+  });
+});
+describe("one line renamed between files is joined", () => {
+  const s = (label: string, values: Record<string, number>, extra: Partial<{ unit: string; std: string | null }> = {}) => ({ label, unit: "NUM", kind: "FLOW", entity: "", std: null, values, ...extra });
+  it("joins a line that picks up where the other stops, with figures that run on", () => {
+    expect(nameLikeness("Meters produced", "Total meters produced")).toBeGreaterThanOrEqual(0.5);
+    const older = s("Meters produced", { "FY26-Q1": 100, "FY26-Q2": 110 });
+    const newer = s("Total meters produced", { "FY26-Q3": 120, "FY26-Q4": 125 });
+    expect(isRename(older, newer)).toBe(true);
+    expect(isRename(newer, older)).toBe(true);
+  });
+  it("does not join two products, lines that run side by side, a jump in scale, or two standard lines", () => {
+    expect(isRename(s("Revenue - meters", { "FY26-Q1": 100 }), s("Revenue - services", { "FY26-Q2": 100 }))).toBe(false);
+    expect(isRename(s("Marketing expenses", { "FY26-Q1": 100 }), s("Total expenses", { "FY26-Q2": 120 }))).toBe(false); // a part is not the total
+    expect(isRename(s("Retail - Revenue", { "FY26-Q1": 100 }), s("Total Net Revenue", { "FY26-Q2": 120 }))).toBe(false);
+    expect(isRename(s("Credit Revenue", { "FY26-Q1": 100 }), s("Credit", { "FY26-Q2": 120 }))).toBe(false);
+    expect(isRename(s("Meters produced", { "FY26-Q1": 100, "FY26-Q2": 110 }), s("Total meters produced", { "FY26-Q1": 300, "FY26-Q2": 320, "FY26-Q3": 330 }))).toBe(false);
+    expect(isRename(s("Meters produced", { "FY26-Q1": 100 }), s("Meters produced total", { "FY26-Q2": 1000 }))).toBe(false);
+    expect(isRename(s("Meters produced", { "FY25-Q1": 100 }), s("Meters produced total", { "FY26-Q2": 110 }))).toBe(false); // a year apart
+    expect(isRename(s("EBITDA", { "FY26-Q1": 10 }, { unit: "INR_CR", std: "EBITDA" }), s("EBITDA margin", { "FY26-Q2": 11 }, { unit: "INR_CR", std: "PAT" }))).toBe(false);
+  });
+  it("accepts a model's duplicate when the shared figures mostly agree, not when they are far apart", () => {
+    expect(mostlyAgree({ a: 10, b: 20, c: 30 }, { a: 10, b: 20.1, c: 33 }, "INR_CR")).toBe(true);
+    expect(mostlyAgree({ a: 10, b: 20 }, { a: 10, b: 45 }, "INR_CR")).toBe(false);
+  });
+});
+describe("a file that is the odd one out for a period", () => {
+  it("is left out when two other files agree with each other and it disagrees on most lines", () => {
+    const line = (a: number, b: number, c: number) => [
+      { fileId: "mis1", value: a },
+      { fileId: "mis2", value: b },
+      { fileId: "note", value: c },
+    ];
+    const odd = oddFiles([line(100, 100.5, 50), line(20, 20, 120), line(5, 5, 30), line(1, 1, 1)], () => "INR_CR");
+    expect([...odd]).toEqual(["note"]);
+  });
+  it("is not, when it disagrees on only a few lines or nobody agrees", () => {
+    expect(oddFiles([[{ fileId: "a", value: 1 }, { fileId: "b", value: 1 }, { fileId: "c", value: 2 }], [{ fileId: "a", value: 5 }, { fileId: "b", value: 5 }, { fileId: "c", value: 5 }], [{ fileId: "a", value: 9 }, { fileId: "b", value: 9 }, { fileId: "c", value: 9 }]], () => "INR_CR").size).toBe(0);
+    expect(oddFiles([[{ fileId: "a", value: 1 }, { fileId: "b", value: 2 }, { fileId: "c", value: 3 }]], () => "INR_CR").size).toBe(0);
   });
 });

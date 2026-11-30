@@ -1483,6 +1483,7 @@ table.grid{min-width:1240px}
 .sc-bar.dim,.sc-svg .dim{opacity:.45}
 .sc-seg{stroke:var(--surface);stroke-width:1}
 .sc-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.sc-link{stroke-width:1.5;stroke-dasharray:3 4;opacity:.7}
 .sc-dot{fill:var(--surface);stroke-width:2}
 .sc-hit{fill:transparent}
 .sc-tip{position:absolute;top:6px;transform:translateX(12px);z-index:5;pointer-events:none;background:var(--surface);border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:8px 10px;font-size:12.5px;display:flex;flex-direction:column;gap:3px;min-width:150px;white-space:nowrap}
