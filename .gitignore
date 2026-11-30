@@ -1,58 +1,122 @@
-# Secrets: never commit. Only .env.example is tracked.
+# Niveshaay Deal Pipeline: strict ignore list. Decks, MIS files, deal data and secrets never enter git.
+# Anything not code, config, docs or the app's own assets is ignored unless listed as an exception below.
+
+# ─── Secrets ────────────────────────────────────────────────────────────────
+# Environment: only .env.example (no values) is tracked.
 .env
 .env.*
 !.env.example
+*.env
+# Keys, certificates and credentials. The public AWS RDS CA bundle is the one exception (it is public).
+*.pem
+!certs/rds-ap-south-1-bundle.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+credentials*.json
+service-account*.json
+*secret*.json
+.npmrc
+.yarnrc*
+.netrc
+.aws/
+.ssh/
 
-# Dependencies
+# ─── Deal data (confidential, NDA) ──────────────────────────────────────────
+# Thesis seed, drafts and analyst reads (SPEC §17): name holdings and rejected companies.
+/thesis/
+# Database exports (scripts/db-data.mts) and dumps: every deal, figure and file record.
+/backup/
+*.dump
+*.sql.gz
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+# Local data folders, uploaded files and embedded databases.
+/.data/
+/storage/
+/uploads/
+/pgdata/
+/halo-pgtmp/
+# Decks, MIS files, result notes and exports. Only the made-up test fixtures are tracked.
+*.pdf
+*.pptx
+*.ppt
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.docx
+*.doc
+*.zip
+*.7z
+*.rar
+*.msg
+*.eml
+!tests/fixtures/**
+# Images other than the app's own (screenshots of figures, result snapshots).
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.heic
+!public/**
+!assets/**
+
+# ─── Dependencies and builds ────────────────────────────────────────────────
 node_modules/
 .pnpm-store/
-
-# Next.js / build
+.yarn/
 .next/
+.next-*/
 out/
 build/
 dist/
 *.tsbuildinfo
 next-env.d.ts
-
-# Thesis seed and drafts (SPEC §17): names holdings and rejected companies. Never commit.
-/thesis/
-
-# Data exports (scripts/db-data.mts): deal metadata, never commit. Old local DB folder.
-/backup/
-/.data/
-# Generated Prisma client
+# Generated Prisma client (regenerated on npm install).
 src/generated/
 
-# Uploaded files (local StorageDriver). Confidential decks, never commit.
-# Anchored to the repo root with "/": an unanchored "storage/" also matched src/lib/storage (the code).
-/storage/
-/uploads/
-
-# Tests
+# ─── Tests ──────────────────────────────────────────────────────────────────
 tests/e2e/.auth.json
 playwright-report/
 test-results/
 blob-report/
 coverage/
+.vitest/
 
-# Logs
+# ─── Scratch and one-off scripts ────────────────────────────────────────────
+scripts/tmp-*
+# The model trial for analyst reads (writes confidential output to thesis/); try-summary.mts is tracked.
+scripts/try-read.mts
+*.tmp
+*.local
+tmp/
+temp/
+
+# ─── Logs ───────────────────────────────────────────────────────────────────
 *.log
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
-# OS / editor
+# ─── Local tools, OS and editors ────────────────────────────────────────────
+.claude/
+.cursor/
+.vercel/
+.turbo/
 .DS_Store
 Thumbs.db
+desktop.ini
 .vscode/*
 !.vscode/extensions.json
 .idea/
-
-# Sample decks used for manual AI testing (NDA material)
-*.pdf
-*.pptx
-!tests/fixtures/**/*.pdf
-!tests/fixtures/**/*.pptx
-
-# E2E dev server build output
-.next-e2e/
-.next-preview/
+*.swp
+*~

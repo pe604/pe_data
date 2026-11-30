@@ -65,7 +65,7 @@ describe("tables", () => {
     expect(rows.find((r) => r.id === "rev:growth")?.cells.every((c) => c.value === null)).toBe(true);
   });
   it("never makes a standard line a part of the company's own line, however the figures add up", () => {
-    // Kimbal-like: "Revenue from metering" = revenue from operations + component sales, figure for figure
+    // Made up: "Revenue from metering" = revenue from operations + component sales, figure for figure
     const own: StatementLine[] = [
       line({ id: "rev", label: "Revenue from operations", std: "REV_OPS", values: series([10, 10, 10, 12, 12, 12]) }),
       line({ id: "comp", label: "Sale of components", values: series([1, 1, 1, 1, 1, 1]) }),
