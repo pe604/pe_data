@@ -143,21 +143,21 @@ describe("data issue rules: only what needs a person (SPEC 15.17, 2026-12-01)", 
 });
 describe("a year-to-date figure read as a quarter", () => {
   it("is spotted when it equals the quarter plus the year's earlier quarters", () => {
-    // Smallcase-like: Q1 23.80, Q2 24.41, Q3 26.88 from the MIS; a result note's nine months 75.26 read as Q3
-    expect(isYearToDate(75.26, 26.88, [23.8, 24.41], "INR_CR")).toBe(true);
-    expect(isYearToDate(30, 26.88, [23.8, 24.41], "INR_CR")).toBe(false); // a real (if different) quarter
-    expect(isYearToDate(75.26, 26.88, [23.8, null], "INR_CR")).toBe(false); // can't tell without the earlier quarters
-    expect(isYearToDate(60, 26.88, [23.8, 24.41], "INR_CR")).toBe(false); // big, but not the year to date
+    // Made up: Q1 40, Q2 42, Q3 45 from the MIS; a result note's nine months (127) read as Q3
+    expect(isYearToDate(127, 45, [40, 42], "INR_CR")).toBe(true);
+    expect(isYearToDate(50, 45, [40, 42], "INR_CR")).toBe(false); // a real (if different) quarter
+    expect(isYearToDate(127, 45, [40, null], "INR_CR")).toBe(false); // can't tell without the earlier quarters
+    expect(isYearToDate(100, 45, [40, 42], "INR_CR")).toBe(false); // big, but not the year to date
   });
 });
 describe("a named company's own statements are another entity", () => {
   it("reads the name before '- Financials', and drops the company's own name", () => {
-    expect(entityFromFileName("Dhanvikas - Financials (Dec 2025).xlsx")).toBe("Dhanvikas");
+    expect(entityFromFileName("Northwind Leasing - Financials (Dec 2025).xlsx")).toBe("Northwind Leasing");
     expect(entityFromFileName("Consolidated Financials (Dec 2025).xlsx")).toBe("");
     expect(entityFromFileName("Provisional - Financial Statements.pdf")).toBe("");
-    expect(cleanEntity("Solfin", "Solfin")).toBe("");
-    expect(cleanEntity("Kimbal Technologies", "Kimbal")).toBe("");
-    expect(cleanEntity("Dhanvikas", "Solfin")).toBe("Dhanvikas");
+    expect(cleanEntity("Voltaris", "Voltaris")).toBe("");
+    expect(cleanEntity("Voltaris Grid Systems", "Voltaris")).toBe("");
+    expect(cleanEntity("Northwind Leasing", "Voltaris")).toBe("Northwind Leasing");
   });
 });
 describe("one line renamed between files is joined", () => {

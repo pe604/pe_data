@@ -1,18 +1,27 @@
-node_modules
-.next
-.git
-.env
-.env.*
-.data
-storage
-backup
-test-results
-playwright-report
-tests/e2e/.auth.json
-reference
-*.pdf
-*.pptx
-src/generated
-tests
-.claude
-*.log
+# Niveshaay Deal Pipeline: strict build context. Everything is left out except what the image is built from, so no
+# secret (.env), deal data (thesis/, backup/), deck, MIS file, test or local tool output can reach the image.
+*
+
+# What the build needs
+!package.json
+!package-lock.json
+!next.config.ts
+!tsconfig.json
+!prisma.config.ts
+!src/
+!prisma/
+!public/
+!assets/
+!certs/rds-ap-south-1-bundle.pem
+
+# Never, even inside the folders above
+src/generated/
+**/.env
+**/.env.*
+**/*.log
+**/*.pdf
+**/*.pptx
+**/*.xlsx
+**/*.xls
+**/*.csv
+**/.DS_Store

@@ -106,7 +106,7 @@ describe("dashboard figures", () => {
     expect(change(36, 30, "INR_CR")).toEqual({ text: "+20.0%", up: true });
     expect(change(-2, -4, "INR_CR")?.text).toBe("+50.0%");
     expect(change(25, 20, "PCT")).toEqual({ text: "+5.0 pp", up: true });
-    expect(change(8.32, 0.155, "INR_CR")?.text).toBe("+5,268%");
+    expect(change(10, 0.2, "INR_CR")?.text).toBe("+4,900%"); // from a tiny base: whole numbers
     expect(change(5, 0, "INR_CR")).toBeNull();
     expect(change(5, -1, "INR_CR")).toBeNull();
     expect(fmtMetric(240000, "INR")).toBe("₹2,40,000");
