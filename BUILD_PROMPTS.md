@@ -309,6 +309,43 @@ fixtures only; E2E only on the *_test database.
 
 ---
 
+## Prompt 15: The AI view replaces the score
+
+A score out of 10 read as a verdict and pulled attention from the team's own priority. Scores are withdrawn on 28 Nov 2026. A read now carries an **AI view**: one of six stages in words (Very high, High, Medium, Low, On hold, Unsure) with a one-line reason and up to five typed reasons. It sits beside the team's priority, never changes it, and stays hidden until the team has set one. No number from a read appears anywhere in the app. This phase makes no AI call.
+
+```
+Read CLAUDE.md, then SPEC.md §17 in full (the AI view, 28 Nov 2026: the source of truth).
+Reads waiting in thesis/reads-v2/ are confidential: never commit, print or use them as fixtures.
+
+Rules: only `prisma migrate deploy` (never reset or db push); the migration is additive (AnalystRead.overall nullable,
+stage and reason added; nothing dropped, no stored value changed); back up first with scripts/db-data.mts export; never
+log a read's body; made-up fixtures only; E2E only on the *_test database. Company.priority is never set, cleared or
+reordered because of a read.
+
+1. Docs: this prompt here; CLAUDE.md (no scores, the AI view, thesis/reads-v2/, "No number from a read appears anywhere").
+2. Data model: AnalystRead.overall nullable, stage and reason added; migration <timestamp>_ai_view; db-data carries them.
+3. Domain (src/lib/domain/read.ts): readZ schema 2 (type, view, confidence, five factors without scores); the stage
+   checks (§17.7: Very high, High, On hold, blocker only with On hold and sourced, a spike needs a non-SUBJECT source);
+   schema 1 refused as EARLIER_FORMAT but still shown without its scores; viewHidden, secondLook. Unit tests per rule.
+4. Loading: loadRead writes stage and reason, overall null, audit "Read loaded: AI view High".
+5. Withdraw team scores: remove setReadInput, removeReadInput and their UI; keep checkSweetSpot; FitInput rows stay.
+6. Table: an AI view column (chip and reason line, "Set priority to see" while priority is unset); the "Read, highest
+   first" sort removed; an AI view filter (six stages and "No read") on Pipeline and Rejected; phone cards show it.
+7. Read tab in the order of §17.10: the AI view beside the team's priority, the fixed line, then the research.
+8. Thesis tab: "How the AI view works" and a Second look sub-view with its count; the theme page shows priority and
+   AI view, sorted by priority, then days.
+9. Styles: variables only; stage chips unlike priority chips (text always, On hold and Unsure dashed); 390 px, dark mode.
+10. Rewrite thesis/READ_BRIEF.md for schema 2, with a unit test that its example parses and passes.
+11. Checks: lint, typecheck, unit, E2E (six stages, set priority to see, the filter, no sort, each refusal through
+    POST /api/reads including schema 1 and a scores field, Second look, priority unchanged after a load, 390 px);
+    search the rendered pages for "out of 10", "score" and verdict words.
+12. Real database: migrate deploy, then read-import.mts thesis/reads-v2; confirm no company's priority changed.
+13. Report in thesis/REPORT_15.md.
+14. Commit; do not push until told.
+```
+
+---
+
 ## Not in these prompts
 
 These wait until the first version has been used for a couple of weeks (SPEC §17.13): the inbox of proposed thesis changes, watchers for new interviews and notes, web research to check claims, the IC calibration view and weights, "waiting on" and round deadline fields.

@@ -998,8 +998,12 @@ model AnalystRead {
   companyId     String
   company       Company  @relation("CompanyReads", fields: [companyId], references: [id], onDelete: Cascade)
   thesisVersion Int
-  /// 0 to 10 in half points
-  overall       Decimal  @db.Decimal(3, 1)
+  /// Schema 1 reads only: 0 to 10 in half points. Kept as history and never shown; schema 2 reads have none (SPEC §17.13)
+  overall       Decimal? @db.Decimal(3, 1)
+  /// VERY_HIGH, HIGH, MEDIUM, LOW, ON_HOLD or UNSURE (SPEC §17.7); null on schema 1 reads
+  stage         String?
+  /// The one line shown beside the stage; null on schema 1 reads
+  reason        String?
   /// HIGH, MEDIUM or LOW
   confidence    String
   /// The whole validated read (readZ). Holds deck figures: never logged

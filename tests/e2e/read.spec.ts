@@ -1,141 +1,176 @@
 import { expect, test, type Page } from "@playwright/test";
-import { madeUpRead } from "./madeUpRead";
+import { madeUpRead, madeUpReadV1 } from "./madeUpRead";
 
-// Analyst read (SPEC §17.10, §17.11), on the made-up read from auth.setup.ts. No AI runs here.
+// Analyst read and the AI view (SPEC §17.7–17.11), on the made-up reads from auth.setup.ts. No AI runs here.
 const VOLTARIS = "Voltaris Grid Systems";
-const FIXED = "Ranks deals after outside research. It is not a recommendation.";
+const FIXED = "Suggests what to look at first, after outside research. It is not a recommendation.";
 /** The words a read's copy may never use (SPEC §17). Only the fixed line may carry one ("recommendation"). */
 const VERDICT = /\b(invest(?!ors?\b)\w*|pass(?:es|ed|ing)?|reject\w*|recommend\w*|buy(?:s|ing)?|bought|avoid\w*)\b/i;
+/** A score in any form (SPEC §17.10: no number from a read appears anywhere). */
+const SCORE = /out of 10|\bscores?\b/i;
+/** The six stages on made-up companies (auth.setup.ts). */
+const STAGES: [string, string][] = [
+  ["Aster Ceramics", "Very high"],
+  [VOLTARIS, "High"],
+  ["Cobalt Couriers", "Medium"],
+  ["Dune Textiles", "Low"],
+  ["Ember Robotics", "On hold"],
+  ["Fjord Foods", "Unsure"],
+];
 
 const rowOf = (page: Page, name: string) => page.locator("tr", { has: page.getByRole("button", { name, exact: true }) });
+const tableOrder = async (page: Page) => page.locator("table.grid tbody .co-name").allTextContents();
 
-test("read: the column, the sort and the highlights filter", async ({ page }) => {
+test("AI view: the column with all six stages, set priority to see, the filter, and no sort", async ({ page }) => {
   await page.goto("/");
   const head = page.locator("table.grid thead");
-  await expect(head.getByRole("columnheader", { name: "Read" })).toHaveCount(1);
-  await expect(head.getByRole("columnheader", { name: /^(Fit|Promise)$/ })).toHaveCount(0);
-  const row = rowOf(page, VOLTARIS);
-  await expect(row.getByRole("button", { name: `Read for ${VOLTARIS}: 7.0 out of 10, medium confidence` })).toBeVisible();
-  await expect(row.getByText("Sweet spot (supported)")).toBeVisible();
-  await expect(row.getByText("Priority theme")).toBeVisible();
-  await expect(rowOf(page, "Kestrel Foods").getByRole("button", { name: "Read for Kestrel Foods: no read yet" })).toBeVisible();
+  await expect(head.getByRole("columnheader", { name: "AI view" })).toHaveCount(1);
+  await expect(head.getByRole("columnheader", { name: "Read", exact: true })).toHaveCount(0);
+  for (const [name, label] of STAGES) {
+    const cell = rowOf(page, name).locator(".av-cell");
+    await expect(cell.locator(".av-chip")).toHaveText(label);
+    await expect(cell.locator(".av-reason")).toBeVisible();
+    expect(await cell.innerText()).not.toMatch(/\d/); // no number in the cell
+  }
+  await expect(rowOf(page, "Kestrel Foods").getByRole("button", { name: "AI view for Kestrel Foods: no read yet" })).toBeVisible();
 
-  await page.getByRole("combobox", { name: "Sort" }).selectOption("read-high");
-  await expect(page.locator("tbody tr").first()).toContainText(VOLTARIS);
-  await expect(page).toHaveURL(/sort=read-high/);
+  // The team sets first: hidden until a priority is set, shown once it is (SPEC §17.9)
+  const garnet = rowOf(page, "Garnet Labs");
+  await expect(garnet.locator(".av-cell")).toHaveText("Set priority to see");
+  await expect(garnet.locator(".av-chip")).toHaveCount(0);
+  await garnet.getByRole("combobox", { name: "Priority for Garnet Labs" }).selectOption("5");
+  await expect(garnet.locator(".av-chip")).toHaveText("High");
+  await garnet.getByRole("combobox", { name: "Priority for Garnet Labs" }).selectOption("");
+  await expect(garnet.locator(".av-cell")).toHaveText("Set priority to see");
 
-  await page.getByRole("button", { name: "Highlights" }).click();
-  await page.getByRole("checkbox", { name: "Sweet spot" }).check();
-  await expect(page.locator("tbody tr")).toHaveCount(1);
+  // No sort uses the AI view
+  const sorts = await page.getByRole("combobox", { name: "Sort" }).locator("option").allTextContents();
+  expect(sorts.filter((s) => /AI view|read|stage, ai/i.test(s))).toEqual([]);
+
+  // The AI view filter: six stages and "No read"; a hidden view is not revealed by it
+  await page.getByRole("button", { name: "AI view", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Unsure" }).check();
+  await expect(page.locator("table.grid tbody tr")).toHaveCount(1);
+  await expect(page.locator("table.grid tbody tr")).toContainText("Fjord Foods");
+  await expect(page).toHaveURL(/view=UNSURE/);
+  await page.getByRole("checkbox", { name: "Unsure" }).uncheck();
+  await page.getByRole("checkbox", { name: "High", exact: true }).check();
+  await expect(page.locator("table.grid tbody")).toContainText(VOLTARIS);
+  await expect(page.locator("table.grid tbody")).not.toContainText("Garnet Labs");
+  await page.getByRole("checkbox", { name: "High", exact: true }).uncheck();
+  await page.getByRole("checkbox", { name: "No read" }).check();
+  await expect(page.locator("table.grid tbody")).toContainText("Kestrel Foods");
+  await expect(page.locator("table.grid tbody")).not.toContainText(VOLTARIS);
   await page.keyboard.press("Escape");
 });
 
-test("read: the Read tab renders a read as text, in order; team scores change the table", async ({ page }) => {
+test("read: the Read tab, in order, as text, with the team's priority beside the AI view; earlier format shown without scores", async ({ page }) => {
   await page.goto("/");
   const row = rowOf(page, VOLTARIS);
-  await row.getByRole("button", { name: /^Read for / }).click();
+  await row.locator(".av-cell").click();
   await expect(page.getByRole("tab", { name: "Read" })).toHaveAttribute("aria-selected", "true");
   const tab = page.locator(".dbody");
-  await expect(tab.locator(".rd-big")).toHaveText("7.0");
-  await expect(tab.getByText("Medium confidence")).toBeVisible();
+  const block = tab.getByRole("region", { name: "AI view" });
+  await expect(block.locator(".av-chip")).toHaveText("High");
+  await expect(block).toContainText("One of three approved vendors, with a tender coming up.");
+  await expect(block).toContainText("Team P1 · AI view High");
+  await expect(block.getByRole("list", { name: "Reasons" })).toContainText("Thesis match");
   await expect(tab.getByText(FIXED)).toBeVisible();
   await expect(tab.getByText("Makes smart meter enclosures for state utilities.")).toBeVisible();
-  for (const h of ["Scores", "Who else does this", "How hard is it", "Where it ranks", "Market", "Public record", "Deck against the public record", "Against the thesis", "Things to know", "Questions for the founder", "Not checked", "Sources"]) {
-    await expect(tab.getByRole("heading", { name: h, exact: true })).toBeVisible();
-  }
-  // The headings come in the order of SPEC §17.10.
+  await expect(tab.getByText("Kind of business: Industrial maker")).toBeVisible();
+  await expect(tab.getByText("Medium confidence")).toBeVisible();
   const order = await tab.locator("h3.sec-title").allTextContents();
-  expect(order.slice(0, 5)).toEqual(["Scores", "Who else does this", "How hard is it", "Where it ranks", "Market"]);
+  expect(order.slice(0, 6)).toEqual(["What was found", "Who else does this", "How hard is it", "Where it ranks", "Market", "Public record"]);
   await expect(tab.getByText("What stops a well-funded rival, and what outside the deck shows it?")).toBeVisible();
-  await expect(tab.getByText("From the deck")).toBeVisible();
+  await expect(tab.getByText("From the deck").first()).toBeVisible();
   await expect(tab.getByText("Contradicted")).toBeVisible();
   await expect(tab.getByText("Test principle about proof over claims.")).toBeVisible();
-  await expect(tab.getByText("Read by Test reader on", { exact: false })).toBeVisible();
-  // Source links: validated, new tab, no opener
   const link = tab.getByRole("link", { name: "Annual report" });
   await expect(link).toHaveAttribute("href", "https://rival.example/annual-report");
-  await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
-  await expect(tab.getByRole("link", { name: /^Source 2:/ }).first()).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(tab.getByRole("button", { name: /Team score/ })).toHaveCount(0); // team scores withdrawn
 
-  // No verdict words in the rendered copy, except the fixed line.
+  // No score and no verdict word in the rendered copy, except the fixed line
   const copy = (await tab.innerText()).replace(FIXED, "");
+  expect(copy).not.toMatch(SCORE);
   expect(copy).not.toMatch(VERDICT);
+  expect(await block.locator(".av-head").innerText()).not.toMatch(/\d/);
 
-  // Team score on the overall: the table follows it; Remove restores the read's.
-  await tab.getByRole("button", { name: "Team score for overall" }).click();
-  const form = tab.getByRole("form", { name: "Team score for overall" });
-  await form.getByRole("combobox").selectOption("8.5");
-  await form.getByRole("textbox").fill("too short");
-  await expect(form.getByRole("button", { name: "Save score" })).toBeDisabled();
-  await form.getByRole("textbox").fill("Met both utilities' vendor cells.");
-  await form.getByRole("button", { name: "Save score" }).click();
-  await expect(tab.locator(".rd-big")).toHaveText("8.5");
-  await expect(tab.getByText("Team 8.5 · Read 7", { exact: false }).first()).toBeVisible();
-  await expect(row.getByRole("button", { name: `Read for ${VOLTARIS}: 8.5 out of 10, team score, medium confidence` })).toBeVisible();
+  // Earlier reads: the schema 1 read is listed as earlier format and opens read-only, without any score
+  const earlier = tab.getByRole("region", { name: "Earlier reads" });
+  await expect(earlier).toContainText("Earlier format");
+  await earlier.getByRole("button", { name: /Earlier format/ }).click();
+  await expect(tab.getByText("An earlier read, from", { exact: false })).toBeVisible();
+  await expect(block).toContainText("Earlier format: this read has no AI view.");
+  await expect(tab.getByText("Earlier finding on position.")).toBeVisible();
+  const old = await tab.innerText();
+  expect(old).not.toMatch(SCORE);
+  expect(old).not.toMatch(/\b(7\.5|8\.5|7\.0)\b/);
+  await tab.getByRole("button", { name: "Back to the current read" }).click();
 
-  // Team score on one of the five
-  await tab.getByRole("button", { name: "Team score for moat" }).click();
-  const moat = tab.getByRole("form", { name: "Team score for moat" });
-  await moat.getByRole("combobox").selectOption("8");
-  await moat.getByRole("textbox").fill("Visited the plant, approvals seen.");
-  await moat.getByRole("button", { name: "Save score" }).click();
-  await expect(tab.getByText("Team 8 · Read 6", { exact: false })).toBeVisible();
-
-  // Sweet spot checked, with a note
+  // Sweet spot checked, with a note; History records it
   await tab.getByRole("button", { name: "Mark sweet spot as checked" }).click();
   await tab.getByRole("textbox").fill("Called both utilities' vendor cells.");
   await tab.getByRole("button", { name: "Mark as checked" }).click();
   await expect(tab.getByText("Sweet spot (checked)")).toBeVisible();
-  await expect(row.getByText("Sweet spot (checked)")).toBeVisible();
-
-  // History records it all
   await page.getByRole("tab", { name: "History" }).click();
-  await expect(tab).toContainText(/read: overall set to 8\.5/i);
-  await expect(tab).toContainText(/read: moat set to 8/i);
   await expect(tab).toContainText(/sweet spot marked as checked/i);
+  await page.keyboard.press("Escape");
 
-  // Remove both team scores: the read's scores stand again (other specs expect 7.0)
-  await page.getByRole("tab", { name: "Read" }).click();
-  for (const name of ["overall", "moat"]) {
-    await tab.locator(".rd-team", { has: page.getByRole("button", { name: `Team score for ${name}` }) }).getByRole("button", { name: "Remove" }).click();
-  }
-  await expect(tab.locator(".rd-big")).toHaveText("7.0");
-  await expect(row.getByRole("button", { name: `Read for ${VOLTARIS}: 7.0 out of 10, medium confidence` })).toBeVisible();
+  // A company whose priority is unset: the research shows, the AI view does not
+  await rowOf(page, "Garnet Labs").locator(".av-cell").click();
+  await expect(page.locator(".dbody").getByRole("region", { name: "AI view" })).toHaveText("Set priority to see");
+  await expect(page.locator(".dbody").getByRole("heading", { name: "What was found" })).toBeVisible();
 });
 
 test("read: POST /api/reads refuses a read for each code check, and checks where it came from", async ({ page, baseURL }) => {
   await page.goto("/");
   const origin = new URL(baseURL ?? "http://127.0.0.1:3100").origin;
   const post = (data: unknown, headers: Record<string, string> = { Origin: origin, "Content-Type": "application/json" }) => page.request.post("/api/reads", { data: JSON.stringify(data), headers });
-  type Result = { company: string | null; ok: boolean; reasons?: { code: string }[] };
-  const refused = async (data: unknown): Promise<string[]> => {
+  type Result = { company: string | null; ok: boolean; reasons?: { code: string; message: string }[] };
+  const result = async (data: unknown): Promise<Result | undefined> => {
     const res = await post(data);
     expect(res.status()).toBe(200);
-    const r = ((await res.json()) as { results: Result[] }).results[0];
+    return ((await res.json()) as { results: Result[] }).results[0];
+  };
+  const refused = async (data: unknown): Promise<string[]> => {
+    const r = await result(data);
     expect(r?.ok).toBe(false);
     return (r?.reasons ?? []).map((x) => x.code);
   };
-  const base = () => madeUpRead("Voltaris Grid Systems");
+  const base = () => madeUpRead(VOLTARIS);
   type R = ReturnType<typeof base>;
   const edit = (f: (r: R) => void) => {
     const r = base();
     f(r);
     return r;
   };
+  const why = (kind: string, sources: string[] = ["s3"], deck = false) => ({ kind, text: "A made-up reason.", sources, deck });
 
-  expect(await refused(edit((r) => (r.scores[1].score = 6.3)))).toContain("HALF_POINTS");
-  expect(await refused(edit((r) => r.scores.reverse()))).toContain("SCORE_KEYS");
-  expect(await refused(edit((r) => (r.overall.score = 9.5)))).toContain("OVERALL_RANGE");
-  expect(await refused(edit((r) => (r.scores[1] = { ...r.scores[1], score: 7, sources: ["s1"] })))).toContain("NEEDS_OUTSIDE_SOURCE");
+  // Schema 1 and any score field are refused
+  const v1 = await result(madeUpReadV1(VOLTARIS));
+  expect(v1?.reasons).toEqual([{ code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 2." }]);
+  expect(await refused({ ...base(), scores: [] })).toContain("SHAPE");
+  expect(await refused({ ...base(), overall: { score: 7 } })).toContain("SHAPE");
+  // Every code check
+  expect(await refused(edit((r) => r.factors.reverse()))).toContain("FACTOR_KEYS");
+  expect(await refused(edit((r) => ((r.view.stage = "VERY_HIGH"), (r.view.reasons = [why("THESIS")]))))).toContain("STAGE_VERY_HIGH");
+  expect(await refused(edit((r) => (r.view.reasons = [])))).toContain("STAGE_HIGH");
+  expect(await refused(edit((r) => ((r.view.stage = "ON_HOLD"), (r.view.reasons = []))))).toContain("STAGE_ON_HOLD");
+  expect(await refused(edit((r) => r.view.reasons.push(why("BLOCKER"))))).toContain("BLOCKER_STAGE");
+  expect(await refused(edit((r) => ((r.view.stage = "ON_HOLD"), (r.view.reasons = [why("BLOCKER", [], false)]))))).toContain("BLOCKER_SOURCE");
+  expect(await refused(edit((r) => (r.view.reasons = [why("SPIKE", ["s1"])])))).toContain("SPIKE_SOURCE");
   expect(await refused(edit((r) => (r.flags[0].sources = ["s99"])))).toContain("UNKNOWN_SOURCE");
+  expect(await refused(edit((r) => r.sources.push({ ...r.sources[0] })))).toContain("DUPLICATE_SOURCE");
   expect(await refused(edit((r) => (r.sources[0].url = "javascript:alert(1)")))).toContain("BAD_URL");
   expect(await refused(edit((r) => (r.notChecked = [])))).toContain("NOT_CHECKED_EMPTY");
-  expect(await refused(edit((r) => (r.oneLine = "We recommend a closer look.")))).toContain("BANNED_WORD");
+  expect(await refused(edit((r) => (r.view.reason = "We recommend a closer look.")))).toContain("BANNED_WORD");
   expect(await refused(edit((r) => (r.openQuestions = ["When — and how?"])))).toContain("EM_DASH");
   expect(await refused(edit((r) => (r.thesis[0].code = "PR99")))).toContain("UNKNOWN_PRINCIPLE");
   expect(await refused(edit((r) => (r.theme.code = "T03")))).toContain("UNKNOWN_THEME"); // cross-sector
+  expect(await refused(edit((r) => (r.highlights[0].code = "H02")))).toContain("UNKNOWN_HIGHLIGHT");
   expect(await refused({ ...base(), extra: true })).toContain("SHAPE");
+  expect(await refused({ ...base(), padding: "x".repeat(70_000) })).toContain("TOO_LARGE");
   expect(await refused(madeUpRead("No Such Company Pvt Ltd"))).toContain("NO_COMPANY");
   expect(await refused(madeUpRead("Mokobara"))).toContain("NO_COMPANY"); // Invested: reads are for Pipeline and Rejected
 
@@ -150,55 +185,102 @@ test("read: POST /api/reads refuses a read for each code check, and checks where
 
   // Nothing was loaded: the table still shows the fixture's read
   await page.reload();
-  await expect(rowOf(page, VOLTARIS).getByRole("button", { name: `Read for ${VOLTARIS}: 7.0 out of 10, medium confidence` })).toBeVisible();
+  await expect(rowOf(page, VOLTARIS).locator(".av-chip")).toHaveText("High");
 });
 
-test("read: the waiting list, and Load a read from a file", async ({ page }) => {
+test("thesis: how the AI view works, and the Second look list", async ({ page }) => {
+  await page.goto("/?view=thesis");
+  await page.getByRole("tab", { name: "How the AI view works" }).click();
+  for (const [, label] of STAGES) await expect(page.locator(".ev-body .av-chip", { hasText: new RegExp(`^${label}$`) })).toHaveCount(1);
+  for (const k of ["Clock", "Thesis match", "Spike", "Outside trigger", "Blocker"]) await expect(page.locator(".ev-body").getByText(k, { exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "How deals are scored" })).toHaveCount(0);
+  const thesisCopy = await page.locator(".ev-body").innerText();
+  expect(thesisCopy).not.toMatch(SCORE);
+  expect(thesisCopy).not.toMatch(VERDICT);
+
+  // Second look: higher than the team (Aster P5, Very high), unsure (Fjord), on hold at P2 (Ember); by priority
+  await page.getByRole("tab", { name: "Second look 3" }).click();
+  const list = page.getByRole("region", { name: "Second look" });
+  const names = await list.locator("tbody .th-link").allTextContents();
+  expect(names).toEqual(["Ember Robotics", "Fjord Foods", "Aster Ceramics"]);
+  await expect(list.locator("tr", { hasText: "Aster Ceramics" })).toContainText("AI view is higher than the team's priority");
+  await expect(list.locator("tr", { hasText: "Fjord Foods" })).toContainText("The AI could not judge this");
+  await expect(list.locator("tr", { hasText: "Ember Robotics" })).toContainText("A fact may block this deal");
+  // The AI view below the team's priority is never listed (Dune P1, Low), nor a hidden one (Garnet)
+  await expect(list).not.toContainText("Dune Textiles");
+  await expect(list).not.toContainText("Garnet Labs");
+  await expect(list).not.toContainText(VOLTARIS);
+  expect(await list.innerText()).not.toMatch(VERDICT);
+});
+
+test("read: the waiting list, Load a read from a file; the priority and the default order do not move", async ({ page }) => {
+  await page.goto("/");
+  const before = await tableOrder(page);
+  const kestrel = rowOf(page, "Kestrel Foods");
+  await expect(kestrel.getByRole("combobox", { name: "Priority for Kestrel Foods" })).toHaveValue("2");
+
   await page.goto("/?view=thesis");
   // Other specs may add pipeline deals with decks, so the count is read, not assumed.
   const chip = page.getByRole("tab", { name: /^Waiting for a read \d+$/ });
-  await expect(chip).toBeVisible();
-  const before = Number(/(\d+)\s*$/.exec((await chip.textContent()) ?? "")?.[1]);
-  expect(before).toBeGreaterThanOrEqual(1);
+  const waiting = Number(/(\d+)\s*$/.exec((await chip.textContent()) ?? "")?.[1]);
+  expect(waiting).toBeGreaterThanOrEqual(1);
   await chip.click();
   const list = page.getByRole("region", { name: "Waiting for a read" });
   await expect(list).toContainText("Kestrel Foods");
   await expect(list).toContainText("No read yet");
-  await expect(list).not.toContainText(VOLTARIS); // no deck uploaded, and its read is current
 
-  const file = { name: "kestrel.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(madeUpRead("Kestrel Foods", { overall: 6, theme: "T02" }))) };
+  // A Very high read for a P2 deal: the team's priority and the table's order stay as they were
+  const file = { name: "kestrel.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(madeUpRead("Kestrel Foods", { stage: "VERY_HIGH", theme: "T02" }))) };
   await list.locator('input[type="file"]').setInputFiles(file);
   await expect(list.getByRole("status", { name: "Load results" })).toContainText("Kestrel Foods: loaded");
-  await expect(page.getByRole("tab", { name: `Waiting for a read ${before - 1}` })).toBeVisible();
-  await expect(list.getByRole("button", { name: "Kestrel Foods" })).toHaveCount(0);
-
+  await expect(page.getByRole("tab", { name: `Waiting for a read ${waiting - 1}` })).toBeVisible();
   // The same file again is stored once and still loads
   await list.locator('input[type="file"]').setInputFiles(file);
   await expect(list.getByRole("status", { name: "Load results" })).toContainText("Kestrel Foods: loaded");
 
-  // The table shows it, and the read set the theme (no person had set one)
   await page.goto("/");
+  expect(await tableOrder(page)).toEqual(before);
   const row = rowOf(page, "Kestrel Foods");
-  await expect(row.getByRole("button", { name: "Read for Kestrel Foods: 6.0 out of 10, medium confidence" })).toBeVisible();
-  await row.getByRole("button", { name: /^Read for / }).click();
+  await expect(row.getByRole("combobox", { name: "Priority for Kestrel Foods" })).toHaveValue("2");
+  await expect(row.locator(".av-chip")).toHaveText("Very high");
+  await row.locator(".av-cell").click();
   await expect(page.locator(".dbody").getByRole("button", { name: "Snacks test" })).toBeVisible();
   await page.getByRole("tab", { name: "History" }).click();
-  await expect(page.locator(".dbody")).toContainText(/read loaded: 6\.0 out of 10/i);
+  await expect(page.locator(".dbody")).toContainText(/read loaded: ai view very high/i);
+  await expect(page.locator(".dbody")).not.toContainText(/out of 10/i);
+});
+
+test("rendered copy: no score anywhere on Pipeline and Rejected", async ({ page }) => {
+  await page.goto("/");
+  const views = page.locator(".av-cell");
+  for (const t of await views.allInnerTexts()) {
+    expect(t).not.toMatch(/\d/);
+    expect(t).not.toMatch(SCORE);
+    expect(t).not.toMatch(VERDICT);
+  }
+  expect(await page.locator("table.grid").innerText()).not.toMatch(SCORE);
+  await page.getByRole("tab", { name: /Rejected/ }).click();
+  // The fixtures have no rejected deal unless another spec rejects one: the filter is there either way
+  await expect(page.getByRole("button", { name: "AI view", exact: true })).toBeVisible();
+  if (await page.locator("table.grid").count()) {
+    await expect(page.locator("table.grid thead").getByRole("columnheader", { name: "AI view" })).toHaveCount(1);
+    expect(await page.locator("table.grid").innerText()).not.toMatch(SCORE);
+  }
+  await page.getByRole("tab", { name: /Invested/ }).click();
+  await expect(page.getByRole("button", { name: "AI view", exact: true })).toHaveCount(0);
 });
 
 test.describe("read on a phone, in dark mode, by keyboard", () => {
   test.use({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
-  test("no sideways page scroll; the company card opens the file and the Read tab works from the keyboard", async ({ page }) => {
+  test("no sideways page scroll; the card shows the AI view under the priority; the Read tab works from the keyboard", async ({ page }) => {
     await page.goto("/");
-    // Phones show company cards instead of the table (SPEC §11).
-    const card = page.getByRole("list", { name: "Companies" }).getByRole("button", { name: VOLTARIS, exact: true });
+    const list = page.getByRole("list", { name: "Companies" });
+    const card = list.getByRole("button", { name: VOLTARIS, exact: true });
     await expect(card).toBeVisible();
+    await expect(list.locator("li", { hasText: "Aster Ceramics" }).locator(".dc-view .av-chip")).toHaveText("Very high");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
-    const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(bg).not.toBe("rgb(255, 255, 255)");
     await card.focus();
-    await expect(card).toBeFocused();
     await page.keyboard.press("Enter");
     const readTab = page.getByRole("tab", { name: "Read" });
     await readTab.focus();

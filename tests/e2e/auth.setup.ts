@@ -3,7 +3,7 @@ import { execSync } from "node:child_process";
 import { Client } from "pg";
 import { E2E_DB, E2E_DB_ENV } from "../../playwright.config";
 import { dbConfig, pgSsl } from "../../src/lib/db-config";
-import { madeUpRead } from "./madeUpRead";
+import { madeUpRead, madeUpReadV1, type Stage } from "./madeUpRead";
 
 // Fresh test database for every run: migrate, wipe, and add the fixtures the tests use.
 async function resetTestDb() {
@@ -104,13 +104,37 @@ async function resetTestDb() {
     await db.query(`insert into "ThesisRow"(id, kind, code, data, evidence, decision, "fromVersion") values (gen_random_uuid()::text, $1, $2, $3, 'Test note, Jan 2026', null, 1)`, [kind, code, JSON.stringify(data)]);
   }
   await db.query(`update "Company" set "themeCode" = 'T01' where id in ('e2e-voltaris', 'e2e-mokobara')`);
-  // An analyst read for Voltaris (SPEC §17.5), made up: overall 7.0, medium confidence, sweet spot supported.
-  await db.query(
-    `insert into "AnalystRead"(id, "companyId", "thesisVersion", overall, confidence, body, hash, "readAt", author, "loadedById", "loadedAt")
-     values ('e2e-read', 'e2e-voltaris', 1, 7, 'MEDIUM', $1, 'e2e-hash', current_date, 'Test reader', $2, now() at time zone 'utc')`,
-    [JSON.stringify(madeUpRead("Voltaris Grid Systems")), user],
-  );
+  // Analyst reads (SPEC §17.5, §17.7), made up. Voltaris (P1): AI view High, medium confidence, sweet spot supported,
+  // with an earlier read in the earlier format (scored, schema 1) in its history.
+  const addRead = async (id: string, companyId: string, body: { schema: number; view?: { stage: string; reason: string } }, loadedAgo = "0 days") => {
+    await db.query(
+      `insert into "AnalystRead"(id, "companyId", "thesisVersion", overall, stage, reason, confidence, body, hash, "readAt", author, "loadedById", "loadedAt")
+       values ($1, $2, 1, $3, $4, $5, 'MEDIUM', $6, $7, current_date, 'Test reader', $8, (now() at time zone 'utc') - $9::interval)`,
+      [id, companyId, body.view ? null : 7, body.view?.stage ?? null, body.view?.reason ?? null, JSON.stringify(body), `hash-${id}`, user, loadedAgo],
+    );
+  };
+  await addRead("e2e-read-v1", "e2e-voltaris", madeUpReadV1("Voltaris Grid Systems"), "3 days");
+  await addRead("e2e-read", "e2e-voltaris", madeUpRead("Voltaris Grid Systems", { stage: "HIGH" }));
   await db.query(`update "Company" set "activeReadId" = 'e2e-read' where id = 'e2e-voltaris'`);
+  // One pipeline company per stage (no theme, no deck), for the AI view column, the filter and the Second look list:
+  // Aster P5 Very high (listed: higher than the team), Cobalt P3 Medium, Dune P1 Low (below the team: not listed),
+  // Ember P2 On hold (listed), Fjord P4 Unsure (listed), Garnet with no priority (its view is hidden).
+  const stages: [string, string, number | null, Stage][] = [
+    ["e2e-aster", "Aster Ceramics", 5, "VERY_HIGH"],
+    ["e2e-cobalt", "Cobalt Couriers", 3, "MEDIUM"],
+    ["e2e-dune", "Dune Textiles", 1, "LOW"],
+    ["e2e-ember", "Ember Robotics", 2, "ON_HOLD"],
+    ["e2e-fjord", "Fjord Foods", 4, "UNSURE"],
+    ["e2e-garnet", "Garnet Labs", null, "HIGH"],
+  ];
+  for (const [i, [id, name, priority, stage]] of stages.entries()) {
+    await db.query(
+      `insert into "Company"(id, name, stage, priority, status, "dateReceived", "createdById", "updatedAt") values ($1, $2, 'CALL_PENDING', $3, 'PIPELINE', current_date - $4::int, $5, now())`,
+      [id, name, priority, 20 + i, user],
+    );
+    await addRead(`${id}-read`, id, madeUpRead(name, { stage, theme: null, reason: `${name}: a made-up line for the ${stage.toLowerCase().replace("_", " ")} view.` }));
+    await db.query(`update "Company" set "activeReadId" = $1 where id = $2`, [`${id}-read`, id]);
+  }
   // Company numbers v2 (SPEC §15.17), made up: Mokobara's monthly P&L for FY27 H1 with a revenue split, a debt
   // balance, and one open data issue on EBITDA in September.
   const months = ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"];

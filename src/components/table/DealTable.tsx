@@ -12,7 +12,7 @@ import { DatePopover, OneDrivePopover, PeoplePopover, SectorPopover } from "../c
 import { useStore, type DrawerTab } from "../store";
 import { CloudFill, CloudLine } from "../ui/icons";
 import { HighlightChips } from "../drawer/ReadTab";
-import { CONFIDENCE_LABELS, fmtScore, STALE_LABELS } from "@/lib/domain/read";
+import { AiViewCell } from "../read/AiView";
 
 type Props = {
   rows: CompanyRow[];
@@ -114,7 +114,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
             {invested && th("c-amt", "Invested", "amount")}
             {!invested && th("c-stage", exited ? "Stage at exit" : "Stage", "stage")}
             {!invested && th("c-pri", "Priority", "pri")}
-            {!invested && th("c-read", "Read")}
+            {!invested && th("c-read", "AI view")}
             {th("c-pe", "Assigned PE")}
             {th("c-re", "Assigned Research")}
             {th("c-cm", view.tab === "rejected" ? "Rejection reason" : invested ? "Latest update" : "Comment")}
@@ -233,7 +233,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                 )}
                 {!invested && (
                   <td className="c-read">
-                    <ReadCell c={c} open={() => openDrawer(c.id, "read")} />
+                    <AiViewCell c={c} open={() => openDrawer(c.id, "read")} />
                   </td>
                 )}
                 <td className="c-pe editable" {...editable("PE")}>
@@ -361,6 +361,12 @@ function DealCards({
                 </select>
               )}
             </div>
+            {/* The AI view and its reason sit under the priority (SPEC §17.10). */}
+            {!invested && (
+              <div className="dc-view">
+                <AiViewCell c={c} open={() => openDrawer(c.id, "read")} />
+              </div>
+            )}
             {/* The next step leads (SPEC §11): latest comment, reason or update right under the name. */}
             <button type="button" className="dc-cm" onClick={() => openDrawer(c.id, cmTab(c))}>
               <CommentCell c={c} />
@@ -552,30 +558,6 @@ function StageCell({ c, onChange }: { c: CompanyRow; onChange: (s: Stage) => voi
         ))}
       </select>
     </>
-  );
-}
-
-/**
- * Read in the table (SPEC §17.10): the overall to one decimal (the team's when set), the confidence beneath, an "Out of
- * date" mark when the read is stale, "–" when there is no read. Opens the company file on the Read tab.
- */
-function ReadCell({ c, open }: { c: CompanyRow; open: () => void }) {
-  const r = c.read;
-  if (!r) {
-    return (
-      <button type="button" className="rd-cell" onClick={open} aria-label={`Read for ${c.name}: no read yet`}>
-        <span className="ph">–</span>
-      </button>
-    );
-  }
-  const value = r.team ?? r.overall;
-  const label = `Read for ${c.name}: ${fmtScore(value)} out of 10${r.team !== null ? ", team score" : ""}, ${CONFIDENCE_LABELS[r.confidence].toLowerCase()}${r.stale ? `, out of date: ${STALE_LABELS[r.stale].toLowerCase()}` : ""}`;
-  return (
-    <button type="button" className="rd-cell" onClick={open} aria-label={label} title={r.stale ? STALE_LABELS[r.stale] : undefined}>
-      <span className="rd-num">{fmtScore(value)}</span>
-      <small>{CONFIDENCE_LABELS[r.confidence].replace(" confidence", "")}</small>
-      {r.stale && <small className="rd-stale">Out of date</small>}
-    </button>
   );
 }
 

@@ -7,7 +7,7 @@ import type { CompanyRow, DashboardData, Me, TeamMemberOption } from "@/lib/doma
 import { safeHref } from "@/lib/domain/onedrive";
 import { FUNDS, holdingOf, type Fund } from "@/lib/domain/portfolio";
 import { themeOptions } from "@/lib/domain/thesis";
-import { highlightsOf, readStale, storedReadZ, type Confidence } from "@/lib/domain/read";
+import { highlightsOf, isViewStage, readStale, storedAnyZ, viewHidden } from "@/lib/domain/read";
 import { todayISO } from "@/lib/domain/dates";
 import { currentThesis } from "@/lib/server/thesis";
 
@@ -30,10 +30,9 @@ export const rowInclude = {
     select: { date: true, text: true, createdBy: { select: { name: true } } },
     orderBy: [{ date: "desc" }, { createdAt: "desc" }],
   },
-  // Analyst read (SPEC §17.10): the numbers only; the body is read here for its highlights and never sent to the table.
-  activeRead: { select: { overall: true, confidence: true, readAt: true, loadedAt: true, thesisVersion: true, body: true } },
-  // The team's overall score (SPEC §17.9). Version 1 codes (F1 to P5) are ignored.
-  fitInputs: { where: { code: "OVERALL" }, select: { score: true } },
+  // Analyst read (SPEC §17.10): the stage and its line; the body is read here for its highlights and never sent to the
+  // table. `overall` (schema 1) is not selected: no number from a read reaches the page.
+  activeRead: { select: { stage: true, reason: true, readAt: true, loadedAt: true, thesisVersion: true, body: true } },
   // The newest deck, for staleness and the waiting list (SPEC §17.3, §17.7).
   files: { where: { kind: "DECK" }, select: { uploadedAt: true }, orderBy: { uploadedAt: "desc" }, take: 1 },
 } satisfies Prisma.CompanyInclude;
@@ -67,7 +66,7 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
     c.people.filter((p) => p.role === role).map((p) => p.teamMember.name);
   const latest = c.comments[0];
   const r = c.activeRead;
-  const parsed = r ? storedReadZ.safeParse(r.body) : null;
+  const parsed = r ? storedAnyZ.safeParse(r.body) : null;
   const body = parsed?.success ? parsed.data : null;
   const lastDeck = c.files[0]?.uploadedAt ?? null;
   return {
@@ -104,9 +103,9 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
     themeEdited: c.themeEdited,
     read: r
       ? {
-          overall: Number(r.overall),
-          team: c.fitInputs[0] ? Number(c.fitInputs[0].score) : null,
-          confidence: r.confidence as Confidence,
+          stage: isViewStage(r.stage) ? r.stage : null,
+          reason: r.reason,
+          hidden: viewHidden(c.priority),
           stale: readStale(
             { readAt: dateToISO(r.readAt) ?? ctx.today, loadedAt: r.loadedAt.toISOString(), thesisVersion: r.thesisVersion },
             { lastDeckAt: lastDeck?.toISOString() ?? null, thesisVersion: ctx.thesisVersion, today: ctx.today },

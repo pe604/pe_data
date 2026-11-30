@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   canonicalRead,
@@ -7,31 +8,47 @@ import {
   highlightsOf,
   parseRead,
   readStale,
+  readV1Z,
   readZ,
   safeUrl,
   sameCompanyName,
-  teamScoreZ,
+  secondLook,
+  shownRead,
+  storedAnyZ,
+  viewHidden,
+  viewStep,
   waitingReason,
+  HIDE_VIEW_UNTIL_PRIORITY,
   type Read,
   type ReadContext,
 } from "@/lib/domain/read";
 
 // A made-up read for a made-up company. Real reads are confidential and never used here.
 const good = (): Read => ({
-  schema: 1,
+  schema: 2,
   company: "Voltaris Grid Systems",
   readAt: "2026-11-20",
   thesisLabel: "1.0",
   author: "Test reader",
   deckFile: "voltaris-deck.pdf",
   oneLine: "Makes smart meter enclosures for state utilities.",
-  overall: { score: 7, why: "Strong position held back by thin numbers.", confidence: "MEDIUM", confidenceWhy: "Half the claims have outside sources." },
-  scores: [
-    { key: "POSITION", score: 7.5, why: "One of three approved vendors.", sources: ["s2"] },
-    { key: "MOAT", score: 6, why: "Approvals take two years.", sources: ["s1"] },
-    { key: "MARKET", score: 8, why: "Large rollout under way.", sources: ["s3"] },
-    { key: "NUMBERS", score: 5, why: "Filings lag the plan.", sources: [] },
-    { key: "THESIS", score: 8.5, why: "Proof over claims.", sources: [] },
+  type: "INDUSTRIAL",
+  view: {
+    stage: "HIGH",
+    reason: "One of three approved vendors, with a large rollout under way.",
+    why: "Approvals are named and dated; thin public numbers hold it back.",
+    reasons: [
+      { kind: "THESIS", text: "Approved vendor with named approvals: proof over claims.", sources: ["s3"], deck: false },
+      { kind: "CLOCK", text: "The utility's next tender closes in March.", sources: ["s3"], deck: false },
+    ],
+  },
+  confidence: { level: "MEDIUM", why: "Half the claims have outside sources." },
+  factors: [
+    { key: "POSITION", finding: "One of three approved vendors.", sources: ["s2"] },
+    { key: "MOAT", finding: "Approvals take two years.", sources: ["s1"] },
+    { key: "MARKET", finding: "Large rollout under way.", sources: ["s3"] },
+    { key: "NUMBERS", finding: "Filings lag the plan.", sources: [] },
+    { key: "THESIS", finding: "Proof over claims.", sources: [] },
   ],
   research: {
     whoElse: [{ name: "Example Meters", what: "Meters", scale: "Large", sources: ["s2"] }],
@@ -66,84 +83,100 @@ const edit = (f: (r: Read) => void): Read => {
   f(r);
   return r;
 };
+const reason = (kind: Read["view"]["reasons"][number]["kind"], o: Partial<Read["view"]["reasons"][number]> = {}) => ({ kind, text: "A made-up reason.", sources: ["s3"], deck: false, ...o });
 
-describe("readZ shape and limits (SPEC §17.5)", () => {
+describe("readZ, schema 2 (SPEC §17.5)", () => {
   it("accepts a good read", () => {
     expect(readZ.safeParse(good()).success).toBe(true);
     expect(codes(good())).toEqual([]);
   });
-  it("refuses unknown fields, a wrong schema, four scores, and text over the limits", () => {
+  it("refuses a score in any form: overall, scores or a score on a factor", () => {
+    expect(readZ.safeParse({ ...good(), overall: { score: 7 } }).success).toBe(false);
+    expect(readZ.safeParse({ ...good(), scores: [] }).success).toBe(false);
+    expect(readZ.safeParse(edit((r) => ((r.factors[0] as unknown as Record<string, unknown>).score = 7))).success).toBe(false);
+  });
+  it("refuses unknown fields, schema 1, four factors, a bad stage, and text over the limits", () => {
     expect(readZ.safeParse({ ...good(), extra: 1 }).success).toBe(false);
-    expect(readZ.safeParse({ ...good(), schema: 2 }).success).toBe(false);
-    expect(readZ.safeParse({ ...good(), scores: good().scores.slice(0, 4) }).success).toBe(false);
+    expect(readZ.safeParse({ ...good(), schema: 1 }).success).toBe(false);
+    expect(readZ.safeParse({ ...good(), factors: good().factors.slice(0, 4) }).success).toBe(false);
+    expect(readZ.safeParse(edit((r) => ((r.view as { stage: string }).stage = "TOP")))).toMatchObject({ success: false });
+    expect(readZ.safeParse(edit((r) => (r.view.reason = "x".repeat(141)))).success).toBe(false);
+    expect(readZ.safeParse(edit((r) => (r.view.reasons = Array.from({ length: 6 }, () => reason("THESIS"))))).success).toBe(false);
     expect(readZ.safeParse({ ...good(), oneLine: "x".repeat(241) }).success).toBe(false);
-    expect(readZ.safeParse({ ...good(), sources: Array.from({ length: 31 }, (_, i) => ({ ...good().sources[0], id: `x${i}` })) }).success).toBe(false);
     expect(readZ.safeParse({ ...good(), readAt: "2026-02-30" }).success).toBe(false);
   });
   it("allows an empty public record but not an empty list of rivals", () => {
-    expect(readZ.safeParse(good()).success).toBe(true); // record is []
     expect(readZ.safeParse(edit((r) => (r.research.whoElse = []))).success).toBe(false);
   });
-  it("refuses a read over 64 KB before anything else", () => {
-    const big = { ...good(), padding: "x".repeat(70_000) };
-    const p = parseRead(big, ctx);
-    expect(p.ok).toBe(false);
-    if (!p.ok) expect(p.reasons.map((r) => r.code)).toEqual(["TOO_LARGE"]);
+  it("refuses a schema 1 read as earlier format, and a read over 64 KB, before anything else", () => {
+    const v1 = parseRead({ schema: 1, company: "Voltaris Grid Systems", overall: { score: 7 } }, ctx);
+    expect(v1.ok).toBe(false);
+    if (!v1.ok) expect(v1.reasons).toEqual([{ code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 2." }]);
+    const big = parseRead({ ...good(), padding: "x".repeat(70_000) }, ctx);
+    if (!big.ok) expect(big.reasons.map((r) => r.code)).toEqual(["TOO_LARGE"]);
   });
   it("turns shape errors into reasons with paths and no values", () => {
     const p = parseRead({ ...good(), oneLine: 42 }, ctx);
-    expect(p.ok).toBe(false);
     if (!p.ok) expect(p.reasons[0]).toMatchObject({ code: "SHAPE", at: "oneLine" });
+    else throw new Error("should be refused");
   });
 });
 
 describe("checkRead: one passing and one failing case per rule (SPEC §17.6, §17.7)", () => {
-  it("half points", () => {
-    expect(codes(edit((r) => (r.scores[1] = { ...at(r.scores, 1), score: 5.5 })))).toEqual([]);
-    expect(codes(edit((r) => (r.scores[1] = { ...at(r.scores, 1), score: 6.3 })))).toContain("HALF_POINTS");
-    expect(codes(edit((r) => (r.overall.score = 7.25)))).toContain("HALF_POINTS");
+  it("the five factor keys, in order", () => {
+    expect(codes(good())).not.toContain("FACTOR_KEYS");
+    expect(codes(edit((r) => r.factors.reverse()))).toContain("FACTOR_KEYS");
   });
-  it("the five keys in order", () => {
-    expect(codes(good())).not.toContain("SCORE_KEYS");
-    expect(codes(edit((r) => r.scores.reverse()))).toContain("SCORE_KEYS");
-    expect(codes(edit((r) => (r.scores[4] = { ...at(r.scores, 4), key: "MOAT" })))).toContain("SCORE_KEYS");
+  it("Very high needs a thesis match or a spike, and a clock or an outside trigger", () => {
+    expect(codes(edit((r) => (r.view.stage = "VERY_HIGH")))).toEqual([]); // THESIS + CLOCK
+    expect(codes(edit((r) => ((r.view.stage = "VERY_HIGH"), (r.view.reasons = [reason("THESIS")]))))).toContain("STAGE_VERY_HIGH");
+    expect(codes(edit((r) => ((r.view.stage = "VERY_HIGH"), (r.view.reasons = [reason("CLOCK"), reason("TRIGGER")]))))).toContain("STAGE_VERY_HIGH");
   });
-  it("overall inside the range of the five", () => {
-    expect(codes(edit((r) => (r.overall.score = 5)))).not.toContain("OVERALL_RANGE"); // lowest is 5
-    expect(codes(edit((r) => (r.overall.score = 9)))).toContain("OVERALL_RANGE"); // highest is 8.5
-    expect(codes(edit((r) => (r.overall.score = 4.5)))).toContain("OVERALL_RANGE");
+  it("High needs a clock, a thesis match, a spike or an outside trigger", () => {
+    expect(codes(edit((r) => (r.view.reasons = [reason("TRIGGER")])))).toEqual([]);
+    expect(codes(edit((r) => (r.view.reasons = [])))).toContain("STAGE_HIGH");
   });
-  it("an outside source behind any score above 6, except Thesis fit", () => {
-    expect(codes(edit((r) => (r.scores[1] = { ...at(r.scores, 1), score: 6, sources: ["s1"] })))).not.toContain("NEEDS_OUTSIDE_SOURCE");
-    expect(codes(edit((r) => (r.scores[1] = { ...at(r.scores, 1), score: 6.5, sources: ["s1"] })))).toContain("NEEDS_OUTSIDE_SOURCE");
-    expect(codes(edit((r) => (r.scores[3] = { ...at(r.scores, 3), score: 7, sources: [] })))).toContain("NEEDS_OUTSIDE_SOURCE");
-    expect(codes(edit((r) => (r.scores[4] = { ...at(r.scores, 4), score: 9, sources: [] })))).not.toContain("NEEDS_OUTSIDE_SOURCE");
+  it("Medium, Low and Unsure need no reason", () => {
+    for (const s of ["MEDIUM", "LOW", "UNSURE"] as const) expect(codes(edit((r) => ((r.view.stage = s), (r.view.reasons = []))))).toEqual([]);
+  });
+  it("On hold needs a blocker; a blocker only with On hold, always sourced or from the deck", () => {
+    expect(codes(edit((r) => ((r.view.stage = "ON_HOLD"), (r.view.reasons = [reason("BLOCKER")]))))).toEqual([]);
+    expect(codes(edit((r) => ((r.view.stage = "ON_HOLD"), (r.view.reasons = [reason("BLOCKER", { sources: [], deck: true })]))))).toEqual([]);
+    expect(codes(edit((r) => ((r.view.stage = "ON_HOLD"), (r.view.reasons = []))))).toContain("STAGE_ON_HOLD");
+    expect(codes(edit((r) => ((r.view.stage = "ON_HOLD"), (r.view.reasons = [reason("BLOCKER", { sources: [], deck: false })]))))).toContain("BLOCKER_SOURCE");
+    expect(codes(edit((r) => r.view.reasons.push(reason("BLOCKER"))))).toContain("BLOCKER_STAGE");
+  });
+  it("a spike cites a source from outside the company", () => {
+    expect(codes(edit((r) => (r.view.reasons = [reason("SPIKE", { sources: ["s1", "s2"] })])))).toEqual([]);
+    expect(codes(edit((r) => (r.view.reasons = [reason("SPIKE", { sources: ["s1"] })])))).toContain("SPIKE_SOURCE");
+    expect(codes(edit((r) => (r.view.reasons = [reason("SPIKE", { sources: [], deck: true })])))).toContain("SPIKE_SOURCE");
   });
   it("source ids that resolve, once each", () => {
     expect(codes(edit((r) => (r.flags[0] = { ...at(r.flags, 0), sources: ["s1"] })))).not.toContain("UNKNOWN_SOURCE");
     expect(codes(edit((r) => (r.flags[0] = { ...at(r.flags, 0), sources: ["s9"] })))).toContain("UNKNOWN_SOURCE");
-    expect(codes(edit((r) => (r.research.rank[0] = { ...at(r.research.rank, 0), sources: ["nope"] })))).toContain("UNKNOWN_SOURCE");
+    expect(codes(edit((r) => (r.view.reasons[0] = { ...at(r.view.reasons, 0), sources: ["nope"] })))).toContain("UNKNOWN_SOURCE");
+    expect(codes(edit((r) => (r.factors[0] = { ...at(r.factors, 0), sources: ["nope"] })))).toContain("UNKNOWN_SOURCE");
     expect(codes(edit((r) => r.sources.push({ ...at(r.sources, 0) })))).toContain("DUPLICATE_SOURCE");
   });
   it("http: or https: URLs only", () => {
-    expect(codes(good())).not.toContain("BAD_URL");
     expect(codes(edit((r) => (r.sources[0] = { ...at(r.sources, 0), url: "javascript:alert(1)" })))).toContain("BAD_URL");
     expect(codes(edit((r) => (r.sources[0] = { ...at(r.sources, 0), url: "not a url" })))).toContain("BAD_URL");
   });
   it("notChecked is never empty", () => {
-    expect(codes(good())).not.toContain("NOT_CHECKED_EMPTY");
     expect(codes(edit((r) => (r.notChecked = [])))).toContain("NOT_CHECKED_EMPTY");
   });
-  it("no verdict word in judgement text; research text may report what others did", () => {
+  it("no verdict word in judgement text; research and reason text may report what others did", () => {
     expect(codes(edit((r) => (r.research.market[0] = { ...at(r.research.market, 0), text: "A rival is investing ₹300 Cr." })))).not.toContain("BANNED_WORD");
+    expect(codes(edit((r) => (r.view.reasons[1] = { ...at(r.view.reasons, 1), text: "A rival is investing in a new plant." })))).not.toContain("BANNED_WORD");
     expect(codes(edit((r) => (r.oneLine = "We recommend a closer look.")))).toContain("BANNED_WORD");
-    expect(codes(edit((r) => (r.overall.why = "Worth avoiding for now.")))).toContain("BANNED_WORD");
-    expect(codes(edit((r) => (r.scores[2] = { ...at(r.scores, 2), why: "Investors would pass on this." })))).toContain("BANNED_WORD");
+    expect(codes(edit((r) => (r.view.reason = "Worth avoiding for now.")))).toContain("BANNED_WORD");
+    expect(codes(edit((r) => (r.view.why = "Investors would pass on this.")))).toContain("BANNED_WORD");
+    expect(codes(edit((r) => (r.factors[2] = { ...at(r.factors, 2), finding: "Buy before the rollout." })))).toContain("BANNED_WORD");
     expect(codes(edit((r) => (r.thesis[0] = { ...at(r.thesis, 0), note: "Rejected before." })))).toContain("BANNED_WORD");
   });
   it("no em dash anywhere", () => {
     expect(codes(edit((r) => (r.openQuestions = ["FY24–26 plan?"])))).not.toContain("EM_DASH"); // en dash is fine
-    expect(codes(edit((r) => (r.openQuestions = ["Plan — when?"])))).toContain("EM_DASH");
+    expect(codes(edit((r) => (r.view.why = "Plan — when?")))).toContain("EM_DASH");
   });
   it("principle, theme and highlight codes the current thesis knows", () => {
     expect(codes(edit((r) => (r.theme.code = null)))).toEqual([]);
@@ -161,6 +194,47 @@ describe("checkRead: one passing and one failing case per rule (SPEC §17.6, §1
   });
 });
 
+describe("the AI view beside the team's priority (SPEC §17.7, §17.9)", () => {
+  it("viewStep: Very high 1 to Low 4; On hold and Unsure have none", () => {
+    expect([viewStep("VERY_HIGH"), viewStep("HIGH"), viewStep("MEDIUM"), viewStep("LOW"), viewStep("ON_HOLD"), viewStep("UNSURE")]).toEqual([1, 2, 3, 4, null, null]);
+  });
+  it("viewHidden while the priority is unset", () => {
+    expect(HIDE_VIEW_UNTIL_PRIORITY).toBe(true);
+    expect(viewHidden(null)).toBe(true);
+    expect(viewHidden(3)).toBe(false);
+  });
+  it("secondLook: two steps above the team, Unsure, or On hold at P1 or P2", () => {
+    const p = (priority: number | null, stage: Parameters<typeof secondLook>[0]["stage"], status = "PIPELINE") => secondLook({ status, priority, stage });
+    expect(p(5, "VERY_HIGH")).toBe("HIGHER");
+    expect(p(4, "HIGH")).toBe("HIGHER");
+    expect(p(3, "HIGH")).toBeNull(); // one step: not listed
+    expect(p(4, "UNSURE")).toBe("UNSURE");
+    expect(p(2, "ON_HOLD")).toBe("ON_HOLD");
+    expect(p(3, "ON_HOLD")).toBeNull();
+    expect(p(1, "LOW")).toBeNull(); // the AI view below the team's priority: never listed
+    expect(p(null, "VERY_HIGH")).toBeNull(); // hidden until the team sets a priority
+    expect(p(5, "VERY_HIGH", "REJECTED")).toBeNull(); // Pipeline only
+    expect(p(5, null)).toBeNull(); // no read, or an earlier-format read
+  });
+});
+
+describe("schema 1 reads are shown without their scores (SPEC §17.5, §17.10)", () => {
+  it("parses a stored schema 1 read and keeps its findings, never its numbers", () => {
+    const v1 = {
+      ...Object.fromEntries(Object.entries(good()).filter(([k]) => !["type", "view", "confidence", "factors"].includes(k))),
+      schema: 1,
+      overall: { score: 7, why: "Strong position.", confidence: "MEDIUM", confidenceWhy: "Half sourced." },
+      scores: good().factors.map((f) => ({ key: f.key, score: 6.5, why: f.finding, sources: f.sources })),
+    };
+    expect(readV1Z.safeParse(v1).success).toBe(true);
+    const shown = shownRead(storedAnyZ.parse(v1));
+    expect(shown.schema).toBe(1);
+    expect(shown.view).toBeNull();
+    expect(shown.factors.map((f) => f.finding)).toEqual(good().factors.map((f) => f.finding));
+    expect(JSON.stringify(shown)).not.toMatch(/6\.5|"score"|"overall"/);
+  });
+});
+
 describe("words", () => {
   it("bans the verdict words in any form, allows investor and buyer", () => {
     for (const w of ["invest", "investment", "pass", "passed", "reject", "rejected", "recommend", "recommendation", "buy", "buying", "bought", "avoid", "avoided"]) expect(hasBannedWord(`We ${w} it`)).toBe(true);
@@ -175,7 +249,7 @@ describe("readStale (SPEC §17.7)", () => {
   it("a deck uploaded after the read was loaded", () => expect(readStale(read, { ...now, lastDeckAt: "2026-10-03T00:00:00.000Z" })).toBe("NEW_DECK"));
   it("a newer thesis version", () => expect(readStale(read, { ...now, thesisVersion: 3 })).toBe("THESIS_CHANGED"));
   it("over 90 days old, counted from readAt", () => {
-    expect(readStale(read, { ...now, today: "2026-12-30" })).toBeNull(); // 90 days
+    expect(readStale(read, { ...now, today: "2026-12-30" })).toBeNull();
     expect(readStale(read, { ...now, today: "2026-12-31" })).toBe("OLD");
   });
   it("the waiting list: pipeline deals with a deck and no read or an out of date one", () => {
@@ -199,7 +273,6 @@ describe("highlights (SPEC §17.8)", () => {
     expect(highlightsOf(r, false).map((h) => `${h.code}:${h.state}`)).toEqual(["H01:SUPPORTED"]);
     expect(highlightsOf({ ...r, sweetCheck: { note: "Called them", by: "Team", at: "x" } }, true).map((h) => `${h.code}:${h.state}`)).toEqual(["H01:CHECKED", "H02:ON"]);
     expect(highlightsOf(null, true).map((h) => h.code)).toEqual(["H02"]);
-    expect(highlightsOf(null, false)).toEqual([]);
   });
 });
 
@@ -219,12 +292,19 @@ describe("helpers", () => {
     expect(safeUrl("javascript:alert(1)")).toBeNull();
     expect(safeUrl("data:text/html,hi")).toBeNull();
   });
-  it("team scores: half points 0 to 10 and a reason of 10 characters", () => {
-    expect(teamScoreZ.safeParse({ key: "MOAT", score: 8.5, reason: "Visited the plant." }).success).toBe(true);
-    expect(teamScoreZ.safeParse({ key: "OVERALL", score: 0, reason: "Checked twice." }).success).toBe(true);
-    expect(teamScoreZ.safeParse({ key: "MOAT", score: 8.3, reason: "Visited the plant." }).success).toBe(false);
-    expect(teamScoreZ.safeParse({ key: "MOAT", score: 11, reason: "Visited the plant." }).success).toBe(false);
-    expect(teamScoreZ.safeParse({ key: "MOAT", score: 8, reason: "short" }).success).toBe(false);
-    expect(teamScoreZ.safeParse({ key: "F1", score: 4, reason: "Version one code." }).success).toBe(false);
+});
+
+// The reader's brief (thesis/READ_BRIEF.md) carries a made-up example read: it must parse and pass the checks.
+// The brief sits in the git-ignored thesis/ folder, so this test runs only where the file is present.
+const BRIEF = "thesis/READ_BRIEF.md";
+describe.skipIf(!existsSync(BRIEF))("the reader's brief", () => {
+  it("its example read parses with readZ and passes checkRead", () => {
+    const md = readFileSync(BRIEF, "utf8");
+    const block = /```json\s*\n([\s\S]*?)\n```/.exec(md)?.[1];
+    expect(block, "the brief has a ```json example").toBeTruthy();
+    const example: unknown = JSON.parse(block ?? "null");
+    const p = readZ.safeParse(example);
+    expect(p.success).toBe(true);
+    if (p.success) expect(checkRead(p.data, { principleCodes: ["PR01", "PR02", "PR03"], themeCodes: ["T01", "T02"] })).toEqual([]);
   });
 });

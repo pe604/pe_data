@@ -49,6 +49,8 @@ test("assigning PE moves Not Assigned to Call Pending, and new names can be adde
   await page.goto("/");
   await addByName(page, name);
   const r = row(page, name);
+  // The popover closes on a page scroll; centre the row first so its suggestions open without one.
+  await r.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await r.locator("td.c-pe").click();
   const pop = page.locator(".pop");
   const input = pop.getByRole("textbox", { name: "Assigned PE" });
