@@ -5,6 +5,8 @@ import {
   checkPlan,
   defaultPlan,
   fmtMetric,
+  growthTable,
+  latestMonth,
   linesKey,
   metricValue,
   monthsOf,
@@ -114,6 +116,37 @@ describe("dashboard figures", () => {
     expect(monthsOf("FY27-Q2")).toEqual({ from: "2026-07", to: "2026-09" });
     expect(monthsOf("FY27")).toEqual({ from: "2026-04", to: "2027-03" });
     expect(monthsOf("2026-07")).toBeNull();
+  });
+});
+
+describe("compounded growth, as Screener shows it", () => {
+  it("compounds from the latest full year, TTM from the last eight quarters, nothing from a loss", () => {
+    const yr = (xs: Record<string, number>) => xs;
+    const g = [
+      line({ id: "r", std: "REV_OPS", values: yr({ FY21: 100, FY22: 110, FY23: 121, FY24: 133.1, FY25: 146.41, FY26: 161.051 }) }),
+      line({ id: "p", std: "PAT", values: yr({ FY25: -5, FY26: 10 }) }),
+      line({
+        id: "e",
+        std: "EBITDA",
+        values: { "FY26-Q1": 10, "FY26-Q2": 10, "FY26-Q3": 10, "FY26-Q4": 10, "FY27-Q1": 12, "FY27-Q2": 12, "FY27-Q3": 12, "FY27-Q4": 12 },
+      }),
+    ];
+    const quarters = ["FY26-Q1", "FY26-Q2", "FY26-Q3", "FY26-Q4", "FY27-Q1", "FY27-Q2", "FY27-Q3", "FY27-Q4"];
+    const rows = growthTable(g, quarters, ["FY21", "FY22", "FY23", "FY24", "FY25", "FY26", "FY27"]);
+    const rev = rows.find((r) => r.label === "Revenue");
+    expect(rev?.year).toBe("FY26");
+    expect(rev?.y1).toBeCloseTo(10);
+    expect(rev?.y3).toBeCloseTo(10);
+    expect(rev?.y5).toBeCloseTo(10);
+    expect(rev?.ttm).toBeNull();
+    const e = rows.find((r) => r.label === "EBITDA");
+    expect(e?.ttm).toBeCloseTo(20);
+    expect(e?.year).toBe("FY27"); // a year from its four quarters
+    expect(e?.y1).toBeCloseTo(20);
+    expect(rows.find((r) => r.label === "PAT")).toBeUndefined(); // only growth out of a loss: none
+  });
+  it("knows the latest month with a figure", () => {
+    expect(latestMonth(lines)).toBe("2026-09");
   });
 });
 

@@ -326,6 +326,71 @@ export function bridgeSteps(lines: StatementLine[], period: string): BridgeStep[
   return steps;
 }
 
+// ─── Growth (Screener's "compounded growth") ────────────────────────────────
+
+export interface GrowthRow {
+  label: string;
+  /** Last four quarters against the four before, % */
+  ttm: number | null;
+  /** Compounded annual growth over 1, 3 and 5 financial years to the latest full year, % */
+  y1: number | null;
+  y3: number | null;
+  y5: number | null;
+  /** The latest full year used */
+  year: string | null;
+}
+
+const GROWTH_LINES: [string, string][] = [
+  ["REV_OPS", "Revenue"],
+  ["EBITDA", "EBITDA"],
+  ["PAT", "PAT"],
+];
+
+/**
+ * Compounded growth of revenue, EBITDA and PAT (SPEC §15.17 phase 3), from figures saved or worked out: TTM is the
+ * last four quarters against the four before; 1, 3 and 5 years compound from the latest financial year with a full
+ * figure. Growth from or to a loss means nothing and shows as none. Rows with no growth at all are left out.
+ */
+export function growthTable(lines: StatementLine[], quarters: string[], years: string[]): GrowthRow[] {
+  const rows: GrowthRow[] = [];
+  for (const [code, label] of GROWTH_LINES) {
+    const l = lines.find((x) => x.std === code && x.kind === "FLOW");
+    if (!l) continue;
+    const v = (p: string | null) => (p ? (figure(l, p)?.value ?? null) : null);
+    const cagr = (a: number | null, b: number | null, n: number) => (a !== null && b !== null && a > 0 && b > 0 ? (Math.pow(a / b, 1 / n) - 1) * 100 : null);
+    const lastQ = lastWith(quarters, v);
+    let ttm: number | null = null;
+    if (lastQ) {
+      const sum = (from: number) => {
+        const vs = [0, 1, 2, 3].map((k) => v(periodBefore(lastQ, from + k)));
+        return vs.every((x) => x !== null) ? (vs as number[]).reduce((a, b) => a + b, 0) : null;
+      };
+      ttm = cagr(sum(0), sum(4), 1);
+    }
+    const year = lastWith(years, v);
+    const row: GrowthRow = {
+      label,
+      ttm,
+      y1: year ? cagr(v(year), v(periodBefore(year, 1)), 1) : null,
+      y3: year ? cagr(v(year), v(periodBefore(year, 3)), 3) : null,
+      y5: year ? cagr(v(year), v(periodBefore(year, 5)), 5) : null,
+      year,
+    };
+    if ([row.ttm, row.y1, row.y3, row.y5].some((x) => x !== null)) rows.push(row);
+  }
+  return rows;
+}
+
+/** The latest month any line has a figure for (how fresh the numbers are). */
+export function latestMonth(lines: StatementLine[]): string | null {
+  let best: string | null = null;
+  for (const l of lines) for (const p of Object.keys(l.values)) {
+    const m = endMonth(p);
+    if (m && (!best || m > best)) best = m;
+  }
+  return best;
+}
+
 /** The last period in the list where a metric has a figure. */
 export function lastWith(periods: string[], f: (p: string) => number | null): string | null {
   for (let i = periods.length - 1; i >= 0; i--) if (f(periods[i] ?? "") !== null) return periods[i] ?? null;

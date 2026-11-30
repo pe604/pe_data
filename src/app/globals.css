@@ -1456,4 +1456,15 @@ table.grid{min-width:1240px}
 .bridge-up{fill:var(--green);opacity:.6}
 .bridge-down{fill:var(--brick);opacity:.55}
 .bridge-link{stroke:var(--rule);stroke-width:1;stroke-dasharray:2 2}
+.db-status{margin:-4px 0 0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.db-issues{color:var(--amber);font-size:12.5px}
+.db-tile-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin-top:2px}
+.db-growth td.db-up{color:var(--green)}
+.db-growth td.db-down{color:var(--brick)}
+.db-growth th[scope="row"]{min-width:90px}
+.db-cards{grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}
+.db-card .chart{max-height:230px}
+.db-card.nb-split .nb-split-grid .chart{max-height:220px}
+.db-card .nb-split-grid{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+@media (max-width:760px){.db-cards{grid-template-columns:1fr}.db-card .nb-split-grid{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:no-preference){.chart-pick .chart-bar{transition:fill .12s}}

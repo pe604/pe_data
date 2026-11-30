@@ -211,6 +211,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             grain={state.grain}
             stored={d.plan}
             canPlan={d.canPlan}
+            openIssues={d.openIssues}
+            onIssues={() => set({ tab: "issues" })}
             onDrill={(r) => set({ grain: "M", from: r.from, to: r.to })}
             onChanged={() => setVersion((n) => n + 1)}
           />

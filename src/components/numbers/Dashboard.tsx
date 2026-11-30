@@ -7,20 +7,23 @@ import {
   change,
   defaultPlan,
   fmtMetric,
+  growthTable,
   lastWith,
+  latestMonth,
   metricUnit,
   metricValue,
   monthsOf,
   periodBefore,
   YEAR_BACK,
   type DashPlan,
+  type GrowthRow,
   type Metric,
   type MetricUnit,
   type PlanChart,
 } from "@/lib/domain/dashPlan";
 import { periodLabel, periodMonths } from "@/lib/domain/misHistory";
-import { figure, partsTree, type Grain, type StatementLine } from "@/lib/domain/statements";
-import { Bridge, Donut, SPLIT_COLOURS, StackedBars, TrendChart } from "../charts/charts";
+import { figure, partsTree, periodsFor, type Grain, type StatementLine } from "@/lib/domain/statements";
+import { Bridge, Donut, Sparkline, SPLIT_COLOURS, StackedBars, TrendChart } from "../charts/charts";
 import { useStore } from "../store";
 
 // Company numbers, phase 3 (SPEC §15.17): the dashboard on the Overview tab. The plan (from the model, checked by
@@ -55,9 +58,14 @@ export function Dashboard({
   grain,
   stored,
   canPlan,
+  openIssues,
+  onIssues,
   onDrill,
   onChanged,
 }: {
+  openIssues: number;
+  /** Open the Data issues tab */
+  onIssues: () => void;
   companyId: string;
   lines: StatementLine[];
   entity: string;
@@ -77,6 +85,8 @@ export function Dashboard({
   const byId = useMemo(() => new Map(lines.map((l) => [l.id, l])), [lines]);
   const kids = useMemo(() => partsTree(lines, periods), [lines, periods]);
   const headers = periods.map(periodLabel);
+  const growth = useMemo(() => growthTable(lines, periodsFor("Q", lines), periodsFor("Y", lines)), [lines]);
+  const fresh = useMemo(() => latestMonth(lines), [lines]);
 
   const planAgain = async () => {
     setBusy(true);
@@ -129,6 +139,16 @@ export function Dashboard({
           )}
         </div>
       </div>
+      <p className="db-status">
+        {fresh && <span>Figures to {periodLabel(fresh)}</span>}
+        {openIssues > 0 ? (
+          <button type="button" className="linkbtn db-issues" onClick={onIssues}>
+            {openIssues} open data {openIssues === 1 ? "issue" : "issues"}
+          </button>
+        ) : (
+          <span className="muted">No open data issues</span>
+        )}
+      </p>
 
       <div className="nb-tiles" role="group" aria-label="Key metrics">
         {plan.metrics.map((m) => {
@@ -148,7 +168,10 @@ export function Dashboard({
                 {grain !== "Y" && <Change c={change(v, at(prev), unit)} vs={PREV_LABEL[grain]} />}
                 <Change c={change(v, at(yoy), unit)} vs="YoY" />
               </span>
-              <span className="sub">{p ? periodLabel(p) : "No figure in this range"}</span>
+              <span className="db-tile-foot">
+                <span className="sub">{p ? periodLabel(p) : "No figure in this range"}</span>
+                <Sparkline values={periods.slice(-8).map((q) => at(q))} />
+              </span>
               {entity === "" && <RemoveButton label={m.label} onRemove={() => void remove({ what: "metric", id: m.id })} />}
             </div>
           );
@@ -156,6 +179,7 @@ export function Dashboard({
       </div>
 
       <div className="nb-cards db-cards">
+        {growth.length > 0 && <GrowthCard rows={growth} />}
         {plan.charts.map((c, i) => (
           <ChartCard
             key={`${c.type}-${c.metric ?? c.total ?? ""}-${i}`}
@@ -178,6 +202,56 @@ export function Dashboard({
         The tables are under P&amp;L, Balance sheet, Cash flow and Operating metrics.
       </p>
     </section>
+  );
+}
+
+/** Screener-style compounded growth: revenue, EBITDA and PAT over TTM, 1, 3 and 5 years. */
+function GrowthCard({ rows }: { rows: GrowthRow[] }) {
+  const year = rows.find((r) => r.year)?.year ?? null;
+  const cell = (v: number | null) => (
+    <td className={"num" + (v === null ? "" : v >= 0 ? " db-up" : " db-down")}>{v === null ? "–" : `${v >= 0 ? "" : "−"}${Math.abs(v).toFixed(1)}%`}</td>
+  );
+  return (
+    <figure className="nb-card db-card nb-split">
+      <figcaption>
+        <span className="nb-label">Compounded growth{year ? `, to ${periodLabel(year)}` : ""}</span>
+      </figcaption>
+      <div className="inv-scroll">
+        <table className="nb-table db-growth">
+          <thead>
+            <tr>
+              <th scope="col">
+                <span className="sr-only">Line</span>
+              </th>
+              <th scope="col" className="num">
+                TTM
+              </th>
+              <th scope="col" className="num">
+                1 year
+              </th>
+              <th scope="col" className="num">
+                3 years
+              </th>
+              <th scope="col" className="num">
+                5 years
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.label}>
+                <th scope="row">{r.label}</th>
+                {cell(r.ttm)}
+                {cell(r.y1)}
+                {cell(r.y3)}
+                {cell(r.y5)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="db-why">Growth a year, compounded, to the latest full year. TTM is the last four quarters against the four before. None where a loss is involved.</p>
+    </figure>
   );
 }
 
