@@ -13,6 +13,11 @@ describe("standard lines (SPEC §15.17)", () => {
     expect(stdFor("Interest (net)", "INR_CR", "FLOW", "P&L")?.code).toBe("FIN_COST");
     expect(stdFor("Total Income", "INR_CR", "FLOW", "P&L")?.code).toBe("TOTAL_INC");
     expect(stdFor("Total group debt", "INR_CR", "STOCK", "Debt")?.code).toBe("DEBT");
+    // Ind AS statement wording
+    expect(stdFor("Profit / (Loss) for the period before tax", "INR_CR", "FLOW", "P&L")?.code).toBe("PBT");
+    expect(stdFor("Profit /( Loss ) for the period after tax", "INR_CR", "FLOW", "P&L")?.code).toBe("PAT");
+    expect(stdFor("Total Tax", "INR_CR", "FLOW", "P&L")?.code).toBe("TAX");
+    expect(stdFor("EBIDTA Margin %", "PCT", "RATIO", "P&L")?.code).toBe("EBITDA_PCT");
   });
   it("lets the unit decide between a margin amount and a margin %", () => {
     expect(stdFor("Gross margin", "INR_CR", "FLOW", "P&L")?.code).toBe("GROSS_PROFIT");
