@@ -147,6 +147,13 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   }, []);
 
   const openDrawer = useCallback((id: string, tab?: DrawerTab) => {
+    // An Invested company's numbers open full page (SPEC §15.17), wherever the link comes from.
+    if ((tab === "numbers" || tab === "mis") && rowsRef.current.find((c) => c.id === id)?.status === "INVESTED") {
+      setOpenId(null);
+      setNumbers({ companyId: id, entity: "", grain: "Q", from: null, to: null, tab: tab === "mis" ? "files" : "pnl" });
+      setSide("numbers");
+      return;
+    }
     setOpenId(id);
     if (tab) setDrawerTab(tab);
   }, []);

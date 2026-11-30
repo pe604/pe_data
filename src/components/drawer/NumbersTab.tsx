@@ -296,13 +296,16 @@ function NumbersTable({ v }: { v: NumbersView }) {
 export function NumbersTab({
   companyId,
   companyName,
-  files,
+  files = [],
   reload,
+  embedded = false,
 }: {
   companyId: string;
   companyName: string;
-  files: FileItem[];
-  reload: () => Promise<void>;
+  files?: FileItem[];
+  reload?: () => Promise<void>;
+  /** Inside the full-page view (SPEC §15.17): no uploads section and no Open full view button */
+  embedded?: boolean;
 }) {
   const { openResults, openNumbers, toast } = useStore();
   const [version, setVersion] = useState(0);
@@ -354,26 +357,26 @@ export function NumbersTab({
                 Copy table
               </button>
             )}
-            <button className="btn sm primary" type="button" onClick={() => openNumbers(companyId)}>
-              Open full view
-            </button>
-            <button
-              className="btn sm"
-              type="button"
-              onClick={() => openResults(companyId)}
-            >
-              Make result
-            </button>
+            {!embedded && (
+              <button className="btn sm primary" type="button" onClick={() => openNumbers(companyId)}>
+                Open full view
+              </button>
+            )}
+            {!embedded && (
+              <button className="btn sm" type="button" onClick={() => openResults(companyId)}>
+                Make result
+              </button>
+            )}
           </div>
         </div>
-        <DataIssues companyId={companyId} version={version} onFixed={() => setVersion((n) => n + 1)} />
+        {!embedded && <DataIssues companyId={companyId} version={version} onFixed={() => setVersion((n) => n + 1)} />}
         {!data || !v ? (
           <p className="muted">Loading…</p>
         ) : !hasFigures ? (
           <p className="muted nb-empty">
             {data.setup.lines.length
               ? "No figures in the last 8 quarters."
-              : "No figures yet. Upload an MIS below (it's read automatically), or paste figures from Excel under Edit figures."}
+              : embedded ? "No figures yet. Upload an MIS under Files and figures; it is read and saved automatically." : "No figures yet. Upload an MIS below (it's read automatically), or paste figures from Excel under Edit figures."}
           </p>
         ) : (
           <>
@@ -428,12 +431,14 @@ export function NumbersTab({
           </>
         )}
       </section>
-      <MisSection
-        companyId={companyId}
-        files={files}
-        reload={reload}
-        onFiguresChanged={() => setVersion((n) => n + 1)}
-      />
+      {!embedded && reload && (
+        <MisSection
+          companyId={companyId}
+          files={files}
+          reload={reload}
+          onFiguresChanged={() => setVersion((n) => n + 1)}
+        />
+      )}
     </div>
   );
 }

@@ -13,9 +13,11 @@ export const GRAIN_LABELS: Record<Grain, string> = { M: "Monthly", Q: "Quarterly
 /** How many periods a fresh view shows (SPEC §15.17): 12 months, 8 quarters or 5 years. */
 export const DEFAULT_SPAN: Record<Grain, number> = { M: 12, Q: 8, Y: 5 };
 
-export const TABS = ["overview", "pnl", "bs", "cf", "ops", "issues"] as const;
+export const TABS = ["overview", "pnl", "bs", "cf", "ops", "issues", "files"] as const;
 export type Tab = (typeof TABS)[number];
-export const TAB_LABELS: Record<Tab, string> = { overview: "Overview", pnl: "P&L", bs: "Balance sheet", cf: "Cash flow", ops: "Operating metrics", issues: "Data issues" };
+/** The tabs that are statement tables. */
+export type TableTab = Exclude<Tab, "overview" | "issues" | "files">;
+export const TAB_LABELS: Record<Tab, string> = { overview: "Overview", pnl: "P&L", bs: "Balance sheet", cf: "Cash flow", ops: "Operating metrics", issues: "Data issues", files: "Files and figures" };
 
 /** A line as the tables need it. */
 export interface StatementLine extends LineData {
@@ -110,7 +112,7 @@ const CF_SECTION = /cash ?flow/;
 const PL_SECTION = /^(p and l|pl|profit and loss|income statement|statement of profit and loss|summary|financials|financial summary|key financials|financial highlights)\b/;
 
 /** Which tab a line belongs to: its standard line's statement, else its section's. */
-export function tabOf(l: Pick<StatementLine, "std" | "section" | "kind" | "unit">): Exclude<Tab, "overview" | "issues"> {
+export function tabOf(l: Pick<StatementLine, "std" | "section" | "kind" | "unit">): TableTab {
   const std = stdByCode(l.std);
   if (std) return std.section === "P&L" ? "pnl" : std.section === "Balance sheet" ? "bs" : "cf";
   const s = lineKey(l.section);
@@ -202,7 +204,7 @@ export function partsTree(lines: StatementLine[], periods: string[]): Map<string
  */
 export function buildTable(
   all: StatementLine[],
-  tab: Exclude<Tab, "overview" | "issues">,
+  tab: TableTab,
   periods: string[],
   issues: ReadonlySet<string> = new Set(),
   ttm = false,

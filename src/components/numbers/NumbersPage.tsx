@@ -16,7 +16,11 @@ import {
   type Tab,
   type TableRow,
 } from "@/lib/domain/statements";
+import { getCompanyDetail } from "@/actions/companies";
+import type { FileItem } from "@/lib/domain/types";
 import { DataIssues } from "../drawer/DataIssues";
+import { MisSection } from "../drawer/MisSection";
+import { NumbersTab } from "../drawer/NumbersTab";
 import { useStore } from "../store";
 
 /** The view's state, kept in the address (SPEC §15.17) so a link opens the same view. */
@@ -66,7 +70,7 @@ function fmt(v: number | null, unit: TableRow["unit"]): string {
 
 /** Company numbers, full page (SPEC §15.17 phase 2): Screener-style tables by month, quarter or year, with drill-down. */
 export function NumbersPage({ state, setState, onBack }: { state: NumbersState; setState: (s: NumbersState) => void; onBack: () => void }) {
-  const { toast } = useStore();
+  const { toast, openResults } = useStore();
   const [data, setData] = useState<{ id: string; d: StatementsData } | null>(null);
   const [version, setVersion] = useState(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -90,12 +94,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const issues = useMemo(() => new Set(d?.issueKeys ?? []), [d]);
   const set = (patch: Partial<NumbersState>) => setState({ ...state, ...patch });
 
-  const tableTab = state.tab === "overview" || state.tab === "issues" ? null : state.tab;
+  const tableTab = state.tab === "overview" || state.tab === "issues" || state.tab === "files" ? null : state.tab;
   const rows = useMemo(() => (tableTab ? buildTable(lines, tableTab, shown, issues, state.grain === "Q") : []), [lines, tableTab, shown, issues, state.grain]);
-  const keyRows = useMemo(() => {
-    if (state.tab !== "overview") return [];
-    return [...buildTable(lines, "pnl", shown, issues), ...buildTable(lines, "bs", shown, issues)].filter((r) => r.key || r.kind === "MARGIN");
-  }, [lines, state.tab, shown, issues]);
   const range = defaultRange(state.grain, periods);
 
   const copy = async (list: TableRow[]) => {
@@ -165,6 +165,9 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
           </>
         )}
         <span className="tb-spacer" />
+        <button className="btn sm" type="button" onClick={() => openResults(state.companyId)}>
+          Make result
+        </button>
         {tableTab && rows.length > 0 && (
           <button className="btn sm" type="button" onClick={() => void copy(visible)}>
             Copy table
@@ -186,15 +189,21 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
         <div className="np-body">
           <DataIssues companyId={state.companyId} version={version} onFixed={() => setVersion((n) => n + 1)} startOpen />
         </div>
+      ) : state.tab === "files" ? (
+        <div className="np-body">
+          <FilesTab companyId={state.companyId} onChanged={() => setVersion((n) => n + 1)} />
+        </div>
       ) : !periods.length ? (
         <div className="empty">
           <h3>No figures yet</h3>
-          <p>Upload an MIS, statements or a result note in the company file (Numbers). They are read and saved automatically.</p>
+          <p>Upload an MIS, statements or a result note under Files and figures. They are read and saved automatically.</p>
+          <button className="btn" type="button" onClick={() => set({ tab: "files" })}>
+            Files and figures
+          </button>
         </div>
       ) : state.tab === "overview" ? (
         <div className="np-body">
-          <p className="hint">Key lines for the periods chosen. The company&apos;s own dashboard (how it makes money, its key metrics and charts) comes here next.</p>
-          <StatementTable rows={keyRows} periods={shown} ttm={false} open={open} setOpen={setOpen} onIssue={() => set({ tab: "issues" })} />
+          <NumbersTab companyId={state.companyId} companyName={d.company} embedded />
         </div>
       ) : rows.length ? (
         <div className="np-body">
@@ -315,4 +324,25 @@ function StatementTable({
       </div>
     </>
   );
+}
+
+/** Files and figures: the company's MIS, statements and result notes by quarter, their reads, and the editable grid. */
+function FilesTab({ companyId, onChanged }: { companyId: string; onChanged: () => void }) {
+  const [files, setFiles] = useState<FileItem[] | null>(null);
+  const reload = useCallback(async () => {
+    const r = await getCompanyDetail(companyId).catch(() => null);
+    if (r?.ok) setFiles(r.data.files);
+    onChanged();
+  }, [companyId, onChanged]);
+  useEffect(() => {
+    let live = true;
+    void getCompanyDetail(companyId).then((r) => {
+      if (live && r.ok) setFiles(r.data.files);
+    });
+    return () => {
+      live = false;
+    };
+  }, [companyId]);
+  if (!files) return <p className="muted">Loading…</p>;
+  return <MisSection companyId={companyId} files={files} reload={reload} onFiguresChanged={onChanged} />;
 }

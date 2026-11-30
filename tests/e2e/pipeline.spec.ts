@@ -421,16 +421,20 @@ test("quarterly tracker: upload MIS and result note from the table, view them in
   // No MIS due date in the tracker any more.
   await expect(page.getByRole("button", { name: /MIS due/ })).toHaveCount(0);
 
-  // Company file: both files listed under the quarter, viewable and downloadable.
+  // The company's numbers open full page on Files and figures (SPEC §15.17): both files under the quarter, viewable.
   await page.getByRole("button", { name: "Mokobara", exact: true }).click();
-  await expect(drawer.getByRole("tab", { name: "Numbers" })).toHaveAttribute("aria-selected", "true");
-  const q = drawer.locator(".qfiles-q").first();
+  await expect(page.getByRole("tab", { name: "Files and figures" })).toHaveAttribute("aria-selected", "true");
+  const q = page.locator(".np .qfiles-q").first();
   await expect(q).toContainText(quarterLabel(lastEndedQuarter(todayISO())));
   await expect(q).toContainText("mokobara-mis.pdf");
   await expect(q).toContainText("mokobara-result-note.pdf");
   await q.getByRole("button", { name: "View" }).first().click();
   await expect(page.locator(".pdf-frame")).toBeVisible();
   await page.keyboard.press("Escape");
+  // History is in the company file
+  await page.getByRole("button", { name: "Back to Invested" }).click();
+  await page.getByRole("tab", { name: "Portfolio" }).click();
+  await openCompany(page, "Mokobara");
   await drawer.getByRole("tab", { name: /Files/ }).click();
   await expect(page.locator(".hist")).toContainText("uploaded mokobara-mis.pdf (MIS,");
   await expect(page.locator(".hist")).toContainText("added contact Priya Shah (CFO)");
@@ -549,59 +553,61 @@ test("MIS figures: upload from the company file, build the figures history by ha
   await dlg.locator("details").getByRole("button", { name: "Add to Invested" }).click();
   await row(page, a).locator("td.c-amt").first().click();
   const drawer = page.locator(".drawer.open");
-  // Four tabs for an Invested company (SPEC §15.5).
+  // Four tabs for an Invested company (SPEC §15.5); Numbers opens the full page (SPEC §15.17).
   await expect(drawer.getByRole("tab")).toHaveText(["Overview", "Numbers", "Updates", /Files/]);
   await drawer.getByRole("tab", { name: "Numbers" }).click();
-  await expect(drawer.getByRole("heading", { name: "Quarterly files" })).toBeVisible();
-  await expect(drawer.locator(".nb-empty")).toContainText("No figures yet");
+  await expect(page.getByRole("heading", { name: "No figures yet" })).toBeVisible();
+  await page.getByRole("tab", { name: "Files and figures" }).click();
+  const np = page.locator(".np");
+  await expect(np.getByRole("heading", { name: "Quarterly files" })).toBeVisible();
 
   const wb = new ExcelJS.Workbook();
   wb.addWorksheet("P&L").addRow(["Revenue", 410.2, 431.8, 455.6]);
   const buffer = Buffer.from(await wb.xlsx.writeBuffer());
   const q = quarterLabel(lastEndedQuarter(todayISO()));
-  await drawer.locator('input[aria-label="MIS file"]').setInputFiles({
+  await np.locator('input[aria-label="MIS file"]').setInputFiles({
     name: "mis.xlsx",
     mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     buffer,
   });
   // Without an AI key the upload is kept and the reader says so; figures can still be entered by hand.
   await expect(page.locator(".toast")).toContainText("AI reading is not set up");
-  await expect(drawer.locator(".qfiles-q").first()).toContainText("mis.xlsx");
-  await drawer.locator("summary", { hasText: "Edit figures" }).click();
-  await expect(drawer.locator(".mf")).toContainText("No figures yet");
+  await expect(np.locator(".qfiles-q").first()).toContainText("mis.xlsx");
+  await np.locator("summary", { hasText: "Edit figures" }).click();
+  await expect(np.locator(".mf")).toContainText("No figures yet");
 
   // A file uploaded as MIS by mistake moves to Other files, and back.
-  await drawer.getByLabel("Move mis.xlsx to").selectOption("OTHER");
+  await np.getByLabel("Move mis.xlsx to").selectOption("OTHER");
   await expect(page.locator(".toast")).toContainText("Moved to Other files.");
-  await expect(drawer.locator(".qfiles-q").first().locator(".qfiles-row", { hasText: "Other files" })).toContainText("mis.xlsx");
-  await drawer.getByLabel("Move mis.xlsx to").selectOption("MIS");
+  await expect(np.locator(".qfiles-q").first().locator(".qfiles-row", { hasText: "Other files" })).toContainText("mis.xlsx");
+  await np.getByLabel("Move mis.xlsx to").selectOption("MIS");
   await expect(page.locator(".toast")).toContainText("Moved to MIS.");
 
   // Add a line and a quarter, then type figures into the grid.
   const pop = page.locator(".pop");
-  await drawer.getByRole("button", { name: "Add line" }).click();
+  await np.getByRole("button", { name: "Add line" }).click();
   await pop.getByLabel("Name").fill("Revenue");
   await pop.getByLabel("Section").fill("P&L");
   await pop.getByRole("button", { name: "Add line" }).click();
   await expect(page.locator(".toast")).toContainText("Line added.");
   const qKey = lastEndedQuarter(todayISO());
-  await drawer.getByRole("button", { name: "Add period" }).click();
+  await np.getByRole("button", { name: "Add period" }).click();
   await pop.getByLabel("Period").fill(qKey);
   await pop.getByRole("button", { name: "Add column" }).click();
-  const cell = drawer.getByRole("button", { name: `Revenue, ${q}` });
+  const cell = np.getByRole("button", { name: `Revenue, ${q}` });
   await cell.click();
   await pop.getByLabel("Figure").fill("(12.98)");
   await pop.getByRole("button", { name: "Save" }).click();
   await expect(cell).toHaveText("(12.98)");
 
   // Rename the line; the figure stays with it.
-  await drawer.getByRole("button", { name: "Revenue", exact: true }).click();
+  await np.getByRole("button", { name: "Revenue", exact: true }).click();
   await pop.getByLabel("Name").fill("Net revenue");
   await pop.getByRole("button", { name: "Save" }).click();
-  await expect(drawer.getByRole("button", { name: `Net revenue, ${q}` })).toHaveText("(12.98)");
+  await expect(np.getByRole("button", { name: `Net revenue, ${q}` })).toHaveText("(12.98)");
 
   // Paste a table from Excel: periods are recognised, growth columns left out, the review saves it (no AI).
-  await drawer.getByRole("button", { name: "Paste from Excel" }).click();
+  await np.getByRole("button", { name: "Paste from Excel" }).click();
   const paste = page.getByRole("dialog", { name: "Paste from Excel" });
   await paste.getByLabel("Table").fill(["Rs Cr\tFY25\tFY26\tYoY %", "Net revenue\t820.5\t1,150.2\t15%", "EBITDA margin\t-4.8%\t-3.4%\t"].join("\n"));
   await paste.getByRole("button", { name: "Review figures" }).click();
@@ -611,6 +617,8 @@ test("MIS figures: upload from the company file, build the figures history by ha
   await review.getByRole("button", { name: "Save 2 lines" }).click();
   await expect(page.locator(".toast")).toContainText("Saved 4 figures from the pasted table.");
 
+  await page.getByRole("button", { name: "Back to Invested" }).click();
+  await openCompany(page, a);
   await drawer.getByRole("tab", { name: /Files/ }).click();
   await expect(page.locator(".hist")).toContainText("from a pasted table");
   await expect(page.locator(".hist")).toContainText(`set Revenue for ${q} to -12.98`);
@@ -634,12 +642,14 @@ test("results: figures pasted in the company file build a live preview; the form
   await row(page, a).locator("td.c-amt").first().click();
   const drawer = page.locator(".drawer.open");
   await drawer.getByRole("tab", { name: "Numbers" }).click();
+  const np = page.locator(".np");
+  await page.getByRole("tab", { name: "Files and figures" }).click();
 
   // Made-up figures (tests are public), pasted for the last two ended quarters.
   const q = lastEndedQuarter(todayISO());
   const prev = shiftQuarter(q, -1);
-  await drawer.locator("summary", { hasText: "Edit figures" }).click();
-  await drawer.getByRole("button", { name: "Paste from Excel" }).click();
+  await np.locator("summary", { hasText: "Edit figures" }).click();
+  await np.getByRole("button", { name: "Paste from Excel" }).click();
   const paste = page.getByRole("dialog", { name: "Paste from Excel" });
   await paste
     .getByLabel("Table")
@@ -650,22 +660,26 @@ test("results: figures pasted in the company file build a live preview; the form
   await page.getByRole("dialog", { name: /Review figures/ }).getByRole("button", { name: "Save 5 lines" }).click();
   await expect(page.locator(".toast")).toContainText("Saved 10 figures");
 
-  // Numbers dashboard (SPEC §15.13): the new figures redraw the tiles, charts, split and table.
-  await expect(drawer.locator(".nb-tile").first()).toContainText("250.00");
-  const revCard = drawer.locator(".nb-card:not(.nb-split)", { hasText: "Revenue" });
+  // Numbers dashboard (SPEC §15.13), now the full page's Overview: the new figures redraw tiles, charts, split and table.
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await expect(np.locator(".nb-tile").first()).toContainText("250.00");
+  const revCard = np.locator(".nb-card:not(.nb-split)", { hasText: "Revenue" });
   await expect(revCard).toContainText("25.00% QoQ");
   await expect(revCard.getByRole("img")).toHaveAttribute("aria-label", `Revenue: ${quarterLabel(prev)} 200.00, ${quarterLabel(q)} 250.00`);
-  await expect(drawer.locator(".nb-card", { hasText: "EBITDA margin" })).toContainText(`EBITDA margin: (4.0%) in ${quarterLabel(q)}`);
-  const split = drawer.locator(".nb-split");
+  await expect(np.locator(".nb-card", { hasText: "EBITDA margin" })).toContainText(`EBITDA margin: (4.0%) in ${quarterLabel(q)}`);
+  const split = np.locator(".nb-split");
   await expect(split).toContainText(`Revenue split, ${quarterLabel(q)}`);
   await expect(split.locator("tr", { hasText: "Online" })).toContainText("60.0%");
-  await expect(drawer.locator(".nb-table tr.part")).toHaveCount(2);
-  await expect(drawer.locator(".nb-table")).toContainText("COGS");  await drawer.getByRole("tab", { name: "Overview" }).click();
+  await expect(np.locator(".nb-table tr.part")).toHaveCount(2);
+  await expect(np.locator(".nb-table")).toContainText("COGS");
+  // The company file's Overview has the key numbers; All numbers opens the full page again.
+  await page.getByRole("button", { name: "Back to Invested" }).click();
+  await openCompany(page, a);
   await expect(drawer.locator(".nb-keys")).toContainText("250.00");
   await drawer.getByRole("button", { name: "All numbers" }).click();
 
   // Make result opens the Results view on this company, at the latest quarter with figures.
-  await drawer.getByRole("button", { name: "Make result" }).click();
+  await page.getByRole("button", { name: "Make result" }).click();
   await expect(page.locator(".drawer.open")).toHaveCount(0);
   await expect(page.getByLabel("Result quarter")).toHaveValue(q);
   const preview = page.getByLabel(`Result preview: ${a}`);

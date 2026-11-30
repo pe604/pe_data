@@ -7,8 +7,9 @@ test("numbers: full page, quarterly and monthly, a range, parts and data issues"
   await openTab(page, "Invested");
   await openCompany(page, "Mokobara");
   const drawer = page.locator(".drawer.open");
+  // Numbers opens the full page straight away
   await drawer.getByRole("tab", { name: "Numbers" }).click();
-  await drawer.getByRole("button", { name: "Open full view" }).click();
+  await expect(page.locator(".drawer.open")).toHaveCount(0);
   await expect(page).toHaveURL(/view=numbers&co=e2e-mokobara/);
   await expect(page.getByRole("heading", { name: "Mokobara" })).toBeVisible();
 
@@ -49,6 +50,12 @@ test("numbers: full page, quarterly and monthly, a range, parts and data issues"
   page.once("dialog", (d) => void d.accept("Checked with the CFO"));
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(page.getByText("No open data issues")).toBeVisible();
+
+  // Files and figures: the uploads and reads; Overview: the quarterly dashboard
+  await page.getByRole("tab", { name: "Files and figures" }).click();
+  await expect(page.getByRole("button", { name: /Upload/ }).first()).toBeVisible();
+  await page.getByRole("tab", { name: "Overview" }).click();
+  await expect(page.getByText("Quarterly trend")).toBeVisible();
 });
 
 test.describe("numbers on a phone", () => {
