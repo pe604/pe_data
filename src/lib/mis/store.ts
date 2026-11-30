@@ -65,36 +65,81 @@ async function upsertIssue(tx: Tx, companyId: string, key: string, data: { kind:
  * clears the conflict issue. Returns whether an issue is open.
  */
 export async function settle(tx: Tx, companyId: string, lineId: string, period: string, userId: string): Promise<boolean> {
-  const readings = await tx.misReading.findMany({ where: { lineId, period }, include: { file: { select: { originalName: true, uploadedAt: true } } } });
-  const current = await tx.misValue.findUnique({ where: { lineId_period: { lineId, period } } });
-  const key = `CONFLICT:${lineId}:${period}`;
-  const rs = readings.map((r) => ({ value: Number(r.value), source: r.source as ReadSource, fileId: r.fileId, fileName: r.file.originalName, uploadedAt: r.file.uploadedAt.toISOString() }));
-  const held = current && (current.pinned || current.source === "MANUAL" || current.source === "IMPORT");
-  const best = pickReading(rs);
-  if (!held) {
-    if (best) {
-      await tx.misValue.upsert({
-        where: { lineId_period: { lineId, period } },
-        create: { lineId, period, value: best.value, source: best.source, sourceFileId: best.fileId, updatedById: userId },
-        update: { value: best.value, source: best.source, sourceFileId: best.fileId, updatedById: userId },
-      });
-    } else if (current) {
-      await tx.misValue.delete({ where: { id: current.id } });
+  return (await settleMany(tx, companyId, [{ lineId, period }], userId)) > 0;
+}
+
+/**
+ * settle() for many line-periods at once, with a few bulk queries instead of several per figure (a 300-figure MIS
+ * made thousands of round trips to the database). Same rule. Returns how many conflicts are open.
+ */
+export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: string; period: string }[], userId: string): Promise<number> {
+  const want = new Map(pairs.map((p) => [`${p.lineId}|${p.period}`, p]));
+  if (!want.size) return 0;
+  const lineIds = [...new Set(pairs.map((p) => p.lineId))];
+  const periods = [...new Set(pairs.map((p) => p.period))];
+  const readings = await tx.misReading.findMany({
+    where: { lineId: { in: lineIds }, period: { in: periods } },
+    include: { file: { select: { originalName: true, uploadedAt: true } } },
+  });
+  const values = await tx.misValue.findMany({ where: { lineId: { in: lineIds }, period: { in: periods } } });
+  const keyOf = (k: string) => `CONFLICT:${k.replace("|", ":")}`;
+  const issues = await tx.misIssue.findMany({ where: { companyId, key: { in: [...want.keys()].map(keyOf) } }, select: { key: true, status: true, detail: true } });
+  const readingsAt = new Map<string, typeof readings>();
+  for (const r of readings) {
+    const k = `${r.lineId}|${r.period}`;
+    if (want.has(k)) readingsAt.set(k, [...(readingsAt.get(k) ?? []), r]);
+  }
+  const valueAt = new Map(values.map((v) => [`${v.lineId}|${v.period}`, v]));
+  const issueAt = new Map(issues.map((i) => [i.key, i]));
+
+  const createValues: Prisma.MisValueCreateManyInput[] = [];
+  const deleteValues: string[] = [];
+  const createIssues: Prisma.MisIssueCreateManyInput[] = [];
+  const resolve: string[] = [];
+  let open = 0;
+  for (const [k, { lineId, period }] of want) {
+    const rs = (readingsAt.get(k) ?? []).map((r) => ({
+      value: Number(r.value),
+      source: r.source as ReadSource,
+      fileId: r.fileId,
+      fileName: r.file.originalName,
+      uploadedAt: r.file.uploadedAt.toISOString(),
+    }));
+    const current = valueAt.get(k);
+    const held = current && (current.pinned || current.source === "MANUAL" || current.source === "IMPORT");
+    const best = pickReading(rs);
+    if (!held) {
+      if (best && !current) {
+        createValues.push({ lineId, period, value: best.value, source: best.source, sourceFileId: best.fileId, updatedById: userId });
+      } else if (best && current) {
+        if (Number(current.value) !== best.value || current.source !== best.source || current.sourceFileId !== best.fileId) {
+          await tx.misValue.update({ where: { id: current.id }, data: { value: best.value, source: best.source, sourceFileId: best.fileId, updatedById: userId } });
+        }
+      } else if (current) deleteValues.push(current.id);
     }
+    const shown = held && current ? { value: Number(current.value), source: current.source, fileName: null as string | null } : best ? { value: best.value, source: best.source, fileName: best.fileName } : null;
+    const others = shown ? rs.filter((r) => differs(r.value, shown.value)) : [];
+    const key = keyOf(k);
+    const existing = issueAt.get(key);
+    if (shown && others.length) {
+      open++;
+      const detail = { shown, others: others.map((o) => ({ value: o.value, source: o.source, fileName: o.fileName, fileId: o.fileId })) };
+      const same = existing && JSON.stringify(existing.detail) === JSON.stringify(detail);
+      // As upsertIssue: a dismissed issue stays dismissed unless what it is about changed; an open one is refreshed.
+      if (!existing) createIssues.push({ companyId, key, kind: "CONFLICT", lineId, period, detail: detail as Prisma.InputJsonValue });
+      else if (!(existing.status === "DISMISSED" && same) && !(existing.status === "OPEN" && same)) {
+        await tx.misIssue.update({
+          where: { companyId_key: { companyId, key } },
+          data: { detail: detail as Prisma.InputJsonValue, status: "OPEN", note: null, resolvedAt: null, resolvedById: null },
+        });
+      }
+    } else if (existing?.status === "OPEN") resolve.push(key);
   }
-  const shown = held && current ? { value: Number(current.value), source: current.source, fileName: null as string | null } : best ? { value: best.value, source: best.source, fileName: best.fileName } : null;
-  const others = shown ? rs.filter((r) => differs(r.value, shown.value)) : [];
-  if (shown && others.length) {
-    await upsertIssue(tx, companyId, key, {
-      kind: "CONFLICT",
-      lineId,
-      period,
-      detail: { shown, others: others.map((o) => ({ value: o.value, source: o.source, fileName: o.fileName, fileId: o.fileId })) },
-    });
-    return true;
-  }
-  await tx.misIssue.updateMany({ where: { companyId, key, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
-  return false;
+  if (createValues.length) await tx.misValue.createMany({ data: createValues });
+  if (deleteValues.length) await tx.misValue.deleteMany({ where: { id: { in: deleteValues } } });
+  if (createIssues.length) await tx.misIssue.createMany({ data: createIssues });
+  if (resolve.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: resolve }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  return open;
 }
 
 /**
@@ -156,6 +201,7 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
       // The line each row of this file went to, and what this file wrote where (two rows, one line).
       const rowLine = new Map<string, LineRef>();
       const written = new Map<string, { value: number; row: string }>();
+      const newReadings: Prisma.MisReadingCreateManyInput[] = [];
       for (const r of rows) {
         let line: LineRef | undefined;
         const placed = placeRow(r, lines);
@@ -232,11 +278,8 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           if (written.has(k)) continue;
           written.set(k, { value: v.value, row: r.label });
           if (line.values[v.period] === undefined) line.values[v.period] = v.value; // for later rows' checks in this file
-          await tx.misReading.upsert({
-            where: { lineId_period_fileId: { lineId: line.id, period: v.period, fileId } },
-            create: { lineId: line.id, period: v.period, value: v.value, source, fileId, rowLabel: r.label.slice(0, 200) },
-            update: { value: v.value, source, rowLabel: r.label.slice(0, 200) },
-          });
+          // This file's old readings were deleted above and `written` keeps one per line and period: all new.
+          newReadings.push({ lineId: line.id, period: v.period, value: v.value, source, fileId, rowLabel: r.label.slice(0, 200) });
           touched.set(`${line.id}|${v.period}`, { lineId: line.id, period: v.period });
           sum.figures++;
         }
@@ -246,7 +289,8 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           sum.issues++;
         }
       }
-      for (const t of touched.values()) if (await settle(tx, companyId, t.lineId, t.period, userId)) sum.issues++;
+      if (newReadings.length) await tx.misReading.createMany({ data: newReadings });
+      sum.issues += await settleMany(tx, companyId, [...touched.values()], userId);
 
       const periods = [...new Set(rows.flatMap((r) => r.values.map((v) => v.period)))].sort(comparePeriods);
       const span = periods.length ? (periods.length === 1 ? periodLabel(periods[0] ?? "") : `${periodLabel(periods[0] ?? "")} to ${periodLabel(periods[periods.length - 1] ?? "")}`) : "";

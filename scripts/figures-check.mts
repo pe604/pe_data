@@ -8,6 +8,7 @@
 import "dotenv/config";
 import { db } from "../src/lib/db";
 import { linesKey } from "../src/lib/domain/dashPlan";
+import { differs, pickReading, type ReadSource } from "../src/lib/domain/figures";
 import { lineKey } from "../src/lib/domain/misHistory";
 import { figure, periodsFor } from "../src/lib/domain/statements";
 import { mainLines } from "../src/lib/numbers/plan";
@@ -69,6 +70,38 @@ try {
       if (over) flags.push(`${over} quarters with EBITDA or PAT above revenue`);
       if (neg) flags.push(`${neg} quarters with negative revenue`);
       if (jumps) flags.push(`${jumps} 10x revenue jumps between quarters`);
+    }
+    // The store agrees with its own rule: each figure shown (not held by hand or pinned) is the one pickReading gives
+    // from its readings, and a disagreement between files has an open or dismissed issue.
+    {
+      const lineIds = (await db.misLine.findMany({ where: { companyId: c.id }, select: { id: true } })).map((l) => l.id);
+      const [readings, values, conflicts] = await Promise.all([
+        db.misReading.findMany({ where: { lineId: { in: lineIds } }, include: { file: { select: { originalName: true, uploadedAt: true } } } }),
+        db.misValue.findMany({ where: { lineId: { in: lineIds } } }),
+        db.misIssue.findMany({ where: { companyId: c.id, kind: "CONFLICT", status: { in: ["OPEN", "DISMISSED"] } }, select: { key: true } }),
+      ]);
+      const at = new Map<string, typeof readings>();
+      for (const r of readings) at.set(`${r.lineId}|${r.period}`, [...(at.get(`${r.lineId}|${r.period}`) ?? []), r]);
+      const valueAt = new Map(values.map((v) => [`${v.lineId}|${v.period}`, v]));
+      const conflictKeys = new Set(conflicts.map((x) => x.key));
+      let wrongShown = 0;
+      let missingShown = 0;
+      let missingIssue = 0;
+      for (const [k, rs] of at) {
+        const cur = valueAt.get(k);
+        const held = cur && (cur.pinned || cur.source === "MANUAL" || cur.source === "IMPORT");
+        const list = rs.map((r) => ({ value: Number(r.value), source: r.source as ReadSource, fileId: r.fileId, fileName: r.file.originalName, uploadedAt: r.file.uploadedAt.toISOString() }));
+        const best = pickReading(list);
+        if (!held) {
+          if (!cur) missingShown++;
+          else if (best && (Number(cur.value) !== best.value || cur.sourceFileId !== best.fileId)) wrongShown++;
+        }
+        const shownValue = held && cur ? Number(cur.value) : best?.value;
+        if (shownValue !== undefined && list.some((r) => differs(r.value, shownValue)) && !conflictKeys.has(`CONFLICT:${k.replace("|", ":")}`)) missingIssue++;
+      }
+      if (wrongShown || missingShown || missingIssue)
+        flags.push(`STORE: ${wrongShown} figures shown not by the rule, ${missingShown} with readings but nothing shown, ${missingIssue} disagreements without an issue`);
+      else flags.push(`store consistent (${at.size} line-periods checked)`);
     }
     const issues = await db.misIssue.groupBy({ by: ["kind"], where: { companyId: c.id, status: "OPEN" }, _count: true });
     const plan = !c.dashPlan ? "not planned" : c.dashPlan.linesKey === linesKey(lines) ? `planned (${c.dashPlan.model === "code" ? "edited" : "AI"})` : "planned, lines changed since";
