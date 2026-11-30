@@ -35,11 +35,13 @@ export function DataIssues({ companyId, version, onFixed, startOpen = false }: {
 
   if (!items) return null;
   const openItems = items.filter((i) => i.status === "OPEN");
+  const openCount = openItems.length;
   const closed = items.filter((i) => i.status !== "OPEN");
   if (!items.length) return null;
 
   const fix = async (i: IssueItem, f: Parameters<typeof fixIssue>[2]) => {
-    const r = await fixIssue(companyId, i.id, f).catch(() => null);
+    if (f.action === "use" && i.periods.length > 1 && !window.confirm(`Use this file's figures for all ${i.periods.length} periods?`)) return;
+    const r = await fixIssue(companyId, i.ids, f).catch(() => null);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
     toast("Fixed.");
     await load();
@@ -53,7 +55,7 @@ export function DataIssues({ companyId, version, onFixed, startOpen = false }: {
   return (
     <section className="di" aria-label="Data issues">
       <button type="button" className={`di-head${openItems.length ? " warn" : ""}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {openItems.length ? `${openItems.length} data ${openItems.length === 1 ? "issue" : "issues"} to check` : "No open data issues"}
+        {openCount ? `${openCount} data ${openCount === 1 ? "issue" : "issues"} to check` : "No open data issues"}
         <span className="muted"> {open ? "Hide" : "Show"}</span>
       </button>
       {open && (
@@ -76,23 +78,27 @@ export function DataIssues({ companyId, version, onFixed, startOpen = false }: {
                     <ul className="di-choices">
                       {i.choices.map((c, n) => (
                         <li key={n}>
-                          <span className="di-val">{fmtLineValue(c.value, "INR_CR")}</span> <span className="muted">{c.source}{c.fileName ? `, ${c.fileName}` : ""}</span>
-                          {c.shown ? (
-                            <button className="linkbtn" type="button" onClick={() => void fix(i, { action: "keep" })}>
-                              Keep this (shown)
+                          {c.value !== null && <span className="di-val">{fmtLineValue(c.value, "INR_CR")}</span>}{" "}
+                          <span>
+                            {c.source}
+                            {c.fileName ? `, ${c.fileName}` : ""}
+                          </span>{" "}
+                          <span className="muted">{c.detail}</span>
+                          {c.fileId && (
+                            <button className="linkbtn" type="button" onClick={() => c.fileId && void fix(i, { action: "use", fileId: c.fileId })}>
+                              {i.periods.length > 1 ? "Use this file for all" : "Use this"}
                             </button>
-                          ) : (
-                            c.fileId && (
-                              <button className="linkbtn" type="button" onClick={() => c.fileId && void fix(i, { action: "use", fileId: c.fileId })}>
-                                Use this
-                              </button>
-                            )
                           )}
                         </li>
                       ))}
                     </ul>
                   )}
                   <div className="di-acts">
+                    {i.kind === "CONFLICT" && (
+                      <button className="btn-ghost sm" type="button" onClick={() => void fix(i, { action: "keep" })}>
+                        Keep the figures shown
+                      </button>
+                    )}
                     {i.candidate && (
                       <button className="btn sm" type="button" onClick={() => void fix(i, { action: "merge" })}>
                         Same line: merge into &quot;{i.candidate.label}&quot;

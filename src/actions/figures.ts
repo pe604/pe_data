@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { lineKey, periodLabel } from "@/lib/domain/misHistory";
+import { comparePeriods, lineKey, periodLabel } from "@/lib/domain/misHistory";
 import { SOURCE_LABELS } from "@/lib/domain/figures";
 import type { StatementLine } from "@/lib/domain/statements";
 import { settle } from "@/lib/mis/store";
@@ -16,17 +16,20 @@ import { investedCompany } from "@/lib/server/results";
 const id = z.string().min(1).max(40);
 
 export interface IssueItem {
+  /** The first issue of the group */
   id: string;
+  /** Every issue it stands for (a disagreement over several periods is one item) */
+  ids: string[];
   kind: "CONFLICT" | "SUM" | "UNIT" | "MAYBE_SAME" | "UNPLACED";
   status: "OPEN" | "RESOLVED" | "DISMISSED";
   lineId: string | null;
   line: string | null;
   section: string | null;
-  period: string | null;
+  periods: string[];
   /** One sentence on what was found */
   title: string;
-  /** For conflicts: the figure shown and the others, each with its file */
-  choices: { value: number; source: string; fileName: string | null; fileId: string | null; shown: boolean }[];
+  /** For disagreements: each file, whether it is shown now, and how far it is from the figure shown */
+  choices: { value: number | null; source: string; fileName: string | null; fileId: string | null; shown: boolean; detail: string }[];
   /** For a possible duplicate: the line it may be */
   candidate: { id: string; label: string; section: string } | null;
   flags: string[];
@@ -83,7 +86,7 @@ export async function getStatements(companyId: string) {
     const c = await investedCompany(cid);
     const [lines, issues] = await Promise.all([
       db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true } } } }),
-      db.misIssue.findMany({ where: { companyId: cid, status: "OPEN" }, select: { lineId: true, period: true } }),
+      loadIssues(cid, true),
     ]);
     const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
     return {
@@ -102,45 +105,117 @@ export async function getStatements(companyId: string) {
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
       })),
       issueKeys: issues.filter((i) => i.lineId && i.period).map((i) => `${i.lineId}|${i.period}`),
-      openIssues: issues.length,
+      openIssues: toItems(issues).length,
     };
   });
 }
 
-/** The company's data issues: open first, then the last 30 closed. */
+type IssueRow = Awaited<ReturnType<typeof loadIssues>>[number];
+const loadIssues = (cid: string, open: boolean) =>
+  db.misIssue.findMany({
+    where: { companyId: cid, status: open ? "OPEN" : { not: "OPEN" } },
+    include: { line: { select: { label: true, section: true } } },
+    orderBy: open ? [{ kind: "asc" }, { createdAt: "desc" }] : { updatedAt: "desc" },
+    take: open ? 3000 : 60,
+  });
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length ? (s[Math.floor(s.length / 2)] ?? 0) : 0;
+};
+/** "12% higher", "8% lower", "the same" for a figure against the one shown. */
+const gapText = (ratio: number) => (Math.abs(ratio - 1) < 0.005 ? "the same" : `${Math.round(Math.abs(ratio - 1) * 100)}% ${ratio > 1 ? "higher" : "lower"}`);
+
+/**
+ * One item per issue, except disagreements between files: those are grouped by line and by the files involved, so a
+ * file that counts a line differently for 8 months is one item, fixed in one go (SPEC §15.17).
+ */
+function toItems(rows: IssueRow[]): IssueItem[] {
+  const items: IssueItem[] = [];
+  const groups = new Map<string, IssueRow[]>();
+  for (const i of rows) {
+    const d = (i.detail ?? {}) as Detail;
+    if (i.kind === "CONFLICT" && i.status === "OPEN" && d.shown) {
+      // One item per line and per file whose figures are shown (e.g. the latest MIS restating eight earlier months).
+      const k = `${i.lineId}|${d.shown.fileName ?? "hand"}`;
+      groups.set(k, [...(groups.get(k) ?? []), i]);
+      continue;
+    }
+    items.push({
+      id: i.id,
+      ids: [i.id],
+      kind: i.kind as IssueItem["kind"],
+      status: i.status as IssueItem["status"],
+      lineId: i.lineId,
+      line: i.line?.label ?? null,
+      section: i.line?.section ?? null,
+      periods: i.period ? [i.period] : [],
+      title: titleOf(i.kind, d, i.line?.label ?? null, i.period),
+      choices: [],
+      candidate: i.kind === "MAYBE_SAME" && d.candidateId ? { id: d.candidateId, label: d.candidate ?? "", section: d.candidateSection ?? "" } : null,
+      flags: d.flags ?? [],
+      note: i.note,
+      createdAt: i.createdAt.toISOString(),
+    });
+  }
+  for (const g of groups.values()) {
+    const first = g[0];
+    if (!first) continue;
+    const periods = g.map((i) => i.period ?? "").filter(Boolean).sort(comparePeriods);
+    // Each file: in how many of these periods it is the figure shown, and how far it is from the figure shown.
+    const files = new Map<string, { source: string; fileName: string | null; fileId: string | null; shown: number; ratios: number[]; value: number | null }>();
+    for (const i of g) {
+      const d = (i.detail ?? {}) as Detail;
+      if (!d.shown) continue;
+      const sk = d.shown.fileName ?? "hand";
+      const s = files.get(sk) ?? { source: d.shown.source, fileName: d.shown.fileName, fileId: null, shown: 0, ratios: [], value: d.shown.value };
+      s.shown++;
+      files.set(sk, s);
+      for (const o of d.others ?? []) {
+        const f = files.get(o.fileName) ?? { source: o.source, fileName: o.fileName, fileId: o.fileId, shown: 0, ratios: [], value: o.value };
+        f.fileId = o.fileId;
+        if (d.shown.value) f.ratios.push(o.value / d.shown.value);
+        files.set(o.fileName, f);
+      }
+    }
+    const one = g.length === 1;
+    const line = first.line?.label ?? "A line";
+    const span = periods.length > 1 ? `${periodLabel(periods[0] ?? "")} to ${periodLabel(periods[periods.length - 1] ?? "")}` : periodLabel(periods[0] ?? "");
+    items.push({
+      id: first.id,
+      ids: g.map((i) => i.id),
+      kind: "CONFLICT",
+      status: "OPEN",
+      lineId: first.lineId,
+      line: first.line?.label ?? null,
+      section: first.line?.section ?? null,
+      periods,
+      title: `${line}: ${files.size} files give different figures for ${one ? span : `${periods.length} periods (${span})`}.`,
+      choices: [...files.values()].map((f) => ({
+        value: one ? f.value : null,
+        source: SOURCE_LABELS[f.source] ?? f.source,
+        fileName: f.fileName,
+        fileId: f.fileId,
+        shown: f.shown > 0,
+        detail: f.shown > 0 ? (one ? "shown now" : `shown now for ${f.shown} of ${periods.length}`) : `${gapText(median(f.ratios))} than shown${one ? "" : " (typical)"}`,
+      })),
+      candidate: null,
+      flags: [],
+      note: null,
+      createdAt: first.createdAt.toISOString(),
+    });
+  }
+  return items;
+}
+
+/** The company's data issues: open first (disagreements grouped), then the last closed ones. */
 export async function listIssues(companyId: string) {
   return run<IssueItem[]>(async () => {
     await requireRole();
     const cid = id.parse(companyId);
     await investedCompany(cid);
-    const [open, closed] = await Promise.all([
-      db.misIssue.findMany({ where: { companyId: cid, status: "OPEN" }, include: { line: { select: { label: true, section: true } } }, orderBy: [{ kind: "asc" }, { createdAt: "desc" }], take: 500 }),
-      db.misIssue.findMany({ where: { companyId: cid, status: { not: "OPEN" } }, include: { line: { select: { label: true, section: true } } }, orderBy: { updatedAt: "desc" }, take: 30 }),
-    ]);
-    return [...open, ...closed].map((i) => {
-      const d = (i.detail ?? {}) as Detail;
-      return {
-        id: i.id,
-        kind: i.kind as IssueItem["kind"],
-        status: i.status as IssueItem["status"],
-        lineId: i.lineId,
-        line: i.line?.label ?? null,
-        section: i.line?.section ?? null,
-        period: i.period,
-        title: titleOf(i.kind, d, i.line?.label ?? null, i.period),
-        choices:
-          i.kind === "CONFLICT" && d.shown
-            ? [
-                { value: d.shown.value, source: SOURCE_LABELS[d.shown.source] ?? d.shown.source, fileName: d.shown.fileName, fileId: null, shown: true },
-                ...(d.others ?? []).map((o) => ({ value: o.value, source: SOURCE_LABELS[o.source] ?? o.source, fileName: o.fileName, fileId: o.fileId, shown: false })),
-              ]
-            : [],
-        candidate: i.kind === "MAYBE_SAME" && d.candidateId ? { id: d.candidateId, label: d.candidate ?? "", section: d.candidateSection ?? "" } : null,
-        flags: d.flags ?? [],
-        note: i.note,
-        createdAt: i.createdAt.toISOString(),
-      };
-    });
+    const [open, closed] = await Promise.all([loadIssues(cid, true), loadIssues(cid, false)]);
+    return [...toItems(open), ...toItems(closed)];
   });
 }
 
@@ -152,54 +227,63 @@ const fixZ = z.discriminatedUnion("action", [
 ]);
 
 /**
- * Fixes a data issue (SPEC §15.17):
- * - use: show this file's figure for the line and period (pinned: later reads don't replace it);
- * - keep: keep the figure shown (pinned);
+ * Fixes a data issue, or a group of them (SPEC §15.17), with one History row:
+ * - use: show this file's figure for the line in every period of the group where it has one (pinned: later reads
+ *   don't replace it);
+ * - keep: keep the figures shown (pinned);
  * - merge: the new line was the same as the candidate: its readings and names move there, and it is removed;
- * - dismiss: close it with a note.
+ * - dismiss: close them with a note.
  */
-export async function fixIssue(companyId: string, issueId: string, fix: z.input<typeof fixZ>) {
+export async function fixIssue(companyId: string, issueIds: string[], fix: z.input<typeof fixZ>) {
   return run<null>(async () => {
     const me = await requireRole();
     const cid = id.parse(companyId);
-    const iid = id.parse(issueId);
+    const ids = z.array(id).min(1).max(3000).parse(issueIds);
     const f = fixZ.safeParse(fix);
     if (!f.success) throw new UserError(f.error.issues[0]?.message ?? "That fix is not valid.");
     await investedCompany(cid);
     await db.$transaction(
       async (tx) => {
-        const issue = await tx.misIssue.findFirst({ where: { id: iid, companyId: cid }, include: { line: true } });
-        if (!issue) throw new UserError("That issue no longer exists. Reload the page.");
-        const d = (issue.detail ?? {}) as Detail;
-        const where = `${issue.line?.label ?? "a line"}${issue.period ? `, ${periodLabel(issue.period)}` : ""}`;
-        const close = (status: "RESOLVED" | "DISMISSED", note: string | null = null) =>
-          tx.misIssue.update({ where: { id: iid }, data: { status, note, resolvedById: me.id, resolvedAt: new Date() } });
+        const issues = await tx.misIssue.findMany({ where: { id: { in: ids }, companyId: cid, status: "OPEN" }, include: { line: true } });
+        if (!issues.length) throw new UserError("Those issues are already closed. Reload the page.");
+        const first = issues[0];
+        const periods = issues.map((i) => i.period).filter((p): p is string => !!p).sort(comparePeriods);
+        const where = `${first?.line?.label ?? "a line"}${periods.length ? `, ${periods.length === 1 ? periodLabel(periods[0] ?? "") : `${periods.length} periods`}` : ""}`;
+        const closeAll = (status: "RESOLVED" | "DISMISSED", note: string | null = null) =>
+          tx.misIssue.updateMany({ where: { id: { in: issues.map((i) => i.id) } }, data: { status, note, resolvedById: me.id, resolvedAt: new Date() } });
 
         if (f.data.action === "dismiss") {
-          await close("DISMISSED", f.data.note);
+          await closeAll("DISMISSED", f.data.note);
           await audit(tx, cid, me.id, [{ note: `Data issue dismissed (${where}): ${f.data.note}` }]);
           return;
         }
         if (f.data.action === "use" || f.data.action === "keep") {
-          if (issue.kind !== "CONFLICT" || !issue.lineId || !issue.period) throw new UserError("Only a disagreement between files can be fixed this way.");
-          if (f.data.action === "use") {
-            const r = await tx.misReading.findUnique({ where: { lineId_period_fileId: { lineId: issue.lineId, period: issue.period, fileId: f.data.fileId } }, include: { file: { select: { originalName: true } } } });
-            if (!r) throw new UserError("That file's figure is no longer stored. Reload the page.");
-            await tx.misValue.upsert({
-              where: { lineId_period: { lineId: issue.lineId, period: issue.period } },
-              create: { lineId: issue.lineId, period: issue.period, value: r.value, source: r.source, sourceFileId: r.fileId, pinned: true, updatedById: me.id },
-              update: { value: r.value, source: r.source, sourceFileId: r.fileId, pinned: true, updatedById: me.id },
-            });
-            await audit(tx, cid, me.id, [{ note: `Data issue fixed (${where}): using the figure from ${r.file.originalName}` }]);
-          } else {
-            await tx.misValue.updateMany({ where: { lineId: issue.lineId, period: issue.period }, data: { pinned: true, updatedById: me.id } });
-            await audit(tx, cid, me.id, [{ note: `Data issue fixed (${where}): kept the figure shown` }]);
+          if (issues.some((i) => i.kind !== "CONFLICT" || !i.lineId || !i.period)) throw new UserError("Only a disagreement between files can be fixed this way.");
+          let fileName = "";
+          for (const i of issues) {
+            const lineId = i.lineId ?? "";
+            const period = i.period ?? "";
+            if (f.data.action === "use") {
+              const r = await tx.misReading.findUnique({ where: { lineId_period_fileId: { lineId, period, fileId: f.data.fileId } }, include: { file: { select: { originalName: true } } } });
+              if (!r) continue; // that file has no figure for this period: the figure shown stays
+              fileName = r.file.originalName;
+              await tx.misValue.upsert({
+                where: { lineId_period: { lineId, period } },
+                create: { lineId, period, value: r.value, source: r.source, sourceFileId: r.fileId, pinned: true, updatedById: me.id },
+                update: { value: r.value, source: r.source, sourceFileId: r.fileId, pinned: true, updatedById: me.id },
+              });
+            } else {
+              await tx.misValue.updateMany({ where: { lineId, period }, data: { pinned: true, updatedById: me.id } });
+            }
           }
-          await close("RESOLVED");
+          await closeAll("RESOLVED");
+          await audit(tx, cid, me.id, [{ note: f.data.action === "use" ? `Data issue fixed (${where}): using the figures from ${fileName || "the file picked"}` : `Data issue fixed (${where}): kept the figures shown` }]);
           return;
         }
-        // merge
-        if (issue.kind !== "MAYBE_SAME" || !issue.lineId || !d.candidateId) throw new UserError("Only a possible duplicate line can be merged.");
+        // merge (one issue)
+        const issue = first;
+        const d = (issue?.detail ?? {}) as Detail;
+        if (!issue || issue.kind !== "MAYBE_SAME" || !issue.lineId || !d.candidateId) throw new UserError("Only a possible duplicate line can be merged.");
         const from = issue.line;
         const into = await tx.misLine.findFirst({ where: { id: d.candidateId, companyId: cid } });
         if (!from || !into) throw new UserError("One of the lines no longer exists. Reload the page.");
@@ -226,12 +310,12 @@ export async function fixIssue(companyId: string, issueId: string, fix: z.input<
         const aliases = [...new Set([...into.aliases, from.label, ...from.aliases])].filter((a) => lineKey(a) !== lineKey(into.label)).slice(-20);
         await tx.misLine.update({ where: { id: into.id }, data: { aliases } });
         // Kept as a record, pointing at the line it was merged into (the old line's other issues go with it).
-        await tx.misIssue.update({ where: { id: iid }, data: { status: "RESOLVED", lineId: into.id, resolvedById: me.id, resolvedAt: new Date() } });
+        await tx.misIssue.update({ where: { id: issue.id }, data: { status: "RESOLVED", lineId: into.id, resolvedById: me.id, resolvedAt: new Date() } });
         await tx.misLine.delete({ where: { id: from.id } }); // its values and readings go with it
         for (const p of new Set(readings.map((r) => r.period))) await settle(tx, cid, into.id, p, me.id);
         await audit(tx, cid, me.id, [{ note: `Data issue fixed: "${from.label}" merged into "${into.label}"` }]);
       },
-      { timeout: 60_000 },
+      { timeout: 120_000 },
     );
     return null;
   });
