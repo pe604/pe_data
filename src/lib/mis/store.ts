@@ -238,11 +238,16 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   for (const [, ks] of byPeriod) {
     if (ks.length < 3) continue;
     const lists = ks.map((k) => toRs(k).filter((r) => !ytdOut.get(k)?.has(r.fileId)));
-    const odd = oddFiles(lists, (i) => unitOf.get(want.get(ks[i] ?? "")?.lineId ?? "") ?? "INR_CR");
+    // Only a result note or statements can be the odd one out: an MIS restating earlier ones is the company's own
+    // correction and wins by the rule (the older MISes agreeing with each other doesn't make it wrong).
+    const notMis = new Set(lists.flat().filter((r) => r.source !== "MIS").map((r) => r.fileId));
+    const odd = new Set([...oddFiles(lists, (i) => unitOf.get(want.get(ks[i] ?? "")?.lineId ?? "") ?? "INR_CR")].filter((f) => notMis.has(f)));
     if (!odd.size) continue;
     ks.forEach((k, i) => {
-      const hit = (lists[i] ?? []).filter((r) => odd.has(r.fileId)).map((r) => r.fileId);
-      if (hit.length) ytdOut.set(k, new Set([...(ytdOut.get(k) ?? []), ...hit]));
+      const list = lists[i] ?? [];
+      const hit = list.filter((r) => odd.has(r.fileId)).map((r) => r.fileId);
+      // Never leave a period with nothing to show.
+      if (hit.length && hit.length < list.length) ytdOut.set(k, new Set([...(ytdOut.get(k) ?? []), ...hit]));
     });
   }
 

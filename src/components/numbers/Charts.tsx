@@ -124,6 +124,8 @@ function trimDef(d: ChartDef, headers: string[]): { d: ChartDef; headers: string
   let last = headers.length - 1;
   while (last >= 0 && !has(last)) last--;
   if (first < 0) return null;
+  // Current only: a chart whose figures stopped more than a period before the range ends shows an old picture.
+  if (last < headers.length - 2) return null;
   const points = headers.map((_, i) => i).filter((i) => i >= first && has(i)).length;
   // Bars say something from two periods; a line needs three.
   const bars = d.kind === "pair" || (d.kind === "kpi" && (d.unit === "INR_CR" || d.unit === "NUM"));
@@ -145,7 +147,7 @@ function ChartCard({ d: full, headers: allHeaders, onPick: pickAll }: { d: Chart
     const last = d.stacked ? null : latestOf(d.top[0], headers);
     const lastPct = latestOf(d.bottom[0], headers);
     return (
-      <figure className={"cg-card" + (d.stacked ? " wide" : "")}>
+      <figure className="cg-card">
         <figcaption>
           <span className="cg-title">{d.title}</span>
           {last && (
@@ -179,7 +181,9 @@ function ChartCard({ d: full, headers: allHeaders, onPick: pickAll }: { d: Chart
   return (
     <figure className={"cg-card" + (d.kind === "kpi" ? " kpi" : "")}>
       <figcaption>
-        <span className="cg-title">{d.kind === "lines" && d.series.length === 1 ? (d.series[0]?.label ?? d.title) : d.title}</span>
+        <span className="cg-title">
+          {d.kind === "lines" && d.series.length === 1 ? `${d.series[0]?.label ?? d.title}${d.id === "costs" ? ", % of revenue" : ""}` : d.title}
+        </span>
         {d.kind === "kpi" && last && (
           <span className="cg-latest">
             <strong>{fmtMetric(last.v, d.unit)}</strong>

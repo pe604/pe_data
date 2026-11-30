@@ -77,7 +77,7 @@ Env vars:
 - **AuditLog**: id, companyId (nullable), actorId, field (nullable), fromValue, toValue, note, at
 - **Sector**: id, name, sortOrder. Seed list (section 8).
 - **DeletionLog**: id, companyName, reason, byId, at
-- **Thesis and analyst read** (§17): `ThesisRow`, `ThesisVersion`, `AnalystRead`, `FitInput` (team scores); on **Company**: `themeCode`, `themeEdited`, `activeReadId`. `FitRating`, `FitJob` and `activeFitId` are left from version 1 and unused (§17.13).
+- **Thesis and analyst read** (§17): `ThesisRow`, `ThesisVersion`, `AnalystRead`, `FitInput` (team scores, withdrawn 2026-11-28); on **Company**: `themeCode`, `themeEdited`, `activeReadId`. `FitRating`, `FitJob` and `activeFitId` are left from version 1 and unused (§17.13).
 
 Stages enum, in order:
 
@@ -128,7 +128,7 @@ Stages enum, in order:
 | Sector & sub-sector | Two lines. Click to edit: the sector comes from the master list, with "Add a new sector…" as an option (admin only); the sub-sector is free text. |
 | Stage | A thin 6-segment progress rail above an inline dropdown. Any stage can be chosen (skipping is allowed). The Rejected and Invested tabs show "Stage at exit" read-only, or "Added directly" for direct-invested companies. |
 | Priority | Inline dropdown: Set / P1…P5. P1 is solid gold, P2 gold outline, P3 neutral outline, P4–P5 muted, and unset uses a dashed outline. |
-| Read | Pipeline and Rejected tabs only (§17.10): the overall score out of 10 with its confidence beneath, an "Out of date" mark when it applies, "–" when there is no read. Clicking opens the company file on the Read tab. Not editable in the cell. |
+| AI view | Pipeline and Rejected tabs only (§17.10): the AI's stage in words (Very high, High, Medium, Low, On hold, Unsure) with its one-line reason beneath, an "Out of date" mark when it applies, "–" when there is no read, "Set priority to see" while the priority is unset. Clicking opens the company file on the Read tab. Not editable in the cell. |
 | Assigned PE | People chips. Click to edit with the chip picker. |
 | Assigned Research | Same as Assigned PE, with its own name list (6.3). |
 | Comment | The latest comment (2-line clamp) with author and date, plus "· N comments". Click opens the drawer on Comments. In the Rejected tab this column shows the rejection reason and date instead. |
@@ -152,7 +152,6 @@ Stages enum, in order:
 | Stage | Pipeline order, or reverse |
 | Company | A–Z / Z–A |
 | Sector | A–Z / Z–A |
-| Read, highest first | Pipeline and Rejected (§17.10). Unread last |
 
 ### 6.3 Name autofill (PE, Research, Via, Manage)
 
@@ -643,7 +642,8 @@ equireRole() refuses every other page, action and file route (403), so nothing e
 **Data issue rules (2026-12-01): settle what is clear, ask only what needs a person.** Applied when a file is saved, and to figures already read by `scripts/figures-resettle.mts` (no AI).
 - Never an issue: figures within 2% or ₹0.05 Cr (rounding); a later MIS restating an earlier one (the latest MIS wins; both stay in the history); a statement or result note against another kind of file within 50% (the rule decides); for percentages, within 5 points; the reader's notes on how sure it was ("read once only", "not found in the file's text"); the same row twice in one file (the first is kept); months against the file's quarter, or a balance against its last month, within 10%.
 - Fixed by the rules: a row whose figures are all off by the same power of ten from the line's (lakh read as crore) is converted; a year-to-date figure read as a quarter (it equals the quarter plus the year's earlier quarters) is left out of the quarter, with every figure that file gave for that period; a row with the same name as a line once a money tag such as "(Rs. Cr)" is set aside joins it; another entity's line is kept apart; a named company's own statements ("Dhanvikas - Financials") are that entity, unless the name is the company's own.
-- Asked: two statements or two result notes that disagree beyond rounding; any other disagreement over 50% (a misread or a different definition); a unit slip that isn't clear-cut; a possible duplicate with a different name or scale. The Data issues section starts folded, with its count in the bar.
+- Asked: two statements or two result notes more than 10% apart; any other disagreement over 50% (a misread or a different definition); a unit slip that isn't clear-cut; a possible duplicate whose shared figures don't agree. Disagreements are grouped by the files involved: one decision ("use this file for all") per set of files, whatever the number of lines. The Data issues section starts folded, with its count in the bar.
+- **Gaps (2026-12-01, by the team: "so many missing figures and data points"):** a line renamed between files is joined to the line it continues (names alike, one picks up where the other stops within a quarter, the figures run on, shared periods agree); the model's possible duplicates merge when their shared figures mostly agree; a file that is the odd one out for a period (at least two other files agree with each other, it disagrees on most lines) is left out of that period; a whole file whose money rows are off by one power of ten is converted; the company's own sums are asked about only beyond 50%. On the page: a table or chart starts at its first figure that has company within two periods (a stray early figure stays in the history); a row with figures in fewer than three periods folds under More lines (revenue, EBITDA, PAT, cash, borrowings and net worth always show); a line bridges a missing period with a dashed link; bars need two periods, lines three; a key figure shows only if reported in the last two periods; a business KPI goes on top and into a chart only if reported in 60% of its span, with no ten-fold jump and no ratio above 150% (it stays in the table).
 
 **Phase 4 (2026-12-01):** `scripts/figures-check.mts` checks every company after a rebuild (missing key lines, a standard line held twice, months missing, impossible figures, 10x jumps, and that every figure shown follows the rule); version 1's Numbers tab is retired (the company file's Key numbers stay). Typed and pasted lines get their standard line, as read rows do.
 ## 16. Non-goals (for now)
@@ -658,13 +658,14 @@ equireRole() refuses every other page, action and file route (403), so nothing e
 
 ## 17. Thesis and analyst read
 
-- **Purpose:** the pipeline holds about 43 deals and no clear order to work them in. Each deal gets an **analyst read**: outside research, reasoning against the thesis, and scores out of 10 with the sources shown. One overall score ranks the pipeline.
-- **The rule that outranks every other rule here:** the tool ranks, it never decides. The words invest, pass, reject, recommend, buy and avoid never appear in a label, tooltip, export or judgement text about a read. No score hides, blocks, auto-rejects or reorders a deal against the user's chosen sort.
+- **Purpose:** the pipeline holds about 43 deals and no clear order to work them in. Each deal gets an **analyst read**: outside research, reasoning against the thesis, and an **AI view** of how soon a person should look at it, in words, with the sources shown. The AI view sits beside the team's own priority; it is never a number (§17.7).
+- **The rule that outranks every other rule here:** the tool suggests what to look at first, it never decides. The words invest, pass, reject, recommend, buy and avoid never appear in a label, tooltip, export or judgement text about a read. Nothing a read says hides, blocks, auto-rejects or reorders a deal against the user's chosen sort.
 - **A deck is a claim, not a fact.** A read checks what the deck says against sources outside the company and says which claims held, which did not and which could not be checked.
-- **No matching against past deals.** The thesis is given to the reader as a way of thinking. A score is never set by resemblance to a named holding or a named rejection, and nothing in the read says "closest to".
+- **No matching against past deals.** The thesis is given to the reader as a way of thinking. An AI view is never set by resemblance to a named holding or a named rejection, and nothing in the read says "closest to".
 - §9.3 stands: the summary still carries no ratings, risks or red flags. The read lives in its own tab and its own tables.
 - The thesis is data, not a prompt. It is loaded from `thesis/thesis-seed.json` (built from the team's `thesis.md`), versioned, and shown in a Thesis tab with the evidence behind every line.
 - **Version 1 of the rating was withdrawn on 2026-11-23** (§17.13). It scored 1 to 5 from the deck alone and placed deals on ladders of past deals. This section replaces it.
+- **Scores were withdrawn on 2026-11-28** (§17.13). The team found that a number biases the reader against deals the AI under-rates or does not understand. A read now carries an AI view in words, shown beside the team's priority.
 
 ### 17.1 The thesis as data
 
@@ -690,7 +691,7 @@ The dashboard has three sector lists that do not share anything: the pipeline's 
   1. A person set it: kept.
   2. A read is loaded for it: the read's theme is used, including "no theme" (§17.11). A keyword guess must not outlive a researched answer.
   3. Everything else: `scripts/theme-backfill.mts` asks the cheap check model (the one the news filter uses) in batches of 60, giving only name, sector and sub-sector, and the list of theme codes, names and keywords. The answer must be a current theme code or null. Invested companies listed under `holdingThemes` in the seed file take that value and skip the model.
-- **A theme is context, never a score.** A cautionary theme does not lower a read. The read's Thesis fit score weighs principles first (§17.7).
+- **A theme is context.** A cautionary theme does not lower an AI view. The read's thesis finding weighs principles first (§17.6).
 - **Code-only joins used by the Thesis tab** (pure helpers in `src/lib/domain/thesis.ts`, unit-tested):
   - `dealsForTheme(theme, deals)`: a `FundingDeal` belongs to a theme when its sector is in `fundingSectors` and, if the theme has keywords, `company` or `what` matches one.
   - `eventsForTheme(theme, events)`: `Event.sector` is in `eventSectors`.
@@ -701,12 +702,13 @@ The dashboard has three sector lists that do not share anything: the pipeline's 
 A **Thesis** tab after Funding (a side view like Events and Funding; URL `?view=thesis`). Not shown in the funding-only deployment.
 
 - **Header:** "Thesis, version 1.2" with the version note and date, and a version picker (read-only for older versions).
-- **Sub-views** (chips): Themes (default), Principles, How deals are scored, Flags and highlights, Waiting for a read.
+- **Sub-views** (chips): Themes (default), Principles, How the AI view works, Flags and highlights, Waiting for a read, Second look.
 - **Themes:** one row per theme, sorted Core, Emerging, Unresolved, No view, Cautionary, then by code. Each shows: name, status badge, a "Priority" badge when set, latest evidence (with "Stale" when older than 12 months and parseable), and three counts: holdings (number and ₹ Cr invested), pipeline deals, rejected. Selecting a row opens the theme page (§17.4).
 - **Principles:** the list, each with its evidence line and an "Open: D9" label when `decision` is set.
-- **How deals are scored:** the five scores and the overall score with their questions and the scale, as written in §17.7, and the research rules of §17.6 in short. Static copy.
+- **How the AI view works:** the six stages, the five reason kinds and the research rules in short (§17.10). Static copy.
 - **Flags and highlights:** the two lists with what each records.
 - **Waiting for a read:** Pipeline companies with a deck that have no read, or whose read is out of date (§17.7). Columns: company, stage, priority, days, reason ("No read yet", "New deck since the read", "Thesis changed since the read", "Read is over 90 days old"). Sorted by priority, then days waiting. A count shows on the chip. This is the work list for whoever writes reads.
+- **Second look:** deals where a person should check the AI's view against the team's (§17.9, §17.10). A count shows on the chip.
 - Every thesis row shows its evidence string as written. No editing in this version (§17.13).
 - **Status colours:** Core uses the existing positive tone, Emerging the neutral accent, Cautionary the existing warning tone, Unresolved and No view grey. Only CSS variables from §11.
 
@@ -716,7 +718,7 @@ A **Thesis** tab after Funding (a side view like Events and Funding; URL `?view=
 
 1. **Header:** name, status, Priority badge, latest evidence, basis, known exceptions, evidence line.
 2. **Holdings:** Invested companies with this theme: name (opens the company file), ₹ Cr invested by fund, first invested.
-3. **In the pipeline:** deals with this theme: name, stage, Read score with confidence, highlight chips, days. Sorted by Read, highest first, unread last.
+3. **In the pipeline:** deals with this theme: name, stage, priority, AI view, highlight chips, days. Sorted by priority, then days.
 4. **Rejected:** name, date rejected, reason as written. Newest first, 20 at a time with "Show more".
 5. **Money raised in this theme:** equity `FundingDeal`s from the last 90 days via `dealsForTheme`: company, amount, round, lead, date, with the existing "In our pipeline / Rejected by us / In our portfolio" mark. A total line. Empty state: "No rounds reported in the last 90 days".
 6. **Events coming up:** via `eventsForTheme`, next 6 months, soonest first.
@@ -724,16 +726,24 @@ A **Thesis** tab after Funding (a side view like Events and Funding; URL `?view=
 ### 17.5 The analyst read
 
 - **Who writes it.** Claude, working in a chat on the team's own subscription with web search, reading the dashboard's summary of the deck and the current thesis. The dashboard does no AI work for a read and spends nothing on OpenRouter for it. The dashboard stores, checks and shows the read.
-- **One read is one JSON document**, validated by `readZ` in `src/lib/domain/read.ts` (pure, unit-tested). Shape:
+- **A read carries no score** (2026-11-28). It carries research, and an **AI view**: a suggestion of how soon a person should look at the deal, in words, with its reasons (§17.7).
+- **One read is one JSON document**, validated by `readZ` in `src/lib/domain/read.ts` (pure, unit-tested). Shape, schema 2:
 
 ```
-schema: 1
+schema: 2
 company: the company's name exactly as in the dashboard
 readAt: date         thesisLabel: "1.2"        author: who wrote it        deckFile: the deck the summary came from, or null
 oneLine: what the company does, in the reader's own words
-overall: { score, why, confidence ("HIGH" | "MEDIUM" | "LOW"), confidenceWhy }
-scores: exactly five, one per key: POSITION, MOAT, MARKET, NUMBERS, THESIS
-        each { key, score, why, sources: [source ids] }
+type: "CONSUMER" | "INDUSTRIAL" | "DEEPTECH" | "PLATFORM" | "SERVICES" | "OTHER"       the kind of business (§17.6)
+view: {
+  stage:   "VERY_HIGH" | "HIGH" | "MEDIUM" | "LOW" | "ON_HOLD" | "UNSURE"
+  reason:  the one line shown beside the stage
+  why:     what drives the stage and what holds it back
+  reasons: [{ kind ("CLOCK" | "THESIS" | "SPIKE" | "TRIGGER" | "BLOCKER"), text, sources: [source ids], deck: boolean }]
+}
+confidence: { level ("HIGH" | "MEDIUM" | "LOW"), why }
+factors: exactly five, one per key: POSITION, MOAT, MARKET, NUMBERS, THESIS
+         each { key, finding, sources: [source ids] }        what was found under each question; no score
 research: {
   whoElse: [{ name, what, scale, sources }]      who else does this
   howHard: [point]                               how hard it is to do what the company does
@@ -751,9 +761,17 @@ notChecked: [text]           what the reader could not or did not check
 sources: [{ id, kind, publisher, title, url, date }]
 ```
 
+- `readZ` is a strict object: a read that carries `overall`, `scores` or any other score field is refused.
+- **Reason kinds**
+  - CLOCK: a date that makes the deal timely (a round closing, a listing, a tender).
+  - THESIS: a match with a principle, a priority theme or the sweet-spot pattern.
+  - SPIKE: one exceptional fact about the company, found outside the deck.
+  - TRIGGER: something that changed outside the company (a rival raised money, a policy, a buyer looking for vendors).
+  - BLOCKER: a fact that stops work until it is checked (sold, round closed, deck out of date, outside the mandate).
 - **Source kinds:** SUBJECT (the company's own site, release or filing-free statement), RIVAL (another company's site or release), GOVT (a government body, PSU or tender), RATING (a rating agency), REGISTRY (a company database or exchange listing page), RESEARCH (a research house), NEWS, TRADE (trade press or industry blog).
-- **Limits:** `oneLine` 240 characters; each `why` 600; a point's `text` 400; at most 12 rivals, 8 points a list, 8 deck checks, 8 thesis lines, 8 flags, 8 questions, 30 sources. A read is at most 64 KB.
-- A point with `deck: true` rests on the deck or the dashboard, not on an outside source, and is shown with a "From the deck" mark.
+- **Limits:** `oneLine` 240 characters; `view.reason` 140; `view.why`, `confidence.why` and each `finding` 600; a reason's `text` and a point's `text` 400; at most 5 reasons, 12 rivals, 8 points a list, 8 deck checks, 8 thesis lines, 8 flags, 8 questions, 30 sources. A read is at most 64 KB.
+- A point or a reason with `deck: true` rests on the deck or the dashboard, not on an outside source, and is shown with a "From the deck" mark.
+- **Schema 1 reads** (scored out of 10, loaded before 2026-11-28) stay in `AnalystRead` as history. They are parsed with `readV1Z`, kept only for this, and are shown without their scores (§17.10). New loads must be schema 2.
 
 ### 17.6 Research rules
 
@@ -761,32 +779,54 @@ These bind whoever writes a read. The checks marked **(code)** are also enforced
 
 - **Nothing confidential leaves.** Searches use the company's name and facts that are already public. Deck text, deck figures and file names are never put into a search, a fetch or any outside tool.
 - **Five questions are always answered:** who else does this; how hard it is; where the company ranks; what the market is doing; what the public record shows. An empty list is allowed only for `record`, and then `notChecked` says why.
-- **Every score except THESIS cites its sources, or says it rests on the deck.** **(code)** A POSITION, MOAT, MARKET or NUMBERS score above 6 must cite at least one source whose kind is not SUBJECT. A moat cannot score high on the company's word alone.
+- **What to find out depends on the kind of business.** `type` picks the list below. The lists guide the reader; they are not fields and nothing is graded against them.
+
+| Type | Position | Moat | Numbers |
+|---|---|---|---|
+| CONSUMER (a brand) | Rank in its category and price band; reach across channels | Repeat purchase; sales without paid advertising; price premium | Contribution margin; ROAS against break-even; lifetime value to acquisition cost |
+| INDUSTRIAL (a maker) | Number of approved suppliers; tier of customers | Approvals and time to qualify; cost position; margin through a cycle | Return on capital; margin against peers; order cover; customer concentration |
+| DEEPTECH (before revenue) | Stage against named rivals | Technology readiness shown by a third party; protection; customer trials | Proof in place of numbers: milestones met, runway, signed orders |
+| PLATFORM (or internet) | Rank by transaction value | Liquidity; supply lock-in; market quality | Take rate; margin per transaction; cohort retention |
+| SERVICES (and projects) | Size of projects it qualifies to bid for | Licences, empanelment, repeat clients | Order book to income; working capital; receivable days |
+| OTHER | The five questions as written | | |
+
+- **A measure the deck does not give goes into `openQuestions`.** It is never a reason for a lower stage.
+- **Figures a company reports about itself are taken as given** (2026-11-26): revenue, margins, repeat rate, order book, runway and the like. They are marked "From the deck" and are checked later in diligence. Where a public record disagrees, the public figure is used and the gap is a flag.
+- **Claims about the outside world are tested, not repeated.** The deck's main claims about position, moat, customers and market appear in `deckVsPublic` with what was found.
+- **A spike needs outside proof.** **(code)** A SPIKE reason must cite at least one source whose kind is not SUBJECT. A marketing claim in a deck is not a spike.
 - **Every source id used anywhere must exist in `sources`, and every URL is `http:` or `https:`.** **(code)**
-- **Deck claims are tested, not repeated.** The deck's main claims about position, moat, customers and numbers appear in `deckVsPublic` with what was found.
 - **Say what was not checked.** `notChecked` is never empty. **(code)**
 - **Figures:** as the source states them, with the year. A figure from the deck is marked as from the deck.
 - **Copyright:** sources are paraphrased. No quotation over 15 words, at most one per source.
-- **Judgement text carries no verdict.** **(code)** `oneLine`, `overall.why`, every score's `why` and every thesis `note` are checked with `hasBannedWord`; research text is not, because it reports what third parties did ("Hitachi is investing ₹300 Cr").
-- **No past-deal matching.** A holding or a rejected company may be named only as a fact that bears on the deal (a customer, a competitor, a reference call), never as the reason for a score.
+- **Judgement text carries no verdict.** **(code)** `oneLine`, `view.reason`, `view.why`, every `finding` and every thesis `note` are checked with `hasBannedWord`; research text and a reason's `text` are not, because they report what third parties did ("Hitachi is investing ₹300 Cr").
+- **No past-deal matching.** A holding or a rejected company may be named only as a fact that bears on the deal (a customer, a competitor, a reference call), never as the reason for a stage.
 - **UI copy rules apply to the read's text:** sentence case, and no em dashes **(code)**.
 
-### 17.7 Scores
+### 17.7 The AI view
 
-- **Scale:** 0 to 10 in half points. **(code)** 9 to 10 is rare and needs outside proof; 7 to 8 strong; 5 to 6 mixed; 3 to 4 weak; 1 to 2 very weak. The full range is meant to be used.
-- **The five scores and their questions**
-  - **Position:** where does it rank among those doing the same thing, and how many have got this far? A company that is one of the only ones to build a large business in its category scores high here.
-  - **Moat:** what stops a well-funded rival, and what outside the deck shows it?
-  - **Market:** is the market large and moving the right way for this company to reach listing scale?
-  - **Numbers:** do the reported numbers, the public filings and the plan hold together?
-  - **Thesis fit:** how closely does it match how Niveshaay thinks? Principles first; the theme is context. What the funds already hold plays no part.
-- **Overall** is the reader's judgement, not an average. **(code)** It must lie between the lowest and the highest of the five. `overall.why` names what drives it and what holds it back.
-- **Confidence** says how much of the read rests on sources outside the company: HIGH, MEDIUM or LOW, with a reason. It is shown beside the overall score everywhere the score is shown.
-- **Out of date** (pure function `readStale`, unit-tested). A read is out of date when a deck was uploaded after it was loaded, when the thesis version has changed since, or when `readAt` is more than 90 days ago. It is still shown, with the reason. Nothing is re-scored automatically.
+- **What it is.** The AI's suggestion of how soon a person should look at a deal. It is not a judgement of how good the deal is, it is never a number, and it never changes the team's priority (§6, §17.9).
+- **Why there is no score** (2026-11-28). The team found that a number biases the reader: a deal the AI under-rates or does not understand gets ignored. The stages below are built so that such a deal stays visible.
+- **Stages**, as shown:
+  - **Very high:** a strong match with the thesis or a spike, and something makes it timely.
+  - **High:** a strong match, a spike or a clear clock.
+  - **Medium:** some match and nothing urgent. This is also where a deal sits when nothing raises it.
+  - **Low:** little was found to raise it. Never used because the reader did not understand the business, and never because a measure was missing.
+  - **On hold:** a fact blocks it until someone checks.
+  - **Unsure:** the reader could not judge the business. A person should look.
+- **Checks on the stage (code)**, in `checkRead`:
+  - VERY_HIGH needs at least one THESIS or SPIKE reason and at least one CLOCK or TRIGGER reason.
+  - HIGH needs at least one CLOCK, THESIS, SPIKE or TRIGGER reason.
+  - ON_HOLD needs at least one BLOCKER reason. Every BLOCKER cites a source or has `deck: true`.
+  - A BLOCKER reason is allowed only with ON_HOLD.
+  - MEDIUM, LOW and UNSURE need no reason; `view.why` says what was found.
+- **Steps for comparing with the team** (pure function `viewStep`): VERY_HIGH 1, HIGH 2, MEDIUM 3, LOW 4. ON_HOLD and UNSURE have no step.
+- **Confidence** says how much of the read rests on sources outside the company: HIGH, MEDIUM or LOW, with a reason. It is shown in the Read tab, not in the table.
+- **Out of date** (pure function `readStale`, unit-tested). A read is out of date when a deck was uploaded after it was loaded, when the thesis version has changed since, or when `readAt` is more than 90 days ago. It is still shown, with the reason. Nothing is re-read automatically.
+- **Nothing reorders.** No sort uses the AI view, and no AI view hides, blocks or moves a deal.
 
 ### 17.8 Flags and highlights
 
-Facts shown beside the scores. **None changes a score.**
+Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
 
 - **Flags** come from the read: a label, a value and its sources ("Close to listing: IPO targeted for early 2027"). Shown as a key and value list. The FLAG rows of the thesis stay in the Thesis tab as the list of things a reader should look for.
 - **Highlights** are the positive counterpart: patterns the team wants surfaced every time.
@@ -794,25 +834,29 @@ Facts shown beside the scores. **None changes a score.**
   - **H02, priority theme:** fires by code when the company's theme has `priority` true.
 - Highlights appear as chips in the Company cell of the table, in the Read tab and on the theme page. There is a filter for them (§17.10). They do not reorder the table.
 
-### 17.9 People's scores
+### 17.9 The team's side
 
-One table, `FitInput`, one row per company and key: `code` (POSITION, MOAT, MARKET, NUMBERS, THESIS or OVERALL), `score` (0 to 10 in half points), `reason` (required, 10 characters at least), who and when. Rows left by version 1 (codes F1 to P5) are ignored.
-
-- **Team score** on any of the five scores or on the overall: shown beside the read's score ("Team 8 · Read 7") with the reason. The table and the sorts use the team's overall when there is one.
-- **Remove** restores the read's score. Team scores survive a new read.
-- Every save and removal writes an `AuditLog` row in the same transaction ("Read: moat set to 8" with the reason as the note).
+- **The team's priority is `Company.priority`** (P1 to P5, §6), set by people as before. A read never sets or changes it.
+- **The team sets first.** While a company's priority is unset, its AI view is not shown: the table cell reads "Set priority to see", and the Read tab shows the research with the AI view block replaced by the same line. One constant, `HIDE_VIEW_UNTIL_PRIORITY` (true), in `src/lib/domain/read.ts`. An assumption to confirm with the team.
+- **Second look** (pure function `secondLook`, unit-tested). A Pipeline company with a read is listed when any of these holds:
+  - the AI view is two or more steps above the team's priority (`priority - viewStep >= 2`): "AI view is higher than the team's priority";
+  - the stage is UNSURE: "The AI could not judge this";
+  - the stage is ON_HOLD and the priority is 1 or 2: "A fact may block this deal".
+  Nothing is listed when the AI view is below the team's priority. The list never changes a priority.
+- **Team scores are withdrawn** (2026-11-28): there is no score to adjust. `setReadInput`, `removeReadInput` and their UI go. `FitInput` rows stay in the database, unread. The sweet spot check (§17.8) stays.
 
 ### 17.10 Where it shows
 
-- **Table, Pipeline and Rejected tabs:** one column after Priority: **Read**. The cell shows the overall score to one decimal (tabular numerals) with "out of 10" for screen readers, the confidence beneath in small text, and an "Out of date" mark when §17.7 says so; "–" when there is no read. Clicking opens the company file on the Read tab. Not editable in the cell. The Fit and Promise columns of version 1 are removed.
-- **Sorts** (Pipeline, Rejected): "Read, highest first". Unread rows last. The default sort does not change.
-- **Filters:** Theme (theme names plus "No theme") on all three tabs; Highlights (Sweet spot, Priority theme) on Pipeline.
-- **Company cell:** highlight chips under the name.
+- **Table, Pipeline and Rejected tabs:** one column after Priority: **AI view** (it replaces Read). The cell shows the stage as a chip, the `reason` line beneath (two lines at most; the full line is the cell's title), and an "Out of date" mark when §17.7 says so. "–" when there is no read. "Set priority to see" when §17.9 hides it. Clicking opens the company file on the Read tab. Not editable in the cell.
+- **The stage is always written as text.** Colour is never the only signal. On hold and Unsure use a dashed outline. The chips must not look like the priority chips of §6.
+- **Sorts:** "Read, highest first" is removed. No sort uses the AI view. The default sort does not change.
+- **Filters:** AI view (the six stages plus "No read") on Pipeline and Rejected; Theme (theme names plus "No theme") on all three tabs; Highlights (Sweet spot, Priority theme) on Pipeline.
+- **Company cell:** highlight chips under the name. **Phone cards** (§11): the AI view chip and its reason sit under the priority.
 - **Company file:** a **Read** tab after Summary, for Pipeline and Rejected companies, in this order:
-  1. The overall score ("7.0 out of 10"), confidence chip with its reason, highlight chips, and the theme with its status badge (click to change).
-  2. A fixed line: "Ranks deals after outside research. It is not a recommendation."
-  3. `oneLine`, then `overall.why`.
-  4. The five scores: name, score pill, the question, the `why`, numbered source links, and **Team score**.
+  1. The AI view: the stage chip with `reason`, then the team's priority beside it ("Team P2 · AI view High"), then `view.why`, then the reasons as a list. Each reason shows its kind ("Clock", "Thesis match", "Spike", "Outside trigger", "Blocker"), its text, and its source numbers or "From the deck".
+  2. A fixed line: "Suggests what to look at first, after outside research. It is not a recommendation."
+  3. `oneLine`, the kind of business, highlight chips, the theme with its status badge (click to change), and the confidence chip with its reason.
+  4. **What was found:** the five factors: name, the question, the `finding` and numbered source links. No score and no pill.
   5. **Who else does this:** a table of name, what they do, scale, sources.
   6. **How hard is it**, **Where it ranks**, **Market**, **Public record:** the points, each with its source numbers or "From the deck".
   7. **Deck against the public record:** claim, what was found, a status badge (Confirmed, Partly, Contradicted, Not found).
@@ -820,18 +864,21 @@ One table, `FitInput`, one row per company and key: `code` (POSITION, MOAT, MARK
   9. **Things to know:** the flags.
   10. **Questions for the founder** and **Not checked.**
   11. **Sources:** numbered, with publisher, title, date and kind. Links open in a new tab with `rel="noopener noreferrer"`; a URL is validated again before rendering, like OneDrive links.
-  12. Footer: "Read by <author> on 23 Nov 2026, thesis version 1.2, from <deck file>", **Load a read** (a file picker for a `.json` read) and **Earlier reads** (date, overall, who loaded it; selecting one shows it read-only).
+  12. Footer: "Read by <author> on 23 Nov 2026, thesis version 1.2, from <deck file>", **Load a read** (a file picker for a `.json` read) and **Earlier reads** (date, AI view or "Earlier format", who loaded it; selecting one shows it read-only). A schema 1 read shows its research and its five findings without any score.
   - Empty state: "No read yet." with **Load a read**.
+- **Thesis tab** (§17.3): **How the AI view works** replaces "How deals are scored": the six stages, the five reason kinds and the rules of §17.6 in short, as static copy. A new sub-view, **Second look**, with its count on the chip: company, team priority, AI view, the reason line, and why it is listed (§17.9). Sorted by priority, then days.
+- **Theme page** (§17.4): the pipeline list shows priority and AI view, sorted by priority, then days.
+- **No number from a read appears anywhere in the app:** not a score, not "out of 10", not a rank.
 - **Excel export:** unchanged in this version.
 
 ### 17.11 Loading reads
 
 - **`AnalystRead`** keeps every read as history; `Company.activeReadId` points at the one shown. The same read loaded twice is stored once (unique on company and content hash).
 - **One function does the work:** `loadRead` in `src/lib/server/read.ts`, used by all three ways in.
-  1. Parse with `readZ` and run the code checks of §17.6 and §17.7. Any failure refuses the whole read and returns the reasons as a `UserError`.
+  1. Parse with `readZ` and run the code checks of §17.6 and §17.7. Any failure refuses the whole read and returns the reasons as a `UserError`. A schema 1 read is refused with "Earlier format: write the read in schema 2".
   2. Find the company: `company` must match exactly one Pipeline or Rejected company by name, ignoring case and outer spaces. No match or several: refused, nothing guessed.
   3. Check `thesis[].code` and `theme.code` against the current thesis rows. An unknown code is refused.
-  4. In one transaction: write the `AnalystRead` with the current thesis version; point `activeReadId` at it; when `themeEdited` is false, set `themeCode` to the read's theme (null included); carry over a checked H01 mark; write an `AuditLog` row ("Read loaded: 7.0 out of 10").
+  4. In one transaction: write the `AnalystRead` with the current thesis version, its stage and its reason line; point `activeReadId` at it; when `themeEdited` is false, set `themeCode` to the read's theme (null included); carry over a checked H01 mark; write an `AuditLog` row ("Read loaded: AI view High").
 - **Ways in**
   - `POST /api/reads`: a JSON body holding one read or a list of up to 50. Starts with `requireRole()`, requires `Content-Type: application/json` and an `Origin` equal to the app's own, and a body of at most 512 KB. Returns one result per read: `{ company, ok, id or reasons }`. This is how a chat session with a browser loads reads straight into the dashboard.
   - **Load a read** in the Read tab and on the Thesis tab's waiting list: a file picker that posts to the same route and shows the result per company.
@@ -850,6 +897,8 @@ One table, `FitInput`, one row per company and key: `code` (POSITION, MOAT, MARK
 
 **Withdrawn on 2026-11-23:** the deck reading, the two-call scoring, the 1 to 5 scale, anchors and "Closest to", the theme lookup score, Fit and Promise, the `FitJob` worker and its triggers, `OPENROUTER_FIT_MODEL`, `scripts/fit-backfill.mts` and `scripts/try-fit.mts`. The `FitRating` and `FitJob` tables and their rows stay in the database, unread; `Company.activeFitId` is left as it is. Nothing is deleted.
 
+**Withdrawn on 2026-11-28:** the five scores and the overall score out of 10, the scale, team scores (`setReadInput`, `removeReadInput`), the Read column and the "Read, highest first" sort. A read now carries an AI view in words (§17.7). Schema 1 reads stay in `AnalystRead` and `FitInput` rows stay in their table, unread; `AnalystRead.overall` keeps its old values and is no longer shown. Nothing is deleted.
+
 **Not in this version**
 
 - Reads written by the dashboard itself through a paid API with web search. The read's shape and checks are the same either way, so this can be added without changing what is stored or shown.
@@ -858,6 +907,8 @@ One table, `FitInput`, one row per company and key: `code` (POSITION, MOAT, MARK
 - A calibration view for the IC's own ranking.
 - Reads for Invested companies; the Read column in the Excel export.
 - "Waiting on" and round deadline fields.
+- A required reason when the team and the AI view disagree, the monthly review of disagreements, the re-reading of Low deals, and the list of misses. These are the next phase.
+- An AI view that changes by itself when something happens outside (a rival raises, an event). A read changes only when a new read is loaded.
 
 **Data model added**
 
@@ -889,4 +940,15 @@ model AnalystRead {
 }
 // Company gains: activeReadId String? @unique, activeRead (relation "ActiveRead", onDelete: SetNull), reads (relation "CompanyReads")
 // FitInput.score changes from Int to Decimal(3,1) so a team score can be a half point; existing rows keep their values.
+```
+
+**Data model changed on 2026-11-28** (additive; no column, table or row is dropped)
+
+```prisma
+// AnalystRead.overall becomes nullable: Decimal? @db.Decimal(3, 1). Schema 2 reads have none.
+// AnalystRead gains two columns, null on schema 1 reads:
+  /// VERY_HIGH, HIGH, MEDIUM, LOW, ON_HOLD or UNSURE (SPEC §17.7)
+  stage  String?
+  /// The one line shown beside the stage
+  reason String?
 ```

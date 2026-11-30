@@ -382,12 +382,15 @@ export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric
   if (revLine) {
     const kids = (partsTree(lines, periods).get(revLine.id) ?? []).map((id) => lines.find((l) => l.id === id)).filter((l): l is StatementLine => !!l && l.unit === revLine.unit);
     const parts = kids.map((l) => series(l)).filter((s): s is ChartSeries => !!s && hasData(s));
-    if (parts.length >= 2) out.push({ kind: "pair", id: "mix", title: "Revenue mix", unit: "INR_CR", top: parts.slice(0, 7), stacked: true, bottom: [] });
+    // Only a current mix: parts that stopped being reported a while ago would show a stale picture.
+    const n = periods.length;
+    const current = parts.filter((s) => s.values.slice(Math.max(0, n - 2)).some((v) => v !== null)).length >= 2;
+    if (parts.length >= 2 && current) out.push({ kind: "pair", id: "mix", title: "Revenue mix", unit: "INR_CR", top: parts.slice(0, 7), stacked: true, bottom: [] });
   }
   const costs = (
     [
       ["COGS", "Materials"],
-      ["EMPLOYEE", "Employees"],
+      ["EMPLOYEE", "Employee cost"],
       ["OTHER_EXP", "Other expenses"],
     ] as const
   )
