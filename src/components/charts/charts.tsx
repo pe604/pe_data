@@ -1,6 +1,7 @@
 // Small hand-drawn SVG charts (SPEC §15.13): bars for money and counts (with an optional percentage line over them,
 // e.g. EBITDA and its margin), a line for percentages, a donut and stacked bars for splits, and a sparkline for
 // tables. Colours come from the CSS variables, so light and dark both work. Each chart carries a text alternative.
+import type { KeyboardEvent } from "react";
 import { fmtLineValue, type LineUnit } from "@/lib/domain/misHistory";
 
 const W = 320;
@@ -28,8 +29,8 @@ function scale(values: Vals, line: boolean) {
   return (v: number) => PAD.top + ((hi - v) / (hi - lo)) * plotH;
 }
 
-/** "Q2 FY27" → "Q2 27", so 8 labels fit. */
-const shortLabel = (h: string) => h.replace(/^(Q\d) FY/, "$1 ");
+/** "Q2 FY27" → "Q2 27" and "Nov 2025" → "Nov 25", so 8 labels fit. */
+const shortLabel = (h: string) => h.replace(/^(Q\d) FY/, "$1 ").replace(/^([A-Z][a-z]{2}) 20(\d{2})$/, "$1 $2");
 
 const slotX = (n: number) => {
   const slot = (W - PAD.left - PAD.right) / n;
@@ -52,13 +53,18 @@ function segments(values: Vals, x: (i: number) => number, y: (v: number) => numb
 
 function XLabels({ headers }: { headers: string[] }) {
   const { cx } = slotX(headers.length);
+  // More than 8 periods: every second (or third) label, always the last, so they never overlap.
+  const every = Math.ceil(headers.length / 8);
+  const last = headers.length - 1;
   return (
     <>
-      {headers.map((h, i) => (
-        <text key={h} className="chart-x" x={cx(i)} y={H - 6} textAnchor="middle">
-          {shortLabel(h)}
-        </text>
-      ))}
+      {headers.map((h, i) =>
+        (last - i) % every === 0 ? (
+          <text key={h} className="chart-x" x={cx(i)} y={H - 6} textAnchor="middle">
+            {shortLabel(h)}
+          </text>
+        ) : null,
+      )}
     </>
   );
 }
@@ -92,12 +98,20 @@ export function TrendChart({
   values,
   unit,
   line,
+  onPick,
+  pickHint = "open its months",
+  fmt,
 }: {
   label: string;
   headers: string[];
   values: Vals;
   unit: LineUnit;
   line?: { label: string; values: Vals };
+  /** Makes each bar a button (drill-down, SPEC §15.17): called with the period's index */
+  onPick?: (i: number) => void;
+  pickHint?: string;
+  /** Formats a figure for the tooltip and text alternative (defaults to the line unit's format) */
+  fmt?: (v: number | null) => string;
 }) {
   const n = values.length;
   if (!n || !nums(values).length) return null;
@@ -108,7 +122,26 @@ export function TrendChart({
   const showZero = !pct || (zero > PAD.top && zero < H - PAD.bottom);
   const last = n - 1;
   const over = line && nums(line.values).length ? line : undefined;
-  const alt = describe(label, headers, values, unit) + (over ? `. ${describe(over.label, headers, over.values, "PCT")}` : "");
+  const show = fmt ?? ((v: number | null) => fmtLineValue(v, unit));
+  const alt =
+    (fmt ? `${label}: ` + headers.map((h, i) => `${h} ${show(values[i] ?? null)}`).join(", ") : describe(label, headers, values, unit)) +
+    (over ? `. ${describe(over.label, headers, over.values, "PCT")}` : "");
+  const pick = (i: number) =>
+    onPick
+      ? {
+          role: "button",
+          tabIndex: 0,
+          className: "chart-pick",
+          "aria-label": `${headers[i]}: ${show(values[i] ?? null)}, ${pickHint}`,
+          onClick: () => onPick(i),
+          onKeyDown: (e: KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onPick(i);
+            }
+          },
+        }
+      : {};
   return (
     <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={alt}>
       {showZero && <line className="chart-zero" x1={PAD.left} x2={W - PAD.right} y1={zero} y2={zero} />}
@@ -120,10 +153,18 @@ export function TrendChart({
           const top = Math.min(y(v), zero);
           const h = Math.max(Math.abs(y(v) - zero), v === 0 ? 0 : 1);
           const bw = Math.min(slot * 0.6, 28);
-          return (
-            <rect key={i} className={"chart-bar" + (v < 0 ? " neg" : "") + (i === last ? " last" : "")} x={cx(i) - bw / 2} y={top} width={bw} height={h} rx={2}>
-              <title>{`${headers[i]}: ${fmtLineValue(v, unit)}`}</title>
+          const bar = (
+            <rect className={"chart-bar" + (v < 0 ? " neg" : "") + (i === last ? " last" : "")} x={cx(i) - bw / 2} y={top} width={bw} height={h} rx={2}>
+              <title>{`${headers[i]}: ${show(v)}`}</title>
             </rect>
+          );
+          if (!onPick) return <g key={i}>{bar}</g>;
+          // The hit area is the whole slot, taller and wider than the bar.
+          return (
+            <g key={i} {...pick(i)}>
+              <rect className="chart-hit" x={cx(i) - slot / 2} y={PAD.top} width={slot} height={plotH} />
+              {bar}
+            </g>
           );
         })
       )}
@@ -217,6 +258,59 @@ export function Sparkline({ values }: { values: Vals }) {
   return (
     <svg className={"spark" + (up ? "" : " down")} viewBox={`0 0 ${w} ${h}`} width={w} height={h} aria-hidden="true">
       <polyline points={pts.map(([i, v]) => `${x(i).toFixed(1)},${yy(v).toFixed(1)}`).join(" ")} />
+    </svg>
+  );
+}
+
+/**
+ * A bridge (waterfall) from revenue to PAT for one period (SPEC §15.17): totals stand on the baseline, each step floats
+ * from the running figure, costs down and income up. Labels under each bar; figures in the tooltip and the table view.
+ */
+export function Bridge({ label, steps, fmt }: { label: string; steps: { label: string; value: number; total: boolean }[]; fmt: (v: number) => string }) {
+  if (steps.length < 2) return null;
+  // About 56 units a step, so short labels sit under their bars without touching.
+  const BW = Math.max(420, steps.length * 56);
+  const BH = 190;
+  const pad = { top: 12, bottom: 40, left: 6, right: 6 };
+  // Running level before and after each step.
+  const bars = steps.reduce<{ label: string; value: number; total: boolean; from: number; to: number }[]>((acc, s) => {
+    const run = acc.length ? (acc[acc.length - 1]?.to ?? 0) : 0;
+    return [...acc, { ...s, from: s.total ? 0 : run, to: s.total ? s.value : run + s.value }];
+  }, []);
+  const lo = Math.min(0, ...bars.flatMap((b) => [b.from, b.to]));
+  const hi = Math.max(0, ...bars.flatMap((b) => [b.from, b.to]));
+  const span = hi - lo || 1;
+  const ph = BH - pad.top - pad.bottom;
+  const y = (v: number) => pad.top + ((hi - v) / span) * ph;
+  const slot = (BW - pad.left - pad.right) / bars.length;
+  const bw = Math.min(slot * 0.62, 34);
+  const alt = `${label}: ` + steps.map((s) => `${s.label} ${fmt(s.value)}`).join(", ");
+  return (
+    <svg className="chart" viewBox={`0 0 ${BW} ${BH}`} role="img" aria-label={alt}>
+      <line className="chart-zero" x1={pad.left} x2={BW - pad.right} y1={y(0)} y2={y(0)} />
+      {bars.map((b, i) => {
+        const cx = pad.left + slot * i + slot / 2;
+        const top = y(Math.max(b.from, b.to));
+        const h = Math.max(Math.abs(y(b.from) - y(b.to)), 1);
+        const cls = b.total ? (b.value < 0 ? "chart-bar neg last" : "chart-bar last") : b.value < 0 ? "bridge-down" : "bridge-up";
+        const words = b.label.split(" ");
+        return (
+          <g key={i}>
+            <rect className={cls} x={cx - bw / 2} y={top} width={bw} height={h} rx={2}>
+              <title>{`${b.label}: ${fmt(b.value)}`}</title>
+            </rect>
+            {i < bars.length - 1 && <line className="bridge-link" x1={cx + bw / 2} x2={cx + slot - bw / 2} y1={y(b.to)} y2={y(b.to)} />}
+            <text className="chart-x" x={cx} y={BH - pad.bottom + 13} textAnchor="middle">
+              {words.length > 1 && b.label.length > 12 ? words.slice(0, Math.ceil(words.length / 2)).join(" ") : b.label}
+            </text>
+            {words.length > 1 && b.label.length > 12 && (
+              <text className="chart-x" x={cx} y={BH - pad.bottom + 24} textAnchor="middle">
+                {words.slice(Math.ceil(words.length / 2)).join(" ")}
+              </text>
+            )}
+          </g>
+        );
+      })}
     </svg>
   );
 }

@@ -2,8 +2,8 @@ import "server-only";
 import { db } from "@/lib/db";
 import { readMisHistory, type MisReadDraft } from "@/lib/ai/misRead";
 import { AiError, aiUsage } from "@/lib/ai/provider";
-import { resultFormatZ, usedLineIds } from "@/lib/domain/resultFormat";
 import { storage } from "@/lib/storage";
+import { saveRead, type SaveSummary } from "./store";
 import type { Prisma } from "@/generated/prisma/client";
 
 // Background MIS reads (SPEC §15.11). A large MIS takes minutes, longer than a request can wait, so Read figures
@@ -13,10 +13,16 @@ import type { Prisma } from "@/generated/prisma/client";
 const STALE_MS = 10 * 60_000;
 const MAX_PARALLEL = 2;
 
-/** What a finished job keeps: the draft (figures only), with where it came from. */
+/** What a finished job kept before version 2: the draft to review (figures only), with where it came from. */
 export interface StoredRead extends MisReadDraft {
   fileName: string;
   source: "MIS" | "RESULT";
+}
+
+/** What a finished job keeps since version 2 (SPEC §15.17): what was saved. */
+export interface SavedRead {
+  fileName: string;
+  saved: SaveSummary;
 }
 
 export async function queueRead(companyId: string, fileId: string, userId: string) {
@@ -40,16 +46,13 @@ async function runJob(jobId: string) {
   try {
     const job = await db.misReadJob.findUniqueOrThrow({ where: { id: jobId }, include: { file: true, company: { select: { name: true } } } });
     if (!job.file) throw new AiError("failed", "That file no longer exists. Upload it again.");
-    // With a saved result format, read only the lines it uses (much less to read).
-    const saved = await db.resultFormat.findUnique({ where: { companyId: job.companyId }, select: { spec: true } });
-    const parsed = saved ? resultFormatZ.safeParse(saved.spec) : null;
-    const ids = parsed?.success ? [...usedLineIds(parsed.data)] : [];
-    const want = ids.length ? (await db.misLine.findMany({ where: { id: { in: ids } }, select: { label: true } })).map((l) => l.label) : [];
     const before = aiUsage.costUsd;
-    const draft = await readMisHistory(await storage().read(job.file.storageKey), job.file.originalName, job.company.name, { want });
-    console.log("[mis-read-job] read", jobId, draft.rows.length, "rows", `$${(aiUsage.costUsd - before).toFixed(4)}`);
+    const draft = await readMisHistory(await storage().read(job.file.storageKey), job.file.originalName, job.company.name);
     if (!draft.rows.length) throw new AiError("failed", "No P&L or business figures found in this file.");
-    const result: StoredRead = { ...draft, fileName: job.file.originalName, source: job.file.kind === "RESULT_NOTE" ? "RESULT" : "MIS" };
+    // No review (SPEC §15.17): saved straight away; anything doubtful becomes a data issue.
+    const saved = await saveRead(job.companyId, job.file.id, draft, job.createdById);
+    console.log("[mis-read-job] saved", jobId, saved.figures, "figures", saved.issues, "issues", `$${(aiUsage.costUsd - before).toFixed(4)}`);
+    const result: SavedRead = { fileName: job.file.originalName, saved };
     await db.misReadJob.updateMany({
       where: { id: jobId, status: "RUNNING" },
       data: { status: "DONE", result: result as unknown as Prisma.InputJsonValue, finishedAt: new Date(), error: null },

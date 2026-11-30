@@ -1,0 +1,76 @@
+// SPEC §15.17 issue rules (2026-12-01): applies the rules to figures already read, with no AI call. Re-settles every
+// line and period that has readings (the figure shown, and whether a disagreement needs a person), and closes the
+// reader's notes that only say how sure a reading was (or sums off by rounding). Prints counts only.
+//   npx tsx --conditions=react-server scripts/figures-resettle.mts [--company "Kimbal"]
+import "dotenv/config";
+import { currentUser } from "../src/lib/auth/session";
+import { db } from "../src/lib/db";
+import { quietFlag, sameName, stdFor } from "../src/lib/domain/figures";
+import type { LineKind, LineUnit } from "../src/lib/domain/misHistory";
+import { mergeLineInto, settleMany } from "../src/lib/mis/store";
+
+const i = process.argv.indexOf("--company");
+const only = i > 0 ? process.argv[i + 1]?.toLowerCase() : undefined;
+
+try {
+  const me = await currentUser();
+  if (!me) throw new Error("No Team user");
+  const companies = (await db.company.findMany({ where: { status: "INVESTED" }, select: { id: true, name: true }, orderBy: { name: "asc" } })).filter(
+    (c) => !only || c.name.toLowerCase() === only,
+  );
+  for (const c of companies) {
+    const before = await db.misIssue.count({ where: { companyId: c.id, status: "OPEN" } });
+    if (!before && !(await db.misLine.count({ where: { companyId: c.id } }))) continue;
+    // Lines typed or pasted before standard lines existed get theirs (unless the company already has it).
+    const all = await db.misLine.findMany({ where: { companyId: c.id }, select: { id: true, std: true, entity: true, label: true, unit: true, kind: true, section: true } });
+    for (const l of all.filter((x) => !x.std)) {
+      const s = stdFor(l.label, l.unit as LineUnit, l.kind as LineKind, l.section);
+      if (s && !all.some((x) => x.entity === l.entity && x.std === s.code)) {
+        await db.misLine.update({ where: { id: l.id }, data: { std: s.code } });
+        l.std = s.code;
+      }
+    }
+    const lineIds = all.map((l) => l.id);
+    const pairs = (await db.misReading.findMany({ where: { lineId: { in: lineIds } }, select: { lineId: true, period: true }, distinct: ["lineId", "period"] })).map((r) => ({
+      lineId: r.lineId,
+      period: r.period,
+    }));
+    // In one go per company: a year-to-date figure found on one line clears that file's figures for the period on
+    // every line, so the lines must be settled together.
+    await db.$transaction((tx) => settleMany(tx, c.id, pairs, me.id), { timeout: 600_000 });
+    // Reader notes: keep only the ones a person should see.
+    const sums = await db.misIssue.findMany({ where: { companyId: c.id, kind: "SUM", status: "OPEN" }, select: { id: true, detail: true } });
+    let quiet = 0;
+    for (const s of sums) {
+      const d = (s.detail ?? {}) as { flags?: string[] };
+      const loud = (d.flags ?? []).filter((f) => !quietFlag(f));
+      if (!loud.length) {
+        await db.misIssue.update({ where: { id: s.id }, data: { status: "RESOLVED", note: "Settled by the rules: only a note on how sure the reading was", resolvedAt: new Date() } });
+        quiet++;
+      } else if (loud.length < (d.flags ?? []).length) {
+        await db.misIssue.update({ where: { id: s.id }, data: { detail: { ...d, flags: loud } } });
+      }
+    }
+    // Possible duplicates: another entity's line is kept apart by design; the same name (a money tag aside) merges.
+    const maybes = await db.misIssue.findMany({ where: { companyId: c.id, kind: "MAYBE_SAME", status: "OPEN" }, include: { line: true } });
+    let merged = 0;
+    for (const m of maybes) {
+      const d = (m.detail ?? {}) as { why?: string; candidateId?: string };
+      if (d.why === "a different entity") {
+        await db.misIssue.update({ where: { id: m.id }, data: { status: "RESOLVED", note: "Settled by the rules: another entity's line, kept apart", resolvedAt: new Date() } });
+        continue;
+      }
+      const into = d.candidateId ? await db.misLine.findFirst({ where: { id: d.candidateId, companyId: c.id } }) : null;
+      const from = m.line;
+      if (from && into && from.entity === into.entity && from.unit === into.unit && from.kind === into.kind && sameName(from.label, into.label)) {
+        await db.$transaction((tx) => mergeLineInto(tx, c.id, from, into, m.id, me.id), { timeout: 120_000 });
+        merged++;
+      }
+    }
+    const after = await db.misIssue.count({ where: { companyId: c.id, status: "OPEN" } });
+    if (merged) console.log(`  ${merged} lines merged (same name)`);
+    console.log(`${c.name}: ${pairs.length} line-periods re-settled; open issues ${before} -> ${after} (${quiet} reader notes closed)`);
+  }
+} finally {
+  await db.$disconnect();
+}

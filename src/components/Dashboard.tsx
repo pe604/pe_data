@@ -30,6 +30,7 @@ import { DealTable } from "./table/DealTable";
 import { EventsView } from "./events/EventsView";
 import { FundingView } from "./funding/FundingView";
 import { ThesisView } from "./thesis/ThesisView";
+import { NumbersPage, numbersFromQuery, numbersQuery, type NumbersState } from "./numbers/NumbersPage";
 import { Toolbar } from "./toolbar/Toolbar";
 import { ToastProvider, useToast } from "./ui/toast";
 
@@ -59,11 +60,13 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   const [resultsFor, setResultsFor] = useState<string | null>(null);
   // The Events, Funding and Thesis tabs sit beside the company lists (SPEC §15.14, §15.16, §17.3). "?view=funding"
   // (the link in the WhatsApp funding notes) opens Funding; "?view=thesis&theme=T06" opens a theme page.
-  const [side, setSide] = useState<"events" | "funding" | "thesis" | null>(() => {
+  const [side, setSide] = useState<"events" | "funding" | "thesis" | "numbers" | null>(() => {
     const v = new URLSearchParams(query).get("view");
-    return v === "funding" ? "funding" : v === "thesis" ? "thesis" : null;
+    return v === "funding" ? "funding" : v === "thesis" ? "thesis" : v === "numbers" && numbersFromQuery(query) ? "numbers" : null;
   });
   const [themePage, setThemePage] = useState<string | null>(() => thesisFromQuery(query) ?? null);
+  // A company's full-page numbers (SPEC §15.17): "?view=numbers&co=<id>&g=Q&from=…&to=…&t=pnl".
+  const [numbers, setNumbers] = useState<NumbersState | null>(() => numbersFromQuery(query));
 
   const rowsRef = useRef(companies);
   useEffect(() => {
@@ -73,9 +76,9 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
 
   // Keep filters and sort (or the Thesis page) in the URL so a view can be shared.
   useEffect(() => {
-    const q = side === "thesis" ? thesisQuery(themePage) : viewToQuery(view);
+    const q = side === "thesis" ? thesisQuery(themePage) : side === "numbers" && numbers ? numbersQuery(numbers) : viewToQuery(view);
     if (q !== window.location.search) window.history.replaceState(null, "", window.location.pathname + q);
-  }, [view, side, themePage]);
+  }, [view, side, themePage, numbers]);
 
   const syncRow = useCallback((row: CompanyRow) => {
     setCompanies((list) => {
@@ -144,6 +147,13 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   }, []);
 
   const openDrawer = useCallback((id: string, tab?: DrawerTab) => {
+    // An Invested company's numbers open full page (SPEC §15.17), wherever the link comes from.
+    if ((tab === "numbers" || tab === "mis") && rowsRef.current.find((c) => c.id === id)?.status === "INVESTED") {
+      setOpenId(null);
+      setNumbers({ companyId: id, entity: "", grain: "Q", from: null, to: null, tab: tab === "mis" ? "files" : "summary" });
+      setSide("numbers");
+      return;
+    }
     setOpenId(id);
     if (tab) setDrawerTab(tab);
   }, []);
@@ -200,6 +210,11 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         setInvView("results");
         setTab("invested");
       },
+      openNumbers: (companyId) => {
+        setOpenId(null);
+        setNumbers({ companyId, entity: "", grain: "Q", from: null, to: null, tab: "summary" });
+        setSide("numbers");
+      },
       openAdd: () => setAddOpen(true),
     }),
     [initial, companies, sectors, themes, team, peMeta, detailVersion, putRow, syncRow, removeRow, mutate, addTeamNames, refresh, toast, openDrawer, setTab],
@@ -249,6 +264,8 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           <FundingView />
         ) : side === "thesis" ? (
           <ThesisView theme={themePage} setTheme={setThemePage} />
+        ) : side === "numbers" && numbers ? (
+          <NumbersPage state={numbers} setState={setNumbers} onBack={() => setTab("invested")} />
         ) : (
           <>
         {showBars && (

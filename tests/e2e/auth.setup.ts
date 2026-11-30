@@ -111,6 +111,46 @@ async function resetTestDb() {
     [JSON.stringify(madeUpRead("Voltaris Grid Systems")), user],
   );
   await db.query(`update "Company" set "activeReadId" = 'e2e-read' where id = 'e2e-voltaris'`);
+  // Company numbers v2 (SPEC §15.17), made up: Mokobara's monthly P&L for FY27 H1 with a revenue split, a debt
+  // balance, and one open data issue on EBITDA in September.
+  const months = ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"];
+  const figLines: [string, string, string, string, string | null, number[]][] = [
+    ["e2e-l-rev", "P&L", "Revenue from operations", "FLOW", "REV_OPS", [10, 10, 10, 12, 12, 12]],
+    ["e2e-l-goods", "P&L – Revenue from operations", "Sale of goods", "FLOW", null, [7, 7, 7, 8, 8, 8]],
+    ["e2e-l-svc", "P&L – Revenue from operations", "Sale of services", "FLOW", null, [3, 3, 3, 4, 4, 4]],
+    ["e2e-l-ebitda", "P&L", "EBITDA", "FLOW", "EBITDA", [2, 2, 2, 3, 3, 3]],
+    ["e2e-l-debt", "Debt", "Total debt", "STOCK", "DEBT", [50, 49, 48, 47, 46, 45]],
+    ["e2e-l-stores", "Operations", "Stores open", "STOCK", null, [10, 10, 11, 12, 12, 13]],
+  ];
+  for (const [i, [id, section, label, kind, std, vals]] of figLines.entries()) {
+    const count = id === "e2e-l-stores";
+    await db.query(
+      `insert into "MisLine"(id, "companyId", label, key, section, unit, "unitLabel", kind, "sortOrder", aliases, std, entity, "updatedAt") values ($1, 'e2e-mokobara', $2, lower($2), $3, $7, $8, $4, $5, '{}', $6, '', now())`,
+      [id, label, section, kind, i, std, count ? "NUM" : "INR_CR", count ? "stores" : null],
+    );
+    for (const [k, m] of months.entries()) {
+      await db.query(`insert into "MisValue"(id, "lineId", period, value, source, "updatedById", "updatedAt") values ($1, $2, $3, $4, 'MIS', $5, now())`, [`${id}-${m}`, id, m, vals[k], user]);
+    }
+  }
+  await db.query(
+    `insert into "MisIssue"(id, "companyId", "lineId", period, kind, key, detail, "updatedAt") values ('e2e-issue', 'e2e-mokobara', 'e2e-l-ebitda', '2026-09', 'SUM', 'SUM:e2e', $1, now())`,
+    [JSON.stringify({ fileName: "made-up-mis.xlsx", row: "EBITDA", flags: ["Months don't add up to the printed quarter"] })],
+  );
+  // A made-up dashboard plan (phase 3), as the model would leave it after code's checks.
+  const plan = {
+    business: "Sells made-up luggage online and through its own stores.",
+    metrics: [
+      { id: "rev", label: "Revenue", as: "VALUE", line: "e2e-l-rev", num: null, den: null, why: "Scale" },
+      { id: "margin", label: "EBITDA margin", as: "PCT", line: null, num: "e2e-l-ebitda", den: "e2e-l-rev", why: "Profitability" },
+      { id: "stores", label: "Stores open", as: "VALUE", line: "e2e-l-stores", num: null, den: null, why: "Reach" },
+    ],
+    charts: [
+      { type: "TREND", title: "Revenue trend", metric: "rev", total: null, parts: [], why: "Growth" },
+      { type: "TREND", title: "EBITDA margin trend", metric: "margin", total: null, parts: [], why: "" },
+      { type: "MIX", title: "Revenue by channel", metric: null, total: "e2e-l-rev", parts: ["e2e-l-goods", "e2e-l-svc"], why: "" },
+    ],
+  };
+  await db.query(`insert into "DashPlan"("companyId", plan, "linesKey", model, "updatedAt") values ('e2e-mokobara', $1, 'e2e', 'anthropic/claude-opus-5.5', now())`, [JSON.stringify(plan)]);
   // Kestrel has a deck and no read, so it is on the "Waiting for a read" list. The file is never opened.
   await db.query(
     // Times in UTC, as Prisma writes them (the local test server's clock may not be UTC).

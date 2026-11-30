@@ -33,6 +33,8 @@ import { aiProvider, AiError, type DeckInput, type ImageInput } from "./provider
 
 export interface DraftRow {
   ref: string;
+  /** "" = consolidated or the only entity (SPEC §15.17) */
+  entity: string;
   section: string;
   label: string;
   unit: LineUnit;
@@ -63,8 +65,8 @@ const RULES = [
   "PERIODS (keys): month 'YYYY-MM' (e.g. 'Jan-26' → '2026-01'); Indian financial-year quarter 'FYyy-Qn' (Q1 = Apr–Jun; 'Q1FY27', 'Q1 FY2027', 'Apr–Jun 2026' → 'FY27-Q1'); half-year 'FYyy-H1'/'FYyy-H2'; full year 'FYyy' ('FY26', 'FY 2025-26', 'year ended 31.03.2026' → 'FY26'); year-to-date 'YTD-YYYY-MM' ending that month ('FY27 YTD' or 'YTD' in a report up to Sep-26 → 'YTD-2026-09'). A balance-sheet column 'as on 31.03.2026' or 'Mar-26' → '2026-03'. For a single 'reporting month' column (e.g. 'SEPT' in a Sep-26 report) use that month.",
   "",
   "SECTIONS: name the table each row belongs to as it's headed, short: 'P&L', 'Balance sheet', 'Key metrics', 'Amazon.in', 'Retail EBO', 'smallcase Assets'. Rows with the same label in different tables are different lines, so their sections must differ.",
-  "ENTITY: if the MIS (its file name or title) is for a subsidiary, region or other entity rather than the main/consolidated company (e.g. '(UAE)', 'Subsidiary', 'Standalone' next to a consolidated one), prefix every section with it: 'UAE – P&L'. Figures in another currency (e.g. AED): leave those tables out unless an INR version of the same table is not in the file.",
-  "LABELS: as printed, tidied (no trailing colons). When a sub-row's label only makes sense with its parent ('1P', '3P', 'Others'), prefix the parent: 'Non-Fee Assets – 1P'.",
+  "ENTITY: each table's entity. '' (empty) for the main or consolidated company, or when the file has only one. Otherwise the entity's short name when the table (or the whole file, by its name or title) is for a subsidiary, a region or a standalone entity next to a consolidated one: 'Singapore', 'UAE', 'Standalone'. Do not put the entity in the section name. Figures in another currency (e.g. AED, SGD): leave those tables out unless an INR version of the same table is not in the file.",
+  "LABELS: as printed, tidied (no trailing colons). When a sub-row's label only makes sense with its parent ('1P', '3P', 'Others'), prefix the parent: 'Non-Fee Assets – 1P'. A row labelled only 'Total', 'Sub-total' or 'Grand total' takes the name of what it totals ('Total revenue', 'Total debt', 'Total – Production capacity').",
   "UNIT: 'money' with its scale (Rupees, Thousand, Lakh, Mn, Cr, Bn) from the header or unit column ('Rs. cr' → Cr, 'Rs. lakhs' → Lakh, 'INR mn' → Mn, plain 'INR' figures like 297,614,023 → Rupees); 'percent' for percentages; 'number' for anything else with unitLabel as printed ('# (000s)', '# lakhs', 'INR/meter', 'x', 'days', 'units').",
   "KIND: 'FLOW' for amounts over a period that add up (revenue, costs, profit, volumes produced or sold, orders, inflows, capex spent, cash generated); 'STOCK' for balances at a date (cash, debt, receivables, inventory, payables, net worth, assets/AUM, cumulative counts, users/investors/subscribers at a date, capacity, number of lines, employees); 'RATIO' for percentages, margins, per-unit figures, days, multiples, take rates, ROAS.",
   "PERIODS IN SCOPE: only columns for periods ending in the last 15 months of the file (the latest quarter, the previous quarter, the same quarter last year, and their months, half-years and year to date). Skip older columns.",
@@ -175,9 +177,10 @@ const excelJson = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["sheet", "section", "columns", "rows"],
+        required: ["sheet", "entity", "section", "columns", "rows"],
         properties: {
           sheet: { type: "string" },
+          entity: { type: "string", description: "'' for the main or consolidated company" },
           section: { type: "string" },
           columns: {
             type: "array",
@@ -202,6 +205,7 @@ const excelZ = z.object({
   tables: z.array(
     z.object({
       sheet: z.string(),
+      entity: z.string().default(""),
       section: z.string(),
       columns: z.array(z.object({ col: z.string(), period: z.string() })),
       rows: z.array(z.object({ row: z.number().int(), label: z.string(), ...unitZ })),
@@ -235,6 +239,7 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       }
       rows.push({
         ref: `T${ti}R${ri}`,
+        entity: t.entity.trim(),
         section: spec.section,
         label: spec.label,
         unit: lineUnit(spec),
@@ -260,8 +265,9 @@ const pdfMapJson = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["section", "periods", "rows"],
+        required: ["entity", "section", "periods", "rows"],
         properties: {
+          entity: { type: "string", description: "'' for the main or consolidated company" },
           section: { type: "string" },
           periods: {
             type: "array",
@@ -280,6 +286,7 @@ const pdfMapJson = {
 const pdfMapZ = z.object({
   tables: z.array(
     z.object({
+      entity: z.string().default(""),
       section: z.string(),
       periods: z.array(z.object({ header: z.string(), period: z.string() })),
       rows: z.array(z.object({ label: z.string(), ...unitZ })),
@@ -339,11 +346,11 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
     pdf,
     o.pdfModel ?? misPdfModel,
   );
-  type Spec = RowSpec & { ref: string; periods: { header: string; period: string }[] };
+  type Spec = RowSpec & { ref: string; entity: string; periods: { header: string; period: string }[] };
   const specs: Spec[] = [];
   map.tables.forEach((t, ti) => {
     const periods = t.periods.filter((p) => isPeriodKey(p.period));
-    t.rows.forEach((r, ri) => specs.push({ ...r, section: t.section.trim(), label: r.label.trim(), ref: `T${ti}R${ri}`, periods }));
+    t.rows.forEach((r, ri) => specs.push({ ...r, entity: t.entity.trim(), section: t.section.trim(), label: r.label.trim(), ref: `T${ti}R${ri}`, periods }));
   });
   // Batches capped by figures, not rows: a table with 24 period columns fills an answer much faster.
   const batches: Spec[][] = [];
@@ -426,6 +433,7 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
     if (missing.length) flags.push(`Not found in the file's text: ${missing.join(", ")}`);
     return {
       ref: s.ref,
+      entity: s.entity,
       section: s.section,
       label: s.label,
       unit: lineUnit(s),
@@ -450,8 +458,9 @@ const imageJson = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["section", "rows"],
+        required: ["entity", "section", "rows"],
         properties: {
+          entity: { type: "string", description: "'' for the main or consolidated company" },
           section: { type: "string" },
           rows: {
             type: "array",
@@ -482,6 +491,7 @@ const imageJson = {
 const imageZ = z.object({
   tables: z.array(
     z.object({
+      entity: z.string().default(""),
       section: z.string(),
       rows: z.array(z.object({ label: z.string(), ...unitZ, values: z.array(z.object({ period: z.string(), raw: z.string() })) })),
     }),
@@ -516,7 +526,7 @@ async function readImageOnce(image: ImageInput, fileName: string, companyName: s
         if (n === null || !isPeriodKey(v.period) || values.some((x) => x.period === v.period)) continue;
         values.push({ period: v.period, value: toStored(n, spec), raw: v.raw });
       }
-      rows.push({ ref: `T${ti}R${ri}`, section: spec.section, label: spec.label, unit: lineUnit(spec), unitLabel: spec.unit === "number" ? spec.unitLabel : null, kind: spec.kind, values, flags: [] });
+      rows.push({ ref: `T${ti}R${ri}`, entity: t.entity.trim(), section: spec.section, label: spec.label, unit: lineUnit(spec), unitLabel: spec.unit === "number" ? spec.unitLabel : null, kind: spec.kind, values, flags: [] });
     }),
   );
   return rows;

@@ -1,0 +1,486 @@
+"use client";
+
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { getStatements, planDashboard, type StatementsData } from "@/actions/figures";
+import { getCompanyDetail } from "@/actions/companies";
+import { businessKpis, monthsOf } from "@/lib/domain/dashPlan";
+import { periodLabel } from "@/lib/domain/misHistory";
+import {
+  buildRatios,
+  buildTable,
+  defaultRange,
+  GRAIN_LABELS,
+  inRange,
+  periodsFor,
+  TAB_LABELS,
+  TABS,
+  visibleRows,
+  type Grain,
+  type Tab,
+  type TableRow,
+} from "@/lib/domain/statements";
+import type { FileItem } from "@/lib/domain/types";
+import { DataIssues } from "../drawer/DataIssues";
+import { MisSection } from "../drawer/MisSection";
+import { useStore } from "../store";
+import { KeyFigures, NumbersCharts } from "./Charts";
+
+/** The view's state, kept in the address (SPEC §15.17) so a link opens the same view. `tab` is the section to open at. */
+export interface NumbersState {
+  companyId: string;
+  entity: string;
+  grain: Grain;
+  from: string | null;
+  to: string | null;
+  tab: Tab;
+}
+
+export function numbersQuery(s: NumbersState): string {
+  const p = new URLSearchParams({ view: "numbers", co: s.companyId });
+  if (s.entity) p.set("e", s.entity);
+  if (s.grain !== "Q") p.set("g", s.grain);
+  if (s.from) p.set("from", s.from);
+  if (s.to) p.set("to", s.to);
+  if (s.tab !== "summary") p.set("t", s.tab);
+  return `?${p.toString()}`;
+}
+
+/** Old addresses named tabs that are now sections: overview → key figures. */
+const OLD_TABS: Record<string, Tab> = { overview: "summary" };
+
+export function numbersFromQuery(search: string): NumbersState | null {
+  const p = new URLSearchParams(search);
+  const co = p.get("co");
+  if (p.get("view") !== "numbers" || !co || !/^[A-Za-z0-9_-]{1,40}$/.test(co)) return null;
+  const g = p.get("g");
+  const t = p.get("t") ?? "";
+  const tab = (TABS as readonly string[]).includes(t) ? (t as Tab) : (OLD_TABS[t] ?? "summary");
+  return {
+    companyId: co,
+    entity: (p.get("e") ?? "").slice(0, 40),
+    grain: g === "M" || g === "Y" ? g : "Q",
+    from: p.get("from"),
+    to: p.get("to"),
+    tab,
+  };
+}
+
+/** ₹ Cr with Indian grouping and 2 decimals, negatives in brackets; percentages to 1 decimal; counts grouped. */
+function fmt(v: number | null, unit: TableRow["unit"]): string {
+  if (v === null || !Number.isFinite(v)) return "";
+  const n = Math.abs(v) < 0.005 ? 0 : v; // a rounding speck, not "(0.00)"
+  if (unit === "PCT") return `${n < 0 ? "(" : ""}${Math.abs(n).toFixed(1)}%${n < 0 ? ")" : ""}`;
+  const digits = unit === "INR_CR" ? 2 : Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 10 ? 1 : 2;
+  const s = Math.abs(n).toLocaleString("en-IN", { minimumFractionDigits: unit === "INR_CR" ? 2 : 0, maximumFractionDigits: digits });
+  return n < 0 ? `(${s})` : s;
+}
+
+/**
+ * Company numbers, full page (SPEC §15.17, 2026-12-01): one scroll in the manner of Screener's company page. Key
+ * figures, then the tables (P&L, balance sheet, cash flow, ratios, business KPIs) with drill-down, then the charts,
+ * the few data issues that need a person, and the files. Monthly, quarterly (the default) or annual, for a range.
+ */
+export function NumbersPage({ state, setState, onBack }: { state: NumbersState; setState: (s: NumbersState) => void; onBack: () => void }) {
+  const { toast, openResults } = useStore();
+  const [data, setData] = useState<{ id: string; d: StatementsData } | null>(null);
+  const [version, setVersion] = useState(0);
+  const [active, setActive] = useState<Tab>("summary");
+  const [planning, setPlanning] = useState(false);
+
+  const load = useCallback(async () => {
+    const r = await getStatements(state.companyId).catch(() => null);
+    if (r?.ok) setData({ id: state.companyId, d: r.data });
+    else toast(r && !r.ok ? r.error : "Couldn't load the figures. Check your connection and try again.");
+  }, [state.companyId, toast]);
+  useEffect(() => {
+    // load() only sets state after its fetch resolves (async), not synchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load, version]);
+
+  const d = data?.id === state.companyId ? data.d : null;
+  const entity = d?.entities.includes(state.entity) ? state.entity : "";
+  const lines = useMemo(() => (d ? d.lines.filter((l) => l.entity === entity) : []), [d, entity]);
+  const periods = useMemo(() => periodsFor(state.grain, lines), [state.grain, lines]);
+  const shown = useMemo(() => inRange(periods, state.from, state.to, state.grain), [periods, state.from, state.to, state.grain]);
+  const issues = useMemo(() => new Set(d?.issueKeys ?? []), [d]);
+  const kpis = useMemo(() => (d?.plan && entity === "" ? businessKpis(d.plan.plan, lines) : []), [d, entity, lines]);
+  const set = (patch: Partial<NumbersState>) => setState({ ...state, ...patch });
+  const range = defaultRange(state.grain, periods);
+  const ttm = state.grain === "Q";
+
+  const tables = useMemo(() => {
+    // As Screener: standard lines on view, the company's own folded under one row; Business KPIs: the picked ones.
+    const none = { keep: new Set<string>() };
+    const picked = { keep: new Set(kpis.flatMap((m) => [m.line, m.num, m.den]).filter((x): x is string => !!x)) };
+    return {
+      pnl: buildTable(lines, "pnl", shown, issues, ttm, none),
+      bs: buildTable(lines, "bs", shown, issues, false, none),
+      cf: buildTable(lines, "cf", shown, issues, ttm, none),
+      ratios: buildRatios(lines, shown),
+      ops: buildTable(lines, "ops", shown, issues, false, picked.keep.size ? picked : undefined),
+    };
+  }, [lines, shown, issues, ttm, kpis]);
+  // The sections this company has (an empty table is not shown, nor its link).
+  const sections = TABS.filter((t) => {
+    if (t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
+    if (t === "issues") return (d?.openIssues ?? 0) > 0;
+    return true;
+  });
+
+  // Open at the section the address names (a link to the files, or to the issues).
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!d || opened.current === state.companyId) return;
+    opened.current = state.companyId;
+    if (state.tab !== "summary") document.getElementById(`np-${state.tab}`)?.scrollIntoView({ block: "start" });
+  }, [d, state.companyId, state.tab]);
+  // Which section is on screen, for the bar.
+  useEffect(() => {
+    if (!d) return;
+    const els = sections.map((t) => document.getElementById(`np-${t}`)).filter((e): e is HTMLElement => !!e);
+    const io = new IntersectionObserver(
+      (entries) => {
+        const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (vis) setActive(vis.target.id.replace("np-", "") as Tab);
+      },
+      { rootMargin: "-120px 0px -60% 0px" },
+    );
+    els.forEach((e) => io.observe(e));
+    return () => io.disconnect();
+    // sections is derived from d and the tables
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d, tables]);
+  const go = (t: Tab) => {
+    if (t === "issues" && state.tab !== "issues") set({ tab: "issues" }); // the list opens
+    document.getElementById(`np-${t}`)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    window.history.replaceState(null, "", numbersQuery({ ...state, tab: t }));
+  };
+  const drill = (r: { from: string; to: string }) => set({ grain: "M", from: r.from, to: r.to });
+  const planKpis = async () => {
+    setPlanning(true);
+    const r = await planDashboard(state.companyId).catch(() => null);
+    setPlanning(false);
+    if (!r?.ok) toast(r && !r.ok ? r.error : "The KPIs could not be picked. Check your connection and try again.");
+    else setVersion((n) => n + 1);
+  };
+
+  return (
+    <div className="pview np">
+      <div className="np-head">
+        <button className="linkbtn" type="button" onClick={onBack}>
+          Back to Invested
+        </button>
+        <h2 className="np-title">{d?.company ?? "Numbers"}</h2>
+        {d && d.entities.length > 1 && (
+          <select className="sel sm" aria-label="Entity" value={entity} onChange={(e) => set({ entity: e.target.value, from: null, to: null })}>
+            {d.entities.map((e) => (
+              <option key={e} value={e}>
+                {e || "Consolidated"}
+              </option>
+            ))}
+          </select>
+        )}
+        <span className="tb-spacer" />
+        <button className="btn sm" type="button" onClick={() => openResults(state.companyId)}>
+          Make result
+        </button>
+      </div>
+      <div className="np-bar">
+        <div className="np-tools" role="group" aria-label="How to see the figures">
+          <div className="seg-switch" role="radiogroup" aria-label="Period">
+            {(["Q", "Y", "M"] as const).map((g) => (
+              <button key={g} type="button" role="radio" aria-checked={state.grain === g} onClick={() => set({ grain: g, from: null, to: null })}>
+                {GRAIN_LABELS[g]}
+              </button>
+            ))}
+          </div>
+          {periods.length > 1 && (
+            <>
+              <label className="np-range">
+                From
+                <select className="sel sm" aria-label="From" value={shown[0] ?? ""} onChange={(e) => set({ from: e.target.value, to: shown[shown.length - 1] ?? null })}>
+                  {periods.map((p) => (
+                    <option key={p} value={p}>
+                      {periodLabel(p)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="np-range">
+                To
+                <select className="sel sm" aria-label="To" value={shown[shown.length - 1] ?? ""} onChange={(e) => set({ to: e.target.value, from: shown[0] ?? null })}>
+                  {periods.map((p) => (
+                    <option key={p} value={p}>
+                      {periodLabel(p)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {range && (shown[0] !== range.from || shown[shown.length - 1] !== range.to) && (
+                <button className="linkbtn" type="button" onClick={() => set({ from: null, to: null })}>
+                  Reset
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        <nav className="np-nav" aria-label="Sections">
+          {sections.map((t) => (
+            <a
+              key={t}
+              href={`#np-${t}`}
+              aria-current={active === t ? "true" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                go(t);
+              }}
+            >
+              {TAB_LABELS[t]}
+              {t === "issues" && d && <span className="np-count"> {d.openIssues}</span>}
+            </a>
+          ))}
+        </nav>
+      </div>
+
+      {!d ? (
+        <p className="muted pview-pad">Loading…</p>
+      ) : (
+        <>
+          <section id="np-summary" className="np-sec" aria-labelledby="np-summary-h">
+            <h3 id="np-summary-h" className="np-h">
+              {TAB_LABELS.summary}
+              {shown.length > 0 && <span className="np-h-sub">{GRAIN_LABELS[state.grain].toLowerCase()}, latest in range</span>}
+            </h3>
+            {!periods.length ? (
+              <div className="empty">
+                <h3>No figures yet</h3>
+                <p>Upload an MIS, statements or a result note under Files. They are read and saved automatically.</p>
+              </div>
+            ) : (
+              <KeyFigures lines={lines} periods={shown} grain={state.grain} kpis={kpis} />
+            )}
+          </section>
+
+          {(["pnl", "bs", "cf", "ratios", "ops"] as const).map((t) =>
+            tables[t].length ? (
+              <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>
+                <StatementTable
+                  id={t}
+                  title={TAB_LABELS[t]}
+                  rows={tables[t]}
+                  periods={shown}
+                  ttm={ttm && (t === "pnl" || t === "cf")}
+                  grouped={t === "ops"}
+                  onIssue={() => go("issues")}
+                  onDrill={state.grain === "M" ? undefined : drill}
+                  toast={toast}
+                  extra={
+                    t === "ops" && entity === "" && d.canPlan ? (
+                      <button className="linkbtn" type="button" onClick={() => void planKpis()} disabled={planning}>
+                        {planning ? "Picking KPIs…" : d.plan ? "Pick key KPIs again" : "Pick key KPIs"}
+                      </button>
+                    ) : null
+                  }
+                />
+              </section>
+            ) : null,
+          )}
+
+          {periods.length > 0 && (
+            <section id="np-charts" className="np-sec" aria-labelledby="np-charts-h">
+              <h3 id="np-charts-h" className="np-h">
+                {TAB_LABELS.charts}
+                {state.grain !== "M" && <span className="np-h-sub">click a bar to see its months</span>}
+              </h3>
+              <NumbersCharts lines={lines} periods={shown} grain={state.grain} kpis={kpis} onDrill={drill} />
+            </section>
+          )}
+
+          {d.openIssues > 0 && (
+            <section id="np-issues" className="np-sec" aria-labelledby="np-issues-h">
+              <h3 id="np-issues-h" className="np-h">
+                {TAB_LABELS.issues}
+                <span className="np-h-sub">only what needs a person; the rest is settled by the rules</span>
+              </h3>
+              <DataIssues key={state.tab === "issues" ? "open" : "shut"} companyId={state.companyId} version={version} onFixed={() => setVersion((n) => n + 1)} startOpen={state.tab === "issues"} />
+            </section>
+          )}
+
+          <section id="np-files" className="np-sec" aria-labelledby="np-files-h">
+            <h3 id="np-files-h" className="np-h">
+              {TAB_LABELS.files}
+            </h3>
+            <FilesTab companyId={state.companyId} onChanged={() => setVersion((n) => n + 1)} />
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+function StatementTable({
+  id,
+  title,
+  rows: all,
+  periods,
+  ttm,
+  grouped,
+  onIssue,
+  onDrill,
+  toast,
+  extra,
+}: {
+  id: string;
+  title: string;
+  rows: TableRow[];
+  periods: string[];
+  ttm: boolean;
+  grouped: boolean;
+  onIssue: () => void;
+  onDrill?: (r: { from: string; to: string }) => void;
+  toast: (m: string) => void;
+  extra?: ReactNode;
+}) {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const rows = visibleRows(all, open);
+  const toggle = (rid: string) => {
+    const next = new Set(open);
+    if (next.has(rid)) next.delete(rid);
+    else next.add(rid);
+    setOpen(next);
+  };
+  const expandable = all.filter((r) => r.children.length);
+  const showTtm = ttm && all.some((r) => r.ttm !== null);
+  const heads: (string | null)[] = [];
+  let prev: string | null = null;
+  for (const r of rows) {
+    const starts = grouped && r.depth === 0 && r.group !== prev;
+    heads.push(starts ? r.group : null);
+    if (grouped && r.depth === 0) prev = r.group;
+  }
+  const copy = async () => {
+    const head = ["", ...periods.map(periodLabel), ...(showTtm ? ["TTM"] : [])].join("\t");
+    const body = rows.map((r) =>
+      [`${"  ".repeat(r.depth)}${r.label}`, ...r.cells.map((c) => (c.value === null ? "" : String(Math.round(c.value * 100) / 100))), ...(showTtm ? [r.ttm === null ? "" : String(Math.round(r.ttm * 100) / 100)] : [])].join("\t"),
+    );
+    try {
+      await navigator.clipboard.writeText([head, ...body].join("\n"));
+      toast("Table copied. Paste it into Excel.");
+    } catch {
+      toast("Couldn't copy. Your browser blocked the clipboard.");
+    }
+  };
+  return (
+    <>
+      <div className="np-sec-head">
+        <h3 id={`np-${id}-h`} className="np-h">
+          {title}
+          {id !== "ratios" && id !== "ops" && <span className="np-h-sub">₹ Cr</span>}
+        </h3>
+        <span className="np-sec-tools">
+          {extra}
+          {expandable.length > 0 && (
+            <>
+              <button className="linkbtn" type="button" onClick={() => setOpen(new Set(expandable.map((r) => r.id)))}>
+                Open all
+              </button>
+              <button className="linkbtn" type="button" onClick={() => setOpen(new Set())}>
+                Close all
+              </button>
+            </>
+          )}
+          <button className="linkbtn" type="button" onClick={() => void copy()}>
+            Copy
+          </button>
+        </span>
+      </div>
+      <div className="np-scroll">
+        <table className="np-table">
+          <thead>
+            <tr>
+              <th scope="col" className="np-label">
+                <span className="sr-only">Line</span>
+              </th>
+              {periods.map((p) => {
+                const m = onDrill ? monthsOf(p) : null;
+                return (
+                  <th key={p} scope="col">
+                    {m && onDrill ? (
+                      <button type="button" className="np-colbtn" title="See its months" onClick={() => onDrill(m)}>
+                        {periodLabel(p)}
+                      </button>
+                    ) : (
+                      periodLabel(p)
+                    )}
+                  </th>
+                );
+              })}
+              {showTtm && <th scope="col">TTM</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, ri) => {
+              const head = heads[ri] ?? null;
+              return (
+                <Fragment key={r.id}>
+                  {head !== null && (
+                    <tr className="np-group">
+                      <th scope="rowgroup" colSpan={periods.length + 1 + (showTtm ? 1 : 0)}>
+                        {head || "Other"}
+                      </th>
+                    </tr>
+                  )}
+                  <tr className={`${r.key ? "np-key" : ""}${r.kind === "MARGIN" ? " np-margin" : ""}`}>
+                    <th scope="row" className="np-label" style={{ paddingLeft: `${12 + r.depth * 16}px` }}>
+                      {r.children.length > 0 ? (
+                        <button type="button" className="np-toggle" aria-expanded={open.has(r.id)} onClick={() => toggle(r.id)}>
+                          {r.label} <span aria-hidden="true">{open.has(r.id) ? "−" : "+"}</span>
+                        </button>
+                      ) : (
+                        r.label
+                      )}
+                      {r.unit === "NUM" && r.unitLabel ? <span className="muted np-unit"> {r.unitLabel}</span> : null}
+                    </th>
+                    {r.cells.map((c, i) => (
+                      <td key={i} className={c.how && r.kind !== "MARGIN" ? "np-derived" : undefined} title={c.how ?? undefined}>
+                        {fmt(c.value, r.unit)}
+                        {c.issue && (
+                          <button type="button" className="np-dot" aria-label="This figure has a data issue" onClick={onIssue}>
+                            •
+                          </button>
+                        )}
+                      </td>
+                    ))}
+                    {showTtm && <td>{fmt(r.ttm, r.unit)}</td>}
+                  </tr>
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/** Files: the company's MIS, statements and result notes by quarter, their reads, and the editable grid. */
+function FilesTab({ companyId, onChanged }: { companyId: string; onChanged: () => void }) {
+  const [files, setFiles] = useState<FileItem[] | null>(null);
+  const reload = useCallback(async () => {
+    const r = await getCompanyDetail(companyId).catch(() => null);
+    if (r?.ok) setFiles(r.data.files);
+    onChanged();
+  }, [companyId, onChanged]);
+  useEffect(() => {
+    let live = true;
+    void getCompanyDetail(companyId).then((r) => {
+      if (live && r.ok) setFiles(r.data.files);
+    });
+    return () => {
+      live = false;
+    };
+  }, [companyId]);
+  if (!files) return <p className="muted">Loading…</p>;
+  return <MisSection companyId={companyId} files={files} reload={reload} onFiguresChanged={onChanged} />;
+}

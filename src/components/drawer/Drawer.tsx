@@ -18,7 +18,6 @@ import { normaliseTab, useStore, type DrawerTab } from "../store";
 import { IconX } from "../ui/icons";
 import { Popover, ReasonModal } from "../ui/overlay";
 import { fmtCr } from "@/lib/domain/money";
-import { NumbersTab } from "./NumbersTab";
 import { CommentsTab, HistoryTab } from "./CommentsHistory";
 import { InvestmentTab } from "./InvestmentTab";
 import { UpdatesTab } from "./UpdatesTab";
@@ -139,7 +138,7 @@ function DrawerBody({
   setBusyEditing: (b: boolean) => void;
 }) {
   const store = useStore();
-  const { mutate, putRow, removeRow, toast } = store;
+  const { mutate, putRow, removeRow, toast, openNumbers } = store;
   const [editName, setEditName] = useState(false);
   const [modal, setModal] = useState<"reject" | "delete" | null>(null);
   const [pop, setPop] = useState<{ kind: "sector" | "theme" | "od" | "date" | "more"; el: HTMLElement } | null>(null);
@@ -316,7 +315,7 @@ function DrawerBody({
         )}
         <nav className="dtabs" role="tablist" aria-label="Company file sections">
           {tabs.map(([k, l, n]) => (
-            <button key={k} className="dtab" role="tab" type="button" aria-selected={current === k} onClick={() => setTab(k)}>
+            <button key={k} className="dtab" role="tab" type="button" aria-selected={current === k} onClick={() => (k === "numbers" ? openNumbers(c.id) : setTab(k))}>
               {l}
               {n ? <span className="n">{n}</span> : null}
             </button>
@@ -327,9 +326,15 @@ function DrawerBody({
         {!detail ? (
           <p className="muted">Loading…</p>
         ) : current === "overview" ? (
-          <InvestmentTab detail={detail} reload={reload} goUpdates={() => setTab("updates")} goNumbers={() => setTab("numbers")} />
+          <InvestmentTab detail={detail} reload={reload} goUpdates={() => setTab("updates")} goNumbers={() => openNumbers(c.id)} />
         ) : current === "numbers" ? (
-          <NumbersTab companyId={c.id} companyName={c.name} files={detail.files} reload={reload} />
+          // Numbers open full page (SPEC §15.17); this shows only if the tab was reached some other way.
+          <div className="empty">
+            <p>The numbers open in the full view.</p>
+            <button className="btn" type="button" onClick={() => openNumbers(c.id)}>
+              Open numbers
+            </button>
+          </div>
         ) : current === "files" ? (
           <>
             <MaterialsTab detail={detail} reload={reload} />

@@ -190,6 +190,8 @@ model Company {
   meetings    Meeting[]
   misFigures  MisFigure[]
   misLines    MisLine[]
+  misIssues   MisIssue[]
+  dashPlan    DashPlan?
   resultFormat ResultFormat?
   misReadJobs  MisReadJob[]
   reminders   ReminderLog[]
@@ -252,6 +254,7 @@ model File {
   summaryJobs SummaryJob[]
   misFigures  MisFigure[]
   misValues   MisValue[]
+  misReadings MisReading[]
   misReadJobs MisReadJob[]
 
   @@index([companyId, uploadedAt])
@@ -745,11 +748,17 @@ model MisLine {
   sortOrder Int
   /// Other labels this line has had in MIS files, for matching
   aliases   String[]
+  /// Standard line code (SPEC §15.17), e.g. "REV_OPS", "EBITDA", "PAT"; null for the company's own lines
+  std       String?
+  /// "" = consolidated (the main view); else a standalone or subsidiary entity, e.g. "Singapore"
+  entity    String     @default("")
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
   values    MisValue[]
+  readings  MisReading[]
+  issues    MisIssue[]
 
-  @@unique([companyId, section, key])
+  @@unique([companyId, entity, section, key])
   @@index([companyId, sortOrder])
 }
 
@@ -760,16 +769,79 @@ model MisValue {
   line         MisLine  @relation(fields: [lineId], references: [id], onDelete: Cascade)
   period       String
   value        Decimal  @db.Decimal(24, 6)
-  /// MIS, RESULT (read off a result image), MANUAL, IMPORT
+  /// MIS, RESULT (read off a result image), STATEMENT (financial statements), MANUAL, IMPORT
   source       String
   sourceFileId String?
   sourceFile   File?    @relation(fields: [sourceFileId], references: [id], onDelete: SetNull)
+  /// True once an analyst picked this value in a data issue: later reads don't replace it (SPEC §15.17)
+  pinned       Boolean  @default(false)
   updatedById  String
   updatedBy    User     @relation(fields: [updatedById], references: [id])
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   @@unique([lineId, period])
+}
+
+/// Every figure every file gave for a line and period (SPEC §15.17). MisValue holds the one shown.
+model MisReading {
+  id           String   @id @default(cuid())
+  lineId       String
+  line         MisLine  @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  period       String
+  value        Decimal  @db.Decimal(24, 6)
+  /// STATEMENT, RESULT or MIS
+  source       String
+  fileId       String
+  file         File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  /// The row's label in that file
+  rowLabel     String
+  createdAt    DateTime @default(now())
+
+  @@unique([lineId, period, fileId])
+  @@index([fileId])
+}
+
+/// Something about a company's figures for an analyst to look at (SPEC §15.17). Never blocks the rest of a file.
+model MisIssue {
+  id          String    @id @default(cuid())
+  companyId   String
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lineId      String?
+  line        MisLine?  @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  period      String?
+  /// CONFLICT, SUM, UNIT, MAYBE_SAME, UNPLACED
+  kind        String
+  /// Dedup key, e.g. "CONFLICT:<lineId>:FY27-Q1", so a re-read updates the issue rather than adding one
+  key         String
+  /// Files, figures and what was found (shape per kind)
+  detail      Json
+  /// OPEN, RESOLVED (fixed, by a person or a later read) or DISMISSED (with a note)
+  status      String    @default("OPEN")
+  note        String?
+  resolvedById String?
+  resolvedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([companyId, key])
+  @@index([companyId, status])
+}
+
+/// A company's dashboard plan (SPEC §15.17 phase 3): what the business is, the metrics that matter and the charts.
+/// Written by a model from the line list (no figures), checked by code; the team can remove items or plan again.
+model DashPlan {
+  companyId   String   @id
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// DashPlan (src/lib/domain/dashPlan.ts), already checked against the lines
+  plan        Json
+  /// linesKey() of the consolidated lines it was made for; differs → the plan is out of date
+  linesKey    String
+  /// The model that wrote it, or "code" for the default plan
+  model       String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  updatedById String?
 }
 
 /// A background read of an MIS or result file into draft figures (SPEC §15.11). `result` holds the draft rows

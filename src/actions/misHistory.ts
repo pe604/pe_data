@@ -4,7 +4,8 @@
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { comparePeriods, isPeriodKey, LINE_KINDS, LINE_UNITS, lineKey, matchLine, MONEY_SCALES, parsePastedTable, periodLabel } from "@/lib/domain/misHistory";
+import { stdFor } from "@/lib/domain/figures";
+import { comparePeriods, isPeriodKey, LINE_KINDS, LINE_UNITS, lineKey, matchLine, MONEY_SCALES, parsePastedTable, periodLabel, type LineKind, type LineUnit } from "@/lib/domain/misHistory";
 import type { MisLineItem, MisReadJobItem, MisReadView } from "@/lib/domain/types";
 import { aiConfigured } from "@/lib/env";
 import { queueRead, type StoredRead } from "@/lib/mis/readJobs";
@@ -12,6 +13,15 @@ import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 
 const id = z.string().min(1).max(40);
+
+/**
+ * The standard line a typed or pasted line is (SPEC §15.17): "Revenue" → revenue from operations, as a read file's
+ * row would be, unless the company already has that standard line, so the key figures and charts find it.
+ */
+function freeStd(label: string, unit: string, kind: string, section: string, lines: { std: string | null; entity: string }[]): string | null {
+  const s = stdFor(label, unit as LineUnit, kind as LineKind, section);
+  return s && !lines.some((l) => l.entity === "" && l.std === s.code) ? s.code : null;
+}
 const period = z.string().refine(isPeriodKey, "Invalid period");
 const value = z.number().finite().min(-1e15).max(1e15);
 const lineFields = {
@@ -31,8 +41,9 @@ async function investedCompany(companyId: string) {
 
 /** The company's figures history: every line with its values by period. */
 async function historyOf(companyId: string): Promise<MisLineItem[]> {
+  // Consolidated lines; standalone and subsidiary figures show in the numbers view (SPEC §15.17).
   const lines = await db.misLine.findMany({
-    where: { companyId },
+    where: { companyId, entity: "" },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     include: { values: { include: { sourceFile: { select: { originalName: true } } } } },
   });
@@ -64,6 +75,12 @@ export async function getMisHistory(companyId: string) {
 // ─── Background reads (a large MIS takes minutes) ────────────────────────────
 
 /** The company's open reads (not saved, discarded or dismissed), newest first. */
+/** A version 2 job's save summary (SPEC §15.17), or null for an older read that waits for review. */
+const savedOf = (result: unknown): MisReadJobItem["saved"] => {
+  const s = (result as { saved?: { figures?: unknown; issues?: unknown } } | null)?.saved;
+  return s && typeof s.figures === "number" && typeof s.issues === "number" ? { figures: s.figures, issues: s.issues } : null;
+};
+
 async function readsOf(companyId: string): Promise<MisReadJobItem[]> {
   const jobs = await db.misReadJob.findMany({
     where: { companyId, status: { not: "CLOSED" }, createdAt: { gt: new Date(Date.now() - 14 * 86_400_000) } },
@@ -78,6 +95,7 @@ async function readsOf(companyId: string): Promise<MisReadJobItem[]> {
     status: j.status as MisReadJobItem["status"],
     error: j.error,
     createdAt: j.createdAt.toISOString(),
+    saved: savedOf(j.result),
   }));
 }
 
@@ -114,6 +132,7 @@ export async function openMisRead(companyId: string, jobId: string) {
     await investedCompany(cid);
     const job = await db.misReadJob.findFirst({ where: { id: jid, companyId: cid } });
     if (!job || job.status !== "DONE" || !job.result) throw new UserError("That read isn't ready. Reload the page.");
+    if (savedOf(job.result)) throw new UserError("Those figures are already saved. Check the Numbers view and its data issues.");
     const r = job.result as unknown as StoredRead;
     const view = await toView(cid, { fileName: r.fileName, format: r.format, source: r.source, skipped: [], periods: r.periods }, r.rows);
     return { ...view, jobId: jid, fileId: job.fileId };
@@ -211,6 +230,7 @@ export async function saveMisFigures(companyId: string, fileId: string | null, r
                 kind: r.kind,
                 sortOrder: ++order,
                 aliases: [],
+                std: freeStd(r.label, r.unit, r.kind, r.section, lines),
               },
             });
             lines.push(line);
@@ -298,7 +318,18 @@ export async function saveMisLine(companyId: string, lineId: string | null, inpu
       } else {
         const last = await tx.misLine.aggregate({ where: { companyId: cid }, _max: { sortOrder: true } });
         await tx.misLine.create({
-          data: { companyId: cid, label: p.label, key, section: p.section, unit: p.unit, unitLabel: p.unit === "NUM" ? p.unitLabel : null, kind: p.kind, sortOrder: (last._max.sortOrder ?? -1) + 1, aliases: [] },
+          data: {
+            companyId: cid,
+            label: p.label,
+            key,
+            section: p.section,
+            unit: p.unit,
+            unitLabel: p.unit === "NUM" ? p.unitLabel : null,
+            kind: p.kind,
+            sortOrder: (last._max.sortOrder ?? -1) + 1,
+            aliases: [],
+            std: freeStd(p.label, p.unit, p.kind, p.section, await tx.misLine.findMany({ where: { companyId: cid }, select: { std: true, entity: true } })),
+          },
         });
         await audit(tx, cid, me.id, [{ note: `Added MIS line ${p.label}` }]);
       }
