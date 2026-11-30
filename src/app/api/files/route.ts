@@ -94,10 +94,10 @@ export async function POST(req: Request) {
       if (!busy) jobId = (await createJob(saved.id, p.companyId, me.id)).id;
     }
 
-    // An MIS for a portfolio company is read into figures straight away, in the background (SPEC §15.11), so
-    // they're ready to review before a result is made. A failure here never fails the upload.
+    // An MIS, statements or a result note for a portfolio company is read into figures straight away, in the
+    // background, and saved with no review (SPEC §15.17). A failure here never fails the upload.
     let reading = false;
-    if (p.kind === "MIS" && p.companyId && aiConfigured && isReadableFigures(name)) {
+    if ((p.kind === "MIS" || p.kind === "RESULT_NOTE") && p.companyId && aiConfigured && isReadableFigures(name)) {
       try {
         const c = await db.company.findUnique({ where: { id: p.companyId }, select: { status: true } });
         if (c?.status === "INVESTED") {

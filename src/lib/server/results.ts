@@ -5,10 +5,10 @@ import { UserError } from "./action";
 
 // Results generator (SPEC §15.12): shared loading for the Results actions and the Excel route.
 
-/** The company's figures history as plain numbers for the result builder. */
+/** The company's figures history as plain numbers for the result builder: consolidated lines (SPEC §15.17). */
 export async function loadResultLines(companyId: string): Promise<LineData[]> {
   const lines = await db.misLine.findMany({
-    where: { companyId },
+    where: { companyId, entity: "" },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     include: { values: { select: { period: true, value: true } } },
   });

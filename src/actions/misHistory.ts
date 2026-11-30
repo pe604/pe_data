@@ -31,8 +31,9 @@ async function investedCompany(companyId: string) {
 
 /** The company's figures history: every line with its values by period. */
 async function historyOf(companyId: string): Promise<MisLineItem[]> {
+  // Consolidated lines; standalone and subsidiary figures show in the numbers view (SPEC §15.17).
   const lines = await db.misLine.findMany({
-    where: { companyId },
+    where: { companyId, entity: "" },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     include: { values: { include: { sourceFile: { select: { originalName: true } } } } },
   });
@@ -64,6 +65,12 @@ export async function getMisHistory(companyId: string) {
 // ─── Background reads (a large MIS takes minutes) ────────────────────────────
 
 /** The company's open reads (not saved, discarded or dismissed), newest first. */
+/** A version 2 job's save summary (SPEC §15.17), or null for an older read that waits for review. */
+const savedOf = (result: unknown): MisReadJobItem["saved"] => {
+  const s = (result as { saved?: { figures?: unknown; issues?: unknown } } | null)?.saved;
+  return s && typeof s.figures === "number" && typeof s.issues === "number" ? { figures: s.figures, issues: s.issues } : null;
+};
+
 async function readsOf(companyId: string): Promise<MisReadJobItem[]> {
   const jobs = await db.misReadJob.findMany({
     where: { companyId, status: { not: "CLOSED" }, createdAt: { gt: new Date(Date.now() - 14 * 86_400_000) } },
@@ -78,6 +85,7 @@ async function readsOf(companyId: string): Promise<MisReadJobItem[]> {
     status: j.status as MisReadJobItem["status"],
     error: j.error,
     createdAt: j.createdAt.toISOString(),
+    saved: savedOf(j.result),
   }));
 }
 
@@ -114,6 +122,7 @@ export async function openMisRead(companyId: string, jobId: string) {
     await investedCompany(cid);
     const job = await db.misReadJob.findFirst({ where: { id: jid, companyId: cid } });
     if (!job || job.status !== "DONE" || !job.result) throw new UserError("That read isn't ready. Reload the page.");
+    if (savedOf(job.result)) throw new UserError("Those figures are already saved. Check the Numbers view and its data issues.");
     const r = job.result as unknown as StoredRead;
     const view = await toView(cid, { fileName: r.fileName, format: r.format, source: r.source, skipped: [], periods: r.periods }, r.rows);
     return { ...view, jobId: jid, fileId: job.fileId };

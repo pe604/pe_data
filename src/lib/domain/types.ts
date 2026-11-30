@@ -170,7 +170,7 @@ export type LineKindKey = "FLOW" | "STOCK" | "RATIO";
 
 export interface MisCell {
   value: number;
-  source: "MIS" | "RESULT" | "MANUAL" | "IMPORT";
+  source: "MIS" | "RESULT" | "STATEMENT" | "MANUAL" | "IMPORT";
   fileName: string | null;
   at: string;
 }
@@ -210,6 +210,8 @@ export interface MisReadJobItem {
   status: "QUEUED" | "RUNNING" | "DONE" | "FAILED";
   error: string | null;
   createdAt: string;
+  /** Version 2 (SPEC §15.17): what the read saved, with no review. Null for an older read still waiting for review. */
+  saved: { figures: number; issues: number } | null;
 }
 
 export interface MisReadView {

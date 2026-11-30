@@ -61,13 +61,16 @@ export function MisSection({
       // Say so when a read the user is waiting on finishes.
       for (const j of list) {
         const was = seen.current.get(j.id);
-        if ((was === "QUEUED" || was === "RUNNING") && j.status === "DONE") toast(`Figures from ${j.fileName} are ready to review.`);
+        if ((was === "QUEUED" || was === "RUNNING") && j.status === "DONE") {
+          toast(j.saved ? `Saved the figures from ${j.fileName}${j.saved.issues ? `; ${j.saved.issues} to check` : ""}.` : `Figures from ${j.fileName} are ready to review.`);
+          if (j.saved) void reload();
+        }
         if ((was === "QUEUED" || was === "RUNNING") && j.status === "FAILED") toast(`Couldn't read ${j.fileName}.`);
       }
       seen.current = new Map(list.map((j) => [j.id, j.status]));
       setReads(list);
     },
-    [toast],
+    [toast, reload],
   );
   useEffect(() => {
     let live = true;
@@ -89,7 +92,7 @@ export function MisSection({
     const r = await startMisRead(companyId, fileId);
     if (!r.ok) return toast(r.error);
     takeReads(r.data);
-    toast("Reading in the background. It shows here when it's ready to review; you can keep working.");
+    toast("Reading in the background. Its figures are saved when it finishes; you can keep working.");
   };
   const openRead = async (jobId: string) => {
     setBusy("Opening the figures…");
@@ -114,7 +117,7 @@ export function MisSection({
     if (up.reading) {
       const r = await listMisReads(companyId);
       if (r.ok) takeReads(r.data);
-      toast("Uploaded. Its figures are being read in the background and show here to review.");
+      toast("Uploaded. Its figures are being read in the background and saved when done.");
     } else if (isReadableFigures(up.file.originalName) && !aiEnabled) toast("AI reading is not set up. Add figures by hand below, or paste them from Excel.");
     else toast("Uploaded.");
   };
@@ -223,6 +226,16 @@ export function MisSection({
                 <span role="status">
                   Reading <b>{j.fileName}</b>… {minutesAgo(j.createdAt)}. A large file takes a few minutes.
                 </span>
+              ) : j.status === "DONE" && j.saved ? (
+                <>
+                  <span>
+                    Saved {j.saved.figures.toLocaleString("en-IN")} figures from <b>{j.fileName}</b>
+                    {j.saved.issues ? `; ${j.saved.issues} to check under Data issues` : ""}.
+                  </span>
+                  <button className="btn-ghost sm" type="button" onClick={() => void closeRead(j.id)}>
+                    OK
+                  </button>
+                </>
               ) : j.status === "DONE" ? (
                 <>
                   <span>

@@ -33,6 +33,7 @@ import {
 } from "../charts/charts";
 import { useStore } from "../store";
 import { MisSection } from "./MisSection";
+import { DataIssues } from "./DataIssues";
 
 // Company file → Numbers (SPEC §15.13): headline figures, quarterly charts, splits, one table; then the quarterly
 // files and the figures grid.
@@ -362,6 +363,7 @@ export function NumbersTab({
             </button>
           </div>
         </div>
+        <DataIssues companyId={companyId} version={version} onFixed={() => setVersion((n) => n + 1)} />
         {!data || !v ? (
           <p className="muted">Loading…</p>
         ) : !hasFigures ? (

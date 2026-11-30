@@ -28,7 +28,7 @@ import { Popover } from "../ui/overlay";
 // Company file → MIS & results → Figures (SPEC §15.11): the figures history, sections × periods, editable.
 
 const SHOWN = 8;
-const SOURCE_LABEL = { MIS: "From", RESULT: "From result", MANUAL: "Entered by hand", IMPORT: "Imported" } as const;
+const SOURCE_LABEL = { MIS: "From", RESULT: "From result", STATEMENT: "From statements", MANUAL: "Entered by hand", IMPORT: "Imported" } as const;
 
 type Pop =
   | { kind: "cell"; line: MisLineItem; period: string; el: HTMLElement }
