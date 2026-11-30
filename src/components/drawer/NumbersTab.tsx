@@ -304,7 +304,7 @@ export function NumbersTab({
   files: FileItem[];
   reload: () => Promise<void>;
 }) {
-  const { openResults, toast } = useStore();
+  const { openResults, openNumbers, toast } = useStore();
   const [version, setVersion] = useState(0);
   const [pick, setPick] = useState<string | null>(null);
   const data = useNumbers(companyId, companyName, version);
@@ -354,8 +354,11 @@ export function NumbersTab({
                 Copy table
               </button>
             )}
+            <button className="btn sm primary" type="button" onClick={() => openNumbers(companyId)}>
+              Open full view
+            </button>
             <button
-              className="btn sm primary"
+              className="btn sm"
               type="button"
               onClick={() => openResults(companyId)}
             >

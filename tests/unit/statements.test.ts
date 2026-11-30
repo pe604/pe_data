@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { buildTable, defaultRange, endMonth, inRange, periodsFor, quarterOfMonth, tabOf, visibleRows, yearOfMonth, type StatementLine } from "@/lib/domain/statements";
+
+// A made-up company: six months of P&L, a revenue split, a debt balance and one operating metric.
+let order = 0;
+const line = (p: Partial<StatementLine>): StatementLine => ({ id: p.label ?? "x", section: "P&L", label: "x", unit: "INR_CR", kind: "FLOW", std: null, entity: "", unitLabel: null, sortOrder: order++, values: {}, ...p });
+const months = ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09"];
+const series = (xs: number[]) => Object.fromEntries(months.map((m, i) => [m, xs[i] ?? 0]));
+const lines: StatementLine[] = [
+  line({ id: "rev", label: "Revenue from operations", std: "REV_OPS", values: series([10, 10, 10, 12, 12, 12]) }),
+  line({ id: "goods", section: "P&L – Revenue from operations", label: "Sale of goods", values: series([7, 7, 7, 8, 8, 8]) }),
+  line({ id: "svc", section: "P&L – Revenue from operations", label: "Sale of services", values: series([3, 3, 3, 4, 4, 4]) }),
+  line({ id: "ebitda", label: "EBITDA", std: "EBITDA", values: series([2, 2, 2, 3, 3, 3]) }),
+  line({ id: "pat", label: "Profit after tax", std: "PAT", values: series([1, 1, 1, 1.5, 1.5, 1.5]) }),
+  line({ id: "debt", section: "Debt", label: "Total debt", std: "DEBT", kind: "STOCK", values: series([50, 49, 48, 47, 46, 45]) }),
+  line({ id: "units", section: "Production", label: "Meters produced", unit: "NUM", unitLabel: "units", values: series([100, 110, 120, 130, 140, 150]) }),
+];
+
+describe("periods (SPEC §15.17)", () => {
+  it("knows the FY quarter and year of a month, and a period's last month", () => {
+    expect(quarterOfMonth("2026-04")).toBe("FY27-Q1");
+    expect(quarterOfMonth("2026-12")).toBe("FY27-Q3");
+    expect(quarterOfMonth("2027-03")).toBe("FY27-Q4");
+    expect(yearOfMonth("2027-03")).toBe("FY27");
+    expect(endMonth("FY27-Q2")).toBe("2026-09");
+    expect(endMonth("FY27")).toBe("2027-03");
+    expect(endMonth("FY27-H1")).toBe("2026-09");
+    expect(endMonth("YTD-2026-06")).toBe("2026-06");
+  });
+  it("offers only periods with figures, saved or worked out", () => {
+    expect(periodsFor("M", lines)).toEqual(months);
+    expect(periodsFor("Q", lines)).toEqual(["FY27-Q1", "FY27-Q2"]);
+    expect(periodsFor("Y", lines)).toEqual([]); // half a year is not a year
+  });
+  it("defaults to the latest periods and keeps a chosen range in order", () => {
+    expect(defaultRange("M", months)).toEqual({ from: "2026-04", to: "2026-09" });
+    expect(inRange(months, "2026-08", "2026-05", "M")).toEqual(["2026-05", "2026-06", "2026-07", "2026-08"]);
+    expect(inRange(months, "nope", null, "M")).toEqual(months);
+  });
+});
+
+describe("tables", () => {
+  it("puts each line on its statement", () => {
+    expect(tabOf(lines[0] as StatementLine)).toBe("pnl");
+    expect(tabOf(lines[5] as StatementLine)).toBe("bs");
+    expect(tabOf(lines[6] as StatementLine)).toBe("ops");
+    expect(tabOf({ std: null, section: "Cash flow statement", kind: "FLOW", unit: "INR_CR" })).toBe("cf");
+  });
+  it("works out quarters from months, adds margins, and puts parts under their total", () => {
+    const rows = buildTable(lines, "pnl", ["FY27-Q1", "FY27-Q2"], new Set(["ebitda|FY27-Q2"]), true);
+    const rev = rows.find((r) => r.id === "rev");
+    expect(rev?.cells.map((c) => c.value)).toEqual([30, 36]);
+    expect(rev?.cells[0]?.how).toMatch(/Apr|2026-04|\+/);
+    expect(rev?.key).toBe(true);
+    expect(rev?.children).toEqual(["goods", "svc"]);
+    expect(rows.find((r) => r.id === "goods")?.depth).toBe(1);
+    const margin = rows.find((r) => r.id === "ebitda:margin");
+    expect(margin?.cells.map((c) => Math.round((c.value ?? 0) * 10) / 10)).toEqual([20, 25]);
+    expect(rows.find((r) => r.id === "ebitda")?.cells[1]?.issue).toBe(true);
+    // An issue on a month shows on its quarter
+    const monthly = buildTable(lines, "pnl", ["FY27-Q1", "FY27-Q2"], new Set(["ebitda|2026-09"]));
+    expect(monthly.find((r) => r.id === "ebitda")?.cells.map((c) => c.issue)).toEqual([false, true]);
+    expect(rows.map((r) => r.id).slice(0, 4)).toEqual(["rev", "goods", "svc", "ebitda"]);
+  });
+  it("shows balances at the period's last month and hides parts until opened", () => {
+    const bs = buildTable(lines, "bs", ["FY27-Q1", "FY27-Q2"]);
+    expect(bs.find((r) => r.id === "debt")?.cells.map((c) => c.value)).toEqual([48, 45]);
+    const rows = buildTable(lines, "pnl", ["FY27-Q1", "FY27-Q2"]);
+    expect(visibleRows(rows, new Set()).map((r) => r.id)).not.toContain("goods");
+    expect(visibleRows(rows, new Set(["rev"])).map((r) => r.id)).toContain("goods");
+  });
+  it("gives TTM only with four quarters in", () => {
+    const rows = buildTable(lines, "pnl", ["FY27-Q1", "FY27-Q2"], new Set(), true);
+    expect(rows.find((r) => r.id === "rev")?.ttm).toBeNull();
+  });
+});

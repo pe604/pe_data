@@ -17,10 +17,10 @@ const KIND_LABELS: Record<IssueItem["kind"], string> = {
  * Data issues (SPEC §15.17): what the automatic reads were unsure about, for an analyst to fix. Nothing here blocked
  * the rest of a file. Collapsed to a count until opened.
  */
-export function DataIssues({ companyId, version, onFixed }: { companyId: string; version: number; onFixed: () => void }) {
+export function DataIssues({ companyId, version, onFixed, startOpen = false }: { companyId: string; version: number; onFixed: () => void; startOpen?: boolean }) {
   const { toast } = useStore();
   const [items, setItems] = useState<IssueItem[] | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const [showClosed, setShowClosed] = useState(false);
 
   const load = useCallback(async () => {

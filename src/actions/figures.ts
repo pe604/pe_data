@@ -7,6 +7,7 @@ import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { lineKey, periodLabel } from "@/lib/domain/misHistory";
 import { SOURCE_LABELS } from "@/lib/domain/figures";
+import type { StatementLine } from "@/lib/domain/statements";
 import { settle } from "@/lib/mis/store";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
@@ -62,6 +63,48 @@ function titleOf(kind: string, d: Detail, line: string | null, period: string | 
     default:
       return `${d.row ?? "A row"} in ${d.fileName ?? "a file"} could not be placed.`;
   }
+}
+
+export interface StatementsData {
+  company: string;
+  /** "" = consolidated, then other entities */
+  entities: string[];
+  lines: StatementLine[];
+  /** "<lineId>|<period>" with an open data issue */
+  issueKeys: string[];
+  openIssues: number;
+}
+
+/** Everything the full-page numbers view needs (SPEC §15.17): every entity's lines with the figures shown. */
+export async function getStatements(companyId: string) {
+  return run<StatementsData>(async () => {
+    await requireRole();
+    const cid = id.parse(companyId);
+    const c = await investedCompany(cid);
+    const [lines, issues] = await Promise.all([
+      db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true } } } }),
+      db.misIssue.findMany({ where: { companyId: cid, status: "OPEN" }, select: { lineId: true, period: true } }),
+    ]);
+    const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
+    return {
+      company: c.name,
+      entities: entities.length ? entities : [""],
+      lines: lines.map((l) => ({
+        id: l.id,
+        section: l.section,
+        label: l.label,
+        unit: l.unit as StatementLine["unit"],
+        unitLabel: l.unitLabel,
+        kind: l.kind as StatementLine["kind"],
+        std: l.std,
+        entity: l.entity,
+        sortOrder: l.sortOrder,
+        values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
+      })),
+      issueKeys: issues.filter((i) => i.lineId && i.period).map((i) => `${i.lineId}|${i.period}`),
+      openIssues: issues.length,
+    };
+  });
 }
 
 /** The company's data issues: open first, then the last 30 closed. */

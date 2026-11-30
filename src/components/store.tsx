@@ -74,6 +74,8 @@ export interface Store {
   openDrawer: (id: string, tab?: DrawerTab) => void;
   /** Invested → Results on this company (closes the company file). */
   openResults: (companyId: string) => void;
+  /** The full-page numbers view of a company (SPEC §15.17; closes the company file). */
+  openNumbers: (companyId: string) => void;
   openAdd: () => void;
 }
 
