@@ -148,8 +148,9 @@ function toItems(rows: IssueRow[]): IssueItem[] {
   for (const i of rows) {
     const d = (i.detail ?? {}) as Detail;
     if (i.kind === "CONFLICT" && i.status === "OPEN" && d.shown) {
-      // One item per line and per file whose figures are shown (e.g. the latest MIS restating eight earlier months).
-      const k = `${i.lineId}|${d.shown.fileName ?? "hand"}`;
+      // One item per set of files that disagree (SPEC §15.17, 2026-12-01): two result notes that differ on nine lines
+      // are one decision ("use this file for all"), not nine.
+      const k = [d.shown.fileName ?? "hand", ...(d.others ?? []).map((o) => o.fileName)].sort().join("|");
       groups.set(k, [...(groups.get(k) ?? []), i]);
       continue;
     }
@@ -191,8 +192,10 @@ function toItems(rows: IssueRow[]): IssueItem[] {
       }
     }
     const one = g.length === 1;
-    const line = first.line?.label ?? "A line";
-    const span = periods.length > 1 ? `${periodLabel(periods[0] ?? "")} to ${periodLabel(periods[periods.length - 1] ?? "")}` : periodLabel(periods[0] ?? "");
+    const names = [...new Set(g.map((i) => i.line?.label ?? "a line"))];
+    const line = names.length === 1 ? (names[0] ?? "A line") : `${names.length} lines (${names.slice(0, 4).join(", ")}${names.length > 4 ? ", …" : ""})`;
+    const uniq = [...new Set(periods)];
+    const span = uniq.length > 1 ? `${periodLabel(uniq[0] ?? "")} to ${periodLabel(uniq[uniq.length - 1] ?? "")}` : periodLabel(uniq[0] ?? "");
     items.push({
       id: first.id,
       ids: g.map((i) => i.id),
@@ -202,14 +205,17 @@ function toItems(rows: IssueRow[]): IssueItem[] {
       line: first.line?.label ?? null,
       section: first.line?.section ?? null,
       periods,
-      title: `${line}: ${files.size} files give different figures for ${one ? span : `${periods.length} periods (${span})`}.`,
+      title:
+        names.length > 1
+          ? `${files.size} files give different figures for ${line}, ${span}.`
+          : `${line}: ${files.size} files give different figures for ${one ? span : `${uniq.length} periods (${span})`}.`,
       choices: [...files.values()].map((f) => ({
         value: one ? f.value : null,
         source: SOURCE_LABELS[f.source] ?? f.source,
         fileName: f.fileName,
         fileId: f.fileId,
         shown: f.shown > 0,
-        detail: f.shown > 0 ? (one ? "shown now" : `shown now for ${f.shown} of ${periods.length}`) : `${gapText(median(f.ratios))} than shown${one ? "" : " (typical)"}`,
+        detail: f.shown > 0 ? (one ? "shown now" : `shown now for ${f.shown} of ${g.length}`) : `${gapText(median(f.ratios))} than shown${one ? "" : " (typical)"}`,
       })),
       candidate: null,
       flags: [],

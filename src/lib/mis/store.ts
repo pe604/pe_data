@@ -6,12 +6,16 @@ import {
   cleanEntity,
   entityFromFileName,
   joinProblem,
+  isRename,
   isYearToDate,
+  mostlyAgree,
   needsPerson,
+  oddFiles,
   pickReading,
   SOURCE_RANK,
   quietFlag,
   sameFigure,
+  sameName,
   placeRow,
   sourceOfFile,
   stdByCode,
@@ -110,6 +114,57 @@ export async function mergeLineInto(
 }
 
 /**
+ * Joins what is clearly one line kept as two (SPEC §15.17, issue rules 2026-12-01), so a figure doesn't stop in one
+ * line and start again in another: a possible duplicate the model proposed whose shared figures mostly agree (or has
+ * the same name once a money tag is set aside), and a line renamed between files (isRename). The line kept is the one
+ * with a standard line, else the newer name. Returns how many lines were merged. No AI.
+ */
+export async function tidyLines(companyId: string, userId: string): Promise<number> {
+  let merged = 0;
+  const load = () => db.misLine.findMany({ where: { companyId }, include: { values: { select: { period: true, value: true } } } });
+  type L = Awaited<ReturnType<typeof load>>[number];
+  const vals = (l: L) => Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)]));
+  // 1. The model's possible duplicates.
+  const maybes = await db.misIssue.findMany({ where: { companyId, kind: "MAYBE_SAME", status: "OPEN" }, select: { id: true, lineId: true, detail: true } });
+  for (const m of maybes) {
+    const d = (m.detail ?? {}) as { candidateId?: string };
+    const lines = await db.misLine.findMany({ where: { companyId, id: { in: [m.lineId ?? "", d.candidateId ?? ""] } }, include: { values: { select: { period: true, value: true } } } });
+    const from = lines.find((l) => l.id === m.lineId);
+    const into = lines.find((l) => l.id === d.candidateId);
+    if (!from || !into || from.entity !== into.entity || from.unit !== into.unit || from.kind !== into.kind) continue;
+    if (from.std && into.std && from.std !== into.std) continue;
+    if (!sameName(from.label, into.label) && !mostlyAgree(vals(from), vals(into), from.unit)) continue;
+    const [keep, drop] = from.std && !into.std ? [from, into] : [into, from];
+    await db.$transaction((tx) => mergeLineInto(tx, companyId, drop, keep, m.id, userId), { timeout: 120_000 });
+    merged++;
+  }
+  // 2. Lines renamed between files.
+  for (let round = 0; round < 60; round++) {
+    const lines = (await load()).filter((l) => l.values.length);
+    let pair: [L, L] | null = null;
+    outer: for (let i = 0; i < lines.length; i++) {
+      for (let j = i + 1; j < lines.length; j++) {
+        const a = lines[i] as L;
+        const b = lines[j] as L;
+        if (isRename({ ...a, values: vals(a) }, { ...b, values: vals(b) })) {
+          pair = [a, b];
+          break outer;
+        }
+      }
+    }
+    if (!pair) break;
+    const [a, b] = pair;
+    const latest = (l: L) => l.values.reduce((m, v) => (v.period > m ? v.period : m), "");
+    const keepA = a.std && !b.std ? true : b.std && !a.std ? false : latest(a) >= latest(b);
+    const [keep, drop] = keepA ? [a, b] : [b, a];
+    await db.$transaction((tx) => mergeLineInto(tx, companyId, drop, keep, null, userId), { timeout: 120_000 });
+    await audit(db, companyId, userId, [{ note: `Lines joined by the rules: "${drop.label}" is "${keep.label}" renamed` }]);
+    merged++;
+  }
+  return merged;
+}
+
+/**
  * settle() for many line-periods at once, with a few bulk queries instead of several per figure (a 300-figure MIS
  * made thousands of round trips to the database). Same rule. Returns how many conflicts are open.
  */
@@ -175,6 +230,20 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
       const hit = toRs(k).filter((r) => files.has(r.fileId));
       if (hit.length) ytdOut.set(k, new Set([...(ytdOut.get(k) ?? []), ...hit.map((r) => r.fileId)]));
     }
+  }
+
+  // A file that is the odd one out for a period (wrong period or column read) is left out of that period.
+  const byPeriod = new Map<string, string[]>();
+  for (const [k, p] of want) byPeriod.set(p.period, [...(byPeriod.get(p.period) ?? []), k]);
+  for (const [, ks] of byPeriod) {
+    if (ks.length < 3) continue;
+    const lists = ks.map((k) => toRs(k).filter((r) => !ytdOut.get(k)?.has(r.fileId)));
+    const odd = oddFiles(lists, (i) => unitOf.get(want.get(ks[i] ?? "")?.lineId ?? "") ?? "INR_CR");
+    if (!odd.size) continue;
+    ks.forEach((k, i) => {
+      const hit = (lists[i] ?? []).filter((r) => odd.has(r.fileId)).map((r) => r.fileId);
+      if (hit.length) ytdOut.set(k, new Set([...(ytdOut.get(k) ?? []), ...hit]));
+    });
   }
 
   const createValues: Prisma.MisValueCreateManyInput[] = [];
@@ -281,6 +350,32 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
         return ref;
       };
 
+      // The unit of the whole file (SPEC §15.17 issue rules): when most money rows that place by name are off from their
+      // line by the same power of ten (a sheet in lakh read as crore), the file's money rows are converted.
+      const rowFactor = (r: (typeof rows)[number], line: LineRef | undefined): { f: number | null; same: boolean } => {
+        if (!line || r.unit !== "INR_CR") return { f: null, same: false };
+        const known = r.values.filter((v) => line.values[v.period] !== undefined && line.values[v.period] !== 0 && v.value !== 0);
+        if (!known.length) return { f: null, same: false };
+        const fs = known.map((v) => unitFactor(v.value, line.values[v.period] ?? 0));
+        const top = [...new Set(fs.filter((x): x is number => !!x))].map((f) => ({ f, n: fs.filter((x) => x === f).length })).sort((a, b) => b.n - a.n)[0];
+        const same = known.filter((v) => sameFigure(v.value, line.values[v.period] ?? 0, "INR_CR")).length;
+        return top && top.n >= 0.6 * known.length ? { f: top.f, same: false } : { f: null, same: same >= 0.6 * known.length };
+      };
+      const evidence = rows.map((r) => {
+        const placed = placeRow(r, lines);
+        return rowFactor(r, placed && "lineId" in placed ? lines.find((l) => l.id === placed.lineId) : undefined);
+      });
+      const votes = evidence.filter((e) => e.f || e.same);
+      const fileVote = [...new Set(votes.map((e) => e.f).filter((x): x is number => !!x))].map((f) => ({ f, n: votes.filter((e) => e.f === f).length })).sort((a, b) => b.n - a.n)[0];
+      const fileFactor = fileVote && fileVote.n >= 3 && fileVote.n >= 0.6 * votes.length ? fileVote.f : null;
+      if (fileFactor) {
+        rows.forEach((r, i) => {
+          if (r.unit !== "INR_CR" || evidence[i]?.same) return;
+          r.values = r.values.map((v) => ({ ...v, value: v.value / fileFactor }));
+          r.flags = [...r.flags, `Converted: the file's money figures were ${fileFactor >= 1 ? `${fileFactor}x` : `1/${Math.round(1 / fileFactor)}`} the other files', in another unit.`];
+        });
+      }
+
       // The line each row of this file went to, and what this file wrote where (two rows, one line).
       const rowLine = new Map<string, LineRef>();
       const written = new Map<string, { value: number; row: string }>();
@@ -312,7 +407,9 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           else {
             line = await newLine(r);
             // Another entity's line is kept apart by design (consolidated main, the rest separate): not a question.
-            if (proposed && why && why !== "a different entity") {
+            // Not a question either: another unit or kind of figure ("Men socks" in units, "Men socks" in ₹) is a
+            // different measure that happens to share a name.
+            if (proposed && why && !["a different entity", "a different unit", "a different kind of figure"].includes(why)) {
               await upsertIssue(tx, companyId, `MAYBE_SAME:${line.id}:${proposed.id}`, {
                 kind: "MAYBE_SAME",
                 lineId: line.id,
@@ -334,8 +431,10 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           const off = r.values.map((v) => ({ v, f: line?.values[v.period] !== undefined ? unitFactor(v.value, line.values[v.period] ?? 0) : null })).filter((x) => x.f);
           // Clear-cut (SPEC §15.17 issue rules): every figure the line already has is off by the same power of ten
           // (lakh read as crore): the row is converted and saved, no question asked.
-          const f = off[0]?.f ?? null;
-          if (f && off.length === known.length && off.every((x) => x.f === f)) {
+          // Most of the row (60%) off by one power of ten: the rest are zeros or restated figures that happen to match.
+          const counts = [...new Set(off.map((x) => x.f))].map((f) => ({ f, n: off.filter((x) => x.f === f).length })).sort((a, b) => b.n - a.n);
+          const f = counts[0] && counts[0].n >= 0.6 * known.length ? counts[0].f : null;
+          if (f) {
             r.values = r.values.map((v) => ({ ...v, value: v.value / f }));
             r.flags = [...r.flags, `Converted: the file's figures were ${f >= 1 ? `${f}x` : `1/${Math.round(1 / f)}`} the other files', in another unit.`];
           } else if (off.length) {

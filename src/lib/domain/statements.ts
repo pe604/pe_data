@@ -420,7 +420,39 @@ export function buildTable(
   for (const l of ordered) if (!parentOf.has(l.id) && !ownedPct.has(l.id)) emit(l, 0);
   // Parts whose total sits in another tab still show here, at the top level.
   for (const l of ordered) if (parentOf.has(l.id) && !out.some((r) => r.id === l.id) && tabOf(all.find((x) => x.id === parentOf.get(l.id)) ?? l) !== tab) emit(l, 0);
-  return fold ? foldOwn(out, tab, new Set([...all.filter((l) => l.std).map((l) => l.id), ...fold.keep])) : out;
+  if (!fold) return out;
+  // On view: standard lines and the KPIs picked, when they have figures in most of the range (revenue, EBITDA, PAT and
+  // the balance sheet's key lines always); a row with only one or two figures folds away with the company's own lines.
+  const filled = new Map(out.map((r) => [r.id, r.cells.filter((c) => c.value !== null).length]));
+  const enough = (id: string) => (filled.get(id) ?? 0) >= Math.min(3, Math.ceil(periods.length / 2));
+  const keep = new Set([
+    ...all.filter((l) => l.std && (ALWAYS_SHOWN.has(l.std) || enough(l.id))).map((l) => l.id),
+    ...[...fold.keep].filter(enough),
+  ]);
+  return foldOwn(out, tab, keep);
+}
+
+const ALWAYS_SHOWN = new Set(["REV_OPS", "EBITDA", "PAT", "NET_WORTH", "DEBT", "CASH"]);
+
+/**
+ * Where a table or chart starts: the first period with a figure that has company within the next two periods. A lone
+ * early figure followed by a year of nothing (a stray reading) doesn't drag the start back; it stays in the history.
+ */
+export function startOf(n: number, has: (i: number) => boolean): number {
+  for (let i = 0; i < n; i++) if (has(i) && (has(i + 1) || has(i + 2) || i === n - 1)) return i;
+  for (let i = 0; i < n; i++) if (has(i)) return i;
+  return -1;
+}
+
+/**
+ * A table as Screener shows it: from the first period any row has a figure for (a balance sheet first reported in
+ * FY26 starts there, not at the company's first quarter). Returns the rows with their cells cut to match.
+ */
+export function trimColumns(rows: TableRow[], periods: string[]): { rows: TableRow[]; periods: string[] } {
+  const has = (i: number) => rows.some((r) => r.kind !== "MARGIN" && r.cells[i]?.value !== null && r.cells[i]?.value !== undefined);
+  const first = startOf(periods.length, has);
+  if (first <= 0) return { rows, periods };
+  return { rows: rows.map((r) => ({ ...r, cells: r.cells.slice(first) })), periods: periods.slice(first) };
 }
 
 /**

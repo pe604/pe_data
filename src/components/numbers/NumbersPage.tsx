@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStatements, planDashboard, type StatementsData } from "@/actions/figures";
 import { getCompanyDetail } from "@/actions/companies";
-import { businessKpis, monthsOf } from "@/lib/domain/dashPlan";
+import { businessKpis, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
@@ -14,6 +14,7 @@ import {
   periodsFor,
   TAB_LABELS,
   TABS,
+  trimColumns,
   visibleRows,
   type Grain,
   type Tab,
@@ -104,7 +105,12 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const periods = useMemo(() => periodsFor(state.grain, lines), [state.grain, lines]);
   const shown = useMemo(() => inRange(periods, state.from, state.to, state.grain), [periods, state.from, state.to, state.grain]);
   const issues = useMemo(() => new Set(d?.issueKeys ?? []), [d]);
-  const kpis = useMemo(() => (d?.plan && entity === "" ? businessKpis(d.plan.plan, lines) : []), [d, entity, lines]);
+  const allKpis = useMemo(() => (d?.plan && entity === "" ? businessKpis(d.plan.plan, lines) : []), [d, entity, lines]);
+  // On top and in the charts only the KPIs whose figures hold up; all stay in the Business KPIs table.
+  const kpis = useMemo(() => {
+    const byId = new Map(lines.map((l) => [l.id, l]));
+    return allKpis.filter((m) => kpiUsable(m, byId, shown));
+  }, [allKpis, lines, shown]);
   const set = (patch: Partial<NumbersState>) => setState({ ...state, ...patch });
   const range = defaultRange(state.grain, periods);
   const ttm = state.grain === "Q";
@@ -112,7 +118,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const tables = useMemo(() => {
     // As Screener: standard lines on view, the company's own folded under one row; Business KPIs: the picked ones.
     const none = { keep: new Set<string>() };
-    const picked = { keep: new Set(kpis.flatMap((m) => [m.line, m.num, m.den]).filter((x): x is string => !!x)) };
+    const picked = { keep: new Set(allKpis.flatMap((m) => [m.line, m.num, m.den]).filter((x): x is string => !!x)) };
     return {
       pnl: buildTable(lines, "pnl", shown, issues, ttm, none),
       bs: buildTable(lines, "bs", shown, issues, false, none),
@@ -120,7 +126,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
       ratios: buildRatios(lines, shown),
       ops: buildTable(lines, "ops", shown, issues, false, picked.keep.size ? picked : undefined),
     };
-  }, [lines, shown, issues, ttm, kpis]);
+  }, [lines, shown, issues, ttm, allKpis]);
   // The sections this company has (an empty table is not shown, nor its link).
   const sections = TABS.filter((t) => {
     if (t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
@@ -268,8 +274,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 <StatementTable
                   id={t}
                   title={TAB_LABELS[t]}
-                  rows={tables[t]}
-                  periods={shown}
+                  {...trimColumns(tables[t], shown)}
                   ttm={ttm && (t === "pnl" || t === "cf")}
                   grouped={t === "ops"}
                   onIssue={() => go("issues")}

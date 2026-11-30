@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { chartSet, fmtMetric, keyFigures, monthsOf, type ChartDef, type KeyFigure, type Metric, type MetricUnit } from "@/lib/domain/dashPlan";
 import { periodLabel } from "@/lib/domain/misHistory";
-import type { Grain, StatementLine } from "@/lib/domain/statements";
+import { startOf, type Grain, type StatementLine } from "@/lib/domain/statements";
 import { Sparkline, SPLIT_COLOURS } from "../charts/charts";
 import { PairChart, SeriesChart, SeriesLegend, type Series } from "../charts/series";
 
@@ -113,8 +113,32 @@ function latestOf(s: { values: (number | null)[] } | undefined, headers: string[
   return null;
 }
 
-function ChartCard({ d, headers, onPick }: { d: ChartDef; headers: string[]; onPick?: (i: number) => void }) {
+/**
+ * A chart starts where its own figures start and ends where they end (a cash line reported from FY26 is not drawn
+ * over three empty years), and needs three points to be worth drawing.
+ */
+function trimDef(d: ChartDef, headers: string[]): { d: ChartDef; headers: string[]; first: number } | null {
+  const all = d.kind === "pair" ? [...d.top, ...d.bottom] : d.series;
+  const has = (i: number) => all.some((s) => s.values[i] !== null && s.values[i] !== undefined);
+  const first = startOf(headers.length, has);
+  let last = headers.length - 1;
+  while (last >= 0 && !has(last)) last--;
+  if (first < 0) return null;
+  const points = headers.map((_, i) => i).filter((i) => i >= first && has(i)).length;
+  // Bars say something from two periods; a line needs three.
+  const bars = d.kind === "pair" || (d.kind === "kpi" && (d.unit === "INR_CR" || d.unit === "NUM"));
+  if (points < (bars ? 2 : 3)) return null;
+  const cut = (s: { label: string; values: (number | null)[] }) => ({ ...s, values: s.values.slice(first, last + 1) });
+  const nd: ChartDef = d.kind === "pair" ? { ...d, top: d.top.map(cut), bottom: d.bottom.map(cut) } : { ...d, series: d.series.map(cut) };
+  return { d: nd, headers: headers.slice(first, last + 1), first };
+}
+
+function ChartCard({ d: full, headers: allHeaders, onPick: pickAll }: { d: ChartDef; headers: string[]; onPick?: (i: number) => void }) {
   const fmt = (u: MetricUnit) => (v: number | null) => fmtMetric(v, u);
+  const t = trimDef(full, allHeaders);
+  if (!t) return null;
+  const { d, headers } = t;
+  const onPick = pickAll ? (i: number) => pickAll(i + t.first) : undefined;
   if (d.kind === "pair") {
     const top: Series[] = d.top.map((s, k) => ({ ...s, colour: d.stacked ? colourAt(k) : PRIMARY }));
     const bottom: Series[] = d.bottom.map((s) => ({ ...s, colour: PERCENT }));
@@ -155,7 +179,7 @@ function ChartCard({ d, headers, onPick }: { d: ChartDef; headers: string[]; onP
   return (
     <figure className={"cg-card" + (d.kind === "kpi" ? " kpi" : "")}>
       <figcaption>
-        <span className="cg-title">{d.title}</span>
+        <span className="cg-title">{d.kind === "lines" && d.series.length === 1 ? (d.series[0]?.label ?? d.title) : d.title}</span>
         {d.kind === "kpi" && last && (
           <span className="cg-latest">
             <strong>{fmtMetric(last.v, d.unit)}</strong>

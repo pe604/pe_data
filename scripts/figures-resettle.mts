@@ -7,7 +7,7 @@ import { currentUser } from "../src/lib/auth/session";
 import { db } from "../src/lib/db";
 import { quietFlag, sameName, stdFor } from "../src/lib/domain/figures";
 import type { LineKind, LineUnit } from "../src/lib/domain/misHistory";
-import { mergeLineInto, settleMany } from "../src/lib/mis/store";
+import { mergeLineInto, settleMany, tidyLines } from "../src/lib/mis/store";
 
 const i = process.argv.indexOf("--company");
 const only = i > 0 ? process.argv[i + 1]?.toLowerCase() : undefined;
@@ -56,8 +56,8 @@ try {
     let merged = 0;
     for (const m of maybes) {
       const d = (m.detail ?? {}) as { why?: string; candidateId?: string };
-      if (d.why === "a different entity") {
-        await db.misIssue.update({ where: { id: m.id }, data: { status: "RESOLVED", note: "Settled by the rules: another entity's line, kept apart", resolvedAt: new Date() } });
+      if (d.why === "a different entity" || d.why === "a different unit" || d.why === "a different kind of figure") {
+        await db.misIssue.update({ where: { id: m.id }, data: { status: "RESOLVED", note: `Settled by the rules: ${d.why}, kept apart`, resolvedAt: new Date() } });
         continue;
       }
       const into = d.candidateId ? await db.misLine.findFirst({ where: { id: d.candidateId, companyId: c.id } }) : null;
@@ -67,6 +67,7 @@ try {
         merged++;
       }
     }
+    merged += await tidyLines(c.id, me.id);
     const after = await db.misIssue.count({ where: { companyId: c.id, status: "OPEN" } });
     if (merged) console.log(`  ${merged} lines merged (same name)`);
     console.log(`${c.name}: ${pairs.length} line-periods re-settled; open issues ${before} -> ${after} (${quiet} reader notes closed)`);
