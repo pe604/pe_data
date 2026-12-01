@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  autoPriority,
   canonicalRead,
   checkRead,
   hasBannedWord,
@@ -215,6 +216,15 @@ describe("the AI view beside the team's priority (SPEC §17.7, §17.9)", () => {
     expect(p(null, "VERY_HIGH")).toBeNull(); // hidden until the team sets a priority
     expect(p(5, "VERY_HIGH", "REJECTED")).toBeNull(); // Pipeline only
     expect(p(5, null)).toBeNull(); // no read, or an earlier-format read
+  });
+
+  it("autoPriority: Very high sets P1 only on an unprioritised Pipeline company (§17.9)", () => {
+    const a = (priority: number | null, stage: Parameters<typeof autoPriority>[0]["stage"], status = "PIPELINE") => autoPriority({ status, priority, stage });
+    expect(a(null, "VERY_HIGH")).toBe(1);
+    for (const set of [1, 2, 3, 4, 5]) expect(a(set, "VERY_HIGH")).toBeNull(); // a person's priority is never touched
+    for (const stage of ["HIGH", "MEDIUM", "LOW", "ON_HOLD", "UNSURE"] as const) expect(a(null, stage)).toBeNull();
+    expect(a(null, "VERY_HIGH", "REJECTED")).toBeNull();
+    expect(a(null, "VERY_HIGH", "INVESTED")).toBeNull();
   });
 });
 

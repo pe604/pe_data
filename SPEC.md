@@ -804,7 +804,7 @@ These bind whoever writes a read. The checks marked **(code)** are also enforced
 
 ### 17.7 The AI view
 
-- **What it is.** The AI's suggestion of how soon a person should look at a deal. It is not a judgement of how good the deal is, it is never a number, and it never changes the team's priority (§6, §17.9).
+- **What it is.** The AI's suggestion of how soon a person should look at a deal. It is not a judgement of how good the deal is, it is never a number, and it never changes a priority the team has set (§6, §17.9). The one exception to leaving priority alone: Very high sets P1 on a Pipeline deal no one has prioritised yet (§17.9).
 - **Why there is no score** (2026-11-28). The team found that a number biases the reader: a deal the AI under-rates or does not understand gets ignored. The stages below are built so that such a deal stays visible.
 - **Stages**, as shown:
   - **Very high:** a strong match with the thesis or a spike, and something makes it timely.
@@ -836,7 +836,8 @@ Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
 
 ### 17.9 The team's side
 
-- **The team's priority is `Company.priority`** (P1 to P5, §6), set by people as before. A read never sets or changes it.
+- **The team's priority is `Company.priority`** (P1 to P5, §6), set by people as before. A read never changes a priority a person has set.
+- **Very high sets P1 when no one has set a priority** (decided 2026-12-01). When a read with stage VERY_HIGH is loaded for a **Pipeline** company whose priority is unset, the load sets the priority to P1 in the same transaction, with the usual priority audit row (unset to P1), and the read's audit note reads "Read loaded: AI view Very high. Priority set to P1 by the AI view (Very high)". Pure function `autoPriority({status, priority, stage})` in `src/lib/domain/read.ts`, unit-tested. It never applies when a priority is already set (any value), to Rejected companies, or to any other stage. It happens only at load: a later, lower read does not undo it; from then on the priority is the team's like any other. Reads loaded before this rule are not re-applied.
 - **The team sets first.** While a company's priority is unset, its AI view is not shown: the table cell reads "Set priority to see", and the Read tab shows the research with the AI view block replaced by the same line. One constant, `HIDE_VIEW_UNTIL_PRIORITY` (true), in `src/lib/domain/read.ts`. An assumption to confirm with the team.
 - **Second look** (pure function `secondLook`, unit-tested). A Pipeline company with a read is listed when any of these holds:
   - the AI view is two or more steps above the team's priority (`priority - viewStep >= 2`): "AI view is higher than the team's priority";

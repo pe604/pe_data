@@ -294,3 +294,35 @@ test.describe("read on a phone, in dark mode, by keyboard", () => {
     expect(panel).toBeLessThanOrEqual(0);
   });
 });
+
+// Last in the file: it gives Garnet Labs a priority, which the tests above expect unset.
+test("read: Very high sets P1 on an unprioritised deal, and a later lower read does not undo it (§17.9)", async ({ page, baseURL }) => {
+  await page.goto("/");
+  const origin = new URL(baseURL ?? "http://127.0.0.1:3100").origin;
+  const load = async (stage: "VERY_HIGH" | "MEDIUM", reason: string) => {
+    const res = await page.request.post("/api/reads", {
+      // No theme, so the theme counts that thesis.spec checks stay as the fixtures set them.
+      data: JSON.stringify(madeUpRead("Garnet Labs", { stage, reason, theme: null })),
+      headers: { Origin: origin, "Content-Type": "application/json" },
+    });
+    expect(((await res.json()) as { results: { ok: boolean }[] }).results[0]?.ok).toBe(true);
+  };
+  const garnet = rowOf(page, "Garnet Labs");
+  const priority = garnet.getByRole("combobox", { name: "Priority for Garnet Labs" });
+  await expect(priority).toHaveValue("");
+
+  await load("VERY_HIGH", "A made-up Very high line.");
+  await page.reload();
+  await expect(priority).toHaveValue("1");
+  await expect(garnet.locator(".av-chip")).toHaveText("Very high");
+  await garnet.locator(".av-cell").click();
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.locator(".dbody")).toContainText(/priority set to p1 by the ai view \(very high\)/i);
+  await page.keyboard.press("Escape");
+
+  // A later, lower read leaves the P1: it is now the team's
+  await load("MEDIUM", "A made-up Medium line.");
+  await page.reload();
+  await expect(priority).toHaveValue("1");
+  await expect(garnet.locator(".av-chip")).toHaveText("Medium");
+});

@@ -1,11 +1,12 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
-import { canonicalRead, parseRead, readCompany, sameCompanyName, storedAnyZ, VIEW_STAGE_LABELS, type Read, type ReadContext, type Reason, type StoredAny, type StoredRead } from "@/lib/domain/read";
+import { AUTO_PRIORITY_NOTE, autoPriority, canonicalRead, parseRead, readCompany, sameCompanyName, storedAnyZ, VIEW_STAGE_LABELS, type Read, type ReadContext, type Reason, type StoredAny, type StoredRead } from "@/lib/domain/read";
 import { companyThemes, themeOptions } from "@/lib/domain/thesis";
 import type { Prisma } from "@/generated/prisma/client";
 import { UserError } from "./action";
 import { audit } from "./company";
+import { fmtPriority } from "./format";
 import { currentThesis } from "./thesis";
 
 // Loading an analyst read (SPEC §17.11). One function for every way in: the route, the Read tab's file picker (via the
@@ -67,7 +68,7 @@ export async function loadRead(input: unknown, actorId: string, ctxIn?: Awaited<
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"read:" + companyId}))`;
     const c = await tx.company.findUniqueOrThrow({
       where: { id: companyId },
-      select: { themeCode: true, themeEdited: true, activeReadId: true, activeRead: { select: { body: true } } },
+      select: { status: true, priority: true, themeCode: true, themeEdited: true, activeReadId: true, activeRead: { select: { body: true } } },
     });
     // The sweet spot check carries over from the read shown, whichever schema it is in.
     const prev = c.activeRead ? storedAnyZ.safeParse(c.activeRead.body) : null;
@@ -106,10 +107,16 @@ export async function loadRead(input: unknown, actorId: string, ctxIn?: Awaited<
     }
 
     const theme = !c.themeEdited && c.themeCode !== read.theme.code ? read.theme.code : undefined;
-    await tx.company.update({ where: { id: companyId }, data: { activeReadId: id, ...(theme !== undefined ? { themeCode: theme } : {}) } });
+    // Very high sets P1 only when no one has set a priority (§17.9); a person's priority is never touched.
+    const priority = autoPriority({ status: c.status, priority: c.priority, stage: read.view.stage });
+    await tx.company.update({
+      where: { id: companyId },
+      data: { activeReadId: id, ...(theme !== undefined ? { themeCode: theme } : {}), ...(priority !== null ? { priority } : {}) },
+    });
     await audit(tx, companyId, actorId, [
-      { note: `Read loaded: AI view ${VIEW_STAGE_LABELS[read.view.stage]}` },
+      { note: `Read loaded: AI view ${VIEW_STAGE_LABELS[read.view.stage]}${priority !== null ? `. ${AUTO_PRIORITY_NOTE}` : ""}` },
       ...(theme !== undefined ? [{ field: "theme", from: ctx.themeName(c.themeCode), to: ctx.themeName(theme) }] : []),
+      ...(priority !== null ? [{ field: "priority", from: fmtPriority(c.priority), to: fmtPriority(priority) }] : []),
     ]);
     return { id, companyId, changed: true };
   });

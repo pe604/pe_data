@@ -111,6 +111,17 @@ export function secondLook(row: { status: string; priority: number | null; stage
   return null;
 }
 
+/** Added to the "Read loaded" audit note when the read sets the priority (§17.9). */
+export const AUTO_PRIORITY_NOTE = "Priority set to P1 by the AI view (Very high)";
+
+/**
+ * The priority a read sets when it is loaded (SPEC §17.9, 2026-12-01), or null to leave it alone. Only a Very high read
+ * on a Pipeline company that no one has prioritised gets P1. A priority a person set is never touched.
+ */
+export function autoPriority(row: { status: string; priority: number | null; stage: ViewStage }): 1 | null {
+  return row.status === "PIPELINE" && row.priority === null && row.stage === "VERY_HIGH" ? 1 : null;
+}
+
 // ─── Keys, labels and the five questions (§17.5) ───────────────────────────
 
 export const FACTOR_KEYS = ["POSITION", "MOAT", "MARKET", "NUMBERS", "THESIS"] as const;
