@@ -57,6 +57,13 @@ const schema = z.object({
   // "off" = start no background jobs (no workers, pollers or schedulers): for a local preview against the real
   // database while the deployed app runs them. Default "on".
   JOBS: z.enum(["on", "off"]).optional().default("on"),
+  // Sign-in codes by email (SPEC §3.1): the firm's Microsoft 365 mailbox over SMTP (STARTTLS on 587)
+  MAIL_SERVER: z.string().optional().default(""),
+  MAIL_PORT: z.coerce.number().int().positive().optional().default(587),
+  MAIL_USE_TLS: z.string().optional().default("true"),
+  MAIL_USERNAME: z.string().optional().default(""),
+  MAIL_PASSWORD: z.string().optional().default(""),
+  MAIL_DEFAULT_SENDER: z.string().optional().default(""),
   NODE_ENV: z.string().optional().default("development"),
 });
 
@@ -95,6 +102,11 @@ export const appUrl = env.APP_URL ? env.APP_URL.replace(/\/+$/, "") : null;
 
 /** Short link for a news item (SPEC §15.10), or the original link when APP_URL isn't set. */
 export const newsLink = (code: string | null, url: string) => (env.APP_URL && code ? `${env.APP_URL.replace(/\/+$/, "")}/n/${code}` : url);
+
+/** Sign-in codes can be sent (SPEC §3.1). Without them nobody can sign in; there is no open-access fallback. */
+export const mailConfigured = Boolean(env.MAIL_SERVER && env.MAIL_USERNAME && env.MAIL_PASSWORD);
+/** The sign-in email's From address: MAIL_DEFAULT_SENDER, else the mailbox itself. */
+export const mailFrom = env.MAIL_DEFAULT_SENDER || env.MAIL_USERNAME;
 
 /** AI summaries are on when an OpenRouter key is set. */
 export const aiConfigured = Boolean(env.OPENROUTER_API_KEY);

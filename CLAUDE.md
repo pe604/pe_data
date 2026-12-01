@@ -12,7 +12,7 @@ Internal, login-only deal tracker for Niveshaay's PE team (SEBI Cat II AIF). It 
 |---|---|
 | App | Next.js (App Router), TypeScript `strict`, React Server Components for reads, server actions for mutations, route handlers for files/export/jobs |
 | DB | PostgreSQL on AWS RDS (`DB_*` in `.env`) + Prisma (`prisma/schema.prisma`). Connection settings built in `src/lib/db-config.ts` (shared by the app, `prisma.config.ts` and scripts); TLS verified against `certs/rds-ap-south-1-bundle.pem`. No local database |
-| Auth | **None for now (open access).** `src/lib/auth/session.ts` returns one shared "Team" user (Editor) for every request. A future login replaces only that file. `noindex` header + `robots.txt` keep it out of search engines |
+| Auth | **Login by emailed code** (SPEC §3.1): allow-listed `@niveshaay.com` people (`User.canLogin`, kept with `scripts/users.mts`) get a 6-digit code from the firm's Microsoft 365 mailbox (SMTP, `MAIL_*`, `src/lib/mail.ts`); a 10-day session cookie (only its SHA-256 stored in `Session`). `src/lib/auth/session.ts`: `currentUser()`, `requireRole()`, `systemUser()` (the shared "Team" user, for jobs and scripts, never on the list); codes in `src/lib/auth/otp.ts`. No mail settings = nobody can sign in (never open access). `noindex` header + `robots.txt` keep it out of search engines |
 | Files | `StorageDriver` backed by an S3-compatible bucket (`AWS_S3_*`), every object AES-256-GCM encrypted client-side with `STORAGE_ENCRYPTION_KEY` (the bucket is publicly readable, so it must only ever hold ciphertext). No local file storage |
 | AI | **OpenRouter** chat completions (fetch, no SDK), server-only, behind `AiProvider` (`src/lib/ai/provider.ts`). Model from `OPENROUTER_MODEL` (default `google/gemini-2.5-pro`). The analyst read (SPEC §17.5, schema 2) makes no AI call: it is researched outside the dashboard and loaded as JSON. It carries no score: its **AI view** is one of six stages in words (Very high to Unsure) with a reason line, shown beside the team's priority, hidden until a priority is set, never a sort, and never changing a priority a person set (a Very high read sets P1 only where no priority is set, §17.9). Every request sets `provider.data_collection = "deny"`. The PDF's text layer (`unpdf`) goes with the PDF; `src/lib/summary/verify.ts` checks every financial figure against it, with one corrective retry (`src/lib/ai/summarise.ts`) |
 | PPTX | LibreOffice headless converts PPTX → PDF (installed in the Docker image); slide-text extraction is the fallback when it's missing (e.g. Windows dev) |
@@ -35,6 +35,7 @@ npm run typecheck               # tsc --noEmit
 npm test                        # Vitest unit tests
 npm run test:e2e                # Playwright on :3100 against E2E_DATABASE_URL (a disposable *_test DB, wiped each run); never real data
 npx tsx scripts/db-data.mts export|import <file.json>   # move rows between databases
+npx tsx --conditions=react-server scripts/users.mts list|add <email> "<Name>" [admin|editor]|remove <email>   # sign-in allow list
 npm run verify:export           # checks the Excel export formatting
 ```
 
@@ -74,7 +75,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 │   │   ├── read/                   # AiView.tsx: the stage chip and the AI view cell (table, cards, theme pages)
 │   ├── generated/prisma/           # Prisma client (generated, git-ignored)
 │   └── lib/
-│       ├── auth/session.ts         # currentUser(), requireRole()
+│       ├── auth/session.ts otp.ts  # currentUser(), requireRole(), systemUser(); sign-in codes (SPEC §3.1)
 │       ├── db.ts  env.ts           # Prisma client; zod-validated env (the only reader of process.env)
 │       ├── db-config.ts            # DB_* → connection URL + SSL/CA + schema (pure; also used by prisma.config.ts)
 │       ├── storage/                # StorageDriver (S3 + encryption), crypto.ts, tmp.ts (OS temp dir for LibreOffice only)
@@ -95,7 +96,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 ## Coding rules
 
 **Security (non-negotiable)**
-- Every route handler and server action starts with `requireRole(...)` and parses its input with a zod schema. UI hiding is not enforcement. Roles are Admin and Editor; there is no Viewer role. Admin-only: adding sectors. Permanent delete is open to Editors (logged in `DeletionLog`). With no login yet, every visitor is the shared Editor "Team" user; keep the `requireRole()` calls so a login can be added in one place.
+- Every route handler and server action starts with `requireRole(...)` and parses its input with a zod schema. UI hiding is not enforcement. Roles are Admin and Editor; there is no Viewer role. Admin-only: adding sectors. Permanent delete is open to Editors (logged in `DeletionLog`). The only actions without `requireRole()` are the sign-in ones in `src/actions/login.ts` (zod-checked, rate-limited). Scripts and background jobs act as `systemUser()`, never `currentUser()` (there is no cookie outside a request). Never log an email address or a sign-in code. E2E sends codes to a local mail catcher (`tests/e2e/mail-sink.ts`), never a real mailbox.
 - `StorageDriver` (`src/lib/storage`) is the only code that stores or reads files, and the only `fs` use (a temp dir for LibreOffice). Never upload unencrypted bytes, never link to bucket URLs; serve files only via the authorised routes.
 - Uploads: check extension, sniff MIME from bytes, enforce `MAX_UPLOAD_MB`, store under a random key. Serve only through the authorised file routes with `Content-Disposition`.
 - OneDrive URLs: only `http:`/`https:`, validated on write and again before rendering. Never render a `javascript:` URL.

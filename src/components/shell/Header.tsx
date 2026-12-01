@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { signOut } from "@/actions/login";
 import { useStore } from "../store";
 import { IconDownload, IconPlus } from "../ui/icons";
 import { saveBlob } from "../ui/download";
 
 export function Header() {
-  const { openAdd, toast } = useStore();
+  const { openAdd, toast, me } = useStore();
   const [busy, setBusy] = useState(false);
 
   const exportExcel = async () => {
@@ -38,6 +39,15 @@ export function Header() {
           <IconPlus />
           <span className="btn-label">Add company</span>
         </button>
+        {/* Signed in for 10 days (SPEC §3.1); Sign out ends the session at once. */}
+        <form action={signOut} className="signout">
+          <span className="signout-name" title={me.email}>
+            {me.name}
+          </span>
+          <button className="btn-ghost signout-btn" type="submit">
+            Sign out
+          </button>
+        </form>
       </div>
     </header>
   );
