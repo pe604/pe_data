@@ -13,8 +13,7 @@ import type { CompanyRow } from "@/lib/domain/types";
 import { useStore } from "../store";
 import { Evidence, StatusBadge } from "./ThesisView";
 import { HighlightChips } from "../drawer/ReadTab";
-import { CONFIDENCE_LABELS, fmtScore } from "@/lib/domain/read";
-import { readScore } from "@/lib/domain/view";
+import { AiViewCell } from "../read/AiView";
 
 const PAGE = 20;
 
@@ -40,13 +39,10 @@ export function ThemePage({ code, rows, current, onBack }: { code: string; rows:
 
   const mine = useMemo(() => companies.filter((c) => c.themeCode === code), [companies, code]);
   const holdings = mine.filter((c) => c.status === "INVESTED").sort((a, b) => (b.holding?.invested ?? 0) - (a.holding?.invested ?? 0) || a.name.localeCompare(b.name));
-  // By Read, highest first, unread last (SPEC §17.4).
-  const pipeline = mine.filter((c) => c.status === "PIPELINE").sort((a, b) => {
-    const x = readScore(a);
-    const y = readScore(b);
-    if (x === null || y === null) return x === y ? a.name.localeCompare(b.name) : x === null ? 1 : -1;
-    return y - x || a.name.localeCompare(b.name);
-  });
+  // By priority, then days waiting (SPEC §17.4). Never by the AI view.
+  const pipeline = mine
+    .filter((c) => c.status === "PIPELINE")
+    .sort((a, b) => (a.priority ?? 9) - (b.priority ?? 9) || (daysFor(b) ?? -1) - (daysFor(a) ?? -1) || a.name.localeCompare(b.name));
   const rejected = mine.filter((c) => c.status === "REJECTED").sort((a, b) => (b.exitAt ?? "").localeCompare(a.exitAt ?? ""));
 
   const back = (
@@ -132,7 +128,8 @@ export function ThemePage({ code, rows, current, onBack }: { code: string; rows:
                 <tr>
                   <th>Company</th>
                   <th>Stage</th>
-                  <th className="num">Read</th>
+                  <th className="num">Priority</th>
+                  <th>AI view</th>
                   <th className="num">Days</th>
                 </tr>
               </thead>
@@ -144,15 +141,9 @@ export function ThemePage({ code, rows, current, onBack }: { code: string; rows:
                       <HighlightChips list={c.highlights} />
                     </td>
                     <td>{STAGE_LABELS[c.stage]}</td>
-                    <td className="num">
-                      {c.read ? (
-                        <>
-                          {fmtScore(readScore(c) ?? c.read.overall)}
-                          <span className="hint rd-sub">{CONFIDENCE_LABELS[c.read.confidence]}</span>
-                        </>
-                      ) : (
-                        "–"
-                      )}
+                    <td className="num">{c.priority ? `P${c.priority}` : "–"}</td>
+                    <td>
+                      <AiViewCell c={c} open={() => openDrawer(c.id, "read")} />
                     </td>
                     <td className="num">{daysFor(c) ?? "–"}</td>
                   </tr>

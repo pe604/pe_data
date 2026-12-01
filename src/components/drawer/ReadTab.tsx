@@ -1,37 +1,39 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { checkSweetSpot, getEarlierRead, getReadDetail, removeReadInput, setReadInput, type ReadDetail, type ReadView, type TeamScoreItem } from "@/actions/read";
+import { checkSweetSpot, getEarlierRead, getReadDetail, type ReadDetail, type ReadView } from "@/actions/read";
 import { fmtDate } from "@/lib/domain/dates";
 import {
+  BUSINESS_TYPE_LABELS,
   CHECK_STATUS_LABELS,
   CONFIDENCE_LABELS,
-  fmtHalf,
-  fmtScore,
+  FACTOR_NAMES,
+  FACTOR_QUESTIONS,
   highlightLabel,
   highlightsOf,
   MIN_REASON,
+  REASON_KIND_LABELS,
   RESEARCH_LISTS,
   RESEARCH_TITLES,
   safeUrl,
-  SCORE_NAMES,
-  SCORE_QUESTIONS,
   SIDE_LABELS,
   SOURCE_KIND_LABELS,
   STALE_LABELS,
+  VIEW_STAGE_LABELS,
+  viewHidden,
   type Confidence,
   type HighlightRow,
   type Reason,
   type Source,
-  type TeamKey,
 } from "@/lib/domain/read";
 import type { CompanyRow } from "@/lib/domain/types";
+import { SET_PRIORITY_TO_SEE, StageChip } from "../read/AiView";
 import { StatusBadge } from "../thesis/ThesisView";
 import { ThemePopover } from "../thesis/ThemePicker";
 import { useStore } from "../store";
 
-const FIXED_LINE = "Ranks deals after outside research. It is not a recommendation.";
-const HALF_STEPS = Array.from({ length: 21 }, (_, i) => i / 2);
+/** The fixed line under the AI view (SPEC §17.10): the only copy about a read that may carry a verdict word. */
+export const FIXED_LINE = "Suggests what to look at first, after outside research. It is not a recommendation.";
 
 /** Highlight chips (SPEC §17.8): under the company name in the table, in the Read tab and on the theme page. */
 export function HighlightChips({ list }: { list: HighlightRow[] }) {
@@ -134,7 +136,10 @@ export function LoadRead({ onLoaded, label = "Load a read" }: { onLoaded?: () =>
   );
 }
 
-/** Company file → Read (SPEC §17.10). The read ranks; it never decides. Every string from a read is rendered as text. */
+/**
+ * Company file → Read (SPEC §17.10), in the order the spec lists. The AI view suggests what to look at first; it never
+ * decides, and no number from a read is shown. Every string from a read is rendered as text.
+ */
 export function ReadTab({ c }: { c: CompanyRow }) {
   const { toast, mutate, themes } = useStore();
   const [data, setData] = useState<{ id: string; d: ReadDetail } | null>(null);
@@ -190,22 +195,12 @@ export function ReadTab({ c }: { c: CompanyRow }) {
   const shown = earlier ?? d.active;
   const isEarlier = earlier !== null;
   const r = shown.read;
-  const team = new Map<TeamKey, TeamScoreItem>(isEarlier ? [] : d.team.map((t) => [t.key, t]));
   const nums = new Map(r.sources.map((s, i) => [s.id, i + 1]));
   const byId = new Map(r.sources.map((s) => [s.id, s]));
   const highlights = isEarlier ? highlightsOf(r, !!theme?.priority) : c.highlights;
   const sweet = highlights.find((h) => h.code === "H01");
   const stale = !isEarlier ? c.read?.stale : null;
-
-  const save = async (key: TeamKey, score: number, reason: string) => {
-    const ok = await mutate(c.id, {}, () => setReadInput(c.id, key, score, reason));
-    if (ok) await load();
-    return !!ok;
-  };
-  const remove = async (key: TeamKey) => {
-    const ok = await mutate(c.id, {}, () => removeReadInput(c.id, key));
-    if (ok) await load();
-  };
+  const hidden = viewHidden(c.priority);
   const refs = (ids: string[]) => <SourceRefs ids={ids} nums={nums} byId={byId} />;
 
   return (
@@ -219,17 +214,45 @@ export function ReadTab({ c }: { c: CompanyRow }) {
         </div>
       )}
 
-      {/* 1. Overall, confidence, highlights, theme */}
-      <div className="rd-top">
-        <div className="rd-overall">
-          <span className="rd-big">{fmtScore(team.get("OVERALL")?.score ?? r.overall.score)}</span>
-          <span className="muted"> out of 10</span>
-          {team.get("OVERALL") && <span className="hint rd-was"> Team {fmtHalf(team.get("OVERALL")?.score ?? 0)} · Read {fmtHalf(r.overall.score)}</span>}
-        </div>
-        <ConfidenceChip confidence={r.overall.confidence} why={r.overall.confidenceWhy} />
-        {stale && <span className="rd-stale">Out of date: {STALE_LABELS[stale].toLowerCase()}</span>}
-      </div>
-      <p className="hint rd-conf-why">{r.overall.confidenceWhy}</p>
+      {/* 1. The AI view, the team's priority beside it, why, and the reasons */}
+      <section className="av-block" aria-label="AI view">
+        {r.schema === 1 || !r.view ? (
+          <p className="av-hidden">Earlier format: this read has no AI view. Its research and findings are below.</p>
+        ) : hidden ? (
+          <p className="av-hidden">{SET_PRIORITY_TO_SEE}</p>
+        ) : (
+          <>
+            <div className="av-head">
+              <StageChip stage={r.view.stage} />
+              <span className="av-line">{r.view.reason}</span>
+            </div>
+            <div className="av-team">
+              {c.priority ? `Team P${c.priority}` : "Team priority not set"} · AI view {VIEW_STAGE_LABELS[r.view.stage]}
+              {stale && <span className="rd-stale">Out of date: {STALE_LABELS[stale].toLowerCase()}</span>}
+            </div>
+            <p className="rd-why">{r.view.why}</p>
+            {r.view.reasons.length > 0 && (
+              <ul className="av-reasons" aria-label="Reasons">
+                {r.view.reasons.map((x, i) => (
+                  <li key={i}>
+                    <span className={`av-kind av-k-${x.kind.toLowerCase()}`}>{REASON_KIND_LABELS[x.kind]}</span>
+                    <span>
+                      {x.text} {x.deck ? <span className="rd-deck">From the deck</span> : null} {refs(x.sources)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* 2. The fixed line */}
+      <p className="fit-fixed">{FIXED_LINE}</p>
+
+      {/* 3. One line, kind of business, highlights, theme, confidence */}
+      <p className="rd-one">{r.oneLine}</p>
+      {r.type && <p className="hint">Kind of business: {BUSINESS_TYPE_LABELS[r.type]}</p>}
       <div className="fit-means">
         <HighlightChips list={highlights} />
         {!isEarlier && sweet && sweet.state !== "CHECKED" && !checking && (
@@ -255,37 +278,27 @@ export function ReadTab({ c }: { c: CompanyRow }) {
         />
       )}
       {themeLine}
-      {!isEarlier && <TeamScore name="Overall" read={r.overall.score} team={team.get("OVERALL")} onSave={(s, why) => save("OVERALL", s, why)} onRemove={() => remove("OVERALL")} />}
+      <div className="rd-top">
+        <ConfidenceChip confidence={r.confidence.level} why={r.confidence.why} />
+        {r.schema === 1 && stale && <span className="rd-stale">Out of date: {STALE_LABELS[stale].toLowerCase()}</span>}
+      </div>
+      <p className="hint rd-conf-why">{r.confidence.why}</p>
 
-      {/* 2. The fixed line */}
-      <p className="fit-fixed">{FIXED_LINE}</p>
-
-      {/* 3. One line, then why */}
-      <p className="rd-one">{r.oneLine}</p>
-      <p className="rd-why">{r.overall.why}</p>
-
-      {/* 4. The five scores */}
-      <section aria-label="Scores">
-        <h3 className="sec-title">Scores</h3>
+      {/* 4. What was found: the five questions, no score */}
+      <section aria-label="What was found">
+        <h3 className="sec-title">What was found</h3>
         <ul className="fit-list">
-          {r.scores.map((s) => {
-            const t = team.get(s.key);
-            return (
-              <li key={s.key} className="fit-row rd-score">
-                <div className="fit-head">
-                  <span className="fit-pill rd-pill" aria-label={`${fmtHalf(t?.score ?? s.score)} out of 10`}>
-                    {fmtHalf(t?.score ?? s.score)}
-                  </span>
-                  <span className="fit-name">{SCORE_NAMES[s.key]}</span>
-                </div>
-                <div className="ev-why">{SCORE_QUESTIONS[s.key]}</div>
-                <div className="rd-text">
-                  {s.why} {refs(s.sources)}
-                </div>
-                {!isEarlier && <TeamScore name={SCORE_NAMES[s.key]} read={s.score} team={t} onSave={(sc, why) => save(s.key, sc, why)} onRemove={() => remove(s.key)} />}
-              </li>
-            );
-          })}
+          {r.factors.map((f) => (
+            <li key={f.key} className="fit-row rd-factor">
+              <div className="fit-head">
+                <span className="fit-name">{FACTOR_NAMES[f.key]}</span>
+              </div>
+              <div className="ev-why">{FACTOR_QUESTIONS[f.key]}</div>
+              <div className="rd-text">
+                {f.finding} {refs(f.sources)}
+              </div>
+            </li>
+          ))}
         </ul>
       </section>
 
@@ -423,7 +436,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
         </ol>
       </section>
 
-      {/* 12. Footer */}
+      {/* 12. Footer: who read it, Load a read, Earlier reads */}
       <footer className="fit-foot">
         <span className="hint">
           Read by {r.author} on {fmtDate(r.readAt)}, thesis version {shown.thesisLabel}
@@ -446,7 +459,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
                     else toast(x && !x.ok ? x.error : "Could not open that read.");
                   }}
                 >
-                  {fmtDate(e.readAt)}: {fmtScore(e.overall)} out of 10
+                  {fmtDate(e.readAt)}: {e.stage ? `AI view ${VIEW_STAGE_LABELS[e.stage]}` : "Earlier format"}
                 </button>{" "}
                 <span className="hint">loaded by {e.loadedBy} on {fmtDate(e.loadedAt.slice(0, 10))}</span>
               </li>
@@ -504,80 +517,6 @@ function SourceLine({ s }: { s: Source }) {
         {s.date ? ` · ${sourceDate(s.date)}` : ""} · {SOURCE_KIND_LABELS[s.kind]}
       </span>
     </>
-  );
-}
-
-/** Team score (SPEC §17.9): "Team 8 · Read 7" with the reason; Remove restores the read's score. */
-function TeamScore({ name, read, team, onSave, onRemove }: { name: string; read: number; team: TeamScoreItem | undefined; onSave: (score: number, reason: string) => Promise<boolean>; onRemove: () => Promise<void> }) {
-  const [editing, setEditing] = useState(false);
-  return (
-    <div className="rd-team">
-      {team && (
-        <div className="fit-input">
-          Team {fmtHalf(team.score)} · Read {fmtHalf(read)}. {team.reason} <span className="hint">({team.by}, {fmtDate(team.at.slice(0, 10))})</span>{" "}
-          <button className="linkbtn" type="button" onClick={() => void onRemove()}>
-            Remove
-          </button>
-        </div>
-      )}
-      {editing ? (
-        <ScoreForm
-          label={`Team score for ${name.toLowerCase()}`}
-          initial={team?.score ?? read}
-          onCancel={() => setEditing(false)}
-          onSave={async (score, reason) => {
-            if (await onSave(score, reason)) setEditing(false);
-          }}
-        />
-      ) : (
-        <button className="linkbtn" type="button" aria-label={`Team score for ${name.toLowerCase()}`} onClick={() => setEditing(true)}>
-          {team ? "Change team score" : "Team score"}
-        </button>
-      )}
-    </div>
-  );
-}
-
-function ScoreForm({ label, initial, onSave, onCancel }: { label: string; initial: number; onSave: (score: number, reason: string) => Promise<void>; onCancel: () => void }) {
-  const [score, setScore] = useState<number>(initial);
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const ok = reason.trim().length >= MIN_REASON;
-  return (
-    <form
-      className="fit-form"
-      aria-label={label}
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (!ok) return;
-        setBusy(true);
-        await onSave(score, reason.trim());
-        setBusy(false);
-      }}
-    >
-      <label className="field">
-        <span>{label}, out of 10</span>
-        <select className="sel rd-sel" value={score} onChange={(e) => setScore(Number(e.target.value))}>
-          {HALF_STEPS.map((n) => (
-            <option key={n} value={n}>
-              {fmtHalf(n)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="field">
-        <span>Reason (at least {MIN_REASON} characters)</span>
-        <textarea className="inp" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
-      </label>
-      <div className="fit-form-acts">
-        <button className="btn-ghost sm" type="button" onClick={onCancel}>
-          Cancel
-        </button>
-        <button className="btn primary sm" type="submit" disabled={!ok || busy}>
-          {busy ? "Saving…" : "Save score"}
-        </button>
-      </div>
-    </form>
   );
 }
 

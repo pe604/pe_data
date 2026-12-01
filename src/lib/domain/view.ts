@@ -1,6 +1,7 @@
 // Filtering, sorting and URL state for the dashboard (SPEC §5, §6.2). Pure and client-safe.
 import { STAGES, stageIndex, type Stage, type Status } from "./constants";
 import { daysFor, todayISO } from "./dates";
+import { viewHidden } from "./read";
 import type { CompanyRow } from "./types";
 
 export type Tab = "pipeline" | "rejected" | "invested";
@@ -10,10 +11,12 @@ export const TAB_STATUS: Record<Tab, Status> = {
   invested: "INVESTED",
 };
 
-export type SetKey = "priority" | "stage" | "sector" | "theme" | "highlight" | "pe" | "research" | "via" | "onedrive";
-export const SET_KEYS: SetKey[] = ["priority", "stage", "sector", "theme", "highlight", "pe", "research", "via", "onedrive"];
+export type SetKey = "priority" | "stage" | "sector" | "view" | "theme" | "highlight" | "pe" | "research" | "via" | "onedrive";
+export const SET_KEYS: SetKey[] = ["priority", "stage", "sector", "view", "theme", "highlight", "pe", "research", "via", "onedrive"];
 /** Theme filter value for companies without a theme (SPEC §17.10). */
 export const NO_THEME = "none";
+/** AI view filter value for companies without a read (SPEC §17.10). */
+export const NO_READ = "none";
 
 export interface Filters {
   q: string;
@@ -22,6 +25,7 @@ export interface Filters {
   priority: string[]; // "1".."5" | "unset"
   stage: string[]; // Stage values
   sector: string[]; // sector names
+  view: string[]; // AI view stages | "none" (no read)
   theme: string[]; // theme codes | "none"
   highlight: string[]; // highlight codes: H01 sweet spot, H02 priority theme
   pe: string[];
@@ -37,6 +41,7 @@ export const emptyFilters = (): Filters => ({
   priority: [],
   stage: [],
   sector: [],
+  view: [],
   theme: [],
   highlight: [],
   pe: [],
@@ -58,7 +63,6 @@ export const SORTS = [
   ["name-za", "Company Z–A"],
   ["sector-az", "Sector A–Z"],
   ["sector-za", "Sector Z–A"],
-  ["read-high", "Read, highest first"],
   ["amount-high", "Invested, highest first"],
   ["amount-low", "Invested, lowest first"],
   ["first-new", "First invested, newest first"],
@@ -79,7 +83,7 @@ export function sortsForTab(tab: Tab): (typeof SORTS)[number][] {
   return SORTS.filter(([k]) => {
     const group = k.split("-")[0];
     if (ONLY[group]) return ONLY[group] === tab;
-    if (tab === "invested") return !["priority", "stage", "date", "days", "read"].includes(group);
+    if (tab === "invested") return !["priority", "stage", "date", "days"].includes(group);
     return true;
   });
 }
@@ -88,8 +92,8 @@ export function sortsForTab(tab: Tab): (typeof SORTS)[number][] {
 export const defaultSortFor = (tab: Tab): SortKey => (tab === "rejected" ? "rejected-old" : tab === "invested" ? "amount-high" : DEFAULT_SORT);
 /** Filter buttons shown per tab. */
 export function filtersForTab(tab: Tab): SetKey[] {
-  // Highlights are a Pipeline filter only (SPEC §17.10).
-  if (tab === "invested") return SET_KEYS.filter((k) => k !== "priority" && k !== "stage" && k !== "via" && k !== "highlight");
+  // Highlights are a Pipeline filter only; the AI view is on Pipeline and Rejected (SPEC §17.10).
+  if (tab === "invested") return SET_KEYS.filter((k) => k !== "priority" && k !== "stage" && k !== "via" && k !== "highlight" && k !== "view");
   return tab === "pipeline" ? [...SET_KEYS] : SET_KEYS.filter((k) => k !== "highlight");
 }
 
@@ -134,6 +138,8 @@ export function applyFilters(list: CompanyRow[], f: Filters, skip?: "stage" | "p
   if (f.priority.length) out = out.filter((c) => f.priority.includes(c.priority ? String(c.priority) : "unset"));
   if (skip !== "stage" && f.stage.length) out = out.filter((c) => f.stage.includes(c.stage));
   if (f.sector.length) out = out.filter((c) => f.sector.includes(c.sector ?? ""));
+  // The AI view filter matches only views that are shown: a hidden view (priority unset, §17.9) is not revealed by it.
+  if (f.view.length) out = out.filter((c) => (c.read ? !viewHidden(c.priority) && !!c.read.stage && f.view.includes(c.read.stage) : f.view.includes(NO_READ)));
   if (f.theme.length) out = out.filter((c) => f.theme.includes(c.themeCode ?? NO_THEME));
   if (f.highlight.length) out = out.filter((c) => c.highlights.some((h) => f.highlight.includes(h.code)));
   if (f.onedrive.length) out = out.filter((c) => f.onedrive.includes(c.oneDriveUrl ? "linked" : "missing"));
@@ -143,9 +149,6 @@ export function applyFilters(list: CompanyRow[], f: Filters, skip?: "stage" | "p
   }
   return out;
 }
-
-/** The score a row ranks by (SPEC §17.9): the team's overall when set, else the read's; null when unread. */
-export const readScore = (c: CompanyRow): number | null => (c.read ? (c.read.team ?? c.read.overall) : null);
 
 /** Stage shown for sorting: the exit stage for exited companies, direct-invested last. */
 function sortStage(c: CompanyRow): number {
@@ -196,9 +199,6 @@ export function sortRows(list: CompanyRow[], s: SortKey, today = todayISO()): Co
       return out.sort(blanksLast((c) => c.sector || null, str));
     case "sector-za":
       return out.sort(blanksLast((c) => c.sector || null, (x, y) => str(y, x)));
-    // Unread last; the team's overall first when there is one; the default sort never changes (SPEC §17.9, §17.10).
-    case "read-high":
-      return out.sort(blanksLast(readScore, (x, y) => y - x));
     case "amount-high":
       return out.sort(blanksLast((c) => c.holding?.invested ?? null, (x, y) => y - x));
     case "amount-low":

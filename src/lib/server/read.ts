@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
-import { canonicalRead, fmtScore, parseRead, readCompany, sameCompanyName, storedReadZ, type Read, type ReadContext, type Reason, type StoredRead } from "@/lib/domain/read";
+import { canonicalRead, parseRead, readCompany, sameCompanyName, storedAnyZ, VIEW_STAGE_LABELS, type Read, type ReadContext, type Reason, type StoredAny, type StoredRead } from "@/lib/domain/read";
 import { companyThemes, themeOptions } from "@/lib/domain/thesis";
 import type { Prisma } from "@/generated/prisma/client";
 import { UserError } from "./action";
@@ -69,7 +69,8 @@ export async function loadRead(input: unknown, actorId: string, ctxIn?: Awaited<
       where: { id: companyId },
       select: { themeCode: true, themeEdited: true, activeReadId: true, activeRead: { select: { body: true } } },
     });
-    const prev = c.activeRead ? storedReadZ.safeParse(c.activeRead.body) : null;
+    // The sweet spot check carries over from the read shown, whichever schema it is in.
+    const prev = c.activeRead ? storedAnyZ.safeParse(c.activeRead.body) : null;
     const sweetCheck = prev?.success ? (prev.data.sweetCheck ?? null) : null;
 
     const existing = await tx.analystRead.findUnique({ where: { companyId_hash: { companyId, hash } }, select: { id: true } });
@@ -79,7 +80,7 @@ export async function loadRead(input: unknown, actorId: string, ctxIn?: Awaited<
     if (existing) {
       id = existing.id;
       if (sweetCheck) {
-        const old = storedReadZ.parse((await tx.analystRead.findUniqueOrThrow({ where: { id }, select: { body: true } })).body);
+        const old: StoredAny = storedAnyZ.parse((await tx.analystRead.findUniqueOrThrow({ where: { id }, select: { body: true } })).body);
         await tx.analystRead.update({ where: { id }, data: { body: { ...old, sweetCheck } as unknown as Prisma.InputJsonValue } });
       }
     } else {
@@ -88,8 +89,11 @@ export async function loadRead(input: unknown, actorId: string, ctxIn?: Awaited<
         data: {
           companyId,
           thesisVersion: version,
-          overall: read.overall.score,
-          confidence: read.overall.confidence,
+          // No score (SPEC §17.13): the stage and its one line instead.
+          overall: null,
+          stage: read.view.stage,
+          reason: read.view.reason,
+          confidence: read.confidence.level,
           body: body as unknown as Prisma.InputJsonValue,
           hash,
           readAt: new Date(`${read.readAt}T00:00:00Z`),
@@ -104,7 +108,7 @@ export async function loadRead(input: unknown, actorId: string, ctxIn?: Awaited<
     const theme = !c.themeEdited && c.themeCode !== read.theme.code ? read.theme.code : undefined;
     await tx.company.update({ where: { id: companyId }, data: { activeReadId: id, ...(theme !== undefined ? { themeCode: theme } : {}) } });
     await audit(tx, companyId, actorId, [
-      { note: `Read loaded: ${fmtScore(read.overall.score)} out of 10` },
+      { note: `Read loaded: AI view ${VIEW_STAGE_LABELS[read.view.stage]}` },
       ...(theme !== undefined ? [{ field: "theme", from: ctx.themeName(c.themeCode), to: ctx.themeName(theme) }] : []),
     ]);
     return { id, companyId, changed: true };

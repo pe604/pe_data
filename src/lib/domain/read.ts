@@ -1,6 +1,7 @@
-// The analyst read (SPEC §17.5–17.9), pure and client-safe: the read's shape (readZ), the code checks of §17.6 and
-// §17.7 (checkRead), staleness (readStale), the canonical JSON the hash is taken over, and the labels the UI uses.
-// No React or Prisma. Unit-tested in tests/unit/read.test.ts. A read carries deck figures: never log one.
+// The analyst read (SPEC §17.5–17.9), pure and client-safe: the read's shape (readZ, schema 2), the code checks of
+// §17.6 and §17.7 (checkRead), the AI view helpers (viewStep, viewHidden, secondLook), staleness (readStale), the
+// canonical JSON the hash is taken over, and the labels the UI uses. No React or Prisma. Unit-tested in
+// tests/unit/read.test.ts. A read carries deck figures: never log one. No number from a read is ever shown (§17.10).
 import { z } from "zod";
 import { canonicalJson } from "./thesis";
 
@@ -10,8 +11,10 @@ export const SMALL_REVENUE_CR = 100;
 export const MAX_READ_BYTES = 64 * 1024;
 /** A read is out of date after this many days (SPEC §17.7). */
 export const READ_MAX_AGE_DAYS = 90;
-/** Team scores and the sweet spot check need a reason this long (SPEC §17.9). */
+/** The sweet spot check needs a note this long (SPEC §17.8). */
 export const MIN_REASON = 10;
+/** While the team has not set a priority, the AI view is not shown (SPEC §17.9). An assumption to confirm with the team. */
+export const HIDE_VIEW_UNTIL_PRIORITY = true;
 
 // ─── Words ──────────────────────────────────────────────────────────────────
 
@@ -23,39 +26,110 @@ const BANNED = /\b(invest(?!ors?\b)\w*|pass(?:es|ed|ing)?|reject\w*|recommend\w*
 export const hasBannedWord = (text: string) => BANNED.test(text);
 export const EM_DASH = "—";
 
-// ─── Keys, labels and the score questions (§17.7) ──────────────────────────
+// ─── The AI view (§17.7) ────────────────────────────────────────────────────
 
-export const SCORE_KEYS = ["POSITION", "MOAT", "MARKET", "NUMBERS", "THESIS"] as const;
-export type ScoreKey = (typeof SCORE_KEYS)[number];
-/** Keys a team score can be set on: the five and the overall (SPEC §17.9). */
-export const TEAM_KEYS = [...SCORE_KEYS, "OVERALL"] as const;
-export type TeamKey = (typeof TEAM_KEYS)[number];
+export const VIEW_STAGES = ["VERY_HIGH", "HIGH", "MEDIUM", "LOW", "ON_HOLD", "UNSURE"] as const;
+export type ViewStage = (typeof VIEW_STAGES)[number];
+export const VIEW_STAGE_LABELS: Record<ViewStage, string> = {
+  VERY_HIGH: "Very high",
+  HIGH: "High",
+  MEDIUM: "Medium",
+  LOW: "Low",
+  ON_HOLD: "On hold",
+  UNSURE: "Unsure",
+};
+/** What each stage means, as SPEC §17.7 writes it (the Thesis tab and the reader's brief). */
+export const VIEW_STAGE_MEANINGS: Record<ViewStage, string> = {
+  VERY_HIGH: "A strong match with the thesis or a spike, and something makes it timely.",
+  HIGH: "A strong match, a spike or a clear clock.",
+  MEDIUM: "Some match and nothing urgent. This is also where a deal sits when nothing raises it.",
+  LOW: "Little was found to raise it. Never used because the reader did not understand the business, and never because a measure was missing.",
+  ON_HOLD: "A fact blocks it until someone checks.",
+  UNSURE: "The reader could not judge the business. A person should look.",
+};
+export const isViewStage = (s: string | null | undefined): s is ViewStage => !!s && (VIEW_STAGES as readonly string[]).includes(s);
 
-export const SCORE_NAMES: Record<TeamKey, string> = {
+export const REASON_KINDS = ["CLOCK", "THESIS", "SPIKE", "TRIGGER", "BLOCKER"] as const;
+export type ReasonKind = (typeof REASON_KINDS)[number];
+export const REASON_KIND_LABELS: Record<ReasonKind, string> = {
+  CLOCK: "Clock",
+  THESIS: "Thesis match",
+  SPIKE: "Spike",
+  TRIGGER: "Outside trigger",
+  BLOCKER: "Blocker",
+};
+export const REASON_KIND_MEANINGS: Record<ReasonKind, string> = {
+  CLOCK: "A date that makes the deal timely: a round closing, a listing, a tender.",
+  THESIS: "A match with a principle, a priority theme or the sweet-spot pattern.",
+  SPIKE: "One exceptional fact about the company, found outside the deck.",
+  TRIGGER: "Something that changed outside the company: a rival raised money, a policy, a buyer looking for vendors.",
+  BLOCKER: "A fact that stops work until it is checked: sold, round closed, deck out of date, outside the mandate.",
+};
+
+export const BUSINESS_TYPES = ["CONSUMER", "INDUSTRIAL", "DEEPTECH", "PLATFORM", "SERVICES", "OTHER"] as const;
+export type BusinessType = (typeof BUSINESS_TYPES)[number];
+export const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
+  CONSUMER: "Consumer brand",
+  INDUSTRIAL: "Industrial maker",
+  DEEPTECH: "Deep tech, before revenue",
+  PLATFORM: "Platform or internet",
+  SERVICES: "Services and projects",
+  OTHER: "Other",
+};
+
+/**
+ * Steps for comparing the AI view with the team's priority (SPEC §17.7): Very high 1, High 2, Medium 3, Low 4.
+ * On hold and Unsure have no step.
+ */
+export function viewStep(stage: ViewStage): number | null {
+  return stage === "VERY_HIGH" ? 1 : stage === "HIGH" ? 2 : stage === "MEDIUM" ? 3 : stage === "LOW" ? 4 : null;
+}
+
+/** Whether the AI view is hidden because the team has not set a priority yet (SPEC §17.9). */
+export const viewHidden = (priority: number | null | undefined) => HIDE_VIEW_UNTIL_PRIORITY && (priority === null || priority === undefined);
+
+export const SECOND_LOOK = ["HIGHER", "UNSURE", "ON_HOLD"] as const;
+export type SecondLook = (typeof SECOND_LOOK)[number];
+export const SECOND_LOOK_LABELS: Record<SecondLook, string> = {
+  HIGHER: "AI view is higher than the team's priority",
+  UNSURE: "The AI could not judge this",
+  ON_HOLD: "A fact may block this deal",
+};
+
+/**
+ * Why a deal is on the Second look list, or null (SPEC §17.9). A Pipeline company with a read, whose AI view is
+ * shown: the view two or more steps above the team's priority, an Unsure view, or On hold at priority 1 or 2. Nothing
+ * is listed when the AI view is below the team's priority, and the list never changes a priority. While the priority
+ * is unset the view is hidden (§17.9), so the deal is not listed either.
+ */
+export function secondLook(row: { status: string; priority: number | null; stage: ViewStage | null }): SecondLook | null {
+  if (row.status !== "PIPELINE" || !row.stage || viewHidden(row.priority)) return null;
+  const step = viewStep(row.stage);
+  if (step !== null && row.priority !== null && row.priority - step >= 2) return "HIGHER";
+  if (row.stage === "UNSURE") return "UNSURE";
+  if (row.stage === "ON_HOLD" && row.priority !== null && row.priority <= 2) return "ON_HOLD";
+  return null;
+}
+
+// ─── Keys, labels and the five questions (§17.5) ───────────────────────────
+
+export const FACTOR_KEYS = ["POSITION", "MOAT", "MARKET", "NUMBERS", "THESIS"] as const;
+export type FactorKey = (typeof FACTOR_KEYS)[number];
+export const FACTOR_NAMES: Record<FactorKey, string> = {
   POSITION: "Position",
   MOAT: "Moat",
   MARKET: "Market",
   NUMBERS: "Numbers",
   THESIS: "Thesis fit",
-  OVERALL: "Overall",
 };
-
-export const SCORE_QUESTIONS: Record<ScoreKey, string> = {
+/** The five questions a read answers under "What was found" (no score). */
+export const FACTOR_QUESTIONS: Record<FactorKey, string> = {
   POSITION: "Where does it rank among those doing the same thing, and how many have got this far?",
   MOAT: "What stops a well-funded rival, and what outside the deck shows it?",
   MARKET: "Is the market large and moving the right way for this company to reach listing scale?",
   NUMBERS: "Do the reported numbers, the public filings and the plan hold together?",
   THESIS: "How closely does it match how Niveshaay thinks? Principles first; the theme is context. What the funds already hold plays no part.",
 };
-
-/** The scale, as written in SPEC §17.7. */
-export const SCALE: [string, string][] = [
-  ["9 to 10", "Rare, and needs outside proof"],
-  ["7 to 8", "Strong"],
-  ["5 to 6", "Mixed"],
-  ["3 to 4", "Weak"],
-  ["1 to 2", "Very weak"],
-];
 
 export const CONFIDENCES = ["HIGH", "MEDIUM", "LOW"] as const;
 export type Confidence = (typeof CONFIDENCES)[number];
@@ -90,7 +164,6 @@ export const RESEARCH_TITLES: Record<ResearchList, string> = { howHard: "How har
 
 const str = (max: number) => z.string().trim().min(1).max(max);
 const sourceIds = z.array(z.string().trim().min(1).max(20)).max(30);
-const score = z.number().min(0).max(10);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-11-23").refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s, "Not a real date");
 
 export const pointZ = z.strictObject({ text: str(400), sources: sourceIds, deck: z.boolean() });
@@ -110,16 +183,14 @@ export type Source = z.infer<typeof sourceZ>;
 /** What the reader may set: claimed (rests on the deck) or supported (outside sources back it). */
 export const READ_HIGHLIGHT_STATES = ["CLAIMED", "SUPPORTED"] as const;
 
-export const readZ = z.strictObject({
-  schema: z.literal(1),
+/** The parts both schemas share: the research, the checks against the deck and the thesis, and the sources. */
+const researchFields = {
   company: str(200),
   readAt: isoDate,
   thesisLabel: str(20),
   author: str(120),
   deckFile: z.string().trim().min(1).max(300).nullable(),
   oneLine: str(240),
-  overall: z.strictObject({ score, why: str(600), confidence: z.enum(CONFIDENCES), confidenceWhy: str(600) }),
-  scores: z.array(z.strictObject({ key: z.enum(SCORE_KEYS), score, why: str(600), sources: sourceIds })).length(5),
   research: z.strictObject({
     whoElse: z.array(z.strictObject({ name: str(200), what: str(400), scale: str(400), sources: sourceIds })).min(1).max(12),
     howHard: z.array(pointZ).min(1).max(8),
@@ -136,8 +207,41 @@ export const readZ = z.strictObject({
   openQuestions: z.array(str(400)).max(8),
   notChecked: z.array(str(400)).max(8),
   sources: z.array(sourceZ).max(30),
+};
+
+export const viewReasonZ = z.strictObject({ kind: z.enum(REASON_KINDS), text: str(400), sources: sourceIds, deck: z.boolean() });
+export type ViewReason = z.infer<typeof viewReasonZ>;
+
+/**
+ * A read, schema 2 (SPEC §17.5, 2026-11-28): research and an AI view in words, no score. A strict object: a read that
+ * carries `overall`, `scores` or any other score field is refused.
+ */
+export const readZ = z.strictObject({
+  schema: z.literal(2),
+  ...researchFields,
+  type: z.enum(BUSINESS_TYPES),
+  view: z.strictObject({
+    stage: z.enum(VIEW_STAGES),
+    reason: str(140),
+    why: str(600),
+    reasons: z.array(viewReasonZ).max(5),
+  }),
+  confidence: z.strictObject({ level: z.enum(CONFIDENCES), why: str(600) }),
+  factors: z.array(z.strictObject({ key: z.enum(FACTOR_KEYS), finding: str(600), sources: sourceIds })).length(5),
 });
 export type Read = z.infer<typeof readZ>;
+
+/**
+ * Schema 1 (scored out of 10, loaded before 2026-11-28). Kept only to show stored reads without their scores
+ * (SPEC §17.5, §17.10); nothing is loaded through it.
+ */
+export const readV1Z = z.strictObject({
+  schema: z.literal(1),
+  ...researchFields,
+  overall: z.strictObject({ score: z.number(), why: str(600), confidence: z.enum(CONFIDENCES), confidenceWhy: str(600) }),
+  scores: z.array(z.strictObject({ key: z.enum(FACTOR_KEYS), score: z.number(), why: str(600), sources: sourceIds })).length(5),
+});
+export type ReadV1 = z.infer<typeof readV1Z>;
 
 // ─── Highlights as shown (§17.8) ────────────────────────────────────────────
 
@@ -152,6 +256,68 @@ export type SweetCheck = z.infer<typeof sweetCheckZ>;
 /** The read as stored in AnalystRead.body: the read as loaded, plus a person's sweet spot check. */
 export const storedReadZ = readZ.extend({ sweetCheck: sweetCheckZ.nullable().optional() });
 export type StoredRead = z.infer<typeof storedReadZ>;
+const storedV1Z = readV1Z.extend({ sweetCheck: sweetCheckZ.nullable().optional() });
+export type StoredReadV1 = z.infer<typeof storedV1Z>;
+/** Either schema as stored: schema 1 reads stay in AnalystRead as history (SPEC §17.13). */
+export const storedAnyZ = z.discriminatedUnion("schema", [storedReadZ, storedV1Z]);
+export type StoredAny = z.infer<typeof storedAnyZ>;
+
+/**
+ * A stored read as the Read tab shows it, whichever schema: the research and the five findings, with the AI view and
+ * the kind of business only for schema 2. A schema 1 read's scores are dropped here and never reach the page.
+ */
+export interface ShownRead {
+  schema: 1 | 2;
+  company: string;
+  readAt: string;
+  author: string;
+  deckFile: string | null;
+  oneLine: string;
+  type: BusinessType | null;
+  view: Read["view"] | null;
+  confidence: { level: Confidence; why: string };
+  factors: { key: FactorKey; finding: string; sources: string[] }[];
+  research: Read["research"];
+  deckVsPublic: Read["deckVsPublic"];
+  thesis: Read["thesis"];
+  theme: Read["theme"];
+  highlights: Read["highlights"];
+  flags: Read["flags"];
+  openQuestions: string[];
+  notChecked: string[];
+  sources: Source[];
+  sweetCheck: SweetCheck | null;
+}
+
+export function shownRead(r: StoredAny): ShownRead {
+  const common = {
+    company: r.company,
+    readAt: r.readAt,
+    author: r.author,
+    deckFile: r.deckFile,
+    oneLine: r.oneLine,
+    research: r.research,
+    deckVsPublic: r.deckVsPublic,
+    thesis: r.thesis,
+    theme: r.theme,
+    highlights: r.highlights,
+    flags: r.flags,
+    openQuestions: r.openQuestions,
+    notChecked: r.notChecked,
+    sources: r.sources,
+    sweetCheck: r.sweetCheck ?? null,
+  };
+  if (r.schema === 2) return { ...common, schema: 2, type: r.type, view: r.view, confidence: r.confidence, factors: r.factors };
+  return {
+    ...common,
+    schema: 1,
+    type: null,
+    view: null,
+    confidence: { level: r.overall.confidence, why: r.overall.confidenceWhy },
+    // The finding is what the reader wrote under each question; the score beside it is left out.
+    factors: r.scores.map((s) => ({ key: s.key, finding: s.why, sources: s.sources })),
+  };
+}
 
 export const HIGHLIGHT_LABELS: Record<string, (h: HighlightRow) => string> = {
   H01: (h) => (h.state === "CHECKED" ? "Sweet spot (checked)" : h.state === "SUPPORTED" ? "Sweet spot (supported)" : "Sweet spot (claimed)"),
@@ -163,7 +329,7 @@ export const highlightLabel = (h: HighlightRow) => HIGHLIGHT_LABELS[h.code]?.(h)
  * The highlights shown for a company (SPEC §17.8): H01 from the read, CHECKED once a person has checked it (the check
  * survives a later read even when that read leaves H01 out); H02 by code when the company's theme is a priority one.
  */
-export function highlightsOf(read: Pick<StoredRead, "highlights" | "sweetCheck"> | null, priorityTheme: boolean): HighlightRow[] {
+export function highlightsOf(read: { highlights: { code: string; state: "CLAIMED" | "SUPPORTED"; note: string }[]; sweetCheck?: SweetCheck | null } | null, priorityTheme: boolean): HighlightRow[] {
   const out: HighlightRow[] = [];
   const h01 = read?.highlights.find((h) => h.code === "H01");
   if (read?.sweetCheck) out.push({ code: "H01", state: "CHECKED", note: read.sweetCheck.note });
@@ -178,10 +344,14 @@ export type ReasonCode =
   | "NOT_JSON"
   | "TOO_LARGE"
   | "SHAPE"
-  | "HALF_POINTS"
-  | "SCORE_KEYS"
-  | "OVERALL_RANGE"
-  | "NEEDS_OUTSIDE_SOURCE"
+  | "EARLIER_FORMAT"
+  | "FACTOR_KEYS"
+  | "STAGE_VERY_HIGH"
+  | "STAGE_HIGH"
+  | "STAGE_ON_HOLD"
+  | "BLOCKER_STAGE"
+  | "BLOCKER_SOURCE"
+  | "SPIKE_SOURCE"
   | "UNKNOWN_SOURCE"
   | "DUPLICATE_SOURCE"
   | "BAD_URL"
@@ -199,7 +369,7 @@ export type ReasonCode =
 /** One reason a read is refused: a code for scripts and logs, a message for people. Never carries the read's text. */
 export interface Reason {
   code: ReasonCode;
-  /** Where in the read, e.g. "scores.1.score" */
+  /** Where in the read, e.g. "view.reasons.1.sources" */
   at: string;
   message: string;
 }
@@ -210,8 +380,6 @@ export interface ReadContext {
   /** Current, non-cross-sector theme codes */
   themeCodes: string[];
 }
-
-const halfPoint = (n: number) => Number.isInteger(n * 2) && n >= 0 && n <= 10;
 
 /** http: or https: only (SPEC §17.6). Used on load and again before a link is rendered. */
 export function safeUrl(u: string): string | null {
@@ -235,27 +403,23 @@ function strings(v: unknown, path: string, out: [string, string][]) {
 export const shapeReasons = (e: z.ZodError): Reason[] =>
   e.issues.slice(0, 20).map((i) => ({ code: "SHAPE", at: i.path.join(".") || "(read)", message: `${i.path.join(".") || "The read"}: ${i.message}` }));
 
+/** A schema 1 read is refused with this (SPEC §17.11). */
+export const EARLIER_FORMAT: Reason = { code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 2." };
+
 /**
- * Every reason a valid-shaped read is refused (SPEC §17.6 and §17.7, the checks marked "code"): half-point scores, the
- * five keys in order, the overall inside the range of the five, an outside source behind any score above 6 except
- * Thesis fit, source ids that resolve, http(s) URLs, a non-empty notChecked, no verdict word in judgement text, no em
- * dash anywhere, and principle, theme and highlight codes the current thesis knows. Empty means the read can be loaded.
+ * Every reason a valid-shaped read is refused (SPEC §17.6 and §17.7, the checks marked "code"): the five factor keys
+ * in order; the stage checks (Very high needs a thesis or spike reason and a clock or trigger reason, High needs one of
+ * those four, On hold needs a blocker, a blocker only with On hold and always sourced or from the deck); a spike cites
+ * a source from outside the company; source ids that resolve; http(s) URLs; a non-empty notChecked; no verdict word in
+ * judgement text; no em dash anywhere; and principle, theme and highlight codes the current thesis knows.
+ * Empty means the read can be loaded.
  */
 export function checkRead(read: Read, ctx: ReadContext): Reason[] {
   const out: Reason[] = [];
   const add = (code: ReasonCode, at: string, message: string) => out.push({ code, at, message });
 
-  // Scores
-  if (!halfPoint(read.overall.score)) add("HALF_POINTS", "overall.score", "The overall score must be 0 to 10 in half points.");
-  read.scores.forEach((s, i) => {
-    if (!halfPoint(s.score)) add("HALF_POINTS", `scores.${i}.score`, `${SCORE_NAMES[s.key]}: scores are 0 to 10 in half points.`);
-  });
-  const keys = read.scores.map((s) => s.key);
-  if (keys.join() !== SCORE_KEYS.join()) add("SCORE_KEYS", "scores", `The five scores must be ${SCORE_KEYS.join(", ")}, in that order.`);
-  const values = read.scores.map((s) => s.score);
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
-  if (read.overall.score < lo || read.overall.score > hi) add("OVERALL_RANGE", "overall.score", `The overall score must lie between the lowest (${lo}) and the highest (${hi}) of the five.`);
+  // The five factors, in order
+  if (read.factors.map((f) => f.key).join() !== FACTOR_KEYS.join()) add("FACTOR_KEYS", "factors", `The five factors must be ${FACTOR_KEYS.join(", ")}, in that order.`);
 
   // Sources
   const byId = new Map<string, Source>();
@@ -265,7 +429,8 @@ export function checkRead(read: Read, ctx: ReadContext): Reason[] {
     if (!safeUrl(s.url)) add("BAD_URL", `sources.${i}.url`, `Source ${s.id}: the link must start with http: or https:.`);
   });
   const cited: [string, string[]][] = [
-    ...read.scores.map((s, i): [string, string[]] => [`scores.${i}.sources`, s.sources]),
+    ...read.view.reasons.map((r, i): [string, string[]] => [`view.reasons.${i}.sources`, r.sources]),
+    ...read.factors.map((f, i): [string, string[]] => [`factors.${i}.sources`, f.sources]),
     ...read.research.whoElse.map((w, i): [string, string[]] => [`research.whoElse.${i}.sources`, w.sources]),
     ...RESEARCH_LISTS.flatMap((l) => read.research[l].map((p, i): [string, string[]] => [`research.${l}.${i}.sources`, p.sources])),
     ...read.deckVsPublic.map((d, i): [string, string[]] => [`deckVsPublic.${i}.sources`, d.sources]),
@@ -274,13 +439,21 @@ export function checkRead(read: Read, ctx: ReadContext): Reason[] {
   for (const [at, ids] of cited) {
     for (const id of ids) if (!byId.has(id)) add("UNKNOWN_SOURCE", at, `${at} cites ${id}, which is not in the sources list.`);
   }
-  read.scores.forEach((s, i) => {
-    if (s.key === "THESIS" || s.score <= 6) return;
-    const outside = s.sources.some((id) => {
-      const src = byId.get(id);
-      return src !== undefined && src.kind !== "SUBJECT";
-    });
-    if (!outside) add("NEEDS_OUTSIDE_SOURCE", `scores.${i}.sources`, `${SCORE_NAMES[s.key]} scores above 6, so it must cite a source from outside the company.`);
+
+  // The stage (§17.7)
+  const kinds = new Set(read.view.reasons.map((r) => r.kind));
+  const has = (...k: ReasonKind[]) => k.some((x) => kinds.has(x));
+  const stage = VIEW_STAGE_LABELS[read.view.stage];
+  if (read.view.stage === "VERY_HIGH" && !(has("THESIS", "SPIKE") && has("CLOCK", "TRIGGER")))
+    add("STAGE_VERY_HIGH", "view.reasons", `${stage} needs a thesis match or a spike, and a clock or an outside trigger.`);
+  if (read.view.stage === "HIGH" && !has("CLOCK", "THESIS", "SPIKE", "TRIGGER")) add("STAGE_HIGH", "view.reasons", `${stage} needs a clock, a thesis match, a spike or an outside trigger.`);
+  if (read.view.stage === "ON_HOLD" && !has("BLOCKER")) add("STAGE_ON_HOLD", "view.reasons", `${stage} needs a blocker.`);
+  read.view.reasons.forEach((r, i) => {
+    if (r.kind === "BLOCKER" && read.view.stage !== "ON_HOLD") add("BLOCKER_STAGE", `view.reasons.${i}.kind`, "A blocker is allowed only with On hold.");
+    if (r.kind === "BLOCKER" && !r.sources.length && !r.deck) add("BLOCKER_SOURCE", `view.reasons.${i}.sources`, "A blocker cites a source or is marked as from the deck.");
+    // A spike needs outside proof (§17.6): a marketing claim in a deck is not a spike.
+    if (r.kind === "SPIKE" && !r.sources.some((id) => { const s = byId.get(id); return s !== undefined && s.kind !== "SUBJECT"; }))
+      add("SPIKE_SOURCE", `view.reasons.${i}.sources`, "A spike must cite at least one source from outside the company.");
   });
 
   // What was not checked
@@ -289,8 +462,9 @@ export function checkRead(read: Read, ctx: ReadContext): Reason[] {
   // Judgement text carries no verdict
   const judgement: [string, string][] = [
     ["oneLine", read.oneLine],
-    ["overall.why", read.overall.why],
-    ...read.scores.map((s, i): [string, string] => [`scores.${i}.why`, s.why]),
+    ["view.reason", read.view.reason],
+    ["view.why", read.view.why],
+    ...read.factors.map((f, i): [string, string] => [`factors.${i}.finding`, f.finding]),
     ...read.thesis.map((t, i): [string, string] => [`thesis.${i}.note`, t.note]),
   ];
   for (const [at, text] of judgement) {
@@ -314,10 +488,11 @@ export function checkRead(read: Read, ctx: ReadContext): Reason[] {
   return out;
 }
 
-/** Parse and check in one go: the read, or every reason it is refused. */
+/** Parse and check in one go: the read, or every reason it is refused. A schema 1 read is refused as earlier format. */
 export function parseRead(input: unknown, ctx: ReadContext): { ok: true; read: Read } | { ok: false; reasons: Reason[] } {
   const size = new TextEncoder().encode(JSON.stringify(input ?? null)).length;
   if (size > MAX_READ_BYTES) return { ok: false, reasons: [{ code: "TOO_LARGE", at: "(read)", message: "A read is at most 64 KB." }] };
+  if ((input as { schema?: unknown } | null)?.schema === 1) return { ok: false, reasons: [EARLIER_FORMAT] };
   const p = readZ.safeParse(input);
   if (!p.success) return { ok: false, reasons: shapeReasons(p.error) };
   const reasons = checkRead(p.data, ctx);
@@ -371,19 +546,3 @@ export function waitingReason(c: { status: string; hasDeck: boolean; read: { sta
   if (!c.read) return "NO_READ";
   return c.read.stale;
 }
-
-// ─── Scores as shown ────────────────────────────────────────────────────────
-
-/** "7.0" */
-export const fmtScore = (n: number) => n.toFixed(1);
-/** "7" or "7.5", for the team score line */
-export const fmtHalf = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-
-/** A team score: 0 to 10 in half points, with a reason of at least 10 characters (SPEC §17.9). */
-export const teamScoreZ = z.object({
-  key: z.enum(TEAM_KEYS),
-  score: z.number().refine(halfPoint, "Scores are 0 to 10 in half points."),
-  reason: z.string().trim().min(MIN_REASON, `Give a reason of at least ${MIN_REASON} characters.`).max(1000),
-});
-
-export const isTeamKey = (code: string): code is TeamKey => (TEAM_KEYS as readonly string[]).includes(code);

@@ -1,7 +1,7 @@
 import type { FileKind, Stage, Status } from "./constants";
 import type { Fund, Holding } from "./portfolio";
 import type { ThemeOption } from "./thesis";
-import type { Confidence, HighlightRow, StaleReason } from "./read";
+import type { HighlightRow, StaleReason, ViewStage } from "./read";
 
 /** One table row. Serialisable; sent from server to client. */
 export interface CompanyRow {
@@ -43,14 +43,16 @@ export interface CompanyRow {
   hasDeck: boolean;
 }
 
+/** The active read as the table shows it (SPEC §17.10): the AI view in words. No number from a read is in here. */
 export interface ReadSummary {
-  /** The read's overall score, 0 to 10 */
-  overall: number;
-  /** The team's overall score, when someone has set one (SPEC §17.9); the table and sorts use it first */
-  team: number | null;
-  confidence: Confidence;
+  /** The AI view's stage; null for a read in the earlier format (schema 1), which has none */
+  stage: ViewStage | null;
+  /** The one line shown beside the stage; null for an earlier-format read */
+  reason: string | null;
   /** Why the read is out of date, or null (SPEC §17.7) */
   stale: StaleReason | null;
+  /** The team has not set a priority yet, so the AI view is not shown (SPEC §17.9) */
+  hidden: boolean;
 }
 
 export interface UpdateItem {

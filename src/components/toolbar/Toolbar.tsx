@@ -8,6 +8,7 @@ import {
   activeFilterCount,
   emptyFilters,
   filtersForTab,
+  NO_READ,
   NO_THEME,
   sortsForTab,
   type Filters,
@@ -19,6 +20,7 @@ import { IconCaret, IconSearch } from "../ui/icons";
 import { Popover } from "../ui/overlay";
 import { useStore } from "../store";
 import { companyThemes } from "@/lib/domain/thesis";
+import { VIEW_STAGE_LABELS, VIEW_STAGES } from "@/lib/domain/read";
 
 type Props = { rows: CompanyRow[]; view: ViewState; setView: React.Dispatch<React.SetStateAction<ViewState>> };
 
@@ -28,6 +30,7 @@ const TITLES: Record<FKey, string> = {
   priority: "Priority",
   stage: "Stage",
   sector: "Sector",
+  view: "AI view",
   theme: "Theme",
   highlight: "Highlights",
   pe: "Assigned PE",
@@ -40,6 +43,7 @@ const BUTTONS: [FKey, string][] = [
   ["priority", "Priority"],
   ["stage", "Stage"],
   ["sector", "Sector"],
+  ["view", "AI view"],
   ["theme", "Theme"],
   ["highlight", "Highlights"],
   ["pe", "PE"],
@@ -81,6 +85,8 @@ export function Toolbar({ rows, view, setView }: Props) {
       stage: STAGES.map((s) => [s, STAGE_LABELS[s]] as [string, string]),
       onedrive: [["linked", "Link saved"], ["missing", "Link missing"]] as [string, string][],
       sector: [...sectors].sort().map((s) => [s, s] as [string, string]),
+      // The six stages, then "No read" (SPEC §17.10). A filter, never a sort.
+      view: [...VIEW_STAGES.map((s) => [s, VIEW_STAGE_LABELS[s]] as [string, string]), [NO_READ, "No read"] as [string, string]],
       // Theme names in thesis order, then "No theme" (SPEC §17.10)
       highlight: [["H01", "Sweet spot"], ["H02", "Priority theme"]] as [string, string][],
       theme: [...companyThemes(themes).map((t) => [t.code, t.name] as [string, string]), [NO_THEME, "No theme"] as [string, string]],

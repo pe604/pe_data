@@ -1497,3 +1497,28 @@ table.grid{min-width:1240px}
 .sc-legend span{display:inline-flex;align-items:center;gap:5px}
 @media (prefers-reduced-motion:no-preference){.sc-bar,.sc-seg{transition:opacity .12s}}
 @media (max-width:760px){.np-bar{top:96px;margin:0 -16px;padding:8px 16px 0}.np-sec{scroll-margin-top:210px}.cg,.cg.small{grid-template-columns:1fr}.kf{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* The AI view (SPEC §17.10): the stage is always written as text, in a 6px chip (priority pills are round and brass,
+   so the two never look alike); On hold and Unsure have a dashed outline; colour is never the only signal. */
+.av-chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;border:1px solid var(--rule);font-size:12px;font-weight:600;letter-spacing:.01em;white-space:nowrap;background:var(--surface);color:var(--ink-2)}
+.av-very-high{background:var(--green);border-color:var(--green);color:var(--on-green)}
+.av-high{background:var(--green-soft);border-color:var(--green);color:var(--green)}
+.av-medium{background:var(--surface-2);border-color:var(--rule);color:var(--ink-2)}
+.av-low{background:transparent;border-color:var(--rule);color:var(--muted);font-weight:500}
+.av-on-hold{background:transparent;border:1px dashed var(--brick);color:var(--brick)}
+.av-unsure{background:transparent;border:1px dashed var(--muted);color:var(--ink-2)}
+.av-cell{display:flex;flex-direction:column;align-items:flex-start;gap:3px;background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;max-width:220px}
+.av-cell:focus-visible{outline:2px solid var(--green);outline-offset:2px;border-radius:4px}
+.av-reason{font-size:12.5px;line-height:1.35;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.av-hidden{font-size:12.5px;color:var(--muted);font-style:italic}
+.dc-view{margin:2px 0 4px}
+.dc-view .av-cell{max-width:none}
+.av-block{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--rule);border-radius:var(--r-lg,10px);background:var(--surface)}
+.av-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.av-line{font-size:14px;color:var(--ink);font-weight:500}
+.av-team{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 12px;font-variant-numeric:tabular-nums}
+.av-reasons{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.av-reasons li{display:flex;gap:8px;align-items:baseline;font-size:13px;color:var(--ink-2)}
+.av-kind{flex:none;font-size:11.5px;font-weight:600;color:var(--ink-2);border:1px solid var(--rule);border-radius:6px;padding:1px 6px;background:var(--surface-2)}
+.av-k-blocker{border-style:dashed;border-color:var(--brick);color:var(--brick);background:transparent}
+.rd-factor .fit-head{margin-bottom:2px}
+@media (max-width:760px){.av-reasons li{flex-direction:column;gap:2px}.av-cell{max-width:100%}}

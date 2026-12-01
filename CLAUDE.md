@@ -14,7 +14,7 @@ Internal, login-only deal tracker for Niveshaay's PE team (SEBI Cat II AIF). It 
 | DB | PostgreSQL on AWS RDS (`DB_*` in `.env`) + Prisma (`prisma/schema.prisma`). Connection settings built in `src/lib/db-config.ts` (shared by the app, `prisma.config.ts` and scripts); TLS verified against `certs/rds-ap-south-1-bundle.pem`. No local database |
 | Auth | **None for now (open access).** `src/lib/auth/session.ts` returns one shared "Team" user (Editor) for every request. A future login replaces only that file. `noindex` header + `robots.txt` keep it out of search engines |
 | Files | `StorageDriver` backed by an S3-compatible bucket (`AWS_S3_*`), every object AES-256-GCM encrypted client-side with `STORAGE_ENCRYPTION_KEY` (the bucket is publicly readable, so it must only ever hold ciphertext). No local file storage |
-| AI | **OpenRouter** chat completions (fetch, no SDK), server-only, behind `AiProvider` (`src/lib/ai/provider.ts`). Model from `OPENROUTER_MODEL` (default `google/gemini-2.5-pro`). The analyst read (SPEC §17.5) makes no AI call: it is researched outside the dashboard and loaded as JSON. Every request sets `provider.data_collection = "deny"`. The PDF's text layer (`unpdf`) goes with the PDF; `src/lib/summary/verify.ts` checks every financial figure against it, with one corrective retry (`src/lib/ai/summarise.ts`) |
+| AI | **OpenRouter** chat completions (fetch, no SDK), server-only, behind `AiProvider` (`src/lib/ai/provider.ts`). Model from `OPENROUTER_MODEL` (default `google/gemini-2.5-pro`). The analyst read (SPEC §17.5, schema 2) makes no AI call: it is researched outside the dashboard and loaded as JSON. It carries no score: its **AI view** is one of six stages in words (Very high to Unsure) with a reason line, shown beside the team's priority, hidden until a priority is set, never changing it, never a sort. Every request sets `provider.data_collection = "deny"`. The PDF's text layer (`unpdf`) goes with the PDF; `src/lib/summary/verify.ts` checks every financial figure against it, with one corrective retry (`src/lib/ai/summarise.ts`) |
 | PPTX | LibreOffice headless converts PPTX → PDF (installed in the Docker image); slide-text extraction is the fallback when it's missing (e.g. Windows dev) |
 | Excel / zip | `exceljs` / `archiver`, in route handlers |
 | Validation | `zod` on every input |
@@ -50,7 +50,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 .
 ├── CLAUDE.md  SPEC.md  BUILD_PROMPTS.md  README.md
 ├── reference/                      # v1.3 prototype (read only)
-├── thesis/                         # git-ignored, confidential: thesis-seed.json (SPEC §17.1), reads/ (analyst reads, §17.11); never commit
+├── thesis/                         # git-ignored, confidential: thesis-seed.json (SPEC §17.1), reads-v2/ (analyst reads, schema 2, §17.11; reads/ holds the withdrawn scored ones), READ_BRIEF.md; never commit
 ├── prisma/                         # schema.prisma, migrations/, seed.ts  (+ prisma.config.ts at root)
 ├── certs/                          # public AWS RDS CA bundle (DB_SSL=verify-full)
 ├── scripts/                        # db-data.mts (export/import rows), check-storage.mts, verify-export.mjs, try-summary.mts,
@@ -70,7 +70,8 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 │   ├── components/
 │   │   ├── Dashboard.tsx store.tsx # client state, optimistic mutate() with rollback, URL sync
 │   │   ├── shell/ bars/ toolbar/ table/ cells/ drawer/ add/ ui/
-│   │   ├── thesis/                 # Thesis tab and theme pages (SPEC §17.3–17.4); drawer/ReadTab.tsx is the Read tab
+│   │   ├── thesis/                 # Thesis tab (How the AI view works, Second look) and theme pages (SPEC §17.3–17.4); drawer/ReadTab.tsx is the Read tab
+│   │   ├── read/                   # AiView.tsx: the stage chip and the AI view cell (table, cards, theme pages)
 │   ├── generated/prisma/           # Prisma client (generated, git-ignored)
 │   └── lib/
 │       ├── auth/session.ts         # currentUser(), requireRole()
@@ -100,6 +101,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 - OneDrive URLs: only `http:`/`https:`, validated on write and again before rendering. Never render a `javascript:` URL.
 - Never log deck text, prompts or AI output. Log ids and error codes only.
 - Reads carry deck figures: never log one, never use a real one as a fixture.
+- No number from a read appears anywhere in the app. Scores were withdrawn on 2026-11-28: a schema 1 read is refused on load, and a stored one is shown without its scores (`shownRead`). Nothing a read says may set, clear or reorder `Company.priority`.
 - Read env only through `src/lib/env.ts`. Never print, log or commit `.env`.
 - AI calls are server-only (`import "server-only"`). Paid OpenRouter key, `data_collection: "deny"`, never `:free` models. Try the prompt on a local deck with `npx tsx --conditions=react-server scripts/try-summary.mts <deck>`.
 - Rendered markdown (summaries) goes through a renderer with raw HTML disabled.

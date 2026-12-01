@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CompanyRow } from "@/lib/domain/types";
-import { applyFilters, defaultSortFor, emptyFilters, filtersForTab, NO_THEME, queryToView, readScore, sortRows, sortsForTab, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
+import { applyFilters, defaultSortFor, emptyFilters, filtersForTab, NO_READ, NO_THEME, queryToView, sortRows, sortsForTab, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
+import type { ViewStage } from "@/lib/domain/read";
 
 describe("per-tab filters and sorts", () => {
   it("Invested hides Priority, Stage and Via and offers amount sorting", () => {
@@ -153,25 +154,31 @@ describe("theme filter and the Thesis address (SPEC §17.3, §17.10)", () => {
     expect(thesisFromQuery("tab=rejected")).toBeUndefined();
   });
 });
-describe("the Read sort and the highlights filter (SPEC §17.9, §17.10)", () => {
-  const rs = (overall: number, team: number | null = null) => ({ overall, team, confidence: "MEDIUM" as const, stale: null });
+describe("the AI view: a filter, never a sort; and the highlights filter (SPEC §17.9, §17.10)", () => {
+  const rs = (stage: ViewStage | null) => ({ stage, reason: stage ? "A made-up line." : null, stale: null, hidden: false });
   const hl = (codes: string[]) => codes.map((code) => ({ code, state: "CLAIMED" as const, note: null }));
   const read = [
-    row({ name: "A", read: rs(6) }),
-    row({ name: "B" }),
-    row({ name: "C", read: rs(7.5), highlights: hl(["H01"]) }),
-    row({ name: "D", read: rs(5, 8), highlights: hl(["H02"]) }),
+    row({ name: "A", priority: 2, read: rs("LOW") }),
+    row({ name: "B", priority: 3 }),
+    row({ name: "C", priority: 1, read: rs("VERY_HIGH"), highlights: hl(["H01"]) }),
+    row({ name: "D", priority: null, read: rs("HIGH"), highlights: hl(["H02"]) }),
   ];
-  it("sorts by Read, highest first, the team's overall before the read's, unread last", () => {
-    expect(names(sortRows(read, "read-high", "2026-06-01"))).toBe("DCAB");
-    expect(readScore(read[3] as CompanyRow)).toBe(8);
-    expect(readScore(read[1] as CompanyRow)).toBeNull();
-  });
-  it("offers the Read sort on Pipeline and Rejected, not Invested; the default sort is unchanged", () => {
-    expect(sortsForTab("pipeline").map(([k]) => k)).toContain("read-high");
-    expect(sortsForTab("rejected").map(([k]) => k)).toContain("read-high");
-    expect(sortsForTab("invested").map(([k]) => k)).not.toContain("read-high");
+  it("offers no sort by the AI view on any tab, and the default sort is unchanged", () => {
+    for (const tab of ["pipeline", "rejected", "invested"] as const) {
+      expect(sortsForTab(tab).map(([k]) => k).filter((k) => /read|view|stage-ai/.test(k))).toEqual([]);
+    }
     expect(defaultSortFor("pipeline")).toBe("priority");
+    // The default order follows the team's priority whatever the AI view says.
+    expect(names(sortRows(read, "priority", "2026-06-01"))).toBe("CABD");
+  });
+  it("filters by AI view on Pipeline and Rejected; a hidden view (priority unset) is never revealed by it", () => {
+    expect(names(applyFilters(read, { ...emptyFilters(), view: ["VERY_HIGH"] }))).toBe("C");
+    expect(names(applyFilters(read, { ...emptyFilters(), view: ["HIGH"] }))).toBe(""); // D's view is hidden
+    expect(names(applyFilters(read, { ...emptyFilters(), view: [NO_READ] }))).toBe("B");
+    expect(names(applyFilters(read, { ...emptyFilters(), view: ["LOW", NO_READ] }))).toBe("AB");
+    expect(filtersForTab("pipeline")).toContain("view");
+    expect(filtersForTab("rejected")).toContain("view");
+    expect(filtersForTab("invested")).not.toContain("view");
   });
   it("filters by highlight on Pipeline only", () => {
     expect(names(applyFilters(read, { ...emptyFilters(), highlight: ["H01"] }))).toBe("C");

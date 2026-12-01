@@ -13,10 +13,11 @@ test("thesis: the theme list, sub-views, and a theme page with its blocks", asyn
   await expect(rows.first()).toContainText("1 holding");
   await expect(rows.first()).toContainText("1 in the pipeline");
 
-  // How deals are scored: the five scores and the scale, no version 1 parameters or anchors
-  await page.getByRole("tab", { name: "How deals are scored" }).click();
-  await expect(page.getByText("What stops a well-funded rival, and what outside the deck shows it?")).toBeVisible();
-  await expect(page.getByText("Rare, and needs outside proof")).toBeVisible();
+  // How the AI view works: stages and reason kinds, no scores, no version 1 parameters or anchors
+  await expect(page.getByRole("tab", { name: "How deals are scored" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "How the AI view works" }).click();
+  await expect(page.locator(".ev-body").getByText("Thesis match", { exact: true })).toBeVisible();
+  await expect(page.getByText("Rare, and needs outside proof")).toHaveCount(0);
   await expect(page.getByText("Is there proof?")).toHaveCount(0);
   await expect(page.getByText("No anchor yet")).toHaveCount(0);
   await page.getByRole("tab", { name: "Themes" }).click();
@@ -29,8 +30,12 @@ test("thesis: the theme list, sub-views, and a theme page with its blocks", asyn
   await expect(page.getByRole("region", { name: "Holdings" })).toContainText("Mokobara");
   const pipeline = page.getByRole("region", { name: "In the pipeline" });
   await expect(pipeline).toContainText("Voltaris Grid Systems");
-  await expect(pipeline).toContainText("7.0"); // Read from the fixture
-  await expect(pipeline).toContainText("Medium confidence");
+  // The team's priority beside the AI view, never a score (SPEC §17.4)
+  const voltaris = pipeline.locator("tr", { hasText: "Voltaris Grid Systems" });
+  await expect(voltaris).toContainText("P1");
+  await expect(voltaris.locator(".av-chip")).toHaveText("High");
+  await expect(pipeline).not.toContainText("7.0");
+  await expect(pipeline).not.toContainText(/out of 10|score/i);
   const money = page.getByRole("region", { name: "Money raised in this theme" });
   await expect(money).toContainText("Voltaris Grid Systems");
   await expect(money).toContainText("In our pipeline");

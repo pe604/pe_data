@@ -16,18 +16,32 @@ import {
 import type { CompanyRow } from "@/lib/domain/types";
 import { STAGE_LABELS } from "@/lib/domain/constants";
 import { daysFor } from "@/lib/domain/dates";
-import { SCALE, SCORE_KEYS, SCORE_NAMES, SCORE_QUESTIONS, waitingReason, WAITING_LABELS, type WaitingReason } from "@/lib/domain/read";
+import {
+  REASON_KIND_LABELS,
+  REASON_KIND_MEANINGS,
+  REASON_KINDS,
+  SECOND_LOOK_LABELS,
+  secondLook,
+  VIEW_STAGE_MEANINGS,
+  VIEW_STAGES,
+  waitingReason,
+  WAITING_LABELS,
+  type SecondLook,
+  type WaitingReason,
+} from "@/lib/domain/read";
+import { StageChip } from "../read/AiView";
 import { LoadRead } from "../drawer/ReadTab";
 import { useStore } from "../store";
 import { ThemePage } from "./ThemePage";
 
-type Sub = "themes" | "principles" | "scoring" | "flags" | "waiting";
+type Sub = "themes" | "principles" | "aiview" | "flags" | "waiting" | "second";
 const SUBS: [Sub, string][] = [
   ["themes", "Themes"],
   ["principles", "Principles"],
-  ["scoring", "How deals are scored"],
+  ["aiview", "How the AI view works"],
   ["flags", "Flags and highlights"],
   ["waiting", "Waiting for a read"],
+  ["second", "Second look"],
 ];
 
 export function StatusBadge({ status }: { status: ThemeStatus }) {
@@ -63,6 +77,7 @@ export function ThesisView({ theme, setTheme }: { theme: string | null; setTheme
   const [data, setData] = useState<ThesisData | null>(null);
   const [sub, setSub] = useState<Sub>("themes");
   const waiting = useMemo(() => waitingList(companies), [companies]);
+  const second = useMemo(() => secondLookList(companies), [companies]);
 
   useEffect(() => {
     let live = true;
@@ -118,6 +133,7 @@ export function ThesisView({ theme, setTheme }: { theme: string | null; setTheme
           <button key={k} type="button" role="tab" aria-selected={sub === k} onClick={() => setSub(k)}>
             {l}
             {k === "waiting" && <span className="th-count"> {waiting.length}</span>}
+            {k === "second" && <span className="th-count"> {second.length}</span>}
           </button>
         ))}
       </div>
@@ -126,10 +142,12 @@ export function ThesisView({ theme, setTheme }: { theme: string | null; setTheme
           <ThemeList rows={data.rows} companies={companies} onOpen={setTheme} />
         ) : sub === "principles" ? (
           <Principles rows={data.rows} />
-        ) : sub === "scoring" ? (
-          <Scoring />
+        ) : sub === "aiview" ? (
+          <HowItWorks />
         ) : sub === "waiting" ? (
           <Waiting list={waiting} />
+        ) : sub === "second" ? (
+          <SecondLookView list={second} />
         ) : (
           <FlagsAndHighlights rows={data.rows} />
         )}
@@ -198,63 +216,111 @@ function Principles({ rows }: { rows: StoredThesisRow[] }) {
   );
 }
 
-/** "How deals are scored" (SPEC §17.3): the five scores, the overall and the scale as in §17.7, and §17.6 in short. */
-function Scoring() {
+/** "How the AI view works" (SPEC §17.3, §17.10): the six stages, the five reason kinds and the rules of §17.6 in short. */
+function HowItWorks() {
   return (
     <>
       <section className="ev-group">
-        <h3>The five scores</h3>
-        <p className="hint">Each is out of 10, in half points, with the sources shown.</p>
+        <h3>The AI view</h3>
+        <p className="hint">
+          A suggestion of how soon a person should look at a deal, in words, with its reasons and sources. It sits beside the team&apos;s own priority and never changes it. It is not a judgement of how good the
+          deal is, and it is never a number.
+        </p>
         <ul className="ev-list">
-          {SCORE_KEYS.map((k) => (
-            <li key={k} className="ev-row th-row">
-              <div className="ev-date">{SCORE_NAMES[k]}</div>
+          {VIEW_STAGES.map((s) => (
+            <li key={s} className="ev-row th-row">
+              <div className="ev-date">
+                <StageChip stage={s} />
+              </div>
               <div className="ev-main">
-                <div className="ev-why">{SCORE_QUESTIONS[k]}</div>
+                <div className="ev-why">{VIEW_STAGE_MEANINGS[s]}</div>
               </div>
               <div />
             </li>
           ))}
-          <li className="ev-row th-row">
-            <div className="ev-date">Overall</div>
-            <div className="ev-main">
-              <div className="ev-why">The reader&apos;s judgement, not an average. It lies between the lowest and the highest of the five, and says what drives it and what holds it back.</div>
-              <div className="ev-meta">Shown with a confidence: how much of the read rests on sources outside the company (high, medium or low).</div>
-            </div>
-            <div />
-          </li>
         </ul>
+        <p className="hint">While the team has not set a priority, the AI view is not shown: set the priority first.</p>
       </section>
       <section className="ev-group">
-        <h3>The scale</h3>
+        <h3>Reasons</h3>
         <dl className="fit-flags">
-          {SCALE.map(([r, m]) => (
-            <div key={r}>
-              <dt className="th-num">{r}</dt>
-              <dd>{m}</dd>
+          {REASON_KINDS.map((k) => (
+            <div key={k}>
+              <dt>{REASON_KIND_LABELS[k]}</dt>
+              <dd>{REASON_KIND_MEANINGS[k]}</dd>
             </div>
           ))}
         </dl>
-        <p className="hint">The full range is meant to be used.</p>
       </section>
       <section className="ev-group">
         <h3>Research rules</h3>
         <ul className="rd-points">
           <li>Nothing confidential leaves: searches use the company&apos;s name and facts that are already public.</li>
           <li>Five questions are always answered: who else does this, how hard it is, where the company ranks, what the market is doing, and what the public record shows.</li>
-          <li>A position, moat, market or numbers score above 6 cites at least one source from outside the company.</li>
-          <li>The deck&apos;s main claims are tested against the public record, not repeated.</li>
-          <li>Every read says what was not checked.</li>
-          <li>Figures are given as the source states them, with the year; figures from the deck are marked.</li>
-          <li>A past deal is never the reason for a score, and judgement text carries no verdict.</li>
-          <li>A read is out of date after a new deck, a new thesis version, or 90 days. Nothing is re-scored automatically.</li>
-          <li>No score hides a deal or changes the order you chose.</li>
+          <li>What to find out depends on the kind of business: a consumer brand, an industrial maker, deep tech before revenue, a platform, or services and projects.</li>
+          <li>A measure the deck does not give becomes a question for the founder, never a reason for a lower stage.</li>
+          <li>Figures a company reports about itself are taken as given and marked as from the deck; the deck&apos;s claims about the outside world are tested against the public record.</li>
+          <li>A spike needs proof from outside the company. Every reader says what was not checked.</li>
+          <li>A past deal is never the reason for a stage, and judgement text carries no verdict.</li>
+          <li>A read is out of date after a new deck, a new thesis version, or 90 days. Nothing is re-read automatically.</li>
+          <li>No AI view hides a deal or changes the order you chose.</li>
         </ul>
       </section>
     </>
   );
 }
 
+/** The Second look list (SPEC §17.9, §17.10): where a person should check the AI's view against the team's. */
+function secondLookList(companies: CompanyRow[]): { c: CompanyRow; why: SecondLook; days: number | null }[] {
+  return companies
+    .flatMap((c) => {
+      const why = secondLook({ status: c.status, priority: c.priority, stage: c.read?.stage ?? null });
+      return why ? [{ c, why, days: daysFor(c) }] : [];
+    })
+    .sort((a, b) => (a.c.priority ?? 9) - (b.c.priority ?? 9) || (b.days ?? -1) - (a.days ?? -1) || a.c.name.localeCompare(b.c.name));
+}
+
+function SecondLookView({ list }: { list: { c: CompanyRow; why: SecondLook; days: number | null }[] }) {
+  const { openDrawer } = useStore();
+  return (
+    <section className="ev-group" aria-label="Second look">
+      <p className="hint">Deals where a person should check the AI&apos;s view against the team&apos;s priority. The list never changes a priority.</p>
+      {list.length ? (
+        <div className="rd-scroll">
+          <table className="th-table">
+            <thead>
+              <tr>
+                <th>Company</th>
+                <th className="num">Team priority</th>
+                <th>AI view</th>
+                <th>Why it is listed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map(({ c, why }) => (
+                <tr key={c.id}>
+                  <td>
+                    <button type="button" className="th-link" onClick={() => openDrawer(c.id, "read")}>
+                      {c.name}
+                    </button>
+                  </td>
+                  <td className="num">{c.priority ? `P${c.priority}` : "–"}</td>
+                  <td>
+                    {c.read?.stage && <StageChip stage={c.read.stage} />}
+                    {c.read?.reason && <div className="av-reason">{c.read.reason}</div>}
+                  </td>
+                  <td>{SECOND_LOOK_LABELS[why]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="muted">Nothing to check: no AI view is far above the team&apos;s priority, unsure, or on hold at P1 or P2.</p>
+      )}
+    </section>
+  );
+}
 /** Pipeline deals with a deck and no read, or an out of date one (SPEC §17.3): by priority, then days waiting. */
 function waitingList(companies: CompanyRow[]): { c: CompanyRow; why: WaitingReason; days: number | null }[] {
   return companies
@@ -316,7 +382,7 @@ function FlagsAndHighlights({ rows }: { rows: StoredThesisRow[] }) {
     <>
       <section className="ev-group">
         <h3>Flags</h3>
-        <p className="hint">What a reader should look for. A read lists what it found under Things to know. None changes a score.</p>
+        <p className="hint">What a reader should look for. A read lists what it found under Things to know. None sets an AI view by itself.</p>
         <ul className="ev-list">
           {flags.map((f) => (
             <li key={f.code} className="ev-row th-row">
