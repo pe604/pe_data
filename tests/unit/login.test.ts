@@ -10,6 +10,8 @@ import {
   isFirmEmail,
   MAX_ATTEMPTS,
   SESSION_MS,
+  SESSION_TOUCH_MS,
+  touchedEnd,
 } from "@/lib/domain/login";
 
 // Login by emailed code (SPEC §3.1). Made-up addresses only.
@@ -60,7 +62,11 @@ describe("codes", () => {
     expect(m.text).toContain("\n314159\n");
     expect(m.text).not.toMatch(/https?:/);
   });
-  it("a session is ten days", () => {
+  it("a session is ten days from the last use, moved at most once every ten minutes", () => {
     expect(SESSION_MS).toBe(10 * 24 * 60 * 60 * 1000);
+    const now = 1_000_000_000;
+    expect(touchedEnd(now + 2 * 86_400_000, now)).toBe(now + SESSION_MS); // used after 8 quiet days: back to 10
+    expect(touchedEnd(now + SESSION_MS - SESSION_TOUCH_MS, now)).toBe(now + SESSION_MS); // exactly 10 minutes: moved
+    expect(touchedEnd(now + SESSION_MS - 60_000, now)).toBeNull(); // moved a minute ago: no write
   });
 });
