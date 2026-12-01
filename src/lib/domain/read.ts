@@ -25,6 +25,8 @@ export const HIDE_VIEW_UNTIL_PRIORITY = true;
 const BANNED = /\b(invest(?!ors?\b)\w*|pass(?:es|ed|ing)?|reject\w*|recommend\w*|buy(?:s|ing)?|bought|avoid\w*)\b/i;
 export const hasBannedWord = (text: string) => BANNED.test(text);
 export const EM_DASH = "—";
+/** The team's shorthand for H01, never written in a read or shown in the app. */
+const SHORTHAND = /sweet[\s-]*spots?/i;
 
 // ─── The AI view (§17.7) ────────────────────────────────────────────────────
 
@@ -60,7 +62,7 @@ export const REASON_KIND_LABELS: Record<ReasonKind, string> = {
 };
 export const REASON_KIND_MEANINGS: Record<ReasonKind, string> = {
   CLOCK: "A date that makes the deal timely: a round closing, a listing, a tender.",
-  THESIS: "A match with a principle, a priority theme or the sweet-spot pattern.",
+  THESIS: "A match with a principle, a priority theme, or a small company that is already a qualified vendor.",
   SPIKE: "One exceptional fact about the company, found outside the deck.",
   TRIGGER: "Something that changed outside the company: a rival raised money, a policy, a buyer looking for vendors.",
   BLOCKER: "A fact that stops work until it is checked: sold, round closed, deck out of date, outside the mandate.",
@@ -301,6 +303,21 @@ export interface ShownRead {
 }
 
 export function shownRead(r: StoredAny): ShownRead {
+  return plainDeep(shownReadRaw(r));
+}
+
+/** Text as the app shows it: the team's shorthand for H01 becomes what it means (2026-12-01). */
+export const plainWords = (s: string) => s.replace(/sweet[\s-]*spots?(?:\s+pattern)?/gi, (_m, offset: number) => (offset === 0 ? "Small qualified vendor" : "small qualified vendor"));
+
+/** plainWords on every string inside a value (a read, a thesis row's data). URLs and codes carry no such words. */
+export function plainDeep<T>(v: T): T {
+  if (typeof v === "string") return plainWords(v) as T;
+  if (Array.isArray(v)) return v.map(plainDeep) as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plainDeep(x)])) as T;
+  return v;
+}
+
+function shownReadRaw(r: StoredAny): ShownRead {
   const common = {
     company: r.company,
     readAt: r.readAt,
@@ -331,7 +348,8 @@ export function shownRead(r: StoredAny): ShownRead {
 }
 
 export const HIGHLIGHT_LABELS: Record<string, (h: HighlightRow) => string> = {
-  H01: (h) => (h.state === "CHECKED" ? "Sweet spot (checked)" : h.state === "SUPPORTED" ? "Sweet spot (supported)" : "Sweet spot (claimed)"),
+  // The team's shorthand for H01 is never shown (2026-12-01): the label says what it is.
+  H01: (h) => (h.state === "CHECKED" ? "Small qualified vendor (checked)" : h.state === "SUPPORTED" ? "Small qualified vendor (supported)" : "Small qualified vendor (claimed)"),
   H02: () => "Priority theme",
 };
 export const highlightLabel = (h: HighlightRow) => HIGHLIGHT_LABELS[h.code]?.(h) ?? h.code;
@@ -369,6 +387,7 @@ export type ReasonCode =
   | "NOT_CHECKED_EMPTY"
   | "BANNED_WORD"
   | "EM_DASH"
+  | "SHORTHAND"
   | "UNKNOWN_PRINCIPLE"
   | "UNKNOWN_THEME"
   | "UNKNOWN_HIGHLIGHT"
@@ -482,9 +501,10 @@ export function checkRead(read: Read, ctx: ReadContext): Reason[] {
     if (hasBannedWord(text)) add("BANNED_WORD", at, `${at} uses a word a read may not use (invest, pass, reject, recommend, buy or avoid).`);
   }
 
-  // No em dashes anywhere
+  // No em dashes anywhere, and never the team's shorthand for H01 (2026-12-01): say what it is instead
   for (const [at, text] of strings(read, "", [])) {
     if (text.includes(EM_DASH)) add("EM_DASH", at, `${at} has an em dash. Use a comma, colon or en dash.`);
+    if (SHORTHAND.test(text)) add("SHORTHAND", at, `${at} uses "sweet spot". Say what it is: a small company that is already a qualified vendor.`);
   }
 
   // Codes the current thesis knows
@@ -494,7 +514,7 @@ export function checkRead(read: Read, ctx: ReadContext): Reason[] {
   });
   if (read.theme.code !== null && !ctx.themeCodes.includes(read.theme.code)) add("UNKNOWN_THEME", "theme.code", `${read.theme.code} is not a company theme in the current thesis.`);
   read.highlights.forEach((h, i) => {
-    if (h.code !== "H01") add("UNKNOWN_HIGHLIGHT", `highlights.${i}.code`, `${h.code}: a read can only set H01 (sweet spot).`);
+    if (h.code !== "H01") add("UNKNOWN_HIGHLIGHT", `highlights.${i}.code`, `${h.code}: a read can only set H01 (small qualified vendor).`);
   });
   return out;
 }

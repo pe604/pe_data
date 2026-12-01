@@ -7,7 +7,7 @@ import type { CompanyRow, DashboardData, Me, TeamMemberOption } from "@/lib/doma
 import { safeHref } from "@/lib/domain/onedrive";
 import { FUNDS, holdingOf, type Fund } from "@/lib/domain/portfolio";
 import { themeOptions } from "@/lib/domain/thesis";
-import { highlightsOf, isViewStage, readStale, storedAnyZ, viewHidden } from "@/lib/domain/read";
+import { highlightsOf, isViewStage, plainWords, readStale, storedAnyZ, viewHidden } from "@/lib/domain/read";
 import { todayISO } from "@/lib/domain/dates";
 import { currentThesis } from "@/lib/server/thesis";
 
@@ -104,7 +104,7 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
     read: r
       ? {
           stage: isViewStage(r.stage) ? r.stage : null,
-          reason: r.reason,
+          reason: r.reason === null ? null : plainWords(r.reason),
           hidden: viewHidden(c.priority),
           stale: readStale(
             { readAt: dateToISO(r.readAt) ?? ctx.today, loadedAt: r.loadedAt.toISOString(), thesisVersion: r.thesisVersion },

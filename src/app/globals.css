@@ -1522,3 +1522,8 @@ table.grid{min-width:1240px}
 .av-k-blocker{border-style:dashed;border-color:var(--brick);color:var(--brick);background:transparent}
 .rd-factor .fit-head{margin-bottom:2px}
 @media (max-width:760px){.av-reasons li{flex-direction:column;gap:2px}.av-cell{max-width:100%}}
+/* The AI view column replaced the score column: undo its 52px, right-aligned, no-wrap rules so the reason wraps and
+   clamps to two lines inside the column instead of running under the next ones. */
+.grid td.c-read,.grid th.c-read{width:auto;min-width:170px;max-width:230px;white-space:normal;text-align:left}
+.grid td.c-read .av-cell{max-width:100%;min-width:0}
+.av-reason{overflow-wrap:anywhere}

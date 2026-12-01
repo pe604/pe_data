@@ -8,6 +8,7 @@ import { addDays, todayISO } from "@/lib/domain/dates";
 import { safeEventUrl } from "@/lib/domain/events";
 import type { FundingDealItem } from "@/lib/domain/funding";
 import { companyThemes, dealsForTheme, eventsForTheme, themeByCode, themeOptions, type StoredThesisRow } from "@/lib/domain/thesis";
+import { plainDeep } from "@/lib/domain/read";
 import type { CompanyRow } from "@/lib/domain/types";
 import { run, UserError } from "@/lib/server/action";
 import { audit, getRow } from "@/lib/server/company";
@@ -34,7 +35,10 @@ export async function getThesis(version?: number | null) {
     const picked = (want === null ? versions[0] : versions.find((v) => v.version === want)) ?? null;
     if (want !== null && !picked) throw new UserError("That thesis version does not exist. Reload the page.");
     const current = !picked || picked.version === versions[0]?.version;
-    const rows = !picked ? [] : current ? await currentThesis() : await thesisAt(picked.version);
+    const stored = !picked ? [] : current ? await currentThesis() : await thesisAt(picked.version);
+    // Shown in plain words: the team's shorthand for H01 never appears in the app (2026-12-01).
+    // Whole rows, so each row keeps its kind-to-data type; codes, ids and kinds carry no such words.
+    const rows = stored.map((r) => plainDeep(r));
     return { versions, version: picked, current, rows };
   });
 }

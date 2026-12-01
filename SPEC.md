@@ -764,7 +764,7 @@ sources: [{ id, kind, publisher, title, url, date }]
 - `readZ` is a strict object: a read that carries `overall`, `scores` or any other score field is refused.
 - **Reason kinds**
   - CLOCK: a date that makes the deal timely (a round closing, a listing, a tender).
-  - THESIS: a match with a principle, a priority theme or the sweet-spot pattern.
+  - THESIS: a match with a principle, a priority theme, or a small company that is already a qualified vendor (H01).
   - SPIKE: one exceptional fact about the company, found outside the deck.
   - TRIGGER: something that changed outside the company (a rival raised money, a policy, a buyer looking for vendors).
   - BLOCKER: a fact that stops work until it is checked (sold, round closed, deck out of date, outside the mandate).
@@ -830,7 +830,7 @@ Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
 
 - **Flags** come from the read: a label, a value and its sources ("Close to listing: IPO targeted for early 2027"). Shown as a key and value list. The FLAG rows of the thesis stay in the Thesis tab as the list of things a reader should look for.
 - **Highlights** are the positive counterpart: patterns the team wants surfaced every time.
-  - **H01, sweet spot:** a small company that is already a qualified vendor in an industry with a long qualification timeline, in any theme. Set by the read: "Sweet spot (claimed)" when it rests on the deck, "Sweet spot (supported)" when outside sources back it. A person can mark it checked with a required note, which shows "Sweet spot (checked)", survives later reads and writes an `AuditLog` row. Small means last actual revenue under ₹100 Cr (constant `SMALL_REVENUE_CR`; an assumption to confirm with the IC).
+  - **H01, small qualified vendor:** a small company that is already a qualified vendor in an industry with a long qualification timeline, in any theme. Set by the read: "Small qualified vendor (claimed)" when it rests on the deck, "Small qualified vendor (supported)" when outside sources back it. A person can mark it checked with a required note, which shows "Small qualified vendor (checked)", survives later reads and writes an `AuditLog` row. **The team's shorthand "sweet spot" is never shown in the app or written in a read** (2026-12-01): a read that uses it is refused (SHORTHAND), and stored reads and thesis text are shown with it replaced by "small qualified vendor" (`plainWords`). Small means last actual revenue under ₹100 Cr (constant `SMALL_REVENUE_CR`; an assumption to confirm with the IC).
   - **H02, priority theme:** fires by code when the company's theme has `priority` true.
 - Highlights appear as chips in the Company cell of the table, in the Read tab and on the theme page. There is a filter for them (§17.10). They do not reorder the table.
 
@@ -844,14 +844,14 @@ Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
   - the stage is UNSURE: "The AI could not judge this";
   - the stage is ON_HOLD and the priority is 1 or 2: "A fact may block this deal".
   Nothing is listed when the AI view is below the team's priority. The list never changes a priority.
-- **Team scores are withdrawn** (2026-11-28): there is no score to adjust. `setReadInput`, `removeReadInput` and their UI go. `FitInput` rows stay in the database, unread. The sweet spot check (§17.8) stays.
+- **Team scores are withdrawn** (2026-11-28): there is no score to adjust. `setReadInput`, `removeReadInput` and their UI go. `FitInput` rows stay in the database, unread. The small qualified vendor check (§17.8) stays.
 
 ### 17.10 Where it shows
 
 - **Table, Pipeline and Rejected tabs:** one column after Priority: **AI view** (it replaces Read). The cell shows the stage as a chip, the `reason` line beneath (two lines at most; the full line is the cell's title), and an "Out of date" mark when §17.7 says so. "–" when there is no read. "Set priority to see" when §17.9 hides it. Clicking opens the company file on the Read tab. Not editable in the cell.
 - **The stage is always written as text.** Colour is never the only signal. On hold and Unsure use a dashed outline. The chips must not look like the priority chips of §6.
 - **Sorts:** "Read, highest first" is removed. No sort uses the AI view. The default sort does not change.
-- **Filters:** AI view (the six stages plus "No read") on Pipeline and Rejected; Theme (theme names plus "No theme") on all three tabs; Highlights (Sweet spot, Priority theme) on Pipeline.
+- **Filters:** AI view (the six stages plus "No read") on Pipeline and Rejected; Theme (theme names plus "No theme") on all three tabs; Highlights (Small qualified vendor, Priority theme) on Pipeline.
 - **Company cell:** highlight chips under the name. **Phone cards** (§11): the AI view chip and its reason sit under the priority.
 - **Company file:** a **Read** tab after Summary, for Pipeline and Rejected companies, in this order:
   1. The AI view: the stage chip with `reason`, then the team's priority beside it ("Team P2 · AI view High"), then `view.why`, then the reasons as a list. Each reason shows its kind ("Clock", "Thesis match", "Spike", "Outside trigger", "Blocker"), its text, and its source numbers or "From the deck".
