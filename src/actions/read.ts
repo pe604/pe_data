@@ -93,10 +93,10 @@ export async function checkSweetSpot(companyId: string, note: string) {
       const c = await tx.company.findUniqueOrThrow({ where: { id: cid }, select: { activeRead: { select: { id: true, body: true } } } });
       const r = c.activeRead;
       const body = r ? storedAnyZ.parse(r.body) : null;
-      if (!r || !body?.highlights.some((h) => h.code === "H01")) throw new UserError("This company has no sweet spot to check.");
+      if (!r || !body?.highlights.some((h) => h.code === "H01")) throw new UserError("This company has no small qualified vendor highlight to check.");
       const next: StoredAny = { ...body, sweetCheck: { note: n.data, by: me.name, at: new Date().toISOString() } };
       await tx.analystRead.update({ where: { id: r.id }, data: { body: next as unknown as Prisma.InputJsonValue } });
-      await audit(tx, cid, me.id, [{ note: `Sweet spot marked as checked. ${n.data}` }]);
+      await audit(tx, cid, me.id, [{ note: `Small qualified vendor marked as checked. ${n.data}` }]);
       return getRow(cid, tx);
     });
   });

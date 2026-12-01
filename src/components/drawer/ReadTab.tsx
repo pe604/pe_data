@@ -257,7 +257,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
         <HighlightChips list={highlights} />
         {!isEarlier && sweet && sweet.state !== "CHECKED" && !checking && (
           <button className="linkbtn" type="button" onClick={() => setChecking(true)}>
-            Mark sweet spot as checked
+            Mark small qualified vendor as checked
           </button>
         )}
       </div>

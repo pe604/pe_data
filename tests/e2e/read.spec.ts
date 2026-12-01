@@ -31,6 +31,10 @@ test("AI view: the column with all six stages, set priority to see, the filter, 
     await expect(cell.locator(".av-chip")).toHaveText(label);
     await expect(cell.locator(".av-reason")).toBeVisible();
     expect(await cell.innerText()).not.toMatch(/\d/); // no number in the cell
+    // The reason wraps inside its column: it never runs under the next ones
+    const td = await rowOf(page, name).locator("td.c-read").boundingBox();
+    const reason = await cell.locator(".av-reason").boundingBox();
+    expect(td && reason && reason.x + reason.width <= td.x + td.width + 1).toBe(true);
   }
   await expect(rowOf(page, "Kestrel Foods").getByRole("button", { name: "AI view for Kestrel Foods: no read yet" })).toBeVisible();
 
@@ -108,13 +112,14 @@ test("read: the Read tab, in order, as text, with the team's priority beside the
   expect(old).not.toMatch(/\b(7\.5|8\.5|7\.0)\b/);
   await tab.getByRole("button", { name: "Back to the current read" }).click();
 
-  // Sweet spot checked, with a note; History records it
-  await tab.getByRole("button", { name: "Mark sweet spot as checked" }).click();
+  // Small qualified vendor checked, with a note; History records it. The team's shorthand never shows.
+  expect(await tab.innerText()).not.toMatch(/sweet[\s-]*spot/i);
+  await tab.getByRole("button", { name: "Mark small qualified vendor as checked" }).click();
   await tab.getByRole("textbox").fill("Called both utilities' vendor cells.");
   await tab.getByRole("button", { name: "Mark as checked" }).click();
-  await expect(tab.getByText("Sweet spot (checked)")).toBeVisible();
+  await expect(tab.getByText("Small qualified vendor (checked)")).toBeVisible();
   await page.getByRole("tab", { name: "History" }).click();
-  await expect(tab).toContainText(/sweet spot marked as checked/i);
+  await expect(tab).toContainText(/small qualified vendor marked as checked/i);
   await page.keyboard.press("Escape");
 
   // A company whose priority is unset: the research shows, the AI view does not

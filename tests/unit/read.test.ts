@@ -5,6 +5,8 @@ import {
   canonicalRead,
   checkRead,
   hasBannedWord,
+  plainDeep,
+  plainWords,
   highlightLabel,
   highlightsOf,
   parseRead,
@@ -179,6 +181,16 @@ describe("checkRead: one passing and one failing case per rule (SPEC §17.6, §1
     expect(codes(edit((r) => (r.openQuestions = ["FY24–26 plan?"])))).not.toContain("EM_DASH"); // en dash is fine
     expect(codes(edit((r) => (r.view.why = "Plan — when?")))).toContain("EM_DASH");
   });
+  it("never the team's shorthand for H01, anywhere", () => {
+    expect(codes(edit((r) => (r.view.reason = "Priority theme and sweet-spot pattern.")))).toContain("SHORTHAND");
+    expect(codes(edit((r) => (r.highlights[0]!.note = "A sweet spot company.")))).toContain("SHORTHAND"); // index 0 exists in the fixture
+    expect(codes(edit((r) => (r.view.reason = "A small company that is already a qualified vendor.")))).not.toContain("SHORTHAND");
+  });
+  it("plainWords shows what the shorthand means", () => {
+    expect(plainWords("Priority theme and sweet-spot pattern; more")).toBe("Priority theme and small qualified vendor; more");
+    expect(plainWords("Sweet spot (claimed)")).toBe("Small qualified vendor (claimed)");
+    expect(plainDeep({ a: ["the sweet spot"], n: 3 })).toEqual({ a: ["the small qualified vendor"], n: 3 });
+  });
   it("principle, theme and highlight codes the current thesis knows", () => {
     expect(codes(edit((r) => (r.theme.code = null)))).toEqual([]);
     expect(codes(edit((r) => (r.thesis[0] = { ...at(r.thesis, 0), code: "PR99" })))).toContain("UNKNOWN_PRINCIPLE");
@@ -273,9 +285,9 @@ describe("readStale (SPEC §17.7)", () => {
 
 describe("highlights (SPEC §17.8)", () => {
   it("labels claimed, supported and checked", () => {
-    expect(highlightLabel({ code: "H01", state: "CLAIMED", note: null })).toBe("Sweet spot (claimed)");
-    expect(highlightLabel({ code: "H01", state: "SUPPORTED", note: null })).toBe("Sweet spot (supported)");
-    expect(highlightLabel({ code: "H01", state: "CHECKED", note: null })).toBe("Sweet spot (checked)");
+    expect(highlightLabel({ code: "H01", state: "CLAIMED", note: null })).toBe("Small qualified vendor (claimed)");
+    expect(highlightLabel({ code: "H01", state: "SUPPORTED", note: null })).toBe("Small qualified vendor (supported)");
+    expect(highlightLabel({ code: "H01", state: "CHECKED", note: null })).toBe("Small qualified vendor (checked)");
     expect(highlightLabel({ code: "H02", state: "ON", note: null })).toBe("Priority theme");
   });
   it("H01 from the read, CHECKED when a person checked it, H02 by code", () => {
