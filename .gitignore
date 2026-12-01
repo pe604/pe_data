@@ -120,3 +120,4 @@ desktop.ini
 .idea/
 *.swp
 *~
+tests/e2e/.mail.jsonl

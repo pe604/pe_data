@@ -11,7 +11,7 @@ import "dotenv/config";
 import { readFileSync, writeFileSync } from "node:fs";
 import { aiUsage } from "../src/lib/ai/provider";
 import { pickThemes } from "../src/lib/ai/themes";
-import { currentUser } from "../src/lib/auth/session";
+import { systemUser } from "../src/lib/auth/session";
 import { db } from "../src/lib/db";
 import { companyThemes, themeOptions, thesisSeedZ, type ThemeRow } from "../src/lib/domain/thesis";
 import { currentThesis } from "../src/lib/server/thesis";
@@ -96,7 +96,7 @@ if (dry) {
   writeFileSync(out, JSON.stringify(plan));
   console.log(`\nDry run: nothing written to the database. Plan saved to ${out}.`);
 } else {
-  const me = await currentUser();
+  const me = await systemUser();
   if (!me) throw new Error("No user to record the change");
   let wrote = 0;
   for (let i = 0; i < plan.assign.length; i += 100) {

@@ -24,7 +24,7 @@ The app must be portable to Niveshaay's own servers later.
 |---|---|
 | App | Next.js (App Router), TypeScript, React Server Components where useful |
 | DB | PostgreSQL (the firm's AWS RDS server, `DB_*` credentials) + Prisma. TLS with certificate verification against the bundled RDS CA by default. No local database |
-| Auth | **None for now (open access, the firm's decision on 2026-09-30).** Every visitor acts as one shared "Team" user with Editor rights. The site sends `X-Robots-Tag: noindex` and `robots.txt` disallows crawling. A login will be designed later; it plugs into `currentUser()` / `requireRole()` |
+| Auth | **Login by emailed code** (§3.1, 2026-12-01): allow-listed `@niveshaay.com` people, a 6-digit code by email (Microsoft 365 SMTP), a 10-day session. Plugs into `currentUser()` / `requireRole()`. The site sends `X-Robots-Tag: noindex` and `robots.txt` disallows crawling |
 | File storage | A `StorageDriver` interface backed by an **S3-compatible bucket** (no local file storage). Every file is **encrypted client-side (AES-256-GCM) before upload** with `STORAGE_ENCRYPTION_KEY`, so bucket access alone never exposes a deck. Files are only ever served through the app's authorised routes, never via public bucket URLs. Nothing outside the driver may touch storage or the filesystem |
 | AI | **OpenRouter** (OpenAI-compatible chat completions API), server-side only, behind an `AiProvider` interface so the model can be swapped later. Model from env `OPENROUTER_MODEL` (default `google/gemini-2.5-pro`, which reads PDFs natively; Flash put correct figures under the wrong years in testing). Requests set `provider.data_collection = "deny"` (see §13). The PDF's text layer is sent with the PDF so figures are copied exactly, and every figure in the financials table is checked against the deck text: if any is missing, the model gets one corrective pass, and figures still not found are listed under the table as "Check against the deck". The table holds **only the company's own figures**: rows must be metrics (rows named after companies are dropped), and a second, independent check confirms the figures are the company's own (not peers, comparables, market sizes, budgets, order or contract values, or funding); otherwise the financials are removed. A deck without its own financials gets no table |
 | Excel | `exceljs` (server route) |
@@ -52,7 +52,18 @@ Env vars:
 | Editor | Add and edit companies, upload files, comment, reject, invest, restore, permanently delete, manage the PE team list |
 
 - There is no read-only Viewer role for now.
-- **While there is no login, everyone is an Editor** (the shared "Team" user). Adding sectors is unavailable until a login exists.
+- **Login by emailed code** (2026-12-01; replaces open access, see §3.1).
+
+### 3.1 Login by emailed code (OTP)
+
+- **Who can sign in:** only people on the allow list: `User` rows with `canLogin` true and an `@niveshaay.com` email. The list is kept with `scripts/users.mts` (add, remove, list; an Admin or Editor role each). Nobody else can sign in, whatever their address.
+- **Sign in:** `/login` asks for the work email, then sends a 6-digit code to it from the firm's Microsoft 365 mailbox (SMTP, `MAIL_*` settings). The page then asks for the code. The reply to "Send code" is the same whether or not the address is allowed, so the page never reveals who is on the list.
+- **The code:** valid 10 minutes, one use, stored only as an HMAC (keyed from `STORAGE_ENCRYPTION_KEY`), never logged. A new code replaces the previous one. Five wrong tries end a code. At most one code a minute and five an hour per address, and 30 an hour per IP address.
+- **Staying signed in:** a session of **10 days from sign-in** (not extended by use), in an `httpOnly`, `Secure`, `SameSite=Lax` cookie holding a random token; only its SHA-256 hash is stored (`Session`). After 10 days the next page load goes to `/login`. **Sign out** (header) ends the session at once. Removing a person from the allow list ends their sessions.
+- **What is protected:** every page and route except `/login`, the sign-in actions, `/api/health` and `robots.txt`. Pages redirect to `/login`; routes and actions answer 401 through `requireRole()`. The sign-in actions are the only actions without `requireRole()`; they validate input with zod and are rate-limited as above.
+- **Attribution:** changes are recorded under the person signed in. Background jobs and scripts act as the shared "Team" user, which cannot sign in.
+- **Mail not configured:** if the `MAIL_*` settings are missing, no code can be sent, so sign-in is impossible; the login page says "Sign-in email is not set up" and the server logs it at start. The app never falls back to open access.
+- Admin-only actions (adding sectors) are available to people whose role is Admin.
 - **Invested tab columns** (2026-10-15): no Priority, Stage at exit or Via (hidden in the table, filter buttons, sort list and the Excel Invested sheet; switching to Invested clears those filters). Amount invested by fund, quarterly tracker, contacts and meetings: see section 15.
 - **Bulk add to Rejected** (2026-10-15): Add company (Pipeline target, opened automatically from the Rejected tab) → "Add several rejected companies at once": one name per line, one shared reason (required) and a "Rejected on" date (default today, not in the future). Names already on the dashboard are skipped; stage at exit is Not Assigned; each company gets a Rejection row and a History note.
 - **Permanent delete is open to Editors** (decision of 2026-10-01): drawer → Delete → reason → "Delete permanently". It removes the company, its files (from storage too), summaries, comments and history; a `DeletionLog` row keeps the name and reason.

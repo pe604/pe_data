@@ -1,5 +1,6 @@
 import { expect, test as setup } from "@playwright/test";
 import { execSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { Client } from "pg";
 import { E2E_DB, E2E_DB_ENV } from "../../playwright.config";
 import { dbConfig, pgSsl } from "../../src/lib/db-config";
@@ -182,12 +183,27 @@ async function resetTestDb() {
      values ('e2e-deck', 'e2e-kestrel', 'kestrel-deck.pdf', 'DECK', 'application/pdf', 1000, 'e2e-never-stored', $1, (now() at time zone 'utc') - interval '1 day')`,
     [user],
   );
+  // Sign-in (SPEC §3.1): a made-up allowed person, plus one more for login.spec, and a session for every other test.
+  const person = (
+    await db.query(`insert into "User"(id, name, email, role, "canLogin") values ('e2e-person', 'Asha Testwala', 'asha.test@niveshaay.com', 'EDITOR', true) returning id`)
+  ).rows[0].id;
+  await db.query(
+    `insert into "User"(id, name, email, role, "canLogin") values ('e2e-login', 'Ravi Testkar', 'ravi.test@niveshaay.com', 'EDITOR', true),
+       ('e2e-login2', 'Mira Testdas', 'mira.test@niveshaay.com', 'EDITOR', true), ('e2e-off', 'Old Testuser', 'old.test@niveshaay.com', 'EDITOR', false)`,
+  );
+  const token = randomBytes(32).toString("base64url");
+  await db.query(`insert into "Session"(id, "tokenHash", "userId", "expiresAt") values ('e2e-session', $1, $2, (now() at time zone 'utc') + interval '10 days')`, [
+    createHash("sha256").update(token).digest("hex"),
+    person,
+  ]);
   await db.end();
+  return token;
 }
 
 setup("reset the test database and open the dashboard", async ({ page }) => {
   setup.setTimeout(180_000);
-  await resetTestDb();
+  const token = await resetTestDb();
+  await page.context().addCookies([{ name: "pe_session", value: token, domain: "127.0.0.1", path: "/", httpOnly: true, sameSite: "Lax" }]);
   await page.goto("/");
   await expect(page.locator("table.grid, .empty").first()).toBeVisible();
   await page.context().storageState({ path: "tests/e2e/.auth.json" });

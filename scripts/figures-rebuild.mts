@@ -9,7 +9,7 @@
 import "dotenv/config";
 import { readMisHistory } from "../src/lib/ai/misRead";
 import { aiUsage } from "../src/lib/ai/provider";
-import { currentUser } from "../src/lib/auth/session";
+import { systemUser } from "../src/lib/auth/session";
 import { db } from "../src/lib/db";
 import { isReadableFigures } from "../src/lib/domain/misHistory";
 import { resultFormatZ, usedLineIds } from "../src/lib/domain/resultFormat";
@@ -32,7 +32,7 @@ if (!all && !only) {
 }
 
 try {
-  const me = await currentUser();
+  const me = await systemUser();
   if (!me) throw new Error("No Team user");
   // --company takes one name or several ("A|B|C"), so batches can run side by side.
   const names = only ? new Set(only.split("|").map((s) => s.trim().toLowerCase()).filter(Boolean)) : null;

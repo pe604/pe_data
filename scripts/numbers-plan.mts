@@ -5,7 +5,7 @@
 // --missing: only companies without a plan, or whose lines changed since. Prints names, counts and costs only.
 import "dotenv/config";
 import { aiUsage } from "../src/lib/ai/provider";
-import { currentUser } from "../src/lib/auth/session";
+import { systemUser } from "../src/lib/auth/session";
 import { db } from "../src/lib/db";
 import { linesKey } from "../src/lib/domain/dashPlan";
 import { mainLines, makePlan } from "../src/lib/numbers/plan";
@@ -24,7 +24,7 @@ if (!all && !only) {
 }
 
 try {
-  const me = await currentUser();
+  const me = await systemUser();
   if (!me) throw new Error("No Team user");
   const companies = await db.company.findMany({
     where: { status: "INVESTED", ...(only ? { name: { equals: only, mode: "insensitive" } } : {}) },

@@ -1,7 +1,8 @@
 import { Dashboard } from "@/components/Dashboard";
 import { FundingApp } from "@/components/funding/FundingApp";
 import { fundingOnly } from "@/lib/env";
-import { requireRole } from "@/lib/auth/session";
+import { redirect } from "next/navigation";
+import { currentUser } from "@/lib/auth/session";
 import { loadDashboard } from "@/lib/server/company";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +10,9 @@ export const dynamic = "force-dynamic";
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[]>> }) {
   // The funding-only deployment shows the funding tracker and nothing else (no dashboard data is loaded).
   if (fundingOnly) return <FundingApp />;
-  const me = await requireRole();
+  // Not signed in (or the 10 days are up): the sign-in page (SPEC §3.1).
+  const me = await currentUser();
+  if (!me) redirect("/login");
   const [data, sp] = await Promise.all([loadDashboard(me), searchParams]);
   const query = new URLSearchParams(
     Object.entries(sp).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : [[k, v]])),

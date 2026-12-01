@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import {
+  canSend,
+  CODE_GAP_MS,
+  codeEmail,
+  codeUsable,
+  codeZ,
+  emailZ,
+  formatCode,
+  isFirmEmail,
+  MAX_ATTEMPTS,
+  SESSION_MS,
+} from "@/lib/domain/login";
+
+// Login by emailed code (SPEC §3.1). Made-up addresses only.
+describe("who can sign in", () => {
+  it("only exactly @niveshaay.com", () => {
+    expect(isFirmEmail("a.person@niveshaay.com")).toBe(true);
+    expect(isFirmEmail("  A.Person@Niveshaay.COM ")).toBe(true);
+    expect(isFirmEmail("a@mail.niveshaay.com")).toBe(false);
+    expect(isFirmEmail("a@niveshaay.com.evil.example")).toBe(false);
+    expect(isFirmEmail("a@niveshaay.co")).toBe(false);
+    expect(isFirmEmail("a@b@niveshaay.com")).toBe(false);
+    expect(isFirmEmail("niveshaay.com")).toBe(false);
+  });
+  it("inputs are normalised and checked", () => {
+    expect(emailZ.parse(" Someone@Niveshaay.com ")).toBe("someone@niveshaay.com");
+    expect(emailZ.safeParse("not an email").success).toBe(false);
+    expect(codeZ.parse("123 456")).toBe("123456");
+    expect(codeZ.safeParse("12345").success).toBe(false);
+    expect(codeZ.safeParse("12345a").success).toBe(false);
+  });
+});
+
+describe("codes", () => {
+  it("are six digits, zero-padded", () => {
+    expect(formatCode(42)).toBe("000042");
+    expect(formatCode(999999)).toBe("999999");
+    expect(formatCode(0)).toMatch(/^\d{6}$/);
+  });
+  it("one a minute and five an hour per address, 30 an hour per IP", () => {
+    const now = 10_000_000;
+    expect(canSend(now, [], 0)).toBeNull();
+    expect(canSend(now, [now - CODE_GAP_MS + 1000], 0)).toBe("WAIT");
+    expect(canSend(now, [now - CODE_GAP_MS - 1000], 0)).toBeNull();
+    const five = [1, 2, 3, 4, 5].map((i) => now - i * 5 * 60 * 1000);
+    expect(canSend(now, five, 0)).toBe("TOO_MANY");
+    expect(canSend(now, five.map((t) => t - 60 * 60 * 1000), 0)).toBeNull(); // older than an hour: not counted
+    expect(canSend(now, [], 30)).toBe("TOO_MANY");
+  });
+  it("work for 10 minutes, once, and five wrong tries end them", () => {
+    const now = 1_000_000;
+    expect(codeUsable({ expiresAt: now + 1, attempts: 0, usedAt: null }, now)).toBe(true);
+    expect(codeUsable({ expiresAt: now, attempts: 0, usedAt: null }, now)).toBe(false);
+    expect(codeUsable({ expiresAt: now + 1, attempts: 0, usedAt: now - 1 }, now)).toBe(false);
+    expect(codeUsable({ expiresAt: now + 1, attempts: MAX_ATTEMPTS, usedAt: null }, now)).toBe(false);
+  });
+  it("the email carries the code and no link", () => {
+    const m = codeEmail("314159");
+    expect(m.text).toContain("\n314159\n");
+    expect(m.text).not.toMatch(/https?:/);
+  });
+  it("a session is ten days", () => {
+    expect(SESSION_MS).toBe(10 * 24 * 60 * 60 * 1000);
+  });
+});
