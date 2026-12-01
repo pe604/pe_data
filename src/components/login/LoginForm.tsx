@@ -124,7 +124,7 @@ export function LoginForm({ mailReady }: { mailReady: boolean }) {
           {note.text}
         </p>
       )}
-      <p className="hint login-foot">You stay signed in on this browser for {SESSION_DAYS} days.</p>
+      <p className="hint login-foot">You stay signed in on this browser. Only {SESSION_DAYS} days without opening the dashboard ask for a new code.</p>
     </>
   );
 }

@@ -89,13 +89,16 @@ test("sign in with the emailed code, stay signed in for 10 days, sign out", asyn
   await expect(page).toHaveURL(/127\.0\.0\.1:3100\/(\?.*)?$/);
   await expect(page.locator(".signout-name")).toHaveText("Ravi Testkar");
 
-  // The cookie: httpOnly, Lax, ten days
+  // The cookie: httpOnly, Lax, kept long by the browser; the stored end (10 days after the last use) decides
   const cookie = (await context.cookies()).find((c) => c.name === "pe_session");
   expect(cookie?.httpOnly).toBe(true);
   expect(cookie?.sameSite).toBe("Lax");
-  const days = ((cookie?.expires ?? 0) * 1000 - Date.now()) / 86_400_000;
-  expect(days).toBeGreaterThan(9.9);
-  expect(days).toBeLessThanOrEqual(10);
+  expect(((cookie?.expires ?? 0) * 1000 - Date.now()) / 86_400_000).toBeGreaterThan(399);
+  const [end] = await sql<{ days: number }>(
+    `select extract(epoch from ("expiresAt" - (now() at time zone 'utc'))) / 86400 as days from "Session" where "userId" = 'e2e-login'`,
+  );
+  expect(Number(end?.days)).toBeGreaterThan(9.9);
+  expect(Number(end?.days)).toBeLessThanOrEqual(10);
   // Only the token's hash is stored, and the code is spent
   const [s] = await sql<{ n: string }>(`select count(*) n from "Session" where "userId" = 'e2e-login' and "tokenHash" = encode(sha256($1::bytea), 'hex')`, [cookie?.value ?? ""]);
   expect(Number(s?.n)).toBe(1);
@@ -115,7 +118,7 @@ test("sign in with the emailed code, stay signed in for 10 days, sign out", asyn
   expect(Number(left?.n)).toBe(0);
 });
 
-test("a session ends after its 10 days, when the person is removed from the list, and a code dies after five wrong tries", async ({ page }) => {
+test("a session ends after 10 days without use (each use restarts them), when the person is removed from the list, and a code dies after five wrong tries", async ({ page }) => {
   const email = "mira.test@niveshaay.com";
   const since = Date.now();
   await askCode(page, email);
@@ -127,17 +130,25 @@ test("a session ends after its 10 days, when the person is removed from the list
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.locator(".login-note.bad")).toHaveText(WRONG);
 
-  // Signed in (a session made directly), then past its 10 days
-  await sql(`insert into "Session"(id, "tokenHash", "userId", "expiresAt") values ('e2e-mira', encode(sha256('mira-token'::bytea), 'hex'), 'e2e-login2', (now() at time zone 'utc') + interval '1 day')`);
+  // Signed in (a session made directly) after 9 quiet days: one day left. A use moves the end back to 10 days out.
+  const session = (id: string) =>
+    sql(`insert into "Session"(id, "tokenHash", "userId", "expiresAt") values ($1, encode(sha256('mira-token'::bytea), 'hex'), 'e2e-login2', (now() at time zone 'utc') + interval '1 day')`, [id]);
+  await session("e2e-mira");
   await page.context().addCookies([{ name: "pe_session", value: "mira-token", domain: "127.0.0.1", path: "/", httpOnly: true, sameSite: "Lax" }]);
   await page.goto("/");
   await expect(page.locator(".signout-name")).toHaveText("Mira Testdas");
+  const [moved] = await sql<{ days: number }>(`select extract(epoch from ("expiresAt" - (now() at time zone 'utc'))) / 86400 as days from "Session" where id = 'e2e-mira'`);
+  expect(Number(moved?.days)).toBeGreaterThan(9.9);
+
+  // 10 days without use: the next visit asks to sign in, and the session is gone
   await sql(`update "Session" set "expiresAt" = (now() at time zone 'utc') - interval '1 minute' where id = 'e2e-mira'`);
   await page.goto("/");
   await expect(page).toHaveURL(/\/login$/);
+  const [gone] = await sql<{ n: string }>(`select count(*) n from "Session" where id = 'e2e-mira'`);
+  expect(Number(gone?.n)).toBe(0);
 
   // Removed from the list: signed out at once, even with a live session
-  await sql(`update "Session" set "expiresAt" = (now() at time zone 'utc') + interval '1 day' where id = 'e2e-mira'`);
+  await session("e2e-mira-2");
   await page.goto("/");
   await expect(page.locator(".signout-name")).toHaveText("Mira Testdas");
   await sql(`update "User" set "canLogin" = false where id = 'e2e-login2'`);

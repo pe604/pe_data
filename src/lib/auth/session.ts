@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { env, fundingOnly } from "@/lib/env";
-import { SESSION_COOKIE, SESSION_MS } from "@/lib/domain/login";
+import { COOKIE_DAYS, SESSION_COOKIE, SESSION_MS, touchedEnd } from "@/lib/domain/login";
 import type { Me } from "@/lib/domain/types";
 
 export type AppRole = "ADMIN" | "EDITOR";
@@ -18,7 +18,8 @@ export class AuthError extends Error {
 }
 
 // Login by emailed code (SPEC §3.1). A browser is signed in by a random token in an httpOnly cookie; only its SHA-256
-// is stored (Session), for 10 days from sign-in. Every route and action calls requireRole(); pages redirect to /login.
+// is stored (Session). It ends after 10 days without use: each use moves the stored end to 10 days later (at most
+// once every 10 minutes). Every route and action calls requireRole(); pages redirect to /login.
 
 /** The shared "Team" user: background jobs and scripts act as it. It is never on the allow list. */
 const TEAM_EMAIL = "team@portal.invalid";
@@ -48,25 +49,36 @@ export const hashToken = (token: string) => createHash("sha256").update(token).d
 export async function currentUser(): Promise<Me | null> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token || token.length > 200) return null;
+  const tokenHash = hashToken(token);
   const s = await db.session.findUnique({
-    where: { tokenHash: hashToken(token) },
-    select: { expiresAt: true, user: { select: { id: true, name: true, email: true, role: true, canLogin: true } } },
+    where: { tokenHash },
+    select: { id: true, expiresAt: true, user: { select: { id: true, name: true, email: true, role: true, canLogin: true } } },
   });
-  if (!s || s.expiresAt.getTime() <= Date.now() || !s.user.canLogin) return null;
+  if (!s) return null;
+  const now = Date.now();
+  if (s.expiresAt.getTime() <= now || !s.user.canLogin) {
+    // 10 days without use, or taken off the list: the session is over for good.
+    await db.session.deleteMany({ where: { id: s.id } });
+    return null;
+  }
+  // A use: the end moves to 10 days from now (at most once every 10 minutes).
+  const end = touchedEnd(s.expiresAt.getTime(), now);
+  if (end !== null) await db.session.updateMany({ where: { id: s.id }, data: { expiresAt: new Date(end) } });
   return { id: s.user.id, name: s.user.name, email: s.user.email, role: s.user.role };
 }
 
-/** Starts a 10-day session for a user and sets its cookie. Only called after a correct code. */
+/** Starts a session (ends after 10 days without use) and sets its cookie. Only called after a correct code. */
 export async function startSession(userId: string): Promise<void> {
   const token = randomBytes(32).toString("base64url");
-  const expiresAt = new Date(Date.now() + SESSION_MS);
-  await db.session.create({ data: { tokenHash: hashToken(token), userId, expiresAt } });
+  const now = Date.now();
+  await db.session.create({ data: { tokenHash: hashToken(token), userId, expiresAt: new Date(now + SESSION_MS) } });
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    expires: expiresAt,
+    // The browser keeps it long; the stored end (10 days after the last use) decides when it stops working.
+    maxAge: COOKIE_DAYS * 24 * 60 * 60,
   });
 }
 

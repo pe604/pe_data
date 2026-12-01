@@ -3,9 +3,17 @@ import { z } from "zod";
 
 /** Only the firm's own addresses can be on the allow list. */
 export const LOGIN_DOMAIN = "niveshaay.com";
-/** A session lasts 10 days from sign-in; it is not extended by use. */
+/** A session ends after 10 days without use: every use moves its end to 10 days later. */
 export const SESSION_DAYS = 10;
 export const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000;
+/** The end moves at most once in this long, to save a database write on every request. */
+export const SESSION_TOUCH_MS = 10 * 60 * 1000;
+/** The browser keeps the cookie this long (the most browsers allow); the stored end decides when it stops working. */
+export const COOKIE_DAYS = 400;
+
+/** The session's new end after a use at `now`, or null when it was moved less than SESSION_TOUCH_MS ago. */
+export const touchedEnd = (expiresAt: number, now: number): number | null =>
+  now + SESSION_MS - expiresAt >= SESSION_TOUCH_MS ? now + SESSION_MS : null;
 /** A code works for 10 minutes, once. */
 export const CODE_MINUTES = 10;
 export const CODE_MS = CODE_MINUTES * 60 * 1000;
