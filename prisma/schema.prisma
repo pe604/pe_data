@@ -79,7 +79,10 @@ model User {
   email     String   @unique // stored lower-case
   role      Role     @default(EDITOR)
   createdAt DateTime @default(now())
+  /// On the sign-in allow list (SPEC §3.1). Only @niveshaay.com people; the shared Team user never.
+  canLogin  Boolean  @default(false)
 
+  sessions          Session[]
   companiesCreated  Company[]      @relation("CompanyCreatedBy")
   comments          Comment[]
   filesUploaded     File[]
@@ -98,6 +101,36 @@ model User {
   misReadJobs       MisReadJob[]
   fitInputs         FitInput[]
   readsLoaded       AnalystRead[]
+}
+
+/// A signed-in browser (SPEC §3.1): 10 days from sign-in. Only the SHA-256 of the cookie's token is stored.
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// An emailed sign-in code (SPEC §3.1). Only its HMAC is stored. Rows exist for allowed and unknown addresses alike,
+/// so the rate limits cannot tell them apart.
+model LoginCode {
+  id        String    @id @default(cuid())
+  /// lower-case
+  email     String
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  usedAt    DateTime?
+  /// Requester's IP address, for the per-IP limit
+  ip        String    @default("")
+  createdAt DateTime  @default(now())
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
 }
 
 /// Names used in PE / Research / Via chips. Not necessarily app users.

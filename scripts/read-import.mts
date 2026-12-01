@@ -5,7 +5,7 @@
 import "dotenv/config";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { currentUser } from "../src/lib/auth/session";
+import { systemUser } from "../src/lib/auth/session";
 import { db } from "../src/lib/db";
 import { loadRead, ReadRefused, readContext } from "../src/lib/server/read";
 
@@ -23,7 +23,7 @@ const files = statSync(target).isDirectory()
 
 let ok = 0;
 try {
-  const me = await currentUser();
+  const me = await systemUser();
   if (!me) throw new Error("No Team user");
   const ctx = await readContext();
   for (const f of files) {

@@ -20,6 +20,8 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 15_000 },
   reporter: [["list"]],
+  // A local mail catcher: sign-in codes go there, never to a real mailbox (tests/e2e/mail-sink.ts).
+  globalSetup: "./tests/e2e/mail-sink.ts",
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
     trace: "retain-on-failure",
@@ -45,6 +47,13 @@ export default defineConfig({
       // No WhatsApp polling or paid AI calls during tests.
       EVOLUTION_API_URL: "",
       OPENROUTER_API_KEY: "",
+      // Sign-in codes go to the local mail catcher (tests/e2e/mail-sink.ts), never the firm's mailbox.
+      MAIL_SERVER: "127.0.0.1",
+      MAIL_PORT: "2526",
+      MAIL_USE_TLS: "false",
+      MAIL_USERNAME: "e2e",
+      MAIL_PASSWORD: "e2e",
+      MAIL_DEFAULT_SENDER: "desk@e2e.invalid",
     },
   },
 });

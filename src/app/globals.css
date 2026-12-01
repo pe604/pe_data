@@ -1527,3 +1527,23 @@ table.grid{min-width:1240px}
 .grid td.c-read,.grid th.c-read{width:auto;min-width:170px;max-width:230px;white-space:normal;text-align:left}
 .grid td.c-read .av-cell{max-width:100%;min-width:0}
 .av-reason{overflow-wrap:anywhere}
+/* Sign in (SPEC §3.1): one card on the band colour, the same wordmark as the header. Variables only. */
+.login{min-height:100%;display:grid;place-items:center;padding:24px 16px;background:var(--band)}
+.login-card{width:min(400px,100%);background:var(--surface);color:var(--ink);border:1px solid var(--rule);border-radius:12px;box-shadow:var(--shadow-pop);padding:26px 24px 20px}
+.login-brand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.login-brand .wm{font-family:var(--display);font-weight:500;font-size:18px;letter-spacing:.2em;text-transform:uppercase;color:var(--ink);line-height:1}
+.login-brand .app{font-family:var(--display);font-size:14px;color:var(--ink-2);border-left:1px solid var(--rule);padding-left:12px;line-height:20px}
+.login-title{font-family:var(--display);font-size:20px;font-weight:500;margin:0 0 4px}
+.login-form{display:flex;flex-direction:column;gap:12px}
+.login-form .inp{height:40px;font-size:15px}
+.login-code{letter-spacing:.3em;font-variant-numeric:tabular-nums}
+.login-go{height:40px;justify-content:center}
+.login-alt{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px}
+.login-note{margin:14px 0 0;font-size:13px;color:var(--ink-2)}
+.login-note.bad{color:var(--brick)}
+.login-foot{margin:16px 0 0}
+.signout{display:flex;align-items:center;gap:6px;margin-left:4px}
+.signout-name{font-size:13px;color:var(--band-muted);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top .signout-btn{color:var(--band-ink)}
+.top .signout-btn:hover{background:var(--band-2)}
+@media (max-width:760px){.signout-name{display:none}}

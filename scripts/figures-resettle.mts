@@ -3,7 +3,7 @@
 // reader's notes that only say how sure a reading was (or sums off by rounding). Prints counts only.
 //   npx tsx --conditions=react-server scripts/figures-resettle.mts [--company "Kimbal"]
 import "dotenv/config";
-import { currentUser } from "../src/lib/auth/session";
+import { systemUser } from "../src/lib/auth/session";
 import { db } from "../src/lib/db";
 import { quietFlag, sameName, stdFor } from "../src/lib/domain/figures";
 import type { LineKind, LineUnit } from "../src/lib/domain/misHistory";
@@ -13,7 +13,7 @@ const i = process.argv.indexOf("--company");
 const only = i > 0 ? process.argv[i + 1]?.toLowerCase() : undefined;
 
 try {
-  const me = await currentUser();
+  const me = await systemUser();
   if (!me) throw new Error("No Team user");
   const companies = (await db.company.findMany({ where: { status: "INVESTED" }, select: { id: true, name: true }, orderBy: { name: "asc" } })).filter(
     (c) => !only || c.name.toLowerCase() === only,
