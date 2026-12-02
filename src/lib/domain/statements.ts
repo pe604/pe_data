@@ -503,7 +503,8 @@ export function buildTable(
   for (const l of topOrder) if (!parentOf.has(l.id) && !ownedPct.has(l.id)) emit(l, 0);
   // Parts whose total sits in another tab still show here, at the top level.
   for (const l of ordered) if (parentOf.has(l.id) && !out.some((r) => r.id === l.id) && tabOf(all.find((x) => x.id === parentOf.get(l.id)) ?? l) !== tab) emit(l, 0);
-  const grouped = tab === "cf" ? groupCashFlow(out, periods, ttm) : out;
+  const stdOf = new Map(all.map((l) => [l.id, l.std ?? null]));
+  const grouped = tab === "cf" ? groupCashFlow(out, periods, ttm) : tab === "pnl" ? collapseToSubtotals(out, stdOf) : out;
   if (!fold) return grouped;
   // On view: standard lines and the KPIs picked, when they have figures in most of the range (revenue, EBITDA, PAT and
   // the balance sheet's key lines always); a row with only one or two figures folds away with the company's own lines.
@@ -528,6 +529,50 @@ export function foldAll(rows: TableRow[], id: string, label: (n: number) => stri
     { id, label: label(tops.length), unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 0, key: false, children: tops, parent: null, group: "", cells: (rows[0]?.cells ?? []).map(() => ({ value: null, how: null, issue: false })), ttm: null },
     ...rows.map((r) => ({ ...r, depth: r.depth + 1, parent: r.depth === 0 && r.kind !== "MARGIN" ? id : r.parent })),
   ];
+}
+
+// ─── The P&L by its subtotals ───────────────────────────────────────────────
+
+const SUBTOTAL_STD = new Set(["REV_OPS", "GROSS_PROFIT", "EBITDA", "PBT", "PAT"]);
+/** Whether a P&L row is a subtotal the eye follows (revenue, gross profit, CM1–CM3, EBITDA, PBT, PAT), not a cost. */
+export function isSubtotal(label: string, std: string | null): boolean {
+  if (std) return SUBTOTAL_STD.has(std);
+  const t = lineKey(label);
+  if (/%|percent/.test(label)) return false;
+  return /\b(gross (profit|margin)|contribution( (profit|margin))?|cm ?[1-4]|ebitda|ebidta|operating profit|net interest income|pre provision|profit before|profit after|net profit)\b/.test(t);
+}
+
+/**
+ * The P&L as a partner reads it (2026-12-03): only the subtotals on view (revenue, gross profit or CM1, CM2, CM3,
+ * EBITDA, PBT, PAT) with their margins; each cost or income line folds under the subtotal it leads to, opened with that
+ * subtotal's +. Shipping and channel commissions sit under CM1, marketing under CM2, employee and other costs under
+ * EBITDA, depreciation and finance cost under PBT, tax under PAT. Lines after the last subtotal stay as they are.
+ */
+export function collapseToSubtotals(rows: TableRow[], stdOf: ReadonlyMap<string, string | null>): TableRow[] {
+  const blocks: TableRow[][] = [];
+  for (const r of rows) {
+    if (r.depth === 0 && r.kind !== "MARGIN") blocks.push([r]);
+    else if (blocks.length) blocks[blocks.length - 1]?.push(r);
+    else blocks.push([r]);
+  }
+  const out: TableRow[] = [];
+  let pending: TableRow[][] = [];
+  for (const b of blocks) {
+    const head = b[0] as TableRow;
+    if (head.kind === "MARGIN" || !isSubtotal(head.label, stdOf.get(head.id) ?? null) || stdOf.get(head.id) === "REV_OPS") {
+      if (stdOf.get(head.id) === "REV_OPS") {
+        out.push(...pending.flat(), ...b);
+        pending = [];
+      } else pending.push(b);
+      continue;
+    }
+    const nested = pending.flatMap((p) => p.map((r, i) => ({ ...r, depth: r.depth + 1, parent: i === 0 && r.kind !== "MARGIN" ? head.id : r.parent })));
+    const kids = pending.map((p) => (p[0] as TableRow).id);
+    out.push({ ...head, children: [...kids, ...head.children] }, ...b.slice(1), ...nested);
+    pending = [];
+  }
+  out.push(...pending.flat());
+  return out;
 }
 
 // ─── Cash flow, as Screener ─────────────────────────────────────────────────
