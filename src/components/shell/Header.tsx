@@ -27,6 +27,8 @@ export function Header() {
   return (
     <header className="top">
       <div className="brand">
+        {/* eslint-disable-next-line @next/next/no-img-element -- a small static logo from /public */}
+        <img className="brand-logo" src="/logo.png" alt="" width={32} height={32} />
         <span className="wm">Niveshaay</span>
         <span className="app">PE Desk</span>
       </div>

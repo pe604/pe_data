@@ -15,6 +15,8 @@ export default async function LoginPage() {
     <main className="login">
       <div className="login-card">
         <div className="login-brand">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a small static logo from /public */}
+          <img className="login-logo" src="/logo.png" alt="" width={44} height={44} />
           <span className="wm">Niveshaay</span>
           <span className="app">PE Desk</span>
         </div>
