@@ -224,6 +224,16 @@ export function checkPlan(raw: DashPlanInput, lines: StatementLine[]): { plan: D
   return { plan: { business: raw.business, metrics, charts, segments, pnl, stdRatios, ratios }, dropped };
 }
 
+/** What a count's unit label multiplies by: "# (000s)" 1,000, "lakhs" 1,00,000, "Mn" 10,00,000, "crore" 1,00,00,000. */
+export function countScale(label: string | null | undefined): number {
+  const t = (label ?? "").toLowerCase();
+  if (/\b(cr|crores?)\b/.test(t)) return 1e7;
+  if (/\b(mn|million|mio|m)\b/.test(t)) return 1e6;
+  if (/\blakhs?\b|\blacs?\b|\blac\b/.test(t)) return 1e5;
+  if (/000s|'000|\bthousands?\b|\bk\b/.test(t)) return 1e3;
+  return 1;
+}
+
 /** Whether a metric can be worked out: its lines exist; a % divides like by like; a per-unit figure is money over a count. */
 export function metricFits(m: Metric, byId: ReadonlyMap<string, StatementLine>): boolean {
   if (m.as === "VALUE") return !!m.line && byId.has(m.line);
@@ -339,7 +349,9 @@ export function metricValue(m: Metric, byId: ReadonlyMap<string, StatementLine>,
   const months = periodMonths(period).length;
   const a = m.as === "PCT" && n.kind === "FLOW" && d.kind === "STOCK" && months > 0 ? (raw * 12) / months : raw;
   if (m.as === "PCT") return (a / b) * 100;
-  if (m.as === "PER_UNIT") return (a * 1e7) / b; // ₹ Cr per unit → ₹ per unit
+  // ₹ Cr per unit → ₹ per unit; a count kept in thousands, lakhs or millions is scaled back first (2026-12-02:
+  // 3,521 "(000s)" active investors had made revenue per investor ₹95,696 instead of ₹96).
+  if (m.as === "PER_UNIT") return (a * 1e7) / (b * countScale(d.unitLabel));
   return a / b;
 }
 

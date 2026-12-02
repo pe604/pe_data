@@ -163,3 +163,22 @@ describe("ratios that fit the business (smallcase: no debtor days)", () => {
     expect(y).toBeCloseTo(0.25); // 25 x 4 / 40,000 = 0.25%
   });
 });
+
+import { countScale } from "@/lib/domain/dashPlan";
+
+describe("per-unit figures over counts kept in thousands or lakhs", () => {
+  it("reads the scale from the unit label", () => {
+    expect(countScale("# (000s)")).toBe(1e3);
+    expect(countScale("lakhs")).toBe(1e5);
+    expect(countScale("# (lakhs)")).toBe(1e5);
+    expect(countScale("Mn")).toBe(1e6);
+    expect(countScale("meters")).toBe(1);
+    expect(countScale(null)).toBe(1);
+  });
+  it("revenue per investor uses the real count", () => {
+    const rv = line({ id: "rvx", label: "Revenue from operations", std: "REV_OPS", values: vals([33.69, 33.69, 33.69, 33.69]) });
+    const inv = line({ id: "inv", section: "Key metrics", label: "Active investors", unit: "NUM", kind: "STOCK", unitLabel: "# (000s)", values: vals([3521, 3521, 3521, 3521]) });
+    const v = metricValue({ id: "rpi", label: "Revenue per active investor", as: "PER_UNIT", line: null, num: "rvx", den: "inv", why: "" }, new Map([rv, inv].map((l) => [l.id, l])), "FY26-Q2");
+    expect(v).toBeCloseTo(95.68, 1);
+  });
+});
