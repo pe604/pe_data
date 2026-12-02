@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { believable, decideScale, oneScale, scaleInText, statedScale } from "@/lib/domain/moneyScale";
+import { believable, decideScale, misreadSmall, oneScale, scaleInText, statedScale } from "@/lib/domain/moneyScale";
 import { unitFactor } from "@/lib/domain/figures";
 
 // Money scale decided by code (SPEC §15.17, 2026-12-02). Made-up texts and figures only.
@@ -64,6 +64,20 @@ describe("a money row's scale", () => {
     expect(decideScale({ rowTexts: ["Net Revenue"], tableTexts: ["(₹ in Lakhs)"], tableRaws: lakhTable, rowRaws: [1240, 980], model: "Cr" })).toEqual({ scale: "Lakh", by: "table" });
     // Never "thousands" by elimination for large figures
     expect(decideScale({ rowTexts: ["Cash"], rowRaws: [29_770_953], model: "Bn" }).scale).toBe("Rupees");
+  });
+  it("a whole table of crore figures stated as rupees is not believed (too small), but one tiny row is fine", () => {
+    const crores = [12.4, 9.8, 15.1, 3.2, 0.4];
+    expect(decideScale({ rowTexts: ["Revenue"], documentScale: "Rupees", tableRaws: crores, rowRaws: [12.4], model: "Cr" })).toEqual({ scale: "Cr", by: "model" });
+    // A rupee table with one small expense row keeps rupees for that row
+    const rupees = [124_000_000, 98_000_000, 151_000_000, 4_500];
+    expect(decideScale({ rowTexts: ["Bank charges"], documentScale: "Rupees", tableRaws: rupees, rowRaws: [4_500], model: "Cr" })).toEqual({ scale: "Rupees", by: "document" });
+  });
+  it("a row 10,000x smaller than the rest of the document is a misread, not a figure", () => {
+    const doc = [12_345_678, 98_765_432, 23_456_789, 3_456_789, 45_678_901, 7_890_123, 999];
+    expect(misreadSmall([999], doc)).toBe(true); // a fragment copied in place of a group total
+    expect(misreadSmall([3_456_789], doc)).toBe(false);
+    expect(misreadSmall([4_500], doc)).toBe(false); // small, but within 10,000x: a real small line
+    expect(misreadSmall([999], [999, 1200])).toBe(false); // too few figures to judge
   });
   it("small figures with no words keep the model's tag", () => {
     expect(decideScale({ rowTexts: ["Revenue"], tableRaws: [12.4, 9.8, 15.1], model: "Cr" })).toEqual({ scale: "Cr", by: "model" });

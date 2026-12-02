@@ -1553,8 +1553,9 @@ table.grid{min-width:1240px}
 @media (max-width:760px){.signout-name{display:none}}
 /* The PE Desk logo (2026-12-02): beside the wordmark in the header and on the sign-in card. */
 /* Header: the transparent glass rocket (2026-12-02), no box, border or shadow, so the band shows through in both themes. */
-.brand-logo{width:36px;height:36px;object-fit:contain;flex:none;display:block;background:none;border:0;border-radius:0;box-shadow:none;align-self:center}
+.brand-logo{width:48px;height:48px;margin:-6px 0;object-fit:contain;flex:none;display:block;background:none;border:0;border-radius:0;box-shadow:none;align-self:center}
 .login-logo{width:44px;height:44px;border-radius:10px;flex:none;display:block}
+@media (max-width:760px){.brand-logo{width:38px;height:38px;margin:-3px 0}}
 /* Invested summary: a fund's figures are a button that shows that fund only (SPEC §15.1, 2026-12-02). */
 .pf-fund-btn{background:none;border:1px solid transparent;border-radius:999px;padding:2px 9px;margin:-3px 0;color:inherit;font:inherit;cursor:pointer}
 .pf-fund-btn:hover{border-color:var(--rule);background:var(--hover)}

@@ -28,7 +28,7 @@ export function Header() {
     <header className="top">
       <div className="brand">
         {/* eslint-disable-next-line @next/next/no-img-element -- a small static logo from /public */}
-        <img className="brand-logo" src="/rocket-36.png" srcSet="/rocket-72.png 2x, /rocket-108.png 3x" alt="" width={36} height={36} />
+        <img className="brand-logo" src="/rocket-48.png" srcSet="/rocket-96.png 2x, /rocket-144.png 3x" alt="" width={48} height={48} />
         <span className="wm">Niveshaay</span>
         <span className="app">PE Desk</span>
       </div>

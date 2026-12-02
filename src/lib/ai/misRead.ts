@@ -21,7 +21,7 @@ import {
   type ReadValue,
 } from "@/lib/domain/misHistory";
 import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
-import { believable, decideScale, oneScale, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
+import { believable, decideScale, misreadSmall, oneScale, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
 import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
 import { execFile } from "node:child_process";
@@ -432,8 +432,12 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
   const seen = new Map<string, number>(); // label → how many rows with it so far, to pick the right text line
   // Money scale by code (SPEC §15.17, 2026-12-02): the row's label, then the document's stated unit, then the model.
   const documentScale = statedScale(text);
+  // The figures themselves, so a stated unit that makes them impossible (too large or, for the whole document, too
+  // small) is not believed, as for Excel.
+  const rawsOf = (ref: string) => (copied.get(ref) ?? []).map((v) => parseFigure(v.raw ?? null)).filter((n): n is number => n !== null);
+  const docRaws = specs.filter((sp) => sp.unit === "money").flatMap((sp) => rawsOf(sp.ref));
   const rows: DraftRow[] = specs.map((spec) => {
-    const decided = spec.unit === "money" ? decideScale({ rowTexts: [spec.label], documentScale, model: spec.scale }) : null;
+    const decided = spec.unit === "money" ? decideScale({ rowTexts: [spec.label], documentScale, tableRaws: docRaws, rowRaws: rawsOf(spec.ref), model: spec.scale }) : null;
     const s: typeof spec = decided ? { ...spec, scale: decided.scale } : spec;
     const own = lineKey(s.label.split(" – ").pop() ?? s.label);
     const occurrence = seen.get(own) ?? 0;
@@ -466,6 +470,9 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
       const n = raw ? parseFigure(raw) : null;
       if (raw && n !== null && !values.some((x) => x.period === p.period)) values.push({ period: p.period, value: toStored(n, s), raw });
     }
+    // A money row 10,000x smaller than the rest of the document is a misread figure (a page fragment copied in place of
+    // a group total), not a real one: it is not saved (2026-12-02, Eiffil's Tally statement).
+    if (s.unit === "money" && values.length && misreadSmall(values.map((v) => parseFigure(v.raw) ?? 0), docRaws)) values.length = 0;
     const missing = notInText(values, text);
     if (missing.length) flags.push(`Not found in the file's text: ${missing.join(", ")}`);
     return {
