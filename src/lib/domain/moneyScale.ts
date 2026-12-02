@@ -46,6 +46,20 @@ export function statedScale(text: string): MoneyScale | null {
 
 export type ScaleSource = "row" | "table" | "document" | "size" | "model";
 
+/**
+ * A money row whose figures are 10,000x smaller than the document's typical money figure: a misread (a fragment copied
+ * in place of a total), when the document has enough figures to judge. Raw figures, before any unit.
+ */
+export function misreadSmall(row: number[], doc: number[]): boolean {
+  const d = doc.filter((n) => n !== 0).map(Math.abs);
+  const r = row.filter((n) => n !== 0).map(Math.abs);
+  if (d.length < 6 || !r.length) return false;
+  const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
+  const md = sorted(d)[Math.floor(d.length / 2)] ?? 0;
+  const mr = sorted(r)[Math.floor(r.length / 2)] ?? 0;
+  return md > 0 && mr * 10_000 < md;
+}
+
 /** Above this a typical figure (₹ Cr) is not believable for the firm's companies: a stated unit that implies it is wrong. */
 export const MAX_TYPICAL_CR = 10_000;
 
@@ -59,6 +73,12 @@ const median = (xs: number[]) => {
  * a lakh crore: such a heading is not believed, and the size of the figures decides instead.
  */
 export const believable = (scale: MoneyScale, raws: number[]) => median(raws) * TO_CR_FACTOR[scale] <= MAX_TYPICAL_CR;
+/** Below this a whole table's typical figure (₹ Cr, i.e. ₹10,000) is not believable either: crore figures read as rupees. */
+export const MIN_TYPICAL_CR = 0.001;
+const believableTable = (scale: MoneyScale, raws: number[]) => {
+  const m = median(raws) * TO_CR_FACTOR[scale];
+  return m <= MAX_TYPICAL_CR && (m === 0 || m >= MIN_TYPICAL_CR);
+};
 const TO_CR_FACTOR: Record<MoneyScale, number> = { Rupees: 1e-7, Thousand: 1e-4, Lakh: 0.01, Mn: 0.1, Cr: 1, Bn: 100 };
 
 /**
@@ -78,7 +98,9 @@ export function decideScale(o: {
 }): { scale: MoneyScale; by: ScaleSource } {
   const raws0 = o.tableRaws ?? [];
   const own = o.rowRaws ?? [];
-  const ok = (s: MoneyScale) => (!raws0.length || believable(s, raws0)) && (!own.length || believable(s, own));
+  // The table must be neither impossibly large nor impossibly small; a single row only not impossibly large (one small
+  // expense line can be a few thousand rupees).
+  const ok = (s: MoneyScale) => (!raws0.length || believableTable(s, raws0)) && (!own.length || believable(s, own));
   // Figures in the millions are rupees, however few there are (a balance row with one or two periods).
   const big = (xs: number[]) => xs.length > 0 && median(xs) >= 1_000_000;
   if (own.length && big(own) && !believable(oneScale(o.rowTexts) ?? "Cr", own)) {
