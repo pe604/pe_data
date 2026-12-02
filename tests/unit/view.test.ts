@@ -188,3 +188,36 @@ describe("the AI view: a filter, never a sort; and the highlights filter (SPEC ย
     expect(filtersForTab("invested")).not.toContain("highlight");
   });
 });
+describe("one fund's view of the Invested tab (SPEC ยง15.1, 2026-12-02)", () => {
+  const h = (hedgehogs: number, sambhav: number) => ({
+    invested: hedgehogs + sambhav,
+    byFund: { Hedgehogs: hedgehogs, Sambhav: sambhav, Other: 0, unset: 0 },
+    rounds: 2,
+    firstDate: "2025-04-01",
+  });
+  const inv = [
+    row({ name: "W", status: "INVESTED", holding: h(37, 38) }),
+    row({ name: "K", status: "INVESTED", holding: h(15, 54) }),
+    row({ name: "S", status: "INVESTED", holding: h(0, 20) }),
+  ];
+  it("keeps only the fund's companies, counting its money alone, and sorts by it", () => {
+    const f = { ...emptyFilters(), fund: "Hedgehogs" };
+    const out = applyFilters(inv, f);
+    expect(out.map((c) => c.name)).toEqual(["W", "K"]); // S: no Hedgehogs money
+    expect(out.map((c) => c.holding?.invested)).toEqual([37, 15]);
+    expect(out[0]?.holding?.byFund.Sambhav).toBe(0);
+    expect(sortRows(out, "amount-high").map((c) => c.name)).toEqual(["W", "K"]);
+    const sambhav = sortRows(applyFilters(inv, { ...emptyFilters(), fund: "Sambhav" }), "amount-high");
+    expect(sambhav.map((c) => `${c.name}:${c.holding?.invested}`)).toEqual(["K:54", "W:38", "S:20"]);
+  });
+  it("all funds when none is chosen, and Pipeline rows are never touched", () => {
+    expect(applyFilters(inv, emptyFilters()).map((c) => c.holding?.invested)).toEqual([75, 69, 20]);
+    expect(applyFilters([row({ name: "P" })], { ...emptyFilters(), fund: "Sambhav" }).map((c) => c.name)).toEqual(["P"]);
+  });
+  it("lives in the address, and only a real fund is read back", () => {
+    const v = { tab: "invested" as const, sort: defaultSortFor("invested"), f: { ...emptyFilters(), fund: "Sambhav" } };
+    expect(viewToQuery(v)).toBe("?tab=invested&fund=Sambhav");
+    expect(queryToView(viewToQuery(v))).toEqual(v);
+    expect(queryToView("?tab=invested&fund=Nope").f.fund).toBe("");
+  });
+});

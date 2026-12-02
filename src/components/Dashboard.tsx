@@ -298,7 +298,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           <ResultsView key={resultsFor ?? ""} companies={inTab} initialId={resultsFor} />
         ) : (
           <>
-            {view.tab === "invested" && counts.invested > 0 && <PortfolioBar rows={inTab} view={view} />}
+            {view.tab === "invested" && counts.invested > 0 && <PortfolioBar rows={inTab} view={view} setView={setView} />}
             <Toolbar rows={inTab} view={view} setView={setView} />
             <DealTable rows={inTab} view={view} setView={setView} openId={openId} />
           </>
