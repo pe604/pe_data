@@ -211,9 +211,9 @@ describe("the AI view beside the team's priority (SPEC §17.7, §17.9)", () => {
   it("viewStep: Very high 1 to Low 4; On hold and Unsure have none", () => {
     expect([viewStep("VERY_HIGH"), viewStep("HIGH"), viewStep("MEDIUM"), viewStep("LOW"), viewStep("ON_HOLD"), viewStep("UNSURE")]).toEqual([1, 2, 3, 4, null, null]);
   });
-  it("viewHidden while the priority is unset", () => {
-    expect(HIDE_VIEW_UNTIL_PRIORITY).toBe(true);
-    expect(viewHidden(null)).toBe(true);
+  it("the AI view shows on every deal, priority or not (switch off since 2026-12-02)", () => {
+    expect(HIDE_VIEW_UNTIL_PRIORITY).toBe(false);
+    expect(viewHidden(null)).toBe(false);
     expect(viewHidden(3)).toBe(false);
   });
   it("secondLook: two steps above the team, Unsure, or On hold at P1 or P2", () => {
@@ -225,7 +225,8 @@ describe("the AI view beside the team's priority (SPEC §17.7, §17.9)", () => {
     expect(p(2, "ON_HOLD")).toBe("ON_HOLD");
     expect(p(3, "ON_HOLD")).toBeNull();
     expect(p(1, "LOW")).toBeNull(); // the AI view below the team's priority: never listed
-    expect(p(null, "VERY_HIGH")).toBeNull(); // hidden until the team sets a priority
+    expect(p(null, "VERY_HIGH")).toBeNull(); // "higher than the team" needs a team priority to compare with
+    expect(p(null, "UNSURE")).toBe("UNSURE"); // shown with no priority, so listed
     expect(p(5, "VERY_HIGH", "REJECTED")).toBeNull(); // Pipeline only
     expect(p(5, null)).toBeNull(); // no read, or an earlier-format read
   });

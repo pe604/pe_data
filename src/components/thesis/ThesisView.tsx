@@ -239,7 +239,7 @@ function HowItWorks() {
             </li>
           ))}
         </ul>
-        <p className="hint">While the team has not set a priority, the AI view is not shown: set the priority first.</p>
+        <p className="hint">It shows on every deal, whether or not the team has set a priority. A Very high read on a deal with no priority sets it to P1.</p>
       </section>
       <section className="ev-group">
         <h3>Reasons</h3>

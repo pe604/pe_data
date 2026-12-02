@@ -13,8 +13,11 @@ export const MAX_READ_BYTES = 64 * 1024;
 export const READ_MAX_AGE_DAYS = 90;
 /** The sweet spot check needs a note this long (SPEC §17.8). */
 export const MIN_REASON = 10;
-/** While the team has not set a priority, the AI view is not shown (SPEC §17.9). An assumption to confirm with the team. */
-export const HIDE_VIEW_UNTIL_PRIORITY = true;
+/**
+ * Hide the AI view until the team sets a priority (SPEC §17.9). Off since 2026-12-02: the team wants the view on every
+ * deal, priority or not. Kept as a switch in case the team changes its mind.
+ */
+export const HIDE_VIEW_UNTIL_PRIORITY = false;
 
 // ─── Words ──────────────────────────────────────────────────────────────────
 
