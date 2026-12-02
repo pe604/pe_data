@@ -175,6 +175,13 @@ export interface Cell {
   issue: boolean;
 }
 
+/** A row of the plan's P&L layout (statements can't import the plan: same shape as dashPlan's PnlItem). */
+export interface LayoutItem {
+  line: string;
+  parent: string | null;
+  pct: string | null;
+}
+
 /** A row's unit: a line's own, or a KPI's worked-out one (times, rupees per unit). */
 export type RowUnit = LineUnit | "TIMES" | "INR";
 
@@ -280,8 +287,13 @@ export function buildTable(
   fold?: { keep: ReadonlySet<string> },
   /** Revenue's parts as the plan names them: shown under Revenue + (as Screener's "Sales +") */
   segments: readonly string[] = [],
+  /** The P&L between revenue and EBITDA as the plan lays it out for this business (P&L tab only) */
+  layout: readonly LayoutItem[] = [],
 ): TableRow[] {
-  const lines = all.filter((l) => tabOf(l) === tab);
+  const laid = tab === "pnl" ? layout : [];
+  const laidIds = new Set(laid.flatMap((i) => [i.line, i.pct]).filter((x): x is string => !!x));
+  // A line the plan placed in the P&L shows there, whatever section its file put it in.
+  const lines = all.filter((l) => laidIds.has(l.id) || tabOf(l) === tab);
   const kids = partsTree(all, periods);
   const revLine = all.find((l) => l.std === "REV_OPS" && l.kind !== "RATIO");
   if (revLine && segments.length) {
@@ -289,6 +301,17 @@ export function buildTable(
     // A segment sits under revenue only, wherever the files' layout had put it.
     for (const [p, cs] of kids) kids.set(p, cs.filter((c) => !segs.includes(c)));
     kids.set(revLine.id, [...new Set([...(kids.get(revLine.id) ?? []), ...segs])]);
+  }
+  // The plan's P&L: each detail under its main row, and nowhere else.
+  const pctOf = new Map<string, string>();
+  if (laid.length) {
+    // Every line the plan placed leaves whatever parent the files' layout gave it.
+    for (const [p, cs] of kids) kids.set(p, cs.filter((c) => !laidIds.has(c)));
+    for (const top of laid.filter((i) => !i.parent)) {
+      const own = laid.filter((i) => i.parent === top.line).map((i) => i.line);
+      if (own.length) kids.set(top.line, own);
+      if (top.pct) pctOf.set(top.line, top.pct);
+    }
   }
   const parentOf = new Map<string, string>();
   for (const [p, cs] of kids) for (const c of cs) parentOf.set(c, p);
@@ -332,7 +355,7 @@ export function buildTable(
   });
 
   // A margin the files give (EBITDA margin %) sits under its line, not at the foot of the table.
-  const ownedPct = new Set(MARGINS.filter(([amount, pct]) => byStd.has(amount) && byStd.has(pct)).map(([, pct]) => byStd.get(pct)?.id ?? ""));
+  const ownedPct = new Set([...MARGINS.filter(([amount, pct]) => byStd.has(amount) && byStd.has(pct)).map(([, pct]) => byStd.get(pct)?.id ?? ""), ...pctOf.values()]);
   const out: TableRow[] = [];
   const emit = (l: StatementLine, depth: number) => {
     if (!hasAny(l)) return;
@@ -374,6 +397,12 @@ export function buildTable(
         ttm: null,
       });
     }
+    // The plan's own % under its main row (CM1 %, CM2 %).
+    const ownPct = pctOf.get(l.id);
+    const pctLine = ownPct ? all.find((x) => x.id === ownPct) : undefined;
+    if (pctLine && hasAny(pctLine)) {
+      out.push({ id: pctLine.id, label: pctLine.label, unit: pctLine.unit, unitLabel: null, kind: "MARGIN", depth: depth + 1, key: false, children: [], parent: null, group: l.section, cells: cellsOf(pctLine), ttm: null, owner: l.id });
+    }
     const pbt = byStd.get("PBT");
     if (l.std === "TAX" && pbt && !byStd.has("TAX_PCT")) {
       out.push({
@@ -396,7 +425,7 @@ export function buildTable(
       });
     }
     // A margin under gross profit, EBITDA and PAT when the company's files don't give one.
-    const m = MARGINS.find(([code]) => code === l.std);
+    const m = pctLine ? undefined : MARGINS.find(([code]) => code === l.std);
     if (m && revenue && !byStd.has(m[1])) {
       out.push({
         id: `${l.id}:margin`,
@@ -437,7 +466,23 @@ export function buildTable(
     }
     for (const c of children) emit(c, depth + 1);
   };
-  for (const l of ordered) if (!parentOf.has(l.id) && !ownedPct.has(l.id)) emit(l, 0);
+  // With the plan's P&L: revenue, the plan's rows in its order, then EBITDA, other income and everything below it as
+  // Screener shows them. Standard operating lines the plan left out (total expenses, materials…) go to the fold.
+  const ebitdaAt = STD_ORDER.get("EBITDA") ?? 0;
+  const rank = (l: StatementLine) => (l.std === "OTHER_INC" ? ebitdaAt + 0.5 : l.std ? (STD_ORDER.get(l.std) ?? 999) : 999);
+  const demoted = new Set(
+    laid.length ? ordered.filter((l) => l.std && l.std !== "REV_OPS" && !laidIds.has(l.id) && rank(l) < ebitdaAt).map((l) => l.id) : [],
+  );
+  const topOrder = laid.length
+    ? [
+        ...ordered.filter((l) => l.std === "REV_OPS"),
+        ...laid.filter((i) => !i.parent).map((i) => all.find((l) => l.id === i.line)).filter((l): l is StatementLine => !!l),
+        ...ordered.filter((l) => l.std && !laidIds.has(l.id) && rank(l) >= ebitdaAt).sort((a, b) => rank(a) - rank(b)),
+        ...ordered.filter((l) => demoted.has(l.id)),
+        ...ordered.filter((l) => !l.std && !laidIds.has(l.id)),
+      ]
+    : ordered;
+  for (const l of topOrder) if (!parentOf.has(l.id) && !ownedPct.has(l.id)) emit(l, 0);
   // Parts whose total sits in another tab still show here, at the top level.
   for (const l of ordered) if (parentOf.has(l.id) && !out.some((r) => r.id === l.id) && tabOf(all.find((x) => x.id === parentOf.get(l.id)) ?? l) !== tab) emit(l, 0);
   const grouped = tab === "cf" ? groupCashFlow(out, periods, ttm) : out;
@@ -447,8 +492,9 @@ export function buildTable(
   const filled = new Map(out.map((r) => [r.id, r.cells.filter((c) => c.value !== null).length]));
   const enough = (id: string) => (filled.get(id) ?? 0) >= Math.min(3, Math.ceil(periods.length / 2));
   const keep = new Set([
-    ...all.filter((l) => l.std && (ALWAYS_SHOWN.has(l.std) || enough(l.id))).map((l) => l.id),
+    ...all.filter((l) => l.std && !demoted.has(l.id) && (ALWAYS_SHOWN.has(l.std) || enough(l.id))).map((l) => l.id),
     ...[...fold.keep].filter(enough),
+    ...laid.filter((i) => !i.parent).map((i) => i.line),
   ]);
   return foldOwn(grouped, tab, keep);
 }
@@ -649,7 +695,7 @@ function foldOwn(rows: TableRow[], tab: TableTab, keep: ReadonlySet<string>): Ta
  * period's length (a quarter × 4) against the balance at its end. A row shows only when it has a figure in range:
  * debtor, inventory and payable days, cash conversion cycle, net debt to EBITDA, ROCE and ROE.
  */
-export function buildRatios(all: StatementLine[], periods: string[]): TableRow[] {
+export function buildRatios(all: StatementLine[], periods: string[], only?: readonly string[]): TableRow[] {
   const std = (code: string) => all.find((l) => l.std === code && l.kind !== "RATIO");
   const at = (code: string, p: string) => {
     const l = std(code);
@@ -730,7 +776,10 @@ export function buildRatios(all: StatementLine[], periods: string[]): TableRow[]
       },
     },
   ];
+  // Only the ones that mean something for this business, when the plan says which (2026-12-02: debtor days are
+  // no measure for a platform that is paid upfront).
   return rows
+    .filter((r) => !only || only.includes(r.id.replace("ratio:", "")))
     .map((r) => ({
       id: r.id,
       label: r.label,
