@@ -32,6 +32,15 @@ export const metadata: Metadata = {
   title: fundingOnly ? "Niveshaay Funding Tracker" : "Niveshaay PE Desk",
   description: fundingOnly ? "Indian startup and growth equity rounds, with a monthly letter" : "The Niveshaay private equity team's desk for every deal",
   robots: { index: false, follow: false },
+  // The PE Desk logo (2026-12-02): browser tab, phone home screen.
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "48x48" },
+      { url: "/icon-192.png", type: "image/png", sizes: "192x192" },
+      { url: "/icon-512.png", type: "image/png", sizes: "512x512" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
+  },
 };
 
 export const viewport: Viewport = {
