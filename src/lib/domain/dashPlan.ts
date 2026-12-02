@@ -3,7 +3,7 @@
 // metrics that matter for it and the charts. Code checks every item against the lines that exist and works out every
 // figure; the model never supplies one. Pure and client-safe; unit-tested in tests/unit/dashPlan.test.ts.
 import { z } from "zod";
-import { lineKey, type LineUnit } from "./misHistory";
+import { lineKey, periodMonths, type LineUnit } from "./misHistory";
 import { buildRatios, endMonth, figure, grainOf, partsTree, periodBefore, YEAR_BACK, type Grain, type StatementLine, type TableRow } from "./statements";
 
 /** How a metric is worked out: a line as is, or one line over another. */
@@ -40,7 +40,19 @@ export const planZ = z.object({
   charts: z.array(chartZ).max(12),
   /** Lines that split revenue (by product, segment, channel, geography): shown under Revenue + in the P&L, as Screener */
   segments: z.array(idZ).max(8).default([]),
+  /**
+   * The P&L between revenue and EBITDA as this kind of business reads it (2026-12-02): consumer brands Direct costs →
+   * CM1 → Marketing → CM2 → Fixed costs; a manufacturer Materials → Gross margin → …. In order; a row with a parent
+   * shows under it when opened; pct is the row's own margin line, shown under it.
+   */
+  pnl: z.array(z.object({ line: idZ, parent: idZ.nullable(), pct: idZ.nullable() })).max(40).default([]),
+  /** The ratios that fit this business (2026-12-02): the standard ones that apply, and its own (yield on AUM, …) */
+  stdRatios: z.array(z.enum(["debtor", "inventory", "payable", "ccc", "leverage", "roce", "roe"])).max(7).default([]),
+  ratios: z.array(metricZ).max(6).default([]),
 });
+/** The standard ratios code works out from the statements (buildRatios). */
+export const STD_RATIOS = ["debtor", "inventory", "payable", "ccc", "leverage", "roce", "roe"] as const;
+export type PnlItem = DashPlan["pnl"][number];
 /** How many business KPIs a company gets: enough to read the business in a minute, not a data dump. */
 export const MAX_KPIS = 6;
 export type Metric = z.infer<typeof metricZ>;
@@ -53,7 +65,7 @@ export type DashPlanInput = z.input<typeof planZ>;
 export const PLAN_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["business", "metrics", "charts", "segments"],
+  required: ["business", "metrics", "charts", "segments", "pnl", "stdRatios", "ratios"],
   properties: {
     business: { type: "string", description: "How the company makes money, in one plain sentence" },
     metrics: {
@@ -77,6 +89,43 @@ export const PLAN_JSON_SCHEMA = {
       type: "array",
       items: { type: "string" },
       description: "Line ids that split revenue from operations into its parts (product, segment, channel or geography), 2 to 8, ₹ Cr flow lines that together make up revenue; [] when there is no such split",
+    },
+    stdRatios: {
+      type: "array",
+      items: { type: "string", enum: ["debtor", "inventory", "payable", "ccc", "leverage", "roce", "roe"] },
+      description: "Standard ratios that mean something for this business: debtor, inventory, payable days and cash conversion cycle (ccc) only where goods and credit terms drive cash; leverage (net debt / EBITDA) where it borrows; roce, roe",
+    },
+    ratios: {
+      type: "array",
+      description: "0 to 6 ratios of this business's own, built like metrics (PCT, TIMES or PER_UNIT of two lines, or VALUE of a ratio line the files give)",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "label", "as", "line", "num", "den", "why"],
+        properties: {
+          id: { type: "string" },
+          label: { type: "string", description: "e.g. 'Revenue yield on AUM', 'Cost to income', 'Marketing to revenue'" },
+          as: { type: "string", enum: [...METRIC_AS] },
+          line: { type: ["string", "null"] },
+          num: { type: ["string", "null"] },
+          den: { type: ["string", "null"] },
+          why: { type: "string" },
+        },
+      },
+    },
+    pnl: {
+      type: "array",
+      description: "The P&L rows between revenue and EBITDA, in the order this kind of business reads them",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["line", "parent", "pct"],
+        properties: {
+          line: { type: "string", description: "A ₹ Cr line id: a cost, a subtotal (CM1, gross profit) or a detail" },
+          parent: { type: ["string", "null"], description: "null for a main row; for a detail, the main row's line id it opens under" },
+          pct: { type: ["string", "null"], description: "Main rows only: the line id of its own % of revenue (CM1 %), if the files give one" },
+        },
+      },
     },
     charts: {
       type: "array",
@@ -128,17 +177,7 @@ export function checkPlan(raw: DashPlanInput, lines: StatementLine[]): { plan: D
   const metrics: Metric[] = [];
   const ids = new Set<string>();
   for (const m of raw.metrics) {
-    const ok = (() => {
-      if (ids.has(m.id) || metrics.length >= MAX_KPIS) return false;
-      if (m.as === "VALUE") return !!m.line && byId.has(m.line);
-      const n = byId.get(m.num ?? "");
-      const d = byId.get(m.den ?? "");
-      if (!n || !d || n.id === d.id) return false;
-      if (n.unit === "PCT" || d.unit === "PCT") return false;
-      if (m.as === "PCT") return n.unit === d.unit;
-      if (m.as === "PER_UNIT") return n.unit === "INR_CR" && d.unit === "NUM";
-      return true;
-    })();
+    const ok = !ids.has(m.id) && metrics.length < MAX_KPIS && metricFits(m, byId);
     if (!ok) {
       dropped++;
       continue;
@@ -172,7 +211,55 @@ export function checkPlan(raw: DashPlanInput, lines: StatementLine[]): { plan: D
   }
   const segments = checkSegments(raw.segments ?? [], lines);
   dropped += (raw.segments ?? []).length - segments.length;
-  return { plan: { business: raw.business, metrics, charts, segments }, dropped };
+  const pnl = checkPnl(raw.pnl ?? [], lines, segments);
+  dropped += (raw.pnl ?? []).length - pnl.length;
+  const stdRatios = [...new Set(raw.stdRatios ?? [])];
+  const ratioIds = new Set<string>();
+  const ratios = (raw.ratios ?? []).filter((m) => {
+    if (ratioIds.has(m.id) || ratioIds.size >= 6 || !metricFits(m, byId)) return false;
+    ratioIds.add(m.id);
+    return true;
+  }).map((m) => (m.as === "VALUE" ? { ...m, num: null, den: null } : { ...m, line: null }));
+  dropped += (raw.ratios ?? []).length - ratios.length;
+  return { plan: { business: raw.business, metrics, charts, segments, pnl, stdRatios, ratios }, dropped };
+}
+
+/** Whether a metric can be worked out: its lines exist; a % divides like by like; a per-unit figure is money over a count. */
+export function metricFits(m: Metric, byId: ReadonlyMap<string, StatementLine>): boolean {
+  if (m.as === "VALUE") return !!m.line && byId.has(m.line);
+  const n = byId.get(m.num ?? "");
+  const d = byId.get(m.den ?? "");
+  if (!n || !d || n.id === d.id) return false;
+  if (n.unit === "PCT" || d.unit === "PCT") return false;
+  if (m.as === "PCT") return n.unit === d.unit;
+  if (m.as === "PER_UNIT") return n.unit === "INR_CR" && d.unit === "NUM";
+  return true;
+}
+
+/** Standard lines that sit at or below EBITDA: never part of the operating P&L the plan lays out. */
+const BELOW_EBITDA = new Set(["REV_OPS", "EBITDA", "DEP", "FIN_COST", "EXCEPTIONAL", "PBT", "TAX", "PAT", "OTHER_INC", "TOTAL_INC"]);
+
+/**
+ * The plan's P&L rows, kept only when they make sense (2026-12-02): a ₹ Cr flow line the company has, not revenue,
+ * EBITDA or anything below it, not a revenue segment, each once; a detail's parent is a main row above it; a main row's
+ * % is a percentage line. A detail whose parent was dropped goes too.
+ */
+export function checkPnl(items: PnlItem[], lines: StatementLine[], segments: readonly string[] = []): PnlItem[] {
+  const byId = new Map(lines.map((l) => [l.id, l]));
+  const out: PnlItem[] = [];
+  const seen = new Set<string>(segments);
+  const tops = new Set<string>();
+  for (const it of items) {
+    const l = byId.get(it.line);
+    if (!l || seen.has(l.id) || l.unit !== "INR_CR" || l.kind !== "FLOW" || (l.std && BELOW_EBITDA.has(l.std))) continue;
+    if (it.parent !== null && !tops.has(it.parent)) continue;
+    const pct = it.pct && it.parent === null && byId.get(it.pct)?.unit === "PCT" && !seen.has(it.pct) ? it.pct : null;
+    out.push({ line: l.id, parent: it.parent, pct });
+    seen.add(l.id);
+    if (pct) seen.add(pct);
+    if (it.parent === null) tops.add(l.id);
+  }
+  return out;
 }
 
 /**
@@ -230,7 +317,7 @@ export function defaultPlan(lines: StatementLine[], periods: string[] = []): Das
     if (parts.length >= 2) charts.push({ type: "MIX", title: "Revenue mix", metric: null, total: rev.id, parts: parts.slice(0, 8), why: "" });
   }
   if (rev && std("PAT")) charts.push({ type: "BRIDGE", title: "Revenue to PAT", metric: null, total: null, parts: [], why: "" });
-  return { business: "", metrics, charts, segments: [] };
+  return { business: "", metrics, charts, segments: [], pnl: [], stdRatios: [], ratios: [] };
 }
 
 // ─── Figures ────────────────────────────────────────────────────────────────
@@ -244,9 +331,13 @@ export function metricValue(m: Metric, byId: ReadonlyMap<string, StatementLine>,
   const n = byId.get(m.num ?? "");
   const d = byId.get(m.den ?? "");
   if (!n || !d) return null;
-  const a = figure(n, period)?.value;
+  const raw = figure(n, period)?.value;
   const b = figure(d, period)?.value;
-  if (a == null || b == null || b === 0) return null;
+  if (raw == null || b == null || b === 0) return null;
+  // A % of a flow over a balance (revenue yield on AUM, PAT over net worth) is a yearly rate: a quarter's flow counts
+  // four times. Per-unit figures stay per period (revenue per subscriber in the quarter).
+  const months = periodMonths(period).length;
+  const a = m.as === "PCT" && n.kind === "FLOW" && d.kind === "STOCK" && months > 0 ? (raw * 12) / months : raw;
   if (m.as === "PCT") return (a / b) * 100;
   if (m.as === "PER_UNIT") return (a * 1e7) / b; // ₹ Cr per unit → ₹ per unit
   return a / b;
@@ -505,7 +596,7 @@ export function dropSpikes(vs: (number | null)[]): (number | null)[] {
  * their lines, the first (the North Star) in bold. Hovering a figure says where it came from: its line, or the two
  * lines it divides. A KPI with no figure in range is left out.
  */
-export function kpiRows(metrics: Metric[], lines: StatementLine[], periods: string[], issues: ReadonlySet<string> = new Set()): TableRow[] {
+export function kpiRows(metrics: Metric[], lines: StatementLine[], periods: string[], issues: ReadonlySet<string> = new Set(), northStar = true): TableRow[] {
   const byId = new Map(lines.map((l) => [l.id, l]));
   const name = (id: string | null) => byId.get(id ?? "")?.label ?? "?";
   return metrics
@@ -520,7 +611,7 @@ export function kpiRows(metrics: Metric[], lines: StatementLine[], periods: stri
         unitLabel: m.as === "VALUE" && unit === "NUM" ? (byId.get(m.line ?? "")?.unitLabel ?? null) : unit === "INR" ? "₹ per unit" : null,
         kind: "FLOW",
         depth: 0,
-        key: i === 0,
+        key: northStar && i === 0,
         children: [],
         parent: null,
         group: "",

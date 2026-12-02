@@ -40,7 +40,9 @@ export async function storedPlan(companyId: string, lines: StatementLine[]) {
   const parsed = planZ.safeParse(row.plan);
   const checked = parsed.success ? checkPlan(parsed.data, lines) : null;
   if (!checked) return null;
-  return { plan: checked.plan, model: row.model, updatedAt: row.updatedAt.toISOString(), stale: row.linesKey !== linesKey(lines) };
+  // A plan made before the P&L layout and segments existed (2026-12-02) is out of date: the page plans again.
+  const old = !row.plan || typeof row.plan !== "object" || !("pnl" in row.plan) || !("segments" in row.plan) || !("ratios" in row.plan);
+  return { plan: checked.plan, model: row.model, updatedAt: row.updatedAt.toISOString(), stale: old || row.linesKey !== linesKey(lines) };
 }
 
 /** Asks the model for a plan, checks it and saves it, with a History row. Returns how many items were dropped. */

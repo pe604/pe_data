@@ -126,18 +126,25 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const ttm = state.grain === "Q";
 
   const segments = useMemo(() => (d?.plan && entity === "" ? d.plan.plan.segments : []), [d, entity]);
+  const layout = useMemo(() => (d?.plan && entity === "" ? (d.plan.plan.pnl ?? []) : []), [d, entity]);
+  const plan = d?.plan && entity === "" ? d.plan.plan : null;
+  const placed = useMemo(() => new Set([...segments, ...layout.flatMap((i) => [i.line, i.pct]).filter((x): x is string => !!x)]), [segments, layout]);
   const tables = useMemo(() => {
     // As Screener: standard lines on view, the company's own folded under one row, revenue opening to its segments.
     // Business KPIs: only the few the plan picked, by their analyst names; every other line of the files one click away.
     const none = { keep: new Set<string>() };
     return {
-      pnl: buildTable(lines, "pnl", shown, issues, ttm, none, segments),
+      pnl: buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout),
       bs: buildTable(lines, "bs", shown, issues, false, none),
       cf: buildTable(lines, "cf", shown, issues, ttm, none),
-      ratios: buildRatios(lines, shown),
-      ops: [...kpiRows(allKpis, lines, shown, issues), ...foldAll(buildTable(lines, "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`)],
+      // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
+      ratios: plan
+        ? [...buildRatios(lines, shown, plan.stdRatios), ...kpiRows(plan.ratios, lines, shown, issues, false)]
+        : buildRatios(lines, shown),
+      // Lines the P&L already shows (its rows and segments) are not repeated among the files' other lines.
+      ops: [...kpiRows(allKpis, lines, shown, issues), ...foldAll(buildTable(lines.filter((l) => !placed.has(l.id)), "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`)],
     };
-  }, [lines, shown, issues, ttm, allKpis, segments]);
+  }, [lines, shown, issues, ttm, allKpis, segments, layout, placed, plan]);
   // The sections this company has (an empty table is not shown, nor its link).
   const sections = TABS.filter((t) => {
     if (t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;

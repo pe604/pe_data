@@ -103,3 +103,63 @@ describe("columns that fit the screen", () => {
     expect(windowOf(xs, 8, 7)).toEqual({ items: [1, 2, 3, 4, 5, 6, 7, 8], start: 0, back: 4 });
   });
 });
+
+import { checkPnl } from "@/lib/domain/dashPlan";
+
+describe("the P&L as the business reads it (consumer: CM1, CM2)", () => {
+  const rv = line({ id: "rv", label: "Revenue from operations", std: "REV_OPS", values: vals([100, 100, 100, 100]) });
+  const dc = line({ id: "dc", section: "Unit economics", label: "Direct Costs", values: vals([20, 20, 20, 20]) });
+  const cm1 = line({ id: "cm1", section: "Unit economics", label: "Contribution Margin 1 (CM1)", values: vals([80, 80, 80, 80]) });
+  const cm1p = line({ id: "cm1p", section: "Unit economics", label: "CM1 %", unit: "PCT", kind: "RATIO", values: vals([80, 80, 80, 80]) });
+  const mk = line({ id: "mk", section: "Unit economics", label: "Sales & Marketing Costs", values: vals([30, 30, 30, 30]) });
+  const perf = line({ id: "perf", section: "Unit economics", label: "Performance Marketing", values: vals([20, 20, 20, 20]) });
+  const brand = line({ id: "brand", section: "Unit economics", label: "Brand Marketing", values: vals([10, 10, 10, 10]) });
+  const cm2 = line({ id: "cm2", section: "Unit economics", label: "Contribution Margin 2 (CM2)", values: vals([50, 50, 50, 50]) });
+  const fx = line({ id: "fx", section: "Unit economics", label: "Fixed Costs", values: vals([40, 40, 40, 40]) });
+  const eb = line({ id: "eb", label: "EBITDA", std: "EBITDA", values: vals([10, 10, 10, 10]) });
+  const te = line({ id: "te", label: "Total expenses", std: "TOTAL_EXP", values: vals([90, 90, 90, 90]) });
+  const pat = line({ id: "pat", label: "Profit after tax", std: "PAT", values: vals([5, 5, 5, 5]) });
+  const all = [rv, dc, cm1, cm1p, mk, perf, brand, cm2, fx, eb, te, pat];
+  const plan = [
+    { line: "dc", parent: null, pct: null },
+    { line: "cm1", parent: null, pct: "cm1p" },
+    { line: "mk", parent: null, pct: null },
+    { line: "perf", parent: "mk", pct: null },
+    { line: "brand", parent: "mk", pct: null },
+    { line: "cm2", parent: null, pct: null },
+    { line: "fx", parent: null, pct: null },
+  ];
+  it("keeps only rows that make sense", () => {
+    const bad = [...plan, { line: "eb", parent: null, pct: null }, { line: "pat", parent: null, pct: null }, { line: "perf", parent: "ghost", pct: null }, { line: "x", parent: null, pct: null }];
+    expect(checkPnl(bad, all)).toEqual(plan);
+  });
+  it("revenue, the plan's rows in order, then EBITDA and below; details closed; total expenses folded", () => {
+    const rows = buildTable(all, "pnl", qs, new Set(), false, { keep: new Set() }, [], plan);
+    const top = visibleRows(rows, new Set()).filter((r) => r.depth === 0).map((r) => r.label);
+    expect(top.slice(0, 8)).toEqual(["Revenue from operations", "Direct Costs", "Contribution Margin 1 (CM1)", "Sales & Marketing Costs", "Contribution Margin 2 (CM2)", "Fixed Costs", "EBITDA", "Profit after tax"]);
+    expect(visibleRows(rows, new Set()).map((r) => r.label)).toContain("CM1 %");
+    expect(visibleRows(rows, new Set()).map((r) => r.label)).not.toContain("Performance Marketing");
+    expect(visibleRows(rows, new Set(["mk"])).map((r) => r.label)).toContain("Performance Marketing");
+    expect(top).not.toContain("Total expenses");
+  });
+});
+
+import { buildRatios } from "@/lib/domain/statements";
+import { metricValue } from "@/lib/domain/dashPlan";
+
+describe("ratios that fit the business (smallcase: no debtor days)", () => {
+  const rev = line({ id: "rev2", label: "Revenue from operations", std: "REV_OPS", values: vals([25, 25, 25, 25]) });
+  const rec = line({ id: "rec2", label: "Trade receivables", std: "RECEIVABLES", kind: "STOCK", values: vals([10, 10, 10, 10]) });
+  const nw = line({ id: "nw2", label: "Net worth", std: "NET_WORTH", kind: "STOCK", values: vals([400, 400, 400, 400]) });
+  const pat2 = line({ id: "pat2", label: "Profit after tax", std: "PAT", values: vals([-20, -20, -20, -20]) });
+  const aum = line({ id: "aum2", section: "Key metrics", label: "Assets in smallcases", kind: "STOCK", values: vals([40000, 40000, 40000, 40000]) });
+  it("keeps only the standard ratios the plan names", () => {
+    expect(buildRatios([rev, rec, nw, pat2], qs).map((r) => r.id)).toContain("ratio:debtor");
+    expect(buildRatios([rev, rec, nw, pat2], qs, ["roe"]).map((r) => r.id)).toEqual(["ratio:roe"]);
+  });
+  it("a quarter's revenue over AUM is a yearly yield", () => {
+    const byId = new Map([rev, aum].map((l) => [l.id, l]));
+    const y = metricValue({ id: "y", label: "Revenue yield on AUM", as: "PCT", line: null, num: "rev2", den: "aum2", why: "" }, byId, "FY26-Q2");
+    expect(y).toBeCloseTo(0.25); // 25 x 4 / 40,000 = 0.25%
+  });
+});
