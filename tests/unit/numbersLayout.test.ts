@@ -133,14 +133,34 @@ describe("the P&L as the business reads it (consumer: CM1, CM2)", () => {
     const bad = [...plan, { line: "eb", parent: null, pct: null }, { line: "pat", parent: null, pct: null }, { line: "perf", parent: "ghost", pct: null }, { line: "x", parent: null, pct: null }];
     expect(checkPnl(bad, all)).toEqual(plan);
   });
-  it("revenue, the plan's rows in order, then EBITDA and below; details closed; total expenses folded", () => {
+  it("only the subtotals on view; each cost one + away under the subtotal it leads to; total expenses folded", () => {
     const rows = buildTable(all, "pnl", qs, new Set(), false, { keep: new Set() }, [], plan);
     const top = visibleRows(rows, new Set()).filter((r) => r.depth === 0).map((r) => r.label);
-    expect(top.slice(0, 8)).toEqual(["Revenue from operations", "Direct Costs", "Contribution Margin 1 (CM1)", "Sales & Marketing Costs", "Contribution Margin 2 (CM2)", "Fixed Costs", "EBITDA", "Profit after tax"]);
+    expect(top).toEqual(["Revenue from operations", "Contribution Margin 1 (CM1)", "Contribution Margin 2 (CM2)", "EBITDA", "Profit after tax", "More lines from the files (1)"]);
     expect(visibleRows(rows, new Set()).map((r) => r.label)).toContain("CM1 %");
-    expect(visibleRows(rows, new Set()).map((r) => r.label)).not.toContain("Performance Marketing");
-    expect(visibleRows(rows, new Set(["mk"])).map((r) => r.label)).toContain("Performance Marketing");
-    expect(top).not.toContain("Total expenses");
+    // CM1 + opens to Direct costs; CM2 + to Marketing, whose + opens to its parts; EBITDA + to Fixed costs.
+    expect(visibleRows(rows, new Set(["cm1"])).map((r) => r.label)).toContain("Direct Costs");
+    expect(visibleRows(rows, new Set(["cm2"])).map((r) => r.label)).toContain("Sales & Marketing Costs");
+    expect(visibleRows(rows, new Set(["cm2"])).map((r) => r.label)).not.toContain("Performance Marketing");
+    expect(visibleRows(rows, new Set(["cm2", "mk"])).map((r) => r.label)).toContain("Performance Marketing");
+    expect(visibleRows(rows, new Set(["eb"])).map((r) => r.label)).toContain("Fixed Costs");
+  });
+  it("a standard P&L the same way: materials under gross profit, employee and other costs under EBITDA", () => {
+    const r = line({ id: "r9", label: "Revenue from operations", std: "REV_OPS", values: vals([100, 100, 100, 100]) });
+    const c = line({ id: "c9", label: "Cost of materials consumed", std: "COGS", values: vals([40, 40, 40, 40]) });
+    const g = line({ id: "g9", label: "Gross profit", std: "GROSS_PROFIT", values: vals([60, 60, 60, 60]) });
+    const e = line({ id: "e9", label: "Employee benefit expense", std: "EMPLOYEE", values: vals([20, 20, 20, 20]) });
+    const o = line({ id: "o9", label: "Other expenses", std: "OTHER_EXP", values: vals([20, 20, 20, 20]) });
+    const b = line({ id: "b9", label: "EBITDA", std: "EBITDA", values: vals([20, 20, 20, 20]) });
+    const d = line({ id: "d9", label: "Depreciation and amortisation", std: "DEP", values: vals([5, 5, 5, 5]) });
+    const p = line({ id: "p9", label: "Profit before tax", std: "PBT", values: vals([15, 15, 15, 15]) });
+    const t = line({ id: "t9", label: "Tax expense", std: "TAX", values: vals([4, 4, 4, 4]) });
+    const n = line({ id: "n9", label: "Profit after tax", std: "PAT", values: vals([11, 11, 11, 11]) });
+    const rows = buildTable([r, c, g, e, o, b, d, p, t, n], "pnl", qs, new Set(), false, { keep: new Set() });
+    expect(visibleRows(rows, new Set()).filter((x) => x.depth === 0).map((x) => x.label)).toEqual(["Revenue from operations", "Gross profit", "EBITDA", "Profit before tax", "Profit after tax"]);
+    expect(visibleRows(rows, new Set(["g9"])).map((x) => x.label)).toContain("Cost of materials consumed");
+    expect(visibleRows(rows, new Set(["b9"])).map((x) => x.label)).toEqual(expect.arrayContaining(["Employee benefit expense", "Other expenses"]));
+    expect(visibleRows(rows, new Set(["n9"])).map((x) => x.label)).toContain("Tax expense");
   });
 });
 
