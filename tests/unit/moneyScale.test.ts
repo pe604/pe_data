@@ -53,6 +53,18 @@ describe("a money row's scale", () => {
     expect(believable("Lakh", [1240, 980, 1510])).toBe(true);
     expect(decideScale({ rowTexts: ["Cash"], tableTexts: ["(₹ in Lakhs)"], tableRaws: [1240, 980, 1510], model: "Cr" })).toEqual({ scale: "Lakh", by: "table" });
   });
+  it("a rupee row under a lakh heading is decided on its own figures, even with only two of them (Theater's cash)", () => {
+    const lakhTable = [1240, 980, 1510, 870, 1105]; // P&L rows really in lakhs
+    const cashRow = [29_770_953, 18_540_000]; // rupees, two periods
+    expect(decideScale({ rowTexts: ["Cash and Bank balances"], tableTexts: ["(₹ in Lakhs)"], tableRaws: [...lakhTable, ...cashRow], rowRaws: cashRow, model: "Lakh" })).toEqual({
+      scale: "Rupees",
+      by: "size",
+    });
+    // The P&L rows of the same table keep the heading's lakhs
+    expect(decideScale({ rowTexts: ["Net Revenue"], tableTexts: ["(₹ in Lakhs)"], tableRaws: lakhTable, rowRaws: [1240, 980], model: "Cr" })).toEqual({ scale: "Lakh", by: "table" });
+    // Never "thousands" by elimination for large figures
+    expect(decideScale({ rowTexts: ["Cash"], rowRaws: [29_770_953], model: "Bn" }).scale).toBe("Rupees");
+  });
   it("small figures with no words keep the model's tag", () => {
     expect(decideScale({ rowTexts: ["Revenue"], tableRaws: [12.4, 9.8, 15.1], model: "Cr" })).toEqual({ scale: "Cr", by: "model" });
     expect(decideScale({ rowTexts: ["Revenue"], tableRaws: [1240.5, 980.2, 1510.7], model: "Lakh" })).toEqual({ scale: "Lakh", by: "model" });

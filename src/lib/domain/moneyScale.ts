@@ -72,10 +72,20 @@ export function decideScale(o: {
   documentScale?: MoneyScale | null;
   /** The table's raw money figures, for the size rule (Excel only) */
   tableRaws?: number[];
+  /** This row's own raw figures: a scale must be believable for them too (a rupee row under a lakh heading) */
+  rowRaws?: number[];
   model: MoneyScale | null;
 }): { scale: MoneyScale; by: ScaleSource } {
   const raws0 = o.tableRaws ?? [];
-  const ok = (s: MoneyScale) => !raws0.length || believable(s, raws0);
+  const own = o.rowRaws ?? [];
+  const ok = (s: MoneyScale) => (!raws0.length || believable(s, raws0)) && (!own.length || believable(s, own));
+  // Figures in the millions are rupees, however few there are (a balance row with one or two periods).
+  const big = (xs: number[]) => xs.length > 0 && median(xs) >= 1_000_000;
+  if (own.length && big(own) && !believable(oneScale(o.rowTexts) ?? "Cr", own)) {
+    // The row's own size wins over any heading that would make it impossible.
+    const words = [oneScale(o.rowTexts), oneScale(o.tableTexts ?? []), o.documentScale ?? null].find((s): s is MoneyScale => !!s && believable(s, own));
+    return words ? { scale: words, by: "table" } : { scale: "Rupees", by: "size" };
+  }
   const row = oneScale(o.rowTexts);
   if (row && ok(row)) return { scale: row, by: "row" };
   const table = oneScale(o.tableTexts ?? []);
@@ -89,9 +99,12 @@ export function decideScale(o: {
     // Figures in the millions are rupees (paise from formulas allowed); in the lakhs, only when mostly whole numbers.
     if (median >= 1_000_000 || (median >= 100_000 && whole >= 0.5)) return { scale: "Rupees", by: "size" };
   }
-  // The model's tag, unless it too implies impossible figures (then the smallest believable scale).
+  // The model's tag, unless it too implies impossible figures. Then: rupees for figures in the lakhs or more (never
+  // "thousands" by elimination: that turned a rupee cash row into ₹1,000s of Cr), else the largest believable scale.
   const model = o.model ?? "Cr";
   if (ok(model)) return { scale: model, by: "model" };
+  const all = [...raws0, ...own];
+  if (all.length && median(all) >= 100_000) return { scale: "Rupees", by: "size" };
   const fallback = (["Cr", "Mn", "Lakh", "Thousand", "Rupees"] as MoneyScale[]).find(ok) ?? "Rupees";
   return { scale: fallback, by: "size" };
 }

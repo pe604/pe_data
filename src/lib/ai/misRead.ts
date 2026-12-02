@@ -21,7 +21,7 @@ import {
   type ReadValue,
 } from "@/lib/domain/misHistory";
 import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
-import { believable, decideScale, oneScale, statedScale } from "@/lib/domain/moneyScale";
+import { believable, decideScale, oneScale, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
 import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
 import { execFile } from "node:child_process";
@@ -44,6 +44,11 @@ export interface DraftRow {
   kind: LineKind;
   values: ReadValue[];
   flags: string[];
+  /**
+   * How a money row's unit was decided (SPEC §15.17, 2026-12-02): from the file's words or figures, or the model's
+   * guess. Only a guess may be converted to match other files on save.
+   */
+  scaleBy?: ScaleSource;
 }
 
 export interface MisReadDraft {
@@ -252,7 +257,8 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       .filter((r) => r.unit === "money")
       .flatMap((r) => cols.filter((c) => !colScale.has(c.col.toUpperCase())).map((c) => cellNumber(sheets, t.sheet, r.row, c.col)).filter((n): n is number => n !== null));
     t.rows.forEach((r, ri) => {
-      const decided = r.unit === "money" ? decideScale({ rowTexts: words(r.row), tableTexts, tableRaws, model: r.scale }) : null;
+      const rowRaws = cols.filter((c) => !colScale.has(c.col.toUpperCase())).map((c) => cellNumber(sheets, t.sheet, r.row, c.col)).filter((n): n is number => n !== null);
+      const decided = r.unit === "money" ? decideScale({ rowTexts: words(r.row), tableTexts, tableRaws, rowRaws, model: r.scale }) : null;
       const spec: RowSpec = { ...r, scale: decided ? decided.scale : r.scale, section: t.section.trim(), label: r.label.trim() };
       const values: ReadValue[] = [];
       for (const c of cols) {
@@ -273,6 +279,7 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
         kind: spec.kind,
         values,
         flags: monthsVsTotals(spec.kind, values, fmtFor(spec)),
+        ...(decided ? { scaleBy: decided.by } : {}),
       });
     });
   });
@@ -426,7 +433,8 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
   // Money scale by code (SPEC §15.17, 2026-12-02): the row's label, then the document's stated unit, then the model.
   const documentScale = statedScale(text);
   const rows: DraftRow[] = specs.map((spec) => {
-    const s: typeof spec = spec.unit === "money" ? { ...spec, scale: decideScale({ rowTexts: [spec.label], documentScale, model: spec.scale }).scale } : spec;
+    const decided = spec.unit === "money" ? decideScale({ rowTexts: [spec.label], documentScale, model: spec.scale }) : null;
+    const s: typeof spec = decided ? { ...spec, scale: decided.scale } : spec;
     const own = lineKey(s.label.split(" – ").pop() ?? s.label);
     const occurrence = seen.get(own) ?? 0;
     seen.set(own, occurrence + 1);
@@ -470,6 +478,7 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
       kind: s.kind,
       values,
       flags: [...monthsVsTotals(s.kind, values, fmtFor(s)), ...flags],
+      ...(decided ? { scaleBy: decided.by } : {}),
     };
   });
   return finish("pdf", rows);
@@ -549,7 +558,8 @@ async function readImageOnce(image: ImageInput, fileName: string, companyName: s
   map.tables.forEach((t, ti) =>
     t.rows.forEach((r, ri) => {
       // Money scale by code (SPEC §15.17, 2026-12-02): an image has no text layer, so the row's label, else the model.
-      const scale = r.unit === "money" ? decideScale({ rowTexts: [r.label], model: r.scale }).scale : r.scale;
+      const decided = r.unit === "money" ? decideScale({ rowTexts: [r.label], model: r.scale }) : null;
+      const scale = decided ? decided.scale : r.scale;
       const spec: RowSpec = { ...r, scale, section: t.section.trim(), label: r.label.trim() };
       const values: ReadValue[] = [];
       for (const v of r.values) {
@@ -557,7 +567,7 @@ async function readImageOnce(image: ImageInput, fileName: string, companyName: s
         if (n === null || !isPeriodKey(v.period) || values.some((x) => x.period === v.period)) continue;
         values.push({ period: v.period, value: toStored(n, spec), raw: v.raw });
       }
-      rows.push({ ref: `T${ti}R${ri}`, entity: t.entity.trim(), section: spec.section, label: spec.label, unit: lineUnit(spec), unitLabel: spec.unit === "number" ? spec.unitLabel : null, kind: spec.kind, values, flags: [] });
+      rows.push({ ref: `T${ti}R${ri}`, entity: t.entity.trim(), section: spec.section, label: spec.label, unit: lineUnit(spec), unitLabel: spec.unit === "number" ? spec.unitLabel : null, kind: spec.kind, values, flags: [], ...(decided ? { scaleBy: decided.by } : {}) });
     }),
   );
   return rows;

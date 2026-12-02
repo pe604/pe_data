@@ -439,7 +439,18 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           // Most of the row (60%) off by one power of ten: the rest are zeros or restated figures that happen to match.
           const counts = [...new Set(off.map((x) => x.f))].map((f) => ({ f, n: off.filter((x) => x.f === f).length })).sort((a, b) => b.n - a.n);
           const f = counts[0] && counts[0].n >= 0.6 * known.length ? counts[0].f : null;
-          if (f) {
+          // Only the model's guess is converted to match (2026-12-02). A unit code read from the file's own words or
+          // figures is kept as read and the disagreement goes to a person: a correct file is never bent to match an
+          // earlier wrong one (Theater: one misread statement made every MIS cash figure 1,000x too big).
+          const guessed = !r.scaleBy || r.scaleBy === "model";
+          if (f && !guessed) {
+            await upsertIssue(tx, companyId, `UNIT:${line.id}:${fileId}`, {
+              kind: "UNIT",
+              lineId: line.id,
+              detail: { fileName: file.originalName, row: r.label, factor: f, periods: off.map((x) => x.v.period) },
+            });
+            sum.issues++;
+          } else if (f) {
             r.values = r.values.map((v) => ({ ...v, value: v.value / f }));
             r.flags = [...r.flags, `Converted: the file's figures were ${f >= 1 ? `${f}x` : `1/${Math.round(1 / f)}`} the other files', in another unit.`];
           } else if (off.length) {
