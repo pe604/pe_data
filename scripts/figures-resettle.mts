@@ -5,7 +5,7 @@
 import "dotenv/config";
 import { systemUser } from "../src/lib/auth/session";
 import { db } from "../src/lib/db";
-import { quietFlag, sameName, stdFor } from "../src/lib/domain/figures";
+import { quietFlag, sameName, sameNameApart, stdFor } from "../src/lib/domain/figures";
 import type { LineKind, LineUnit } from "../src/lib/domain/misHistory";
 import { mergeLineInto, settleMany, tidyLines } from "../src/lib/mis/store";
 
@@ -71,6 +71,14 @@ try {
     const after = await db.misIssue.count({ where: { companyId: c.id, status: "OPEN" } });
     if (merged) console.log(`  ${merged} lines merged (same name)`);
     console.log(`${c.name}: ${pairs.length} line-periods re-settled; open issues ${before} -> ${after} (${quiet} reader notes closed)`);
+    // The check (2026-12-02): every same-named pair still kept apart, and why. Over 25% apart is a different measure
+    // (CASE vs AMC, production vs sales); anything else listed here is a split that should not be.
+    const left = await db.misLine.findMany({ where: { companyId: c.id }, include: { values: { select: { period: true, value: true } } } });
+    const apart = sameNameApart(left.map((l) => ({ ...l, values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])) })));
+    for (const p of apart) {
+      const verdict = p.apart > 0.25 ? "different measures, kept apart" : "SHOULD HAVE JOINED";
+      console.log(`  same name kept apart: "${p.a.label}" (${p.a.section || "-"} / ${p.b.section || "-"}, ${p.a.unit}/${p.b.unit}, ${p.a.kind}/${p.b.kind}), ${Math.round(p.apart * 100)}% apart: ${verdict}`);
+    }
   }
 } finally {
   await db.$disconnect();
