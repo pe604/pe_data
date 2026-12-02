@@ -6,6 +6,7 @@
 //   npx tsx --conditions=react-server scripts/figures-fill.mts --company "Mokobara" --dry-run     (gaps and files only)
 //   npx tsx --conditions=react-server scripts/figures-fill.mts --company "Mokobara|Theater" --cap 2
 //   npx tsx --conditions=react-server scripts/figures-fill.mts --all --cap 8 --skip "Kimbal|Smallcase|SriChakra"
+//   ... --all --shard 1/4 (and 2/4, 3/4, 4/4 in three more terminals): side by side, never two on one company
 // Back up first: npx tsx scripts/db-data.mts export backup/before-fill.json
 // Prints file names, quarters, counts and costs only: never figures or labels from a file.
 import "dotenv/config";
@@ -29,6 +30,8 @@ const all = process.argv.includes("--all");
 const dry = process.argv.includes("--dry-run");
 const only = arg("company");
 const cap = Number(arg("cap") ?? "2");
+// --shard 2/4: the second of four slices of the companies, so four terminals can run side by side, never two on one company.
+const shard = /^(\d+)\/(\d+)$/.exec(arg("shard") ?? "");
 const skip = new Set((arg("skip") ?? "").split("|").map((s) => s.trim().toLowerCase()).filter(Boolean));
 if (!all && !only) {
   console.error('Usage: --company "<name>[|<name>]" or --all [--skip "<a>|<b>"] [--cap <US$>] [--dry-run]');
@@ -43,7 +46,7 @@ try {
   const names = only ? new Set(only.split("|").map((s) => s.trim().toLowerCase()).filter(Boolean)) : null;
   const companies = (await db.company.findMany({ where: { status: "INVESTED" }, select: { id: true, name: true }, orderBy: { name: "asc" } })).filter(
     (c) => (!names || names.has(c.name.toLowerCase())) && !skip.has(c.name.toLowerCase()),
-  );
+  ).filter((_, i) => !shard || i % Number(shard[2]) === Number(shard[1]) - 1);
   if (!companies.length) throw new Error("No such Invested company");
   for (const c of companies) {
     const files: FillFile[] = (
