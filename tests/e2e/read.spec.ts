@@ -38,20 +38,20 @@ test("AI view: the column with all six stages, set priority to see, the filter, 
   }
   await expect(rowOf(page, "Kestrel Foods").getByRole("button", { name: "AI view for Kestrel Foods: no read yet" })).toBeVisible();
 
-  // The team sets first: hidden until a priority is set, shown once it is (SPEC §17.9)
+  // Shown on every deal, priority or not (SPEC §17.9, 2026-12-02); setting a priority changes nothing in the cell
   const garnet = rowOf(page, "Garnet Labs");
-  await expect(garnet.locator(".av-cell")).toHaveText("Set priority to see");
-  await expect(garnet.locator(".av-chip")).toHaveCount(0);
+  await expect(garnet.locator(".av-chip")).toHaveText("High");
+  await expect(garnet.locator(".av-cell")).not.toContainText("Set priority to see");
   await garnet.getByRole("combobox", { name: "Priority for Garnet Labs" }).selectOption("5");
   await expect(garnet.locator(".av-chip")).toHaveText("High");
   await garnet.getByRole("combobox", { name: "Priority for Garnet Labs" }).selectOption("");
-  await expect(garnet.locator(".av-cell")).toHaveText("Set priority to see");
+  await expect(garnet.locator(".av-chip")).toHaveText("High");
 
   // No sort uses the AI view
   const sorts = await page.getByRole("combobox", { name: "Sort" }).locator("option").allTextContents();
   expect(sorts.filter((s) => /AI view|read|stage, ai/i.test(s))).toEqual([]);
 
-  // The AI view filter: six stages and "No read"; a hidden view is not revealed by it
+  // The AI view filter: six stages and "No read"; a deal with no priority is matched like any other
   await page.getByRole("button", { name: "AI view", exact: true }).click();
   await page.getByRole("checkbox", { name: "Unsure" }).check();
   await expect(page.locator("table.grid tbody tr")).toHaveCount(1);
@@ -60,7 +60,7 @@ test("AI view: the column with all six stages, set priority to see, the filter, 
   await page.getByRole("checkbox", { name: "Unsure" }).uncheck();
   await page.getByRole("checkbox", { name: "High", exact: true }).check();
   await expect(page.locator("table.grid tbody")).toContainText(VOLTARIS);
-  await expect(page.locator("table.grid tbody")).not.toContainText("Garnet Labs");
+  await expect(page.locator("table.grid tbody")).toContainText("Garnet Labs");
   await page.getByRole("checkbox", { name: "High", exact: true }).uncheck();
   await page.getByRole("checkbox", { name: "No read" }).check();
   await expect(page.locator("table.grid tbody")).toContainText("Kestrel Foods");
@@ -122,9 +122,11 @@ test("read: the Read tab, in order, as text, with the team's priority beside the
   await expect(tab).toContainText(/small qualified vendor marked as checked/i);
   await page.keyboard.press("Escape");
 
-  // A company whose priority is unset: the research shows, the AI view does not
+  // A company whose priority is unset: the AI view shows, with the team's priority marked as not set
   await rowOf(page, "Garnet Labs").locator(".av-cell").click();
-  await expect(page.locator(".dbody").getByRole("region", { name: "AI view" })).toHaveText("Set priority to see");
+  const garnetView = page.locator(".dbody").getByRole("region", { name: "AI view" });
+  await expect(garnetView.locator(".av-chip")).toHaveText("High");
+  await expect(garnetView).toContainText("Team priority not set · AI view High");
   await expect(page.locator(".dbody").getByRole("heading", { name: "What was found" })).toBeVisible();
 });
 
@@ -211,7 +213,7 @@ test("thesis: how the AI view works, and the Second look list", async ({ page })
   await expect(list.locator("tr", { hasText: "Aster Ceramics" })).toContainText("AI view is higher than the team's priority");
   await expect(list.locator("tr", { hasText: "Fjord Foods" })).toContainText("The AI could not judge this");
   await expect(list.locator("tr", { hasText: "Ember Robotics" })).toContainText("A fact may block this deal");
-  // The AI view below the team's priority is never listed (Dune P1, Low), nor a hidden one (Garnet)
+  // The AI view below the team's priority is never listed (Dune P1, Low), nor one with no priority to compare (Garnet)
   await expect(list).not.toContainText("Dune Textiles");
   await expect(list).not.toContainText("Garnet Labs");
   await expect(list).not.toContainText(VOLTARIS);

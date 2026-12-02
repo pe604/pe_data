@@ -171,9 +171,9 @@ describe("the AI view: a filter, never a sort; and the highlights filter (SPEC ย
     // The default order follows the team's priority whatever the AI view says.
     expect(names(sortRows(read, "priority", "2026-06-01"))).toBe("CABD");
   });
-  it("filters by AI view on Pipeline and Rejected; a hidden view (priority unset) is never revealed by it", () => {
+  it("filters by AI view on Pipeline and Rejected, priority or not (SPEC ยง17.9, 2026-12-02)", () => {
     expect(names(applyFilters(read, { ...emptyFilters(), view: ["VERY_HIGH"] }))).toBe("C");
-    expect(names(applyFilters(read, { ...emptyFilters(), view: ["HIGH"] }))).toBe(""); // D's view is hidden
+    expect(names(applyFilters(read, { ...emptyFilters(), view: ["HIGH"] }))).toBe("D"); // D has no priority: still matched
     expect(names(applyFilters(read, { ...emptyFilters(), view: [NO_READ] }))).toBe("B");
     expect(names(applyFilters(read, { ...emptyFilters(), view: ["LOW", NO_READ] }))).toBe("AB");
     expect(filtersForTab("pipeline")).toContain("view");
