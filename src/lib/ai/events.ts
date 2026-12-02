@@ -9,7 +9,7 @@ import { aiProvider } from "./provider";
 // The events scan's AI filter (SPEC §15.14). Text only, cheap model, data_collection deny (set by the provider).
 // Never log the items or the model's output.
 
-const MODEL = "google/gemini-2.5-flash";
+const MODEL = "google/gemini-3.5-flash";
 
 export type EventCandidate = RawItem & { key: string; source: "NEWS" | "LINKEDIN" | "LISTING"; listing?: ListingItem };
 

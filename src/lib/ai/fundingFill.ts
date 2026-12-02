@@ -6,7 +6,7 @@ import { webSearchJson } from "./provider";
 // Fills a funding round's gaps from a web search (SPEC §15.16): public news only, the cheap model, about US$0.01 a
 // round. Code checks every field against the results (fillPatch). Never log the results or the answer.
 
-const MODEL = "google/gemini-2.5-flash";
+const MODEL = "google/gemini-3.5-flash";
 
 const answer = z.object({
   company: z.string(),

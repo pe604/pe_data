@@ -6,7 +6,7 @@ import { aiProvider } from "./provider";
 // Reads funding deals from news headlines (SPEC §15.16). Headlines only, a cheap model, data_collection deny (set by
 // the provider). Never log the headlines or the output.
 
-const MODEL = "google/gemini-2.5-flash";
+const MODEL = "google/gemini-3.5-flash";
 
 const answer = z.object({
   deals: z.array(
