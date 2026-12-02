@@ -879,8 +879,9 @@ Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
 - **Second look** (pure function `secondLook`, unit-tested). A Pipeline company with a read is listed when any of these holds:
   - the AI view is two or more steps above the team's priority (`priority - viewStep >= 2`): "AI view is higher than the team's priority";
   - the stage is UNSURE: "The AI could not judge this";
-  - the stage is ON_HOLD and the priority is 1 or 2: "A fact may block this deal".
-  Nothing is listed when the AI view is below the team's priority. The list never changes a priority.
+  - the stage is ON_HOLD and the priority is 1 or 2: "A fact may block this deal";
+  - the stage is HIGH or VERY_HIGH and no priority is set: "AI view is high, team priority not set", so a person sets one (2026-12-03).
+  Nothing is listed when the AI view is below the team's priority. The list never changes a priority. While `HIDE_VIEW_UNTIL_PRIORITY` hides the view of a deal with no priority, that deal is not listed either. No rule counts how many deals hold a stage.
 - **Team scores are withdrawn** (2026-11-28): there is no score to adjust. `setReadInput`, `removeReadInput` and their UI go. `FitInput` rows stay in the database, unread. The small qualified vendor check (§17.8) stays.
 
 ### 17.10 Where it shows

@@ -93,19 +93,21 @@ export function viewStep(stage: ViewStage): number | null {
 /** Whether the AI view is hidden because the team has not set a priority yet (SPEC §17.9). */
 export const viewHidden = (priority: number | null | undefined) => HIDE_VIEW_UNTIL_PRIORITY && (priority === null || priority === undefined);
 
-export const SECOND_LOOK = ["HIGHER", "UNSURE", "ON_HOLD"] as const;
+export const SECOND_LOOK = ["HIGHER", "UNSURE", "ON_HOLD", "NO_PRIORITY"] as const;
 export type SecondLook = (typeof SECOND_LOOK)[number];
 export const SECOND_LOOK_LABELS: Record<SecondLook, string> = {
   HIGHER: "AI view is higher than the team's priority",
   UNSURE: "The AI could not judge this",
   ON_HOLD: "A fact may block this deal",
+  NO_PRIORITY: "AI view is high, team priority not set",
 };
 
 /**
  * Why a deal is on the Second look list, or null (SPEC §17.9). A Pipeline company with a read, whose AI view is
- * shown: the view two or more steps above the team's priority, an Unsure view, or On hold at priority 1 or 2. Nothing
- * is listed when the AI view is below the team's priority, and the list never changes a priority. While the priority
- * is unset the view is hidden (§17.9), so the deal is not listed either.
+ * shown: the view two or more steps above the team's priority, an Unsure view, On hold at priority 1 or 2, or High or
+ * Very high with no priority set (2026-12-03), so a person sets one. Nothing is listed when the AI view is below the
+ * team's priority, and the list never changes a priority. While `HIDE_VIEW_UNTIL_PRIORITY` hides the view of a deal
+ * with no priority, that deal is not listed either. No rule counts how many deals hold a stage.
  */
 export function secondLook(row: { status: string; priority: number | null; stage: ViewStage | null }): SecondLook | null {
   if (row.status !== "PIPELINE" || !row.stage || viewHidden(row.priority)) return null;
@@ -113,6 +115,7 @@ export function secondLook(row: { status: string; priority: number | null; stage
   if (step !== null && row.priority !== null && row.priority - step >= 2) return "HIGHER";
   if (row.stage === "UNSURE") return "UNSURE";
   if (row.stage === "ON_HOLD" && row.priority !== null && row.priority <= 2) return "ON_HOLD";
+  if ((row.stage === "HIGH" || row.stage === "VERY_HIGH") && row.priority === null) return "NO_PRIORITY";
   return null;
 }
 

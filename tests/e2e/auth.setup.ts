@@ -119,7 +119,7 @@ async function resetTestDb() {
   await db.query(`update "Company" set "activeReadId" = 'e2e-read' where id = 'e2e-voltaris'`);
   // One pipeline company per stage (no theme, no deck), for the AI view column, the filter and the Second look list:
   // Aster P5 Very high (listed: higher than the team), Cobalt P3 Medium, Dune P1 Low (below the team: not listed),
-  // Ember P2 On hold (listed), Fjord P4 Unsure (listed), Garnet with no priority (its view is hidden).
+  // Ember P2 On hold (listed), Fjord P4 Unsure (listed), Garnet High with no priority (listed: high, priority not set).
   const stages: [string, string, number | null, Stage][] = [
     ["e2e-aster", "Aster Ceramics", 5, "VERY_HIGH"],
     ["e2e-cobalt", "Cobalt Couriers", 3, "MEDIUM"],
