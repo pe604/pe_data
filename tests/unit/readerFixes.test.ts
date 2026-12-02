@@ -88,3 +88,30 @@ describe("split and join use the same 25% yardstick", () => {
     expect(left[0]?.apart).toBeGreaterThan(0.25);
   });
 });
+
+import { whyApart } from "@/lib/domain/figures";
+
+describe("the check says why same-named lines are apart (2026-12-03)", () => {
+  const ln = (id: string, values: Record<string, number>, unit = "INR_CR", kind = "FLOW", std: string | null = null) => ({ id, label: "LT/CT meters", unit, kind, entity: "", std, values });
+  it("a count and a ₹ figure that never share a period are different measures, not a missed join", () => {
+    const units = ln("a", { "FY25-Q1": 1200 }, "COUNT");
+    const rev = ln("b", { "FY26-Q1": 14.2 });
+    expect(whyApart(units, rev)).toMatch(/different units/);
+    expect(sameNameApart([units, rev])[0]?.shared).toBe(0);
+  });
+  it("a stock and a flow are different measures", () => {
+    expect(whyApart(ln("a", { "FY26-Q1": 5 }, "INR_CR", "STOCK"), ln("b", { "FY26-Q2": 5 }))).toMatch(/different kinds/);
+  });
+  it("joins clashing standard tags when the figures are the same figure in 2+ periods", () => {
+    const lodr = ln("a", { "FY25-Q4": 41.2, "FY26-Q1": 38.9, "FY26-Q2": 44.0 }, "INR_CR", "FLOW", "TOTAL_EXP");
+    const mis = ln("b", { "FY26-Q1": 38.9, "FY26-Q2": 44.0, "FY26-Q3": 47.1 }, "INR_CR", "FLOW", "OPEX");
+    expect(sameNameTwin([lodr, mis])).not.toBeNull();
+    expect(whyApart(lodr, mis)).toBeNull();
+  });
+  it("keeps clashing standard tags apart when they share one period or fewer", () => {
+    const a = ln("a", { "FY26-Q1": 38.9 }, "INR_CR", "FLOW", "TOTAL_EXP");
+    const b = ln("b", { "FY26-Q1": 38.9, "FY26-Q2": 44 }, "INR_CR", "FLOW", "OPEX");
+    expect(sameNameTwin([a, b])).toBeNull();
+    expect(whyApart(a, b)).toMatch(/different standard lines/);
+  });
+});

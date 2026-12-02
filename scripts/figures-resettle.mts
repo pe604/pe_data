@@ -76,8 +76,8 @@ try {
     const left = await db.misLine.findMany({ where: { companyId: c.id }, include: { values: { select: { period: true, value: true } } } });
     const apart = sameNameApart(left.map((l) => ({ ...l, values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])) })));
     for (const p of apart) {
-      const verdict = p.apart > 0.25 ? "different measures, kept apart" : "SHOULD HAVE JOINED";
-      console.log(`  same name kept apart: "${p.a.label}" (${p.a.section || "-"} / ${p.b.section || "-"}, ${p.a.unit}/${p.b.unit}, ${p.a.kind}/${p.b.kind}), ${Math.round(p.apart * 100)}% apart: ${verdict}`);
+      const verdict = p.why ? `kept apart: ${p.why}` : "SHOULD HAVE JOINED";
+      console.log(`  same name: "${p.a.label}" (${p.a.section || "-"} / ${p.b.section || "-"}, std ${p.a.std ?? "-"}/${p.b.std ?? "-"}, ${p.shared} shared periods): ${verdict}`);
     }
   }
 } finally {
