@@ -53,3 +53,38 @@ describe("the page opens on the view the files cover", () => {
     expect(defaultGrain([rev({ FY25: 10, FY26: 12, "FY27-H1": 7, "FY26-Q4": 3 })], "2026-12")).toBe("Y");
   });
 });
+
+import { sameNameTwin } from "@/lib/domain/figures";
+
+describe("the same name kept twice is joined; different measures stay apart", () => {
+  const ln = (id: string, label: string, values: Record<string, number>) => ({ id, label, unit: "INR_CR", kind: "FLOW", entity: "", std: null, values });
+  it("joins People split by a restatement (21.33 vs 21.26)", () => {
+    const old = ln("a", "People", { "FY25-Q3": 19.53, "FY25-Q4": 19.8, "FY26-Q1": 21.33, "FY26-Q2": 21.91, "FY26-Q3": 24.96 });
+    const neu = ln("b", "People", { "FY26-Q1": 21.26, "FY26-Q2": 22.04, "FY26-Q3": 25.3, "FY26-Q4": 24.56, "FY27-Q1": 26.47, "FY27-Q2": 26.3 });
+    expect(sameNameTwin([old, neu])?.map((x) => x.id)).toEqual(["a", "b"]);
+  });
+  it("keeps CASE People and AMC People apart", () => {
+    const caseP = ln("a", "People", { "FY26-Q1": 21.26, "FY26-Q2": 22.04 });
+    const amcP = ln("b", "People", { "FY26-Q1": 3.2, "FY26-Q2": 3.4 });
+    expect(sameNameTwin([caseP, amcP])).toBeNull();
+  });
+});
+
+import { apartBy, sameNameApart } from "@/lib/domain/figures";
+
+describe("split and join use the same 25% yardstick", () => {
+  const ln = (id: string, label: string, values: Record<string, number>) => ({ id, label, unit: "INR_CR", kind: "FLOW", entity: "", std: null, values });
+  it("joins a series restated by up to 25% on every shared period", () => {
+    const a = ln("a", "Fixed Costs", { "FY26-Q1": 26.38, "FY26-Q2": 27.45, "FY26-Q3": 31.25 });
+    const b = ln("b", "Fixed Costs", { "FY26-Q1": 30.3, "FY26-Q2": 32.6, "FY26-Q3": 37.2, "FY26-Q4": 37.3 }); // ~15-19% higher (AMC folded in)
+    expect(apartBy(a.values, b.values)).toBeLessThan(0.25);
+    expect(sameNameTwin([a, b])).not.toBeNull();
+  });
+  it("lists what is still apart, with how far", () => {
+    const a = ln("a", "1 Phase meters (RF)", { "FY26-Q1": 1260485, "FY26-Q2": 1991416 });
+    const b = ln("b", "1 Phase meters (RF)", { "FY26-Q1": 291.24, "FY26-Q2": 461.2 });
+    const left = sameNameApart([a, b]);
+    expect(left).toHaveLength(1);
+    expect(left[0]?.apart).toBeGreaterThan(0.25);
+  });
+});
