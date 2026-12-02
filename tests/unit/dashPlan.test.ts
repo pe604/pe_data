@@ -12,7 +12,7 @@ import {
   monthsOf,
   periodBefore,
   planZ,
-  type DashPlan,
+  type DashPlanInput,
   type Metric,
 } from "@/lib/domain/dashPlan";
 import type { StatementLine } from "@/lib/domain/statements";
@@ -40,7 +40,7 @@ const metric = (p: Partial<Metric>): Metric => ({ id: "m", label: "M", as: "VALU
 
 describe("dashboard plan: code checks the model's plan (SPEC §15.17 phase 3)", () => {
   it("keeps only items that name lines the company has, with units that make sense", () => {
-    const raw: DashPlan = {
+    const raw: DashPlanInput = {
       business: "Sells luggage online and in stores.",
       metrics: [
         metric({ id: "rev", label: "Revenue", line: "rev" }),

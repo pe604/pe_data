@@ -81,8 +81,10 @@ export function figure(l: LineData, period: string): { value: number; how: strin
  * The periods at a grain that the company has a figure for, saved or worked out, oldest first (SPEC §15.17): every
  * month, quarter or year from the earliest to the latest month any line covers, kept when at least one line has it.
  */
-export function periodsFor(grain: Grain, lines: LineData[]): string[] {
-  const ends = lines.flatMap((l) => Object.keys(l.values).map(endMonth)).filter((m): m is string => !!m);
+export function periodsFor(grain: Grain, lines: LineData[], upTo?: string): string[] {
+  // A period that ends after this month is a projection, whatever a file called it (2026-12-02: SriChakra's FY28
+  // and FY29 capacity roadmap showed as quarters and pushed the default range past every real figure).
+  const ends = lines.flatMap((l) => Object.keys(l.values).map(endMonth)).filter((m): m is string => !!m && (!upTo || m <= upTo));
   if (!ends.length) return [];
   const lo = Math.min(...ends.map(monthIndex)) - 11; // a year's figure reaches back 12 months
   const hi = Math.max(...ends.map(monthIndex));
@@ -93,7 +95,13 @@ export function periodsFor(grain: Grain, lines: LineData[]): string[] {
     if (all[all.length - 1] !== p && !all.includes(p)) all.push(p);
   }
   const money = lines.filter((l) => l.kind !== "RATIO");
-  return all.filter((p) => money.some((l) => figure(l, p) !== null));
+  return all.filter((p) => (!upTo || (endMonth(p) ?? "") <= upTo) && money.some((l) => figure(l, p) !== null));
+}
+
+/** Whether a figure for this period can be an actual in a file uploaded in `asOf` (YYYY-MM): it ended by then. */
+export function isActualPeriod(period: string, asOf: string): boolean {
+  const end = endMonth(period);
+  return !end || end <= asOf;
 }
 
 /** The period `back` steps before p at its own grain: 2026-07 back 12 → 2025-07; FY27-Q2 back 4 → FY26-Q2. */
@@ -167,10 +175,13 @@ export interface Cell {
   issue: boolean;
 }
 
+/** A row's unit: a line's own, or a KPI's worked-out one (times, rupees per unit). */
+export type RowUnit = LineUnit | "TIMES" | "INR";
+
 export interface TableRow {
   id: string;
   label: string;
-  unit: LineUnit;
+  unit: RowUnit;
   unitLabel: string | null;
   kind: LineKind | "MARGIN";
   depth: number;
@@ -267,9 +278,18 @@ export function buildTable(
   ttm = false,
   /** Fold the company's own lines under one "More lines from the files" row, keeping these (and standard lines) */
   fold?: { keep: ReadonlySet<string> },
+  /** Revenue's parts as the plan names them: shown under Revenue + (as Screener's "Sales +") */
+  segments: readonly string[] = [],
 ): TableRow[] {
   const lines = all.filter((l) => tabOf(l) === tab);
   const kids = partsTree(all, periods);
+  const revLine = all.find((l) => l.std === "REV_OPS" && l.kind !== "RATIO");
+  if (revLine && segments.length) {
+    const segs = segments.filter((id) => id !== revLine.id && all.some((l) => l.id === id));
+    // A segment sits under revenue only, wherever the files' layout had put it.
+    for (const [p, cs] of kids) kids.set(p, cs.filter((c) => !segs.includes(c)));
+    kids.set(revLine.id, [...new Set([...(kids.get(revLine.id) ?? []), ...segs])]);
+  }
   const parentOf = new Map<string, string>();
   for (const [p, cs] of kids) for (const c of cs) parentOf.set(c, p);
   // An issue on a month shows on the quarter and year it falls in too.
@@ -420,7 +440,8 @@ export function buildTable(
   for (const l of ordered) if (!parentOf.has(l.id) && !ownedPct.has(l.id)) emit(l, 0);
   // Parts whose total sits in another tab still show here, at the top level.
   for (const l of ordered) if (parentOf.has(l.id) && !out.some((r) => r.id === l.id) && tabOf(all.find((x) => x.id === parentOf.get(l.id)) ?? l) !== tab) emit(l, 0);
-  if (!fold) return out;
+  const grouped = tab === "cf" ? groupCashFlow(out, periods, ttm) : out;
+  if (!fold) return grouped;
   // On view: standard lines and the KPIs picked, when they have figures in most of the range (revenue, EBITDA, PAT and
   // the balance sheet's key lines always); a row with only one or two figures folds away with the company's own lines.
   const filled = new Map(out.map((r) => [r.id, r.cells.filter((c) => c.value !== null).length]));
@@ -429,7 +450,145 @@ export function buildTable(
     ...all.filter((l) => l.std && (ALWAYS_SHOWN.has(l.std) || enough(l.id))).map((l) => l.id),
     ...[...fold.keep].filter(enough),
   ]);
-  return foldOwn(out, tab, keep);
+  return foldOwn(grouped, tab, keep);
+}
+
+/**
+ * Everything under one closed row ("All lines from the files (42) +"): the Business KPIs table keeps only the KPIs
+ * picked on view, and the rest of the files' lines one click away, never dumped on the page.
+ */
+export function foldAll(rows: TableRow[], id: string, label: (n: number) => string): TableRow[] {
+  const tops = rows.filter((r) => r.depth === 0 && r.kind !== "MARGIN").map((r) => r.id);
+  if (!tops.length) return [];
+  return [
+    { id, label: label(tops.length), unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 0, key: false, children: tops, parent: null, group: "", cells: (rows[0]?.cells ?? []).map(() => ({ value: null, how: null, issue: false })), ttm: null },
+    ...rows.map((r) => ({ ...r, depth: r.depth + 1, parent: r.depth === 0 && r.kind !== "MARGIN" ? id : r.parent })),
+  ];
+}
+
+// ─── Cash flow, as Screener ─────────────────────────────────────────────────
+
+type Activity = "op" | "inv" | "fin" | "net";
+const ACTIVITY_LABEL: Record<Exclude<Activity, "net">, string> = { op: "Cash from operating activities", inv: "Cash from investing activities", fin: "Cash from financing activities" };
+
+/** Which activity a cash flow line belongs to, from its label (and its section), or null. */
+export function activityOf(label: string, section = ""): Activity | null {
+  const t = `${lineKey(label)} ${lineKey(section)}`;
+  if (/net (increase|decrease|change)|net cash flow|cash and cash equivalents at the (end|beginning)|closing cash|opening cash/.test(t)) return "net";
+  if (/operating|operations|working capital|receivable|payable|inventor|taxes paid|income tax paid/.test(t)) return "op";
+  if (/investing|capex|capital expenditure|fixed assets|property plant|ppe|intangible|purchase of investments|sale of investments|fixed deposit/.test(t)) return "inv";
+  if (/financing|borrowing|loan|repayment|dividend|share capital|issue of shares|equity|interest paid|finance cost paid|lease/.test(t)) return "fin";
+  return null;
+}
+/** Whether a line is an activity's total ("Net cash from operating activities"). */
+const isActivityTotal = (label: string, a: Activity) => {
+  const t = lineKey(label);
+  const word = a === "op" ? "operat" : a === "inv" ? "invest" : "financ";
+  return a !== "net" && t.includes(word) && /^(net )?cash|cash (flow|generated|used)/.test(t) && !/before|changes in/.test(t);
+};
+
+/**
+ * The cash flow table as Screener shows it (SPEC §15.17): cash from operating, investing and financing activities,
+ * each opening (+) to its lines, then net cash flow and free cash flow. Built only from the lines the files give: an
+ * activity's total comes from its own line ("Net cash from operating activities", or the standard Cash from
+ * operations); an activity with lines but no total gets a heading row with no figures rather than a made-up sum. Net
+ * cash flow is worked out from the three totals when the files give none; free cash flow is operating cash less capex.
+ */
+export function groupCashFlow(rows: TableRow[], periods: string[], ttm = false): TableRow[] {
+  // The table as blocks: a top-level row with everything under it.
+  const blocks: TableRow[][] = [];
+  for (const r of rows) {
+    if (r.depth === 0 || !blocks.length) blocks.push([r]);
+    else blocks[blocks.length - 1]?.push(r);
+  }
+  const head = (b: TableRow[]) => b[0] as TableRow;
+  const act = new Map(blocks.map((b) => [b, head(b).id.endsWith(":cf") ? null : activityOf(head(b).label, head(b).group)]));
+  const totals = new Map<Activity, TableRow[]>();
+  for (const b of blocks) {
+    const h = head(b);
+    const a = act.get(b);
+    for (const k of ["op", "inv", "fin"] as const) {
+      if (totals.has(k)) continue;
+      if ((k === "op" && h.id && rows.some((x) => x.id === h.id) && h.label === "Cash from operations") || isActivityTotal(h.label, k)) {
+        totals.set(k, b);
+        act.set(b, k);
+        break;
+      }
+    }
+    if (a === "net" && !totals.has("net")) totals.set("net", b);
+  }
+  const members = (k: Activity) => blocks.filter((b) => act.get(b) === k && totals.get(k) !== b);
+  // Nothing to group (one stray capex line): left as it is.
+  const groupable = (["op", "inv", "fin"] as const).filter((k) => totals.has(k) || members(k).length >= 2);
+  if (!groupable.length) return rows;
+
+  const blank = periods.map(() => ({ value: null, how: null, issue: false }));
+  const nest = (b: TableRow[], parent: string): TableRow[] => b.map((r, i) => ({ ...r, depth: r.depth + 1, parent: i === 0 && r.kind !== "MARGIN" ? parent : r.parent }));
+  const out: TableRow[] = [];
+  const used = new Set<TableRow[]>();
+  for (const k of groupable) {
+    const t = totals.get(k);
+    const ms = members(k);
+    const top: TableRow = t ? { ...head(t), label: ACTIVITY_LABEL[k], key: true } : { id: `cf:${k}`, label: ACTIVITY_LABEL[k], unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 0, key: true, children: [], parent: null, group: "", cells: blank, ttm: null };
+    top.children = [...top.children, ...ms.map((b) => head(b).id)];
+    out.push(top, ...(t ? t.slice(1) : []));
+    for (const b of ms) {
+      out.push(...nest(b, top.id));
+      used.add(b);
+    }
+    if (t) used.add(t);
+  }
+  // Net cash flow: the files' own, else the three totals added up when all three are there.
+  const net = totals.get("net");
+  const tot = (k: Activity) => (totals.get(k) ? head(totals.get(k) as TableRow[]) : null);
+  const [op, inv, fin] = [tot("op"), tot("inv"), tot("fin")];
+  if (net) {
+    out.push(...net);
+    used.add(net);
+  } else if (op && inv && fin) {
+    const cells = periods.map((_, i) => {
+      const vs = [op, inv, fin].map((r) => r.cells[i]?.value ?? null);
+      return { value: vs.every((v) => v !== null) ? (vs as number[]).reduce((a, b) => a + b, 0) : null, how: "Operating + investing + financing", issue: false };
+    });
+    if (cells.some((c) => c.value !== null)) out.push({ id: "cf:net", label: "Net cash flow", unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 0, key: true, children: [], parent: null, group: "", cells, ttm: null });
+  }
+  // Everything else, as it was.
+  for (const b of blocks) if (!used.has(b)) out.push(...b);
+  // Free cash flow: operating cash less capex, when both are there.
+  const capex = rows.find((r) => /capex|capital expenditure|purchase of (property|fixed assets|ppe)/.test(lineKey(r.label)) && r.kind !== "MARGIN");
+  if (op && capex) {
+    const cells = periods.map((_, i) => {
+      const a = op.cells[i]?.value ?? null;
+      const c = capex.cells[i]?.value ?? null;
+      return { value: a !== null && c !== null ? a - Math.abs(c) : null, how: "Cash from operations less capex", issue: false };
+    });
+    const fcfTtm = ttm && op.ttm !== null && capex.ttm !== null ? op.ttm - Math.abs(capex.ttm) : null;
+    if (cells.some((c) => c.value !== null)) out.push({ id: "cf:fcf", label: "Free cash flow", unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 0, key: false, children: [], parent: null, group: "", cells, ttm: fcfTtm });
+  }
+  return out;
+}
+
+// ─── Columns that fit the screen ────────────────────────────────────────────
+
+/** Most columns a table shows at once (as Screener; the user scrolls back with the arrows): quarters and months 8, years 10. */
+export const MAX_COLS: Record<Grain, number> = { M: 8, Q: 8, Y: 10 };
+
+/**
+ * How many period columns fit a table of this width: the label column and the TTM column take their room, each
+ * period at least `col` px; never more than the grain's most, never fewer than 3.
+ */
+export function fitColumns(width: number, grain: Grain, label: number, col = 88, extra = 0): number {
+  if (!width) return MAX_COLS[grain];
+  const n = Math.floor((width - label - extra * col) / col);
+  return Math.max(3, Math.min(MAX_COLS[grain], n));
+}
+
+/** The window of periods on view: the latest `n`, moved `back` columns earlier; with where it starts. */
+export function windowOf<T>(all: T[], n: number, back: number): { items: T[]; start: number; back: number } {
+  const b = Math.max(0, Math.min(back, Math.max(0, all.length - n)));
+  const end = all.length - b;
+  const start = Math.max(0, end - n);
+  return { items: all.slice(start, end), start, back: b };
 }
 
 const ALWAYS_SHOWN = new Set(["REV_OPS", "EBITDA", "PAT", "NET_WORTH", "DEBT", "CASH"]);

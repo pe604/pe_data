@@ -668,6 +668,24 @@ equireRole() refuses every other page, action and file route (403), so nothing e
 - Rejection reason categories (still a non-goal after §17: a rejected company's theme comes from the company, not from its reason)
 - Details captured on Invest
 
+
+**Numbers page, Screener's layout and KPIs that fit the business (2026-12-02, Dushyant).** The page had become a data dump (one company showed about 150 KPI rows because no KPIs had been picked yet) and the tables gave the line names the width. Changes:
+- **Columns fit the screen.** A narrow label column (230 px on a wide screen, 190 on a laptop, 140 on a phone; long names wrap) and the periods sharing the rest, each at least 88 px: at most 8 quarters or months and 10 years at once, newest on the right, fewer when the screen is narrower (never fewer than 3). **‹ Earlier / Later ›** step back through the chosen range; TTM shows only with the latest quarter. Copy still copies the whole range.
+- **Revenue + opens to its segments** in the P&L (product, segment, channel or geography), as Screener's "Sales +". The plan names the segment lines; code keeps them only when they are ₹ Cr flow lines that add up to revenue within 15% in the latest period with figures, else no split is shown.
+- **Cash flow as Screener:** cash from operating, investing and financing activities on top, each opening (+) to its lines; then net cash flow (the files' own, else the three totals added) and free cash flow (operating cash less capex). An activity's total comes only from the files; an activity with lines but no total gets a heading row with no figures, never a made-up sum. A lone line (only capex) stays as it is.
+- **Business KPIs: a North Star and at most 5 more.** The strong model picks 3 to 6 KPIs from a playbook by business model (platform/AMC, lender, D2C, marketplace, SaaS, manufacturer, deeptech/defence, services); the first is the North Star. They show under the analyst's label, worked out by code, the North Star in bold, each figure's source on hover. Every other line from the files folds under one closed row, **All lines from the files (n) +**. KPIs are picked automatically when a company has none or its lines changed since (once per visit); **Pick KPIs again** stays.
+- **Key figures: eight cards at most.** Revenue, EBITDA, PAT, net debt (or borrowings, or cash), then the business KPIs.
+- **One bad reading doesn't kill a KPI.** A lone figure ten times off both neighbours (a unit read wrongly) is blanked for cards and charts; the table still shows it.
+- Later (not built): actual against the investment thesis and budget, as iLEVEL and Chronograph show it.
+
+**Empty quarters though the files were uploaded (2026-12-02, Dushyant).** Four reader rules left gaps. Fixed:
+- **History kept:** a read keeps every period ending within five years of the file's latest (it was 15 months). An MIS "till Sep 2026" that starts in April 2025 now fills every quarter from Q1 FY26.
+- **Same name in two tables of one file** (Kimbal: "1 Phase meters (RF)" under Production, Sales and Revenue): when a row reaches another section's line by name and an earlier row of the same file already wrote different figures there, it gets its own line in its own section. It used to be dropped ("the first is kept").
+- **Statements by short names** ("CFS", "SFS", "Consol FS", "Audit Report") count as statements for the source rules, not MIS.
+- **Per-month user counts** (MAU, MTU) are balances, not flows: a quarter is its last month, not the sum of three.
+- Fixes apply to files read from now on; `scripts/figures-rebuild.mts` re-reads a company's files (back up first).
+- **Projections are never figures** (SriChakra's FY28–FY29 capacity roadmap showed as quarters and blanked Key figures): the reader skips plan, target, forecast, guidance, roadmap and E/P/F/B columns; a figure for a period ending after the file's upload month is not saved; and the page never offers a period ending after the current month (Asia/Kolkata).
+
 ## 17. Thesis and analyst read
 
 - **Purpose:** the pipeline holds about 43 deals and no clear order to work them in. Each deal gets an **analyst read**: outside research, reasoning against the thesis, and an **AI view** of how soon a person should look at it, in words, with the sources shown. The AI view sits beside the team's own priority; it is never a number (§17.7).

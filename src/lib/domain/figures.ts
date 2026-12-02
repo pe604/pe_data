@@ -390,7 +390,9 @@ export function sameName(a: string, b: string): boolean {
 /** Statements (audited, Ind AS, financial statements) by name; result notes by file kind; the rest MIS. */
 export function sourceOfFile(fileName: string, fileKind: string): ReadSource {
   if (fileKind === "RESULT_NOTE") return "RESULT";
-  if (/financial statements?|financials|ind ?as|audited|annual report|balance sheet|statement of profit/i.test(fileName)) return "STATEMENT";
+  // Statements by their usual names, short ones included (2026-12-02): "CPPL CFS FY 25-26", "Case Platform Consol FS
+  // 24-25", "… Audit Report …" were read as MIS and lost to result notes and MIS on the source rules.
+  if (/financial statements?|financials|ind ?as|audited|audit report|annual report|balance sheet|statement of profit|\b(c|s)fs\b|\bconsol(idated)? fs\b|\bfs\b/i.test(fileName)) return "STATEMENT";
   return "MIS";
 }
 

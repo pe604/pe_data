@@ -4,7 +4,7 @@
 // figure; the model never supplies one. Pure and client-safe; unit-tested in tests/unit/dashPlan.test.ts.
 import { z } from "zod";
 import { lineKey, type LineUnit } from "./misHistory";
-import { buildRatios, endMonth, figure, grainOf, partsTree, periodBefore, YEAR_BACK, type Grain, type StatementLine } from "./statements";
+import { buildRatios, endMonth, figure, grainOf, partsTree, periodBefore, YEAR_BACK, type Grain, type StatementLine, type TableRow } from "./statements";
 
 /** How a metric is worked out: a line as is, or one line over another. */
 export const METRIC_AS = ["VALUE", "PCT", "TIMES", "PER_UNIT"] as const;
@@ -38,16 +38,22 @@ export const planZ = z.object({
   business: z.string().trim().max(400),
   metrics: z.array(metricZ).max(12),
   charts: z.array(chartZ).max(12),
+  /** Lines that split revenue (by product, segment, channel, geography): shown under Revenue + in the P&L, as Screener */
+  segments: z.array(idZ).max(8).default([]),
 });
+/** How many business KPIs a company gets: enough to read the business in a minute, not a data dump. */
+export const MAX_KPIS = 6;
 export type Metric = z.infer<typeof metricZ>;
 export type PlanChart = z.infer<typeof chartZ>;
 export type DashPlan = z.infer<typeof planZ>;
+/** A plan as the model or an old stored row gives it (segments may be missing). */
+export type DashPlanInput = z.input<typeof planZ>;
 
 /** The JSON schema the model answers in (strict: every field required, nulls where a field doesn't apply). */
 export const PLAN_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["business", "metrics", "charts"],
+  required: ["business", "metrics", "charts", "segments"],
   properties: {
     business: { type: "string", description: "How the company makes money, in one plain sentence" },
     metrics: {
@@ -66,6 +72,11 @@ export const PLAN_JSON_SCHEMA = {
           why: { type: "string", description: "Why it matters for this business, a few words" },
         },
       },
+    },
+    segments: {
+      type: "array",
+      items: { type: "string" },
+      description: "Line ids that split revenue from operations into its parts (product, segment, channel or geography), 2 to 8, ₹ Cr flow lines that together make up revenue; [] when there is no such split",
     },
     charts: {
       type: "array",
@@ -111,14 +122,14 @@ export function metricUnit(m: Metric, byId: ReadonlyMap<string, StatementLine>):
  * the total's unit; a trend charts a kept metric; one bridge, and only when revenue and PAT exist. At most 8 metrics
  * and 8 charts. Returns null when no metric survives.
  */
-export function checkPlan(raw: DashPlan, lines: StatementLine[]): { plan: DashPlan; dropped: number } | null {
+export function checkPlan(raw: DashPlanInput, lines: StatementLine[]): { plan: DashPlan; dropped: number } | null {
   const byId = new Map(lines.map((l) => [l.id, l]));
   let dropped = 0;
   const metrics: Metric[] = [];
   const ids = new Set<string>();
   for (const m of raw.metrics) {
     const ok = (() => {
-      if (ids.has(m.id) || metrics.length >= 8) return false;
+      if (ids.has(m.id) || metrics.length >= MAX_KPIS) return false;
       if (m.as === "VALUE") return !!m.line && byId.has(m.line);
       const n = byId.get(m.num ?? "");
       const d = byId.get(m.den ?? "");
@@ -159,7 +170,31 @@ export function checkPlan(raw: DashPlan, lines: StatementLine[]): { plan: DashPl
           : { ...c, metric: null, parts: [...new Set(c.parts)].filter((p) => p !== c.total) },
     );
   }
-  return { plan: { business: raw.business, metrics, charts }, dropped };
+  const segments = checkSegments(raw.segments ?? [], lines);
+  dropped += (raw.segments ?? []).length - segments.length;
+  return { plan: { business: raw.business, metrics, charts, segments }, dropped };
+}
+
+/**
+ * Revenue's parts as the plan names them, kept only when they are ₹ Cr flow lines the company has, are not a standard
+ * line, and add up to revenue (within 15%) in the latest period where revenue and at least two parts have figures.
+ * Fewer than two parts, or parts that don't add up, give none: a wrong split is worse than no split.
+ */
+export function checkSegments(ids: string[], lines: StatementLine[]): string[] {
+  const byId = new Map(lines.map((l) => [l.id, l]));
+  const rev = lines.find((l) => l.std === "REV_OPS" && l.kind !== "RATIO");
+  if (!rev) return [];
+  const parts = [...new Set(ids)].map((id) => byId.get(id)).filter((l): l is StatementLine => !!l && l.unit === "INR_CR" && l.kind === "FLOW" && !l.std && l.id !== rev.id);
+  if (parts.length < 2) return [];
+  const periods = [...new Set(parts.flatMap((l) => Object.keys(l.values)))].sort().reverse();
+  for (const p of periods) {
+    const r = figure(rev, p)?.value;
+    const vs = parts.map((l) => figure(l, p)?.value ?? null).filter((v): v is number => v !== null);
+    if (r == null || r <= 0 || vs.length < 2) continue;
+    const sum = vs.reduce((a, b) => a + b, 0);
+    return sum >= r * 0.85 && sum <= r * 1.15 ? parts.map((l) => l.id) : [];
+  }
+  return [];
 }
 
 /**
@@ -195,7 +230,7 @@ export function defaultPlan(lines: StatementLine[], periods: string[] = []): Das
     if (parts.length >= 2) charts.push({ type: "MIX", title: "Revenue mix", metric: null, total: rev.id, parts: parts.slice(0, 8), why: "" });
   }
   if (rev && std("PAT")) charts.push({ type: "BRIDGE", title: "Revenue to PAT", metric: null, total: null, parts: [], why: "" });
-  return { business: "", metrics, charts };
+  return { business: "", metrics, charts, segments: [] };
 }
 
 // ─── Figures ────────────────────────────────────────────────────────────────
@@ -226,6 +261,9 @@ export { periodBefore, YEAR_BACK };
 
 // ─── Key figures (Tier 1, the same for every company) ───────────────────────
 
+/** At most this many cards on top of the numbers page. */
+export const MAX_KEY_FIGURES = 8;
+
 export interface KeyFigure {
   id: string;
   label: string;
@@ -242,9 +280,9 @@ export interface KeyFigure {
 }
 
 /**
- * The key figures at the top of the page (SPEC §15.17, funds' "Tier 1"): revenue, EBITDA and its margin, PAT, cash,
- * net debt and net worth, then the company's own business KPIs from the plan. Each at the latest period in range that
- * has it; a figure the company doesn't have, or that is zero, is left out.
+ * The key figures at the top of the page (SPEC §15.17, funds' "Tier 1"): revenue, EBITDA, PAT and net debt (or
+ * borrowings, or cash), then the company's own business KPIs from the plan, eight cards at most. Each at the latest
+ * period in range that has it; a figure the company doesn't have, or that is zero, is left out.
  */
 export function keyFigures(lines: StatementLine[], periods: string[], grain: Grain, extra: Metric[] = []): KeyFigure[] {
   const std = (code: string) => lines.find((l) => l.std === code && l.kind !== "RATIO");
@@ -252,22 +290,21 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
     const l = std(code);
     return l ? { id: code.toLowerCase(), label, as: "VALUE", line: l.id, num: null, den: null, why: "" } : null;
   };
-  const rev = std("REV_OPS");
   const ebitda = std("EBITDA");
-  const metrics: Metric[] = [
+  // One row of cards a partner reads in seconds (as funds' "Tier 1"): four financials, then the business's own KPIs,
+  // at most eight in all. The rest is in the tables.
+  const money = [
     value("REV_OPS", "Revenue"),
-    value("EBITDA", "EBITDA"),
-    rev && ebitda ? { id: "ebitda_pct", label: "EBITDA margin", as: "PCT" as const, line: null, num: ebitda.id, den: rev.id, why: "" } : null,
+    ebitda ? value("EBITDA", "EBITDA") : null,
     value("PAT", "PAT"),
-    value("CASH", "Cash"),
-    std("NET_DEBT") ? value("NET_DEBT", "Net debt") : value("DEBT", "Borrowings"),
-    value("NET_WORTH", "Net worth"),
-    ...extra,
+    std("NET_DEBT") ? value("NET_DEBT", "Net debt") : std("DEBT") ? value("DEBT", "Borrowings") : value("CASH", "Cash"),
   ].filter((m): m is Metric => !!m);
+  const metrics: Metric[] = [...money, ...extra];
   const byId = new Map(lines.map((l) => [l.id, l]));
   const seen = new Set<string>();
   const out: KeyFigure[] = [];
   for (const m of metrics) {
+    if (out.length >= MAX_KEY_FIGURES) break;
     // A business KPI that repeats a standard figure above is left out.
     const sig = `${m.as}:${m.line ?? ""}:${m.num ?? ""}:${m.den ?? ""}`;
     if (seen.has(sig)) continue;
@@ -288,7 +325,7 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
       period: p,
       yoy: change(v, at(periodBefore(p, YEAR_BACK[grain])), unit),
       prev: grain === "Y" ? null : change(v, at(periodBefore(p, 1)), unit),
-      trend: periods.map((q) => at(q)),
+      trend: dropSpikes(periods.map((q) => at(q))),
     });
   }
   return out;
@@ -412,7 +449,7 @@ export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric
   const shown = new Set([std("REV_OPS")?.id, std("EBITDA")?.id, std("PAT")?.id, std("CASH")?.id, std("DEBT")?.id].filter(Boolean));
   for (const m of kpis) {
     if (m.as === "VALUE" && shown.has(m.line ?? "")) continue;
-    const s: ChartSeries = { label: m.label, values: periods.map((p) => metricValue(m, byId, p)) };
+    const s: ChartSeries = { label: m.label, values: dropSpikes(periods.map((p) => metricValue(m, byId, p))) };
     if (hasData(s)) out.push({ kind: "kpi", id: `kpi:${m.id}`, title: m.label, unit: metricUnit(m, byId), series: [s] });
   }
   return out;
@@ -425,7 +462,7 @@ export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric
  * Business KPIs table either way.
  */
 export function kpiUsable(m: Metric, byId: ReadonlyMap<string, StatementLine>, periods: string[]): boolean {
-  const vs = periods.map((p) => metricValue(m, byId, p));
+  const vs = dropSpikes(periods.map((p) => metricValue(m, byId, p)));
   const idx = vs.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0);
   if (idx.length < 2) return idx.length === 1 && idx[0] === periods.length - 1;
   const first = idx[0] ?? 0;
@@ -439,6 +476,59 @@ export function kpiUsable(m: Metric, byId: ReadonlyMap<string, StatementLine>, p
   }
   if (m.as === "PCT" && known.some((v) => v > 150)) return false;
   return true;
+}
+
+/**
+ * A lone figure ten times off both its neighbours (a unit read wrongly in one file: 2,086 thousand, then 32.3, then
+ * 2,150) is blanked for cards and charts, so one bad reading doesn't throw out a KPI. The tables still show it.
+ */
+export function dropSpikes(vs: (number | null)[]): (number | null)[] {
+  const known = vs.map((v, i) => (v === null || v === 0 ? -1 : i)).filter((i) => i >= 0);
+  const out = [...vs];
+  const off = (a: number, b: number) => {
+    const r = Math.abs(a) / Math.abs(b);
+    return r > 10 || r < 0.1;
+  };
+  for (let k = 0; k < known.length; k++) {
+    const i = known[k] ?? 0;
+    const v = vs[i] as number;
+    const before = k > 0 ? (vs[known[k - 1] ?? 0] as number) : null;
+    const after = k < known.length - 1 ? (vs[known[k + 1] ?? 0] as number) : null;
+    // Both neighbours off, and they agree with each other: the middle one is the odd one out.
+    if (before !== null && after !== null && off(v, before) && off(v, after) && !off(before, after)) out[i] = null;
+  }
+  return out;
+}
+
+/**
+ * The Business KPIs table's rows (SPEC §15.17): the plan's KPIs as the analyst names them, worked out by code from
+ * their lines, the first (the North Star) in bold. Hovering a figure says where it came from: its line, or the two
+ * lines it divides. A KPI with no figure in range is left out.
+ */
+export function kpiRows(metrics: Metric[], lines: StatementLine[], periods: string[], issues: ReadonlySet<string> = new Set()): TableRow[] {
+  const byId = new Map(lines.map((l) => [l.id, l]));
+  const name = (id: string | null) => byId.get(id ?? "")?.label ?? "?";
+  return metrics
+    .map((m, i): TableRow => {
+      const unit = metricUnit(m, byId);
+      const src = m.as === "VALUE" ? `From "${name(m.line)}"` : `"${name(m.num)}" ${m.as === "PCT" ? "as % of" : "over"} "${name(m.den)}"`;
+      const lineIds = m.as === "VALUE" ? [m.line] : [m.num, m.den];
+      return {
+        id: `kpi:${m.id}`,
+        label: m.label,
+        unit,
+        unitLabel: m.as === "VALUE" && unit === "NUM" ? (byId.get(m.line ?? "")?.unitLabel ?? null) : unit === "INR" ? "₹ per unit" : null,
+        kind: "FLOW",
+        depth: 0,
+        key: i === 0,
+        children: [],
+        parent: null,
+        group: "",
+        cells: periods.map((p) => ({ value: metricValue(m, byId, p), how: m.why ? `${src}. ${m.why}` : src, issue: lineIds.some((id) => id && issues.has(`${id}|${p}`)) })),
+        ttm: null,
+      };
+    })
+    .filter((r) => r.cells.some((c) => c.value !== null));
 }
 
 /** The plan's metrics that are the company's own (not a standard P&L or balance-sheet figure, which always show). */

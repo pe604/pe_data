@@ -1561,3 +1561,14 @@ table.grid{min-width:1240px}
 .pf-fund-btn:hover{border-color:var(--rule);background:var(--hover)}
 .pf-fund-btn.on{border-color:var(--green);background:var(--surface-2);color:var(--ink)}
 .pf-fund-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+/* Numbers page, Screener's layout (2026-12-02): a narrow label column set by the table, the periods sharing the rest;
+   as many periods as the screen holds, stepped through with Earlier / Later. */
+.np-table.np-fit{table-layout:fixed;width:auto;min-width:0}
+.np-table.np-fit.np-full{width:100%}
+.np-table.np-fit col:not(:first-child){width:auto;min-width:88px}
+.np-table.np-fit:not(.np-full) td,.np-table.np-fit:not(.np-full) thead th:not(.np-label){min-width:96px;width:110px}
+.np-table.np-fit .np-label{min-width:0;max-width:none;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+.np-table.np-fit td{overflow:hidden;text-overflow:ellipsis}
+.np-pager{display:inline-flex;gap:10px;margin-right:6px;padding-right:12px;border-right:1px solid var(--rule)}
+.np-pager .linkbtn:disabled{color:var(--muted);opacity:.45;cursor:default;text-decoration:none}
+.np-key .np-label .np-toggle{font-weight:600}

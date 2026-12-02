@@ -3,12 +3,15 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStatements, planDashboard, type StatementsData } from "@/actions/figures";
 import { getCompanyDetail } from "@/actions/companies";
-import { businessKpis, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
+import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
+import { todayISO } from "@/lib/domain/dates";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
   buildTable,
   defaultRange,
+  fitColumns,
+  foldAll,
   GRAIN_LABELS,
   inRange,
   periodsFor,
@@ -16,6 +19,7 @@ import {
   TABS,
   trimColumns,
   visibleRows,
+  windowOf,
   type Grain,
   type Tab,
   type TableRow,
@@ -71,6 +75,11 @@ function fmt(v: number | null, unit: TableRow["unit"]): string {
   if (v === null || !Number.isFinite(v)) return "";
   const n = Math.abs(v) < 0.005 ? 0 : v; // a rounding speck, not "(0.00)"
   if (unit === "PCT") return `${n < 0 ? "(" : ""}${Math.abs(n).toFixed(1)}%${n < 0 ? ")" : ""}`;
+  if (unit === "TIMES") return `${n < 0 ? "(" : ""}${Math.abs(n).toFixed(2)}x${n < 0 ? ")" : ""}`;
+  if (unit === "INR") {
+    const r = Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: Math.abs(n) >= 100 ? 0 : 2 });
+    return n < 0 ? `(₹${r})` : `₹${r}`;
+  }
   const digits = unit === "INR_CR" ? 2 : Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 10 ? 1 : 2;
   const s = Math.abs(n).toLocaleString("en-IN", { minimumFractionDigits: unit === "INR_CR" ? 2 : 0, maximumFractionDigits: digits });
   return n < 0 ? `(${s})` : s;
@@ -102,7 +111,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const d = data?.id === state.companyId ? data.d : null;
   const entity = d?.entities.includes(state.entity) ? state.entity : "";
   const lines = useMemo(() => (d ? d.lines.filter((l) => l.entity === entity) : []), [d, entity]);
-  const periods = useMemo(() => periodsFor(state.grain, lines), [state.grain, lines]);
+  // Nothing after this month: a projection a file carried is not a figure (Asia/Kolkata calendar).
+  const periods = useMemo(() => periodsFor(state.grain, lines, todayISO().slice(0, 7)), [state.grain, lines]);
   const shown = useMemo(() => inRange(periods, state.from, state.to, state.grain), [periods, state.from, state.to, state.grain]);
   const issues = useMemo(() => new Set(d?.issueKeys ?? []), [d]);
   const allKpis = useMemo(() => (d?.plan && entity === "" ? businessKpis(d.plan.plan, lines) : []), [d, entity, lines]);
@@ -115,18 +125,19 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const range = defaultRange(state.grain, periods);
   const ttm = state.grain === "Q";
 
+  const segments = useMemo(() => (d?.plan && entity === "" ? d.plan.plan.segments : []), [d, entity]);
   const tables = useMemo(() => {
-    // As Screener: standard lines on view, the company's own folded under one row; Business KPIs: the picked ones.
+    // As Screener: standard lines on view, the company's own folded under one row, revenue opening to its segments.
+    // Business KPIs: only the few the plan picked, by their analyst names; every other line of the files one click away.
     const none = { keep: new Set<string>() };
-    const picked = { keep: new Set(allKpis.flatMap((m) => [m.line, m.num, m.den]).filter((x): x is string => !!x)) };
     return {
-      pnl: buildTable(lines, "pnl", shown, issues, ttm, none),
+      pnl: buildTable(lines, "pnl", shown, issues, ttm, none, segments),
       bs: buildTable(lines, "bs", shown, issues, false, none),
       cf: buildTable(lines, "cf", shown, issues, ttm, none),
       ratios: buildRatios(lines, shown),
-      ops: buildTable(lines, "ops", shown, issues, false, picked.keep.size ? picked : undefined),
+      ops: [...kpiRows(allKpis, lines, shown, issues), ...foldAll(buildTable(lines, "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`)],
     };
-  }, [lines, shown, issues, ttm, allKpis]);
+  }, [lines, shown, issues, ttm, allKpis, segments]);
   // The sections this company has (an empty table is not shown, nor its link).
   const sections = TABS.filter((t) => {
     if (t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
@@ -170,6 +181,19 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     if (!r?.ok) toast(r && !r.ok ? r.error : "The KPIs could not be picked. Check your connection and try again.");
     else setVersion((n) => n + 1);
   };
+  // No KPIs picked yet, or new lines since: the AI picks them on its own, once per company per visit (a page of every
+  // MIS line is not a dashboard). The button stays for picking again.
+  const autoPlanned = useRef<string | null>(null);
+  useEffect(() => {
+    if (!d || !d.canPlan || autoPlanned.current === state.companyId) return;
+    if (d.plan && !d.plan.stale) return;
+    if (!d.lines.some((l) => l.entity === "" && Object.keys(l.values).length)) return;
+    autoPlanned.current = state.companyId;
+    // planKpis sets state after its call resolves, and once per company.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void planKpis();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d, state.companyId]);
 
   return (
     <div className="pview np">
@@ -272,18 +296,20 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             tables[t].length ? (
               <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>
                 <StatementTable
+                  key={`${t}:${state.grain}:${shown[0] ?? ""}:${shown.length}`}
                   id={t}
                   title={TAB_LABELS[t]}
                   {...trimColumns(tables[t], shown)}
+                  grain={state.grain}
                   ttm={ttm && (t === "pnl" || t === "cf")}
-                  grouped={t === "ops"}
+                  grouped={false}
                   onIssue={() => go("issues")}
                   onDrill={state.grain === "M" ? undefined : drill}
                   toast={toast}
                   extra={
                     t === "ops" && entity === "" && d.canPlan ? (
                       <button className="linkbtn" type="button" onClick={() => void planKpis()} disabled={planning}>
-                        {planning ? "Picking KPIs…" : d.plan ? "Pick key KPIs again" : "Pick key KPIs"}
+                        {planning ? "Picking the KPIs that matter…" : d.plan ? "Pick KPIs again" : "Pick KPIs"}
                       </button>
                     ) : null
                   }
@@ -329,6 +355,7 @@ function StatementTable({
   title,
   rows: all,
   periods,
+  grain,
   ttm,
   grouped,
   onIssue,
@@ -340,6 +367,7 @@ function StatementTable({
   title: string;
   rows: TableRow[];
   periods: string[];
+  grain: Grain;
   ttm: boolean;
   grouped: boolean;
   onIssue: () => void;
@@ -356,7 +384,25 @@ function StatementTable({
     setOpen(next);
   };
   const expandable = all.filter((r) => r.children.length);
-  const showTtm = ttm && all.some((r) => r.ttm !== null);
+  const hasTtm = ttm && all.some((r) => r.ttm !== null);
+  // As many periods as the screen holds (8 quarters at most, as Screener), latest first on the right; the arrows step
+  // back through the range. TTM belongs to the latest quarter, so it shows only there.
+  const wrap = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e?.contentRect.width ?? 0)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const labelW = width && width < 700 ? 140 : width && width < 1100 ? 190 : 230;
+  const fit = fitColumns(width, grain, labelW, 88, hasTtm ? 1 : 0);
+  const [back, setBack] = useState(0);
+  const win = windowOf(periods, fit, back);
+  const cols = win.items;
+  const cut = <T,>(xs: T[]) => xs.slice(win.start, win.start + cols.length);
+  const showTtm = hasTtm && win.back === 0;
   const heads: (string | null)[] = [];
   let prev: string | null = null;
   for (const r of rows) {
@@ -365,9 +411,10 @@ function StatementTable({
     if (grouped && r.depth === 0) prev = r.group;
   }
   const copy = async () => {
-    const head = ["", ...periods.map(periodLabel), ...(showTtm ? ["TTM"] : [])].join("\t");
+    // The whole range goes to Excel, not just the columns on screen.
+    const head = ["", ...periods.map(periodLabel), ...(hasTtm ? ["TTM"] : [])].join("\t");
     const body = rows.map((r) =>
-      [`${"  ".repeat(r.depth)}${r.label}`, ...r.cells.map((c) => (c.value === null ? "" : String(Math.round(c.value * 100) / 100))), ...(showTtm ? [r.ttm === null ? "" : String(Math.round(r.ttm * 100) / 100)] : [])].join("\t"),
+      [`${"  ".repeat(r.depth)}${r.label}`, ...r.cells.map((c) => (c.value === null ? "" : String(Math.round(c.value * 100) / 100))), ...(hasTtm ? [r.ttm === null ? "" : String(Math.round(r.ttm * 100) / 100)] : [])].join("\t"),
     );
     try {
       await navigator.clipboard.writeText([head, ...body].join("\n"));
@@ -384,6 +431,16 @@ function StatementTable({
           {id !== "ratios" && id !== "ops" && <span className="np-h-sub">₹ Cr</span>}
         </h3>
         <span className="np-sec-tools">
+          {periods.length > cols.length && (
+            <span className="np-pager" role="group" aria-label="Periods on view">
+              <button className="linkbtn" type="button" onClick={() => setBack(win.back + Math.max(1, cols.length - 1))} disabled={win.start === 0} aria-label="Earlier periods">
+                ‹ Earlier
+              </button>
+              <button className="linkbtn" type="button" onClick={() => setBack(Math.max(0, win.back - Math.max(1, cols.length - 1)))} disabled={win.back === 0} aria-label="Later periods">
+                Later ›
+              </button>
+            </span>
+          )}
           {extra}
           {expandable.length > 0 && (
             <>
@@ -400,14 +457,21 @@ function StatementTable({
           </button>
         </span>
       </div>
-      <div className="np-scroll">
-        <table className="np-table">
+      <div className="np-scroll" ref={wrap}>
+        <table className={`np-table np-fit${cols.length + (showTtm ? 1 : 0) >= 5 ? " np-full" : ""}`}>
+          <colgroup>
+            <col style={{ width: labelW }} />
+            {cols.map((p) => (
+              <col key={p} />
+            ))}
+            {showTtm && <col />}
+          </colgroup>
           <thead>
             <tr>
               <th scope="col" className="np-label">
                 <span className="sr-only">Line</span>
               </th>
-              {periods.map((p) => {
+              {cols.map((p) => {
                 const m = onDrill ? monthsOf(p) : null;
                 return (
                   <th key={p} scope="col">
@@ -431,7 +495,7 @@ function StatementTable({
                 <Fragment key={r.id}>
                   {head !== null && (
                     <tr className="np-group">
-                      <th scope="rowgroup" colSpan={periods.length + 1 + (showTtm ? 1 : 0)}>
+                      <th scope="rowgroup" colSpan={cols.length + 1 + (showTtm ? 1 : 0)}>
                         {head || "Other"}
                       </th>
                     </tr>
@@ -445,10 +509,10 @@ function StatementTable({
                       ) : (
                         r.label
                       )}
-                      {r.unit === "NUM" && r.unitLabel ? <span className="muted np-unit"> {r.unitLabel}</span> : null}
+                      {(r.unit === "NUM" || r.unit === "INR") && r.unitLabel ? <span className="muted np-unit"> {r.unitLabel}</span> : null}
                     </th>
-                    {r.cells.map((c, i) => (
-                      <td key={i} className={c.how && r.kind !== "MARGIN" ? "np-derived" : undefined} title={c.how ?? undefined}>
+                    {cut(r.cells).map((c, i) => (
+                      <td key={i} className={c.how && r.kind !== "MARGIN" && !r.id.startsWith("kpi:") ? "np-derived" : undefined} title={c.how ?? undefined}>
                         {fmt(c.value, r.unit)}
                         {c.issue && (
                           <button type="button" className="np-dot" aria-label="This figure has a data issue" onClick={onIssue}>
