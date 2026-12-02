@@ -39,8 +39,12 @@ export const metadata: Metadata = {
       { url: "/icon-192.png", type: "image/png", sizes: "192x192" },
       { url: "/icon-512.png", type: "image/png", sizes: "512x512" },
     ],
+    // Safari (iPhone, iPad "Add to Home Screen", Mac "Add to Dock") uses these, never the manifest: opaque, 180px.
     apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
+    other: [{ rel: "apple-touch-icon-precomposed", url: "/apple-touch-icon-precomposed.png", sizes: "180x180" }],
   },
+  // A home-screen icon opens as its own app, named PE Desk.
+  appleWebApp: { capable: true, title: "PE Desk", statusBarStyle: "black-translucent" },
 };
 
 export const viewport: Viewport = {
