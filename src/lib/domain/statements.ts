@@ -98,6 +98,24 @@ export function periodsFor(grain: Grain, lines: LineData[], upTo?: string): stri
   return all.filter((p) => (!upTo || (endMonth(p) ?? "") <= upTo) && money.some((l) => figure(l, p) !== null));
 }
 
+/**
+ * The view a company opens on (2026-12-02): Quarterly when its files cover most quarters, else Annual. A company whose
+ * files are yearly statements and half-year results otherwise opens on a grid of empty quarters. Coverage is revenue's
+ * (or, without revenue, any money line's) quarters with a figure, from its first quarter to its last.
+ */
+export function defaultGrain(lines: LineData[], upTo?: string): Grain {
+  const qs = periodsFor("Q", lines, upTo);
+  // A quarter or none: annual when there are years to show.
+  if (qs.length < 2) return periodsFor("Y", lines, upTo).length >= 2 || !qs.length ? "Y" : "Q";
+  const rev = lines.find((l) => (l as Partial<StatementLine>).std === "REV_OPS" && l.kind !== "RATIO");
+  const has = (q: string) => (rev ? figure(rev, q) !== null : true);
+  const idx = (q: string) => Number(q.slice(2, 4)) * 4 + Number(q.slice(-1));
+  const withFig = qs.filter(has);
+  if (withFig.length < 2) return "Y";
+  const span = idx(withFig[withFig.length - 1] ?? "") - idx(withFig[0] ?? "") + 1;
+  return withFig.length / span >= 0.6 ? "Q" : "Y";
+}
+
 /** Whether a figure for this period can be an actual in a file uploaded in `asOf` (YYYY-MM): it ended by then. */
 export function isActualPeriod(period: string, asOf: string): boolean {
   const end = endMonth(period);

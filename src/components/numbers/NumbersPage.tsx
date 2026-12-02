@@ -9,6 +9,7 @@ import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
   buildTable,
+  defaultGrain,
   defaultRange,
   fitColumns,
   foldAll,
@@ -35,6 +36,8 @@ export interface NumbersState {
   companyId: string;
   entity: string;
   grain: Grain;
+  /** The grain was chosen (switch, link or drill-down); otherwise the page opens on the one the company's files cover */
+  picked?: boolean;
   from: string | null;
   to: string | null;
   tab: Tab;
@@ -43,7 +46,7 @@ export interface NumbersState {
 export function numbersQuery(s: NumbersState): string {
   const p = new URLSearchParams({ view: "numbers", co: s.companyId });
   if (s.entity) p.set("e", s.entity);
-  if (s.grain !== "Q") p.set("g", s.grain);
+  if (s.picked) p.set("g", s.grain);
   if (s.from) p.set("from", s.from);
   if (s.to) p.set("to", s.to);
   if (s.tab !== "summary") p.set("t", s.tab);
@@ -64,6 +67,7 @@ export function numbersFromQuery(search: string): NumbersState | null {
     companyId: co,
     entity: (p.get("e") ?? "").slice(0, 40),
     grain: g === "M" || g === "Y" ? g : "Q",
+    picked: g === "M" || g === "Y" || g === "Q",
     from: p.get("from"),
     to: p.get("to"),
     tab,
@@ -112,8 +116,10 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const entity = d?.entities.includes(state.entity) ? state.entity : "";
   const lines = useMemo(() => (d ? d.lines.filter((l) => l.entity === entity) : []), [d, entity]);
   // Nothing after this month: a projection a file carried is not a figure (Asia/Kolkata calendar).
-  const periods = useMemo(() => periodsFor(state.grain, lines, todayISO().slice(0, 7)), [state.grain, lines]);
-  const shown = useMemo(() => inRange(periods, state.from, state.to, state.grain), [periods, state.from, state.to, state.grain]);
+  // Quarterly when the files cover most quarters, else Annual, until someone picks (2026-12-02).
+  const grain: Grain = useMemo(() => (state.picked ? state.grain : defaultGrain(lines, todayISO().slice(0, 7))), [state.picked, state.grain, lines]);
+  const periods = useMemo(() => periodsFor(grain, lines, todayISO().slice(0, 7)), [grain, lines]);
+  const shown = useMemo(() => inRange(periods, state.from, state.to, grain), [periods, state.from, state.to, grain]);
   const issues = useMemo(() => new Set(d?.issueKeys ?? []), [d]);
   const allKpis = useMemo(() => (d?.plan && entity === "" ? businessKpis(d.plan.plan, lines) : []), [d, entity, lines]);
   // On top and in the charts only the KPIs whose figures hold up; all stay in the Business KPIs table.
@@ -122,8 +128,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     return allKpis.filter((m) => kpiUsable(m, byId, shown));
   }, [allKpis, lines, shown]);
   const set = (patch: Partial<NumbersState>) => setState({ ...state, ...patch });
-  const range = defaultRange(state.grain, periods);
-  const ttm = state.grain === "Q";
+  const range = defaultRange(grain, periods);
+  const ttm = grain === "Q";
 
   const segments = useMemo(() => (d?.plan && entity === "" ? d.plan.plan.segments : []), [d, entity]);
   const layout = useMemo(() => (d?.plan && entity === "" ? (d.plan.plan.pnl ?? []) : []), [d, entity]);
@@ -180,7 +186,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     document.getElementById(`np-${t}`)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
     window.history.replaceState(null, "", numbersQuery({ ...state, tab: t }));
   };
-  const drill = (r: { from: string; to: string }) => set({ grain: "M", from: r.from, to: r.to });
+  const drill = (r: { from: string; to: string }) => set({ grain: "M", picked: true, from: r.from, to: r.to });
   const planKpis = async () => {
     setPlanning(true);
     const r = await planDashboard(state.companyId).catch(() => null);
@@ -227,7 +233,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
         <div className="np-tools" role="group" aria-label="How to see the figures">
           <div className="seg-switch" role="radiogroup" aria-label="Period">
             {(["Q", "Y", "M"] as const).map((g) => (
-              <button key={g} type="button" role="radio" aria-checked={state.grain === g} onClick={() => set({ grain: g, from: null, to: null })}>
+              <button key={g} type="button" role="radio" aria-checked={grain === g} onClick={() => set({ grain: g, picked: true, from: null, to: null })}>
                 {GRAIN_LABELS[g]}
               </button>
             ))}
@@ -287,7 +293,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
           <section id="np-summary" className="np-sec" aria-labelledby="np-summary-h">
             <h3 id="np-summary-h" className="np-h">
               {TAB_LABELS.summary}
-              {shown.length > 0 && <span className="np-h-sub">{GRAIN_LABELS[state.grain].toLowerCase()}, latest in range</span>}
+              {shown.length > 0 && <span className="np-h-sub">{GRAIN_LABELS[grain].toLowerCase()}, latest in range</span>}
             </h3>
             {!periods.length ? (
               <div className="empty">
@@ -295,7 +301,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 <p>Upload an MIS, statements or a result note under Files. They are read and saved automatically.</p>
               </div>
             ) : (
-              <KeyFigures lines={lines} periods={shown} grain={state.grain} kpis={kpis} />
+              <KeyFigures lines={lines} periods={shown} grain={grain} kpis={kpis} />
             )}
           </section>
 
@@ -303,15 +309,15 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             tables[t].length ? (
               <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>
                 <StatementTable
-                  key={`${t}:${state.grain}:${shown[0] ?? ""}:${shown.length}`}
+                  key={`${t}:${grain}:${shown[0] ?? ""}:${shown.length}`}
                   id={t}
                   title={TAB_LABELS[t]}
                   {...trimColumns(tables[t], shown)}
-                  grain={state.grain}
+                  grain={grain}
                   ttm={ttm && (t === "pnl" || t === "cf")}
                   grouped={false}
                   onIssue={() => go("issues")}
-                  onDrill={state.grain === "M" ? undefined : drill}
+                  onDrill={grain === "M" ? undefined : drill}
                   toast={toast}
                   extra={
                     t === "ops" && entity === "" && d.canPlan ? (
@@ -329,9 +335,9 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             <section id="np-charts" className="np-sec" aria-labelledby="np-charts-h">
               <h3 id="np-charts-h" className="np-h">
                 {TAB_LABELS.charts}
-                {state.grain !== "M" && <span className="np-h-sub">click a bar to see its months</span>}
+                {grain !== "M" && <span className="np-h-sub">click a bar to see its months</span>}
               </h3>
-              <NumbersCharts lines={lines} periods={shown} grain={state.grain} kpis={kpis} onDrill={drill} />
+              <NumbersCharts lines={lines} periods={shown} grain={grain} kpis={kpis} onDrill={drill} />
             </section>
           )}
 

@@ -41,3 +41,15 @@ describe("annual reports and statements named with _ or -", () => {
     expect(sourceOfFile("Management Meet Note_Q2FY26 (Nov 2025).pdf", "MIS")).toBe("MIS");
   });
 });
+
+import { defaultGrain } from "@/lib/domain/statements";
+
+describe("the page opens on the view the files cover", () => {
+  const rev = (values: Record<string, number>): StatementLine => ({ id: "r", section: "P&L", label: "Revenue", unit: "INR_CR", kind: "FLOW", std: "REV_OPS", entity: "", unitLabel: null, sortOrder: 0, values });
+  it("quarterly when most quarters have revenue", () => {
+    expect(defaultGrain([rev({ "FY26-Q1": 1, "FY26-Q2": 1, "FY26-Q3": 1, "FY26-Q4": 1, "FY27-Q1": 1 })], "2026-12")).toBe("Q");
+  });
+  it("annual when the files are yearly statements and a half-year", () => {
+    expect(defaultGrain([rev({ FY25: 10, FY26: 12, "FY27-H1": 7, "FY26-Q4": 3 })], "2026-12")).toBe("Y");
+  });
+});
