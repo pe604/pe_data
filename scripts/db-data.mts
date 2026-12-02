@@ -21,6 +21,9 @@ const ORDER = [
   // Thesis and fit rating (SPEC §17)
   "ThesisVersion", "ThesisRow", "FitRating", "FitInput", "FitJob", "AnalystRead",
 ];
+// Sign-in (SPEC §3.1): sessions and codes are short-lived secrets, never copied between databases. After an import
+// everyone signs in again; the allow list (User.canLogin) travels with User.
+const SKIP = ["Session", "LoginCode"];
 const ACTIVE = [
   ["activeSummaryId", "Summary"],
   ["activeFitId", "FitRating"],
@@ -49,7 +52,7 @@ if (mode === "export") {
   const db = client(fromIdx > 0 ? process.argv[fromIdx + 1] : undefined);
   await db.connect();
   const present = (await db.query(`select tablename from pg_tables where schemaname = current_schema() and tablename <> '_prisma_migrations'`)).rows.map((r) => r.tablename as string);
-  const unknown = present.filter((t) => !ORDER.includes(t));
+  const unknown = present.filter((t) => !ORDER.includes(t) && !SKIP.includes(t));
   if (unknown.length) throw new Error(`Tables not handled by this script: ${unknown.join(", ")}`);
   const dump: Dump = { exportedAt: new Date().toISOString(), tables: {} };
   for (const t of ORDER.filter((t) => present.includes(t))) dump.tables[t] = (await db.query(`select * from "${t}"`)).rows;
