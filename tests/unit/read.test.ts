@@ -216,7 +216,7 @@ describe("the AI view beside the team's priority (SPEC §17.7, §17.9)", () => {
     expect(viewHidden(null)).toBe(false);
     expect(viewHidden(3)).toBe(false);
   });
-  it("secondLook: two steps above the team, Unsure, or On hold at P1 or P2", () => {
+  it("secondLook: two steps above the team, Unsure, On hold at P1 or P2, or high with no priority", () => {
     const p = (priority: number | null, stage: Parameters<typeof secondLook>[0]["stage"], status = "PIPELINE") => secondLook({ status, priority, stage });
     expect(p(5, "VERY_HIGH")).toBe("HIGHER");
     expect(p(4, "HIGH")).toBe("HIGHER");
@@ -225,7 +225,14 @@ describe("the AI view beside the team's priority (SPEC §17.7, §17.9)", () => {
     expect(p(2, "ON_HOLD")).toBe("ON_HOLD");
     expect(p(3, "ON_HOLD")).toBeNull();
     expect(p(1, "LOW")).toBeNull(); // the AI view below the team's priority: never listed
-    expect(p(null, "VERY_HIGH")).toBeNull(); // "higher than the team" needs a team priority to compare with
+    // High or Very high with no priority: listed so a person sets one (2026-12-03)
+    expect(p(null, "HIGH")).toBe("NO_PRIORITY");
+    expect(p(null, "VERY_HIGH")).toBe("NO_PRIORITY");
+    for (const stage of ["MEDIUM", "LOW", "ON_HOLD"] as const) expect(p(null, stage)).toBeNull();
+    expect(p(3, "HIGH")).toBeNull(); // a priority is set, one step apart: not listed by any rule
+    expect(p(1, "VERY_HIGH")).toBeNull();
+    expect(p(null, "HIGH", "REJECTED")).toBeNull();
+    expect(p(null, "HIGH", "INVESTED")).toBeNull();
     expect(p(null, "UNSURE")).toBe("UNSURE"); // shown with no priority, so listed
     expect(p(5, "VERY_HIGH", "REJECTED")).toBeNull(); // Pipeline only
     expect(p(5, null)).toBeNull(); // no read, or an earlier-format read

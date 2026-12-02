@@ -205,17 +205,19 @@ test("thesis: how the AI view works, and the Second look list", async ({ page })
   expect(thesisCopy).not.toMatch(SCORE);
   expect(thesisCopy).not.toMatch(VERDICT);
 
-  // Second look: higher than the team (Aster P5, Very high), unsure (Fjord), on hold at P2 (Ember); by priority
-  await page.getByRole("tab", { name: "Second look 3" }).click();
+  // Second look: higher than the team (Aster P5, Very high), unsure (Fjord), on hold at P2 (Ember), high with no
+  // priority (Garnet); by priority, a deal with none last
+  await page.getByRole("tab", { name: "Second look 4" }).click();
   const list = page.getByRole("region", { name: "Second look" });
   const names = await list.locator("tbody .th-link").allTextContents();
-  expect(names).toEqual(["Ember Robotics", "Fjord Foods", "Aster Ceramics"]);
+  expect(names).toEqual(["Ember Robotics", "Fjord Foods", "Aster Ceramics", "Garnet Labs"]);
   await expect(list.locator("tr", { hasText: "Aster Ceramics" })).toContainText("AI view is higher than the team's priority");
   await expect(list.locator("tr", { hasText: "Fjord Foods" })).toContainText("The AI could not judge this");
   await expect(list.locator("tr", { hasText: "Ember Robotics" })).toContainText("A fact may block this deal");
-  // The AI view below the team's priority is never listed (Dune P1, Low), nor one with no priority to compare (Garnet)
+  await expect(list.locator("tr", { hasText: "Garnet Labs" })).toContainText("AI view is high, team priority not set");
+  await expect(list.locator("tr", { hasText: "Garnet Labs" })).toContainText("Not set");
+  // The AI view below the team's priority is never listed (Dune P1, Low)
   await expect(list).not.toContainText("Dune Textiles");
-  await expect(list).not.toContainText("Garnet Labs");
   await expect(list).not.toContainText(VOLTARIS);
   expect(await list.innerText()).not.toMatch(VERDICT);
 });

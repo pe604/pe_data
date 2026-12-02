@@ -679,6 +679,7 @@ equireRole() refuses every other page, action and file route (403), so nothing e
 - **Opens on the view the files cover (2026-12-02).** Without a grain in the link, the page opens on Quarterly when revenue has a figure in at least 60% of quarters from its first to its last, else on Annual (companies whose files are yearly statements and half-year results). Picking a grain sticks in the link.
 - **Per-unit KPIs over scaled counts (2026-12-02).** A count kept in thousands, lakhs, millions or crores (its unit label: "# (000s)", "lakhs", "Mn") is scaled back before dividing: revenue per active investor for 3,521 (000s) investors is ₹96, not ₹95,696.
 - **The P&L by its subtotals (2026-12-03).** By default only the subtotals show (revenue, gross profit or CM1, CM2, CM3, EBITDA, PBT, PAT) with their margins; each cost or income line folds under the subtotal it leads to and opens with that subtotal's + (materials under gross profit, shipping and commissions under CM1, marketing under CM2, employee and other costs under EBITDA, depreciation, finance cost and other income under PBT, tax under PAT). Same for every company, with the plan's layout or the standard P&L. Open all shows everything.
+- **Same name, clashing standard tags; a check that says why (2026-12-03).** Two same-named lines with the same unit and kind but different standard codes are joined when they are the same figure (within 2%) in at least two shared periods: one tag was wrong (Insolare's Total Expenses from the LODR P&L and the MIS). The resettle check now prints each pair's standard codes, shared periods and reason: different units (meters sold vs meter revenue), different kinds (SIP book vs SIP inflow), over 25% apart, or different standard lines. Only a pair nothing explains is marked SHOULD HAVE JOINED.
 - **Key figures: eight cards at most.** Revenue, EBITDA, PAT, net debt (or borrowings, or cash), then the business KPIs.
 - **One bad reading doesn't kill a KPI.** A lone figure ten times off both neighbours (a unit read wrongly) is blanked for cards and charts; the table still shows it.
 - Later (not built): actual against the investment thesis and budget, as iLEVEL and Chronograph show it.
@@ -879,8 +880,9 @@ Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
 - **Second look** (pure function `secondLook`, unit-tested). A Pipeline company with a read is listed when any of these holds:
   - the AI view is two or more steps above the team's priority (`priority - viewStep >= 2`): "AI view is higher than the team's priority";
   - the stage is UNSURE: "The AI could not judge this";
-  - the stage is ON_HOLD and the priority is 1 or 2: "A fact may block this deal".
-  Nothing is listed when the AI view is below the team's priority. The list never changes a priority.
+  - the stage is ON_HOLD and the priority is 1 or 2: "A fact may block this deal";
+  - the stage is HIGH or VERY_HIGH and no priority is set: "AI view is high, team priority not set", so a person sets one (2026-12-03).
+  Nothing is listed when the AI view is below the team's priority. The list never changes a priority. While `HIDE_VIEW_UNTIL_PRIORITY` hides the view of a deal with no priority, that deal is not listed either. No rule counts how many deals hold a stage.
 - **Team scores are withdrawn** (2026-11-28): there is no score to adjust. `setReadInput`, `removeReadInput` and their UI go. `FitInput` rows stay in the database, unread. The small qualified vendor check (§17.8) stays.
 
 ### 17.10 Where it shows

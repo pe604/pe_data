@@ -304,7 +304,7 @@ function SecondLookView({ list }: { list: { c: CompanyRow; why: SecondLook; days
                       {c.name}
                     </button>
                   </td>
-                  <td className="num">{c.priority ? `P${c.priority}` : "–"}</td>
+                  <td className="num">{c.priority ? `P${c.priority}` : "Not set"}</td>
                   <td>
                     {c.read?.stage && <StageChip stage={c.read.stage} />}
                     {c.read?.reason && <div className="av-reason">{c.read.reason}</div>}
@@ -316,7 +316,7 @@ function SecondLookView({ list }: { list: { c: CompanyRow; why: SecondLook; days
           </table>
         </div>
       ) : (
-        <p className="muted">Nothing to check: no AI view is far above the team&apos;s priority, unsure, or on hold at P1 or P2.</p>
+        <p className="muted">Nothing to check: no AI view is far above the team&apos;s priority, unsure, on hold at P1 or P2, or high with no priority set.</p>
       )}
     </section>
   );

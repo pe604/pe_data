@@ -388,8 +388,13 @@ export function sameNameTwin<T extends SeriesRef & { id: string }>(lines: T[]): 
       const a = lines[i] as T;
       const b = lines[j] as T;
       if (a.entity !== b.entity || a.unit !== b.unit || a.kind !== b.kind) continue;
-      if (a.std && b.std && a.std !== b.std) continue;
       if (!sameName(a.label, b.label)) continue;
+      // Clashing standard codes (2026-12-03): one tag is wrong only when the figures are the same figure in at least
+      // two periods (Insolare's "Total Expenses" read from the LODR P&L and the MIS P&L).
+      if (a.std && b.std && a.std !== b.std) {
+        if (identicalWhereShared(a.values, b.values, a.unit)) return [a, b];
+        continue;
+      }
       if (apartBy(a.values, b.values) <= SPLIT_AT) return [a, b];
     }
   }
@@ -417,15 +422,41 @@ export function apartBy(a: Record<string, number>, b: Record<string, number>): n
   return worst;
 }
 
+/** Periods where both series have a figure. */
+export function sharedPeriods(a: Record<string, number>, b: Record<string, number>): number {
+  return Object.keys(a).filter((p) => b[p] !== undefined).length;
+}
+
+/** The same figure (within 2%) in every period both have, and at least two such periods. */
+export function identicalWhereShared(a: Record<string, number>, b: Record<string, number>, unit: string): boolean {
+  const shared = Object.keys(a).filter((p) => b[p] !== undefined);
+  return shared.length >= 2 && shared.every((p) => sameFigure(a[p] as number, b[p] as number, unit));
+}
+
+/**
+ * Why two same-named lines are apart (2026-12-03), so the check stops calling a count and a ₹ figure that never share
+ * a period "should have joined". Different unit or kind is a different measure (meters sold vs meter revenue, SIP
+ * book vs SIP inflow, channel revenue vs channel share); `null` means nothing explains the split.
+ */
+export function whyApart(a: SeriesRef, b: SeriesRef): string | null {
+  if (a.unit !== b.unit) return `different units (${a.unit} vs ${b.unit})`;
+  if (a.kind !== b.kind) return `different kinds (${a.kind} vs ${b.kind})`;
+  const apart = apartBy(a.values, b.values);
+  if (apart > SPLIT_AT) return `${Math.round(apart * 100)}% apart`;
+  if (a.std && b.std && a.std !== b.std && !identicalWhereShared(a.values, b.values, a.unit))
+    return `different standard lines (${a.std} vs ${b.std})`;
+  return null;
+}
+
 /** Same-named lines still kept apart, and how far apart they are: for the check after a clean-up. */
-export function sameNameApart<T extends SeriesRef & { id: string }>(lines: T[]): { a: T; b: T; apart: number }[] {
-  const out: { a: T; b: T; apart: number }[] = [];
+export function sameNameApart<T extends SeriesRef & { id: string }>(lines: T[]): { a: T; b: T; apart: number; shared: number; why: string | null }[] {
+  const out: { a: T; b: T; apart: number; shared: number; why: string | null }[] = [];
   for (let i = 0; i < lines.length; i++) {
     for (let j = i + 1; j < lines.length; j++) {
       const a = lines[i] as T;
       const b = lines[j] as T;
       if (a.entity !== b.entity || !sameName(a.label, b.label)) continue;
-      out.push({ a, b, apart: apartBy(a.values, b.values) });
+      out.push({ a, b, apart: apartBy(a.values, b.values), shared: sharedPeriods(a.values, b.values), why: whyApart(a, b) });
     }
   }
   return out;
