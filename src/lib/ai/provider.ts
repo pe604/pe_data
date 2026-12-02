@@ -42,6 +42,13 @@ export class AiError extends Error {
   }
 }
 
+/**
+ * Models that read PDFs natively and keep figures straight, tried in turn when the asked-for one is no longer served.
+ * The asked-for model is left out of its own list.
+ */
+export const FALLBACK_MODELS = ["google/gemini-3.1-pro-preview", "anthropic/claude-opus-5.5", "google/gemini-3.5-flash"];
+export const fallbacksFor = (model: string) => FALLBACK_MODELS.filter((m) => m !== model);
+
 /** Running totals of AI use in this process (counts and cost only, never content), for logs and checks. */
 export const aiUsage = { calls: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 };
 
@@ -64,42 +71,53 @@ class OpenRouterProvider implements AiProvider {
     if (deck?.kind === "image") content.push({ type: "image_url", image_url: { url: `data:${deck.mime};base64,${deck.data.toString("base64")}` } });
     content.push({ type: "text", text: prompt }); // includes the deck's text layer (see prompt.ts)
 
-    let res: Response;
-    try {
-      res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        signal,
-        headers: {
-          Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-          "Content-Type": "application/json",
-          "X-Title": "Niveshaay PE Desk",
-        },
-        body: JSON.stringify({
-          model: useModel,
-          ...(rejectsTemperature(useModel) ? {} : { temperature }),
-          ...(maxTokens ? { max_tokens: maxTokens } : {}),
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content },
-          ],
-          response_format: { type: "json_schema", json_schema: { name: "deck_summary", strict: true, schema: jsonSchema } },
-          // NDA decks: only providers that don't store or train on prompts, and that support the schema.
-          provider: { data_collection: "deny", require_parameters: true },
-          // Token counts and cost in the answer, for aiUsage (numbers only).
-          usage: { include: true },
-          ...(deck?.kind === "pdf" ? { plugins: [{ id: "file-parser", pdf: { engine: "native" } }] } : {}),
-        }),
-      });
-    } catch (e) {
-      if (signal?.aborted) throw new AiError("cancelled", "Cancelled");
-      throw e;
-    }
-
-    const body = (await res.json().catch(() => null)) as {
+    type Body = {
       choices?: { message?: { content?: string | null }; finish_reason?: string }[];
       error?: { code?: number; metadata?: { scope?: string } };
       usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
     } | null;
+    const call = async (m: string): Promise<{ res: Response; body: Body }> => {
+      let res: Response;
+      try {
+        res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          signal,
+          headers: {
+            Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
+            "Content-Type": "application/json",
+            "X-Title": "Niveshaay PE Desk",
+          },
+          body: JSON.stringify({
+            model: m,
+            ...(rejectsTemperature(m) ? {} : { temperature }),
+            ...(maxTokens ? { max_tokens: maxTokens } : {}),
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content },
+            ],
+            response_format: { type: "json_schema", json_schema: { name: "deck_summary", strict: true, schema: jsonSchema } },
+            // NDA decks: only providers that don't store or train on prompts, and that support the schema.
+            provider: { data_collection: "deny", require_parameters: true },
+            // Token counts and cost in the answer, for aiUsage (numbers only).
+            usage: { include: true },
+            ...(deck?.kind === "pdf" ? { plugins: [{ id: "file-parser", pdf: { engine: "native" } }] } : {}),
+          }),
+        });
+      } catch (e) {
+        if (signal?.aborted) throw new AiError("cancelled", "Cancelled");
+        throw e;
+      }
+      return { res, body: (await res.json().catch(() => null)) as Body };
+    };
+
+    // A model OpenRouter no longer serves (404: retired, or no private provider left for it) moves on to the next one
+    // (2026-12-02: google/gemini-2.5-pro was retired and every summary failed). Model names only in the log.
+    let { res, body } = await call(useModel);
+    for (const next of fallbacksFor(useModel)) {
+      if (res.status !== 404) break;
+      console.warn("[ai] model unavailable, trying another", useModel, "->", next);
+      ({ res, body } = await call(next));
+    }
     if (body?.usage) {
       aiUsage.calls++;
       aiUsage.tokensIn += body.usage.prompt_tokens ?? 0;

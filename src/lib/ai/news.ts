@@ -7,10 +7,10 @@ import { aiProvider } from "./provider";
 // Never log the items or the model's output.
 
 /** The cheap check model, also used by the theme backfill (SPEC §17.2). */
-export const CHECK_MODEL = "google/gemini-2.5-flash";
+export const CHECK_MODEL = "google/gemini-3.5-flash";
 const MODEL = CHECK_MODEL;
 /** Used once for a batch the cheaper model fails on (it occasionally loops and its JSON comes back cut off). */
-export const FALLBACK_MODEL = "google/gemini-2.5-pro";
+export const FALLBACK_MODEL = "google/gemini-3.1-pro-preview";
 
 export interface CompanyProfile {
   name: string;

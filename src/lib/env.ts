@@ -115,7 +115,8 @@ export const aiConfigured = Boolean(env.OPENROUTER_API_KEY);
  * Default model when OPENROUTER_MODEL is unset (reads PDFs natively). Pro, not Flash: in testing Flash put
  * correct figures under the wrong years, which no automatic check can catch.
  */
-export const aiModel = env.OPENROUTER_MODEL || "google/gemini-2.5-pro";
+// gemini-2.5-pro was retired by OpenRouter (2026-12-02): its successor. A retired model falls back (ai/provider.ts).
+export const aiModel = env.OPENROUTER_MODEL || "google/gemini-3.1-pro-preview";
 
 /**
  * Reading MIS figures (SPEC §15.11): a cheap, fast model for Excel (it only maps the layout; figures come from the

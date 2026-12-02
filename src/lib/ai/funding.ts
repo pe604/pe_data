@@ -6,7 +6,7 @@ import { aiProvider } from "./provider";
 // The monthly funding check's AI step (SPEC §15.15). Headlines only, cheap model, data_collection deny (set by the
 // provider). Our own deck flow goes in as sector counts, never company names. Never log the items or the output.
 
-const MODEL = "google/gemini-2.5-flash";
+const MODEL = "google/gemini-3.5-flash";
 
 const answer = z.object({
   summary: z.string(),

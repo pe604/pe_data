@@ -14,7 +14,7 @@ export interface SummaryResult {
 }
 
 /** A yes/no question on a few pages of text: the cheaper model is enough. */
-const CHECK_MODEL = "google/gemini-2.5-flash";
+const CHECK_MODEL = "google/gemini-3.5-flash";
 
 /**
  * Deck → validated summary (SPEC §9).
