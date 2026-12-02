@@ -32,3 +32,12 @@ describe("projections are not figures (2026-12-02, SriChakra)", () => {
     expect(periodsFor("Y", [l, cap], "2026-12")).not.toContain("FY28");
   });
 });
+
+describe("annual reports and statements named with _ or -", () => {
+  it("are statements", () => {
+    expect(sourceOfFile("EWIL_Annual-Report_2526.pdf", "MIS")).toBe("STATEMENT");
+    expect(sourceOfFile("INSOLARE_Annual_Report_25-26_final.pdf", "MIS")).toBe("STATEMENT");
+    expect(sourceOfFile("Provisional_Financial_Statements_FY26.pdf", "MIS")).toBe("STATEMENT");
+    expect(sourceOfFile("Management Meet Note_Q2FY26 (Nov 2025).pdf", "MIS")).toBe("MIS");
+  });
+});
