@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import { checkSegments, dropSpikes, keyFigures, kpiRows, MAX_KEY_FIGURES, planZ, type Metric } from "@/lib/domain/dashPlan";
+import { activityOf, buildTable, fitColumns, foldAll, groupCashFlow, visibleRows, windowOf, type StatementLine, type TableRow } from "@/lib/domain/statements";
+
+// Made-up figures only (no company's real numbers).
+let order = 0;
+const line = (p: Partial<StatementLine>): StatementLine => ({ id: p.label ?? "x", section: "P&L", label: "x", unit: "INR_CR", kind: "FLOW", std: null, entity: "", unitLabel: null, sortOrder: order++, values: {}, ...p });
+const qs = ["FY26-Q1", "FY26-Q2", "FY26-Q3", "FY26-Q4"];
+const vals = (xs: (number | null)[]) => Object.fromEntries(qs.flatMap((q, i) => (xs[i] === null || xs[i] === undefined ? [] : [[q, xs[i] as number]])));
+
+const rev = line({ id: "rev", label: "Revenue from operations", std: "REV_OPS", values: vals([100, 110, 120, 130]) });
+const segA = line({ id: "a", section: "Revenue", label: "Meters", values: vals([70, 77, 84, 91]) });
+const segB = line({ id: "b", section: "Revenue", label: "Services", values: vals([30, 33, 36, 39]) });
+const odd = line({ id: "odd", section: "Revenue", label: "One customer", values: vals([5, 5, 5, 5]) });
+
+describe("revenue segments (Screener's Sales +)", () => {
+  it("keeps parts that add up to revenue, drops a split that doesn't", () => {
+    expect(checkSegments(["a", "b"], [rev, segA, segB])).toEqual(["a", "b"]);
+    expect(checkSegments(["a", "odd"], [rev, segA, odd])).toEqual([]); // 96 of 130: not revenue's split
+    expect(checkSegments(["a"], [rev, segA])).toEqual([]); // one part is no split
+    expect(checkSegments(["rev", "a", "b"], [rev, segA, segB])).toEqual(["a", "b"]);
+  });
+  it("puts the segments under revenue in the P&L, closed until opened", () => {
+    const rows = buildTable([rev, segA, segB], "pnl", qs, new Set(), false, undefined, ["a", "b"]);
+    const r = rows.find((x) => x.id === "rev") as TableRow;
+    expect(r.children).toEqual(["a", "b"]);
+    expect(visibleRows(rows, new Set()).map((x) => x.id)).not.toContain("a");
+    expect(visibleRows(rows, new Set(["rev"])).map((x) => x.id)).toContain("a");
+  });
+  it("old stored plans without segments still parse", () => {
+    expect(planZ.parse({ business: "", metrics: [], charts: [] }).segments).toEqual([]);
+  });
+});
+
+describe("KPIs: a few, by their analyst names", () => {
+  const users = line({ id: "u", section: "Key metrics", label: "Active Investors", unit: "NUM", kind: "STOCK", unitLabel: "000s", values: vals([1860, 1917, 32.3, 2013]) });
+  const aum = line({ id: "aum", section: "Key metrics", label: "Assets in smallcases", kind: "STOCK", values: vals([20000, 22000, 24000, 26000]) });
+  const m = (p: Partial<Metric>): Metric => ({ id: "m", label: "M", as: "VALUE", line: null, num: null, den: null, why: "", ...p });
+  it("one bad reading is blanked for cards and charts, not the whole KPI", () => {
+    expect(dropSpikes([1860, 1917, 32.3, 2013])).toEqual([1860, 1917, null, 2013]);
+    expect(dropSpikes([10, 100, 1000])).toEqual([10, 100, 1000]); // real tenfold growth stays
+  });
+  it("rows carry the plan's label, the North Star in bold, and where each figure came from", () => {
+    const rows = kpiRows([m({ id: "aum", label: "Assets on platform", line: "aum" }), m({ id: "rpu", label: "AUM per investor", as: "PER_UNIT", num: "aum", den: "u" })], [aum, users], qs);
+    expect(rows.map((r) => r.label)).toEqual(["Assets on platform", "AUM per investor"]);
+    expect(rows[0]?.key).toBe(true);
+    expect(rows[0]?.cells[0]?.how).toContain("Assets in smallcases");
+    expect(rows[1]?.unit).toBe("INR");
+  });
+  it("at most eight cards on top", () => {
+    const many = Array.from({ length: 12 }, (_, i) => line({ id: `k${i}`, section: "Key metrics", label: `K${i}`, unit: "NUM", kind: "STOCK", values: vals([1, 2, 3, 4 + i]) }));
+    const extra = many.map((l) => m({ id: l.id, label: l.label, line: l.id }));
+    expect(keyFigures([rev, ...many], qs, "Q", extra).length).toBe(MAX_KEY_FIGURES);
+  });
+  it("every other line folds under one closed row", () => {
+    const rows = foldAll(buildTable([aum, users], "ops", qs), "ops:all", (n) => `All lines (${n})`);
+    expect(rows[0]?.label).toBe("All lines (2)");
+    expect(visibleRows(rows, new Set()).map((r) => r.id)).toEqual(["ops:all"]);
+  });
+});
+
+describe("cash flow, grouped as Screener", () => {
+  const cf = (label: string, xs: number[], std: string | null = null) => line({ id: label, section: "Cash flow", label, std, values: vals(xs) });
+  const lines = [
+    cf("Net cash from operating activities", [50, 60, 70, 80]),
+    cf("Changes in trade receivables", [-10, -5, -5, -5]),
+    cf("Income tax paid", [-3, -3, -3, -3]),
+    cf("Purchase of property, plant and equipment", [-20, -20, -25, -30]),
+    cf("Net cash used in investing activities", [-25, -22, -28, -35]),
+    cf("Proceeds from borrowings", [10, 0, 0, 5]),
+    cf("Net cash from financing activities", [5, -10, -10, -5]),
+  ];
+  it("knows each line's activity", () => {
+    expect(activityOf("Proceeds from borrowings")).toBe("fin");
+    expect(activityOf("Purchase of fixed assets")).toBe("inv");
+    expect(activityOf("Changes in trade receivables")).toBe("op");
+  });
+  it("totals on top, their lines under them, then net cash flow and free cash flow", () => {
+    const rows = buildTable(lines, "cf", qs);
+    const top = rows.filter((r) => r.depth === 0).map((r) => r.label);
+    expect(top).toEqual(["Cash from operating activities", "Cash from investing activities", "Cash from financing activities", "Net cash flow", "Free cash flow"]);
+    expect(rows.find((r) => r.id === "cf:net")?.cells[0]?.value).toBe(50 - 25 + 5);
+    expect(rows.find((r) => r.id === "cf:fcf")?.cells[3]?.value).toBe(80 - 30);
+    expect(visibleRows(rows, new Set()).some((r) => r.label === "Income tax paid")).toBe(false);
+  });
+  it("a lone capex line is left as it is", () => {
+    const only = [cf("Capex", [-20, -20, -25, -30])];
+    const rows = buildTable(only, "cf", qs);
+    expect(groupCashFlow(rows, qs)).toEqual(rows);
+  });
+});
+
+describe("columns that fit the screen", () => {
+  it("8 quarters on a wide screen, fewer on a laptop or phone, never fewer than 3", () => {
+    expect(fitColumns(1500, "Q", 230, 88, 1)).toBe(8);
+    expect(fitColumns(900, "Q", 190, 88, 1)).toBe(7);
+    expect(fitColumns(360, "Q", 140)).toBe(3);
+    expect(fitColumns(2400, "Y", 230)).toBe(10);
+  });
+  it("the window ends at the latest period and steps back", () => {
+    const xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    expect(windowOf(xs, 8, 0).items).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(windowOf(xs, 8, 7)).toEqual({ items: [1, 2, 3, 4, 5, 6, 7, 8], start: 0, back: 4 });
+  });
+});

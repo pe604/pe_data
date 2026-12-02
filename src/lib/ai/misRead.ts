@@ -75,13 +75,17 @@ const RULES = [
   "ENTITY: each table's entity. '' (empty) for the main or consolidated company, or when the file has only one. Otherwise the entity's short name when the table (or the whole file, by its name or title) is for a subsidiary, a region or a standalone entity next to a consolidated one: 'Singapore', 'UAE', 'Standalone'. Do not put the entity in the section name. Figures in another currency (e.g. AED, SGD): leave those tables out unless an INR version of the same table is not in the file.",
   "LABELS: as printed, tidied (no trailing colons). When a sub-row's label only makes sense with its parent ('1P', '3P', 'Others'), prefix the parent: 'Non-Fee Assets – 1P'. A row labelled only 'Total', 'Sub-total' or 'Grand total' takes the name of what it totals ('Total revenue', 'Total debt', 'Total – Production capacity').",
   "UNIT: 'money' with its scale (Rupees, Thousand, Lakh, Mn, Cr, Bn) from the header or unit column ('Rs. cr' → Cr, 'Rs. lakhs' → Lakh, 'INR mn' → Mn, plain 'INR' figures like 297,614,023 → Rupees); 'percent' for percentages; 'number' for anything else with unitLabel as printed ('# (000s)', '# lakhs', 'INR/meter', 'x', 'days', 'units').",
-  "KIND: 'FLOW' for amounts over a period that add up (revenue, costs, profit, volumes produced or sold, orders, inflows, capex spent, cash generated); 'STOCK' for balances at a date (cash, debt, receivables, inventory, payables, net worth, assets/AUM, cumulative counts, users/investors/subscribers at a date, capacity, number of lines, employees); 'RATIO' for percentages, margins, per-unit figures, days, multiples, take rates, ROAS.",
-  "PERIODS IN SCOPE: only columns for periods ending in the last 15 months of the file (the latest quarter, the previous quarter, the same quarter last year, and their months, half-years and year to date). Skip older columns.",
+  "KIND: 'FLOW' for amounts over a period that add up (revenue, costs, profit, volumes produced or sold, orders, inflows, capex spent, cash generated); 'STOCK' for balances at a date (cash, debt, receivables, inventory, payables, net worth, assets/AUM, cumulative counts, users/investors/subscribers at a date, monthly active or transacting users (MAU, MTU) and other per-month counts of people, capacity, number of lines, employees); 'RATIO' for percentages, margins, per-unit figures, days, multiples, take rates, ROAS.",
+  "PERIODS IN SCOPE: every column holding actual figures for a period ending in the last 5 years of the file: all months, quarters, half-years, years and year to date it gives. A file's history is how the dashboard fills its earlier quarters, so do not skip older columns. Skip every column that is not an actual: budget, target, plan, forecast, projection, guidance, roadmap, run-rate, and years marked E, P, F or B (FY28E, FY29P). A figure for a period that has not ended yet is never an actual.",
   "Leave out rows that are empty for every period. Never invent rows or periods.",
 ].join("\n");
 
-/** Periods kept from a read: those ending within 15 months of the latest one (a result needs no more). */
-const KEEP_MONTHS = 15;
+/**
+ * Periods kept from a read: those ending within five years of the latest one (2026-12-02). It was 15 months, which
+ * threw away the history every MIS carries ("till Sep 2026" from April 2025): quarters no single file covered in
+ * its last 15 months stayed empty though the files held them. Overlaps are settled by the source rules (latest MIS).
+ */
+const KEEP_MONTHS = 60;
 
 const unitFields = {
   unit: { type: "string", enum: ["money", "percent", "number"] },

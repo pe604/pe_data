@@ -1,4 +1,6 @@
 import "server-only";
+import { todayISO } from "@/lib/domain/dates";
+import { isActualPeriod } from "@/lib/domain/statements";
 import { db, type Tx } from "@/lib/db";
 import type { MisReadDraft } from "@/lib/ai/misRead";
 import { proposeTargets } from "@/lib/ai/misMap";
@@ -306,13 +308,17 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
 export async function saveRead(companyId: string, fileId: string, draft: MisReadDraft, userId: string): Promise<SaveSummary> {
   const [company, file] = await Promise.all([
     db.company.findUniqueOrThrow({ where: { id: companyId }, select: { name: true } }),
-    db.file.findUniqueOrThrow({ where: { id: fileId }, select: { originalName: true, kind: true } }),
+    db.file.findUniqueOrThrow({ where: { id: fileId }, select: { originalName: true, kind: true, uploadedAt: true } }),
   ]);
+  // A figure for a period that ended after the file was uploaded is a projection (FY28E, a capacity roadmap,
+  // guidance), never an actual: it is not saved (2026-12-02).
+  const asOf = todayISO(file.uploadedAt).slice(0, 7);
   const source = sourceOfFile(file.originalName, file.kind);
   // The file's name decides when the reader left the entity blank, so a subsidiary's statements never land in (and,
   // ranking above the MIS, override) the consolidated figures.
   const fileEntity = entityFromFileName(file.originalName);
   const rows = draft.rows
+    .map((r) => ({ ...r, values: r.values.filter((v) => isActualPeriod(v.period, asOf)) }))
     .filter((r) => r.values.length)
     .map((r) => ({ ...r, entity: cleanEntity(r.entity || fileEntity, company.name), section: r.section.trim(), label: r.label.trim() }));
 
@@ -463,6 +469,16 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
             continue;
           }
         }
+        // The same name in two tables of one file ("1 Phase meters (RF)" under Production and under Sales): when this
+        // row reached a line of another section by name and an earlier row of this file already wrote other figures
+        // there, it is a different measure, not the same line twice: it gets its own line in its own section
+        // (2026-12-02; it used to be dropped as "the first is kept", which left Sales by meter type empty).
+        const clashesWith = (l: LineRef) =>
+          r.values.some((v) => {
+            const w = written.get(`${l.id}|${v.period}`);
+            return !!w && !sameFigure(w.value, v.value, r.unit);
+          });
+        if (lineKey(line.section) !== lineKey(r.section) && !line.std && clashesWith(line)) line = await newLine(r);
         sum.lines++;
         rowLine.set(r.ref, line);
         const clash = r.values.filter((v) => {

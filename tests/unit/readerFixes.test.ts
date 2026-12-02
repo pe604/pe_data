@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import { sourceOfFile } from "@/lib/domain/figures";
+
+describe("statements by their short names are statements (2026-12-02)", () => {
+  it("reads CFS, SFS, consol FS and audit reports as statements", () => {
+    expect(sourceOfFile("CPPL CFS FY 25-26.pdf", "MIS")).toBe("STATEMENT");
+    expect(sourceOfFile("CPPL SFS FY 25-26.pdf", "MIS")).toBe("STATEMENT");
+    expect(sourceOfFile("Case Platform Consol FS 24-25.pdf", "MIS")).toBe("STATEMENT");
+    expect(sourceOfFile("CPPL CFS Audit Report FY 25-26.pdf", "MIS")).toBe("STATEMENT");
+  });
+  it("leaves MIS and result notes alone", () => {
+    expect(sourceOfFile("MIS & Metrics - CASE Platforms_till Sep 2026.xlsx", "MIS")).toBe("MIS");
+    expect(sourceOfFile("Kimbal MIS Data_October'26.xlsx", "MIS")).toBe("MIS");
+    expect(sourceOfFile("Quarterly Brief_Q2FY27.pdf", "MIS")).toBe("MIS");
+    expect(sourceOfFile("Result Snapshot_Q2FY27.jpeg", "RESULT_NOTE")).toBe("RESULT");
+  });
+});
+
+import { isActualPeriod, periodsFor, type StatementLine } from "@/lib/domain/statements";
+
+describe("projections are not figures (2026-12-02, SriChakra)", () => {
+  it("a period that ended after the upload is a projection", () => {
+    expect(isActualPeriod("FY26-Q4", "2026-08")).toBe(true);
+    expect(isActualPeriod("FY28", "2026-08")).toBe(false);
+    expect(isActualPeriod("FY27-Q2", "2026-08")).toBe(false); // ends Sep 2026, file from Aug
+    expect(isActualPeriod("2026-08", "2026-08")).toBe(true);
+  });
+  it("the page never offers a period after this month", () => {
+    const l: StatementLine = { id: "r", section: "P&L", label: "Revenue", unit: "INR_CR", kind: "FLOW", std: "REV_OPS", entity: "", unitLabel: null, sortOrder: 0, values: { "FY27-Q1": 90, "FY27-Q2": 92, FY28: 500, FY29: 600 } };
+    const cap: StatementLine = { ...l, id: "c", label: "Capacity", std: null, kind: "STOCK", unit: "NUM", values: { FY28: 178000, FY29: 187600 } };
+    expect(periodsFor("Q", [l, cap], "2026-12")).toEqual(["FY27-Q1", "FY27-Q2"]);
+    expect(periodsFor("Y", [l, cap], "2026-12")).not.toContain("FY28");
+  });
+});
