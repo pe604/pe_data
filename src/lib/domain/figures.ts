@@ -378,6 +378,59 @@ export function mostlyAgree(a: Record<string, number>, b: Record<string, number>
   return (same * 2 >= shared.length || shared.length <= 2) && !far;
 }
 
+/**
+ * Two lines that are one kept twice (2026-12-02): the same name, entity, unit and kind, standard codes that don't
+ * clash, and figures that mostly agree wherever both have one, none of them half apart. Returns the first such pair.
+ */
+export function sameNameTwin<T extends SeriesRef & { id: string }>(lines: T[]): [T, T] | null {
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length; j++) {
+      const a = lines[i] as T;
+      const b = lines[j] as T;
+      if (a.entity !== b.entity || a.unit !== b.unit || a.kind !== b.kind) continue;
+      if (a.std && b.std && a.std !== b.std) continue;
+      if (!sameName(a.label, b.label)) continue;
+      if (apartBy(a.values, b.values) <= SPLIT_AT) return [a, b];
+    }
+  }
+  return null;
+}
+
+/**
+ * A row reaching a same-named line becomes its own line only when its figures differ from the line's by more than
+ * this (a different measure: production vs sales); within it, it is the same line restated. Lines kept twice under
+ * one name are joined by the same yardstick, so the split and the join can never disagree.
+ */
+export const SPLIT_AT = 0.25;
+
+/** The widest gap between two series where both have a figure, as a share of the larger (0 when they never overlap). */
+export function apartBy(a: Record<string, number>, b: Record<string, number>): number {
+  let worst = 0;
+  for (const p of Object.keys(a)) {
+    const x = a[p];
+    const y = b[p];
+    if (x === undefined || y === undefined) continue;
+    const base = Math.max(Math.abs(x), Math.abs(y));
+    if (base === 0 || Math.abs(x - y) <= 0.05) continue; // a rounding speck
+    worst = Math.max(worst, Math.abs(x - y) / base);
+  }
+  return worst;
+}
+
+/** Same-named lines still kept apart, and how far apart they are: for the check after a clean-up. */
+export function sameNameApart<T extends SeriesRef & { id: string }>(lines: T[]): { a: T; b: T; apart: number }[] {
+  const out: { a: T; b: T; apart: number }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length; j++) {
+      const a = lines[i] as T;
+      const b = lines[j] as T;
+      if (a.entity !== b.entity || !sameName(a.label, b.label)) continue;
+      out.push({ a, b, apart: apartBy(a.values, b.values) });
+    }
+  }
+  return out;
+}
+
 /** A line's name without a money tag: "Net Loan Book (Rs. Cr)" → "net loan book". Count scales ("in lakhs") stay. */
 const moneyTag = /\(\s*(in\s+)?(rs\.?|₹|inr)?\s*(cr|crs|crore|crores)\.?\s*\)|\b(rs\.?|₹|inr)\s*(cr|crore)s?\.?$/gi;
 export function sameName(a: string, b: string): boolean {

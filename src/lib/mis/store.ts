@@ -18,6 +18,9 @@ import {
   quietFlag,
   sameFigure,
   sameName,
+  sameNameTwin,
+  apartBy,
+  SPLIT_AT,
   placeRow,
   sourceOfFile,
   stdByCode,
@@ -161,6 +164,21 @@ export async function tidyLines(companyId: string, userId: string): Promise<numb
     const [keep, drop] = keepA ? [a, b] : [b, a];
     await db.$transaction((tx) => mergeLineInto(tx, companyId, drop, keep, null, userId), { timeout: 120_000 });
     await audit(db, companyId, userId, [{ note: `Lines joined by the rules: "${drop.label}" is "${keep.label}" renamed` }]);
+    merged++;
+  }
+  // 3. The same name kept twice (2026-12-02): same entity, unit and kind, and figures that agree wherever both have
+  // one (or never overlap). smallcase's People, Technology & Infra and Rent & Admin had been split by a restatement.
+  // Lines whose figures are far apart (CASE People ≈26 vs AMC People ≈4) are different measures and stay apart.
+  for (let round = 0; round < 60; round++) {
+    const lines = (await load()).filter((l) => l.values.length);
+    const pair = sameNameTwin(lines.map((l) => ({ ...l, values: vals(l) })));
+    if (!pair) break;
+    const [a, b] = pair.map((x) => lines.find((l) => l.id === x.id) as L);
+    const latest = (l: L) => l.values.reduce((m, v) => (v.period > m ? v.period : m), "");
+    const keepA = a.std && !b.std ? true : b.std && !a.std ? false : latest(a) >= latest(b);
+    const [keep, drop] = keepA ? [a, b] : [b, a];
+    await db.$transaction((tx) => mergeLineInto(tx, companyId, drop, keep, null, userId), { timeout: 120_000 });
+    await audit(db, companyId, userId, [{ note: `Lines joined by the rules: "${drop.label}" kept twice` }]);
     merged++;
   }
   return merged;
@@ -473,10 +491,14 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
         // row reached a line of another section by name and an earlier row of this file already wrote other figures
         // there, it is a different measure, not the same line twice: it gets its own line in its own section
         // (2026-12-02; it used to be dropped as "the first is kept", which left Sales by meter type empty).
+        // Only a clear difference (over 25%) makes it another measure; a restatement (People 21.33 → 21.26) stays on
+        // the line and is settled by the source rules (2026-12-02: splitting on any difference cut smallcase's People,
+        // Technology and Rent lines in two).
         const clashesWith = (l: LineRef) =>
           r.values.some((v) => {
             const w = written.get(`${l.id}|${v.period}`);
-            return !!w && !sameFigure(w.value, v.value, r.unit);
+            if (!w || sameFigure(w.value, v.value, r.unit)) return false;
+            return apartBy({ p: w.value }, { p: v.value }) > SPLIT_AT;
           });
         if (lineKey(line.section) !== lineKey(r.section) && !line.std && clashesWith(line)) line = await newLine(r);
         sum.lines++;
