@@ -9,33 +9,54 @@ import { AllocationChart } from "./AllocationChart";
 
 /**
  * Invested tab summary (SPEC §15.1): one slim line for the companies shown (filters apply) with the fund split,
- * and the allocation chart (by sector or year) behind a button.
+ * and the allocation chart (by sector or year) behind a button. Tapping a fund shows that fund only (2026-12-02):
+ * the total, the companies, the Invested column, the sort and the chart then count its money alone; tap again for all.
  */
-export function PortfolioBar({ rows, view }: { rows: CompanyRow[]; view: ViewState }) {
+export function PortfolioBar({
+  rows,
+  view,
+  setView,
+}: {
+  rows: CompanyRow[];
+  view: ViewState;
+  setView: React.Dispatch<React.SetStateAction<ViewState>>;
+}) {
+  const fund = view.f.fund;
   const shown = useMemo(() => applyFilters(rows, view.f), [rows, view.f]);
+  // The fund buttons always show every fund's share, from the same filters without the fund choice.
+  const allFunds = useMemo(() => portfolioSummary(applyFilters(rows, { ...view.f, fund: "" })), [rows, view.f]);
   const s = useMemo(() => portfolioSummary(shown), [shown]);
   const [chart, setChart] = useState(false);
-  const pct = (n: number) => (s.invested ? Math.round((n / s.invested) * 100) : 0);
+  const pct = (n: number) => (allFunds.invested ? Math.round((n / allFunds.invested) * 100) : 0);
+  const pick = (f: string) => setView((v) => ({ ...v, f: { ...v.f, fund: v.f.fund === f ? "" : f } }));
   return (
     <section className="pf-line" aria-label="Portfolio summary">
       <div className="pf-figs">
         <span className="pf-total">
-          <strong>{fmtCr(s.invested)}</strong> invested
+          <strong>{fmtCr(s.invested)}</strong> invested{fund ? ` by ${fund}` : ""}
         </span>
         <span className="pf-sep" aria-hidden="true" />
         <span>
           {s.companies} compan{s.companies === 1 ? "y" : "ies"}
         </span>
-        {FUNDS.filter((f) => f !== "Other" || s.byFund.Other > 0).map((f) => (
+        {FUNDS.filter((f) => f !== "Other" || allFunds.byFund.Other > 0).map((f) => (
           <span key={f} className="pf-fund">
             <span className="pf-sep" aria-hidden="true" />
-            {f} <strong>{fmtCr(s.byFund[f])}</strong> <small>{pct(s.byFund[f])}%</small>
+            <button
+              type="button"
+              className={"pf-fund-btn" + (fund === f ? " on" : "")}
+              aria-pressed={fund === f}
+              title={fund === f ? "Show all funds" : `Show ${f}'s investments only`}
+              onClick={() => pick(f)}
+            >
+              {f} <strong>{fmtCr(allFunds.byFund[f])}</strong> <small>{pct(allFunds.byFund[f])}%</small>
+            </button>
           </span>
         ))}
-        {s.byFund.unset > 0 && (
+        {!fund && allFunds.byFund.unset > 0 && (
           <span className="warn-text" title="Edit those rounds to choose Hedgehogs, Sambhav or Other">
             <span className="pf-sep" aria-hidden="true" />
-            {fmtCr(s.byFund.unset)} without a fund
+            {fmtCr(allFunds.byFund.unset)} without a fund
           </span>
         )}
       </div>

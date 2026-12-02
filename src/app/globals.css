@@ -1547,3 +1547,8 @@ table.grid{min-width:1240px}
 .top .signout-btn{color:var(--band-ink)}
 .top .signout-btn:hover{background:var(--band-2)}
 @media (max-width:760px){.signout-name{display:none}}
+/* Invested summary: a fund's figures are a button that shows that fund only (SPEC §15.1, 2026-12-02). */
+.pf-fund-btn{background:none;border:1px solid transparent;border-radius:999px;padding:2px 9px;margin:-3px 0;color:inherit;font:inherit;cursor:pointer}
+.pf-fund-btn:hover{border-color:var(--rule);background:var(--hover)}
+.pf-fund-btn.on{border-color:var(--green);background:var(--surface-2);color:var(--ink)}
+.pf-fund-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px}
