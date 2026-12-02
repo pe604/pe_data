@@ -79,8 +79,8 @@ const fileQuarter = (f: FillFile) => f.quarter ?? quarterOfMonth(f.uploadedAt.to
 
 /**
  * The few files to read again to fill the gaps (2026-12-02). An MIS or result carries the history of its year (months
- * and year to date) and the year before as comparatives, so for each gap quarter: the last file filed in the same FY
- * at or after it, else the first file of the next FY. Plus the latest MIS of all (it carries up to five years), the
+ * and year to date) and the same quarter a year earlier as its comparative, so for each gap quarter: the last file filed
+ * in the same FY at or after it, else the file for the same quarter a year later. Plus the latest MIS of all (it carries up to five years), the
  * company's statements filed for a gap quarter, and the latest file a "same name in two tables" note names (the
  * figures it dropped come back only from a re-read). Oldest first, as the rebuild reads them.
  */
@@ -94,8 +94,11 @@ export function pickFillFiles(files: FillFile[], gaps: string[], flagged: Readon
   for (const g of gaps) {
     const fy = fyOf(g);
     const sameYear = mis.filter((f) => fyOf(fileQuarter(f)) === fy && fileQuarter(f) >= g).sort(byLatest)[0];
-    const nextYear = mis.filter((f) => fyOf(fileQuarter(f)) === fy + 1).sort((a, b) => -byLatest(a, b))[0];
-    add(sameYear ?? nextYear, `covers ${g}`);
+    // A quarter's result compares with the same quarter a year earlier, not with the next year's first quarter
+    // (2026-12-02: "PL - April to June" FY27-Q1 was picked for an FY26-Q3 gap and could not hold it).
+    const yearLater = `FY${String(fy + 1).padStart(2, "0")}${g.slice(4)}`;
+    const comparative = mis.filter((f) => fileQuarter(f) === yearLater).sort(byLatest)[0];
+    add(sameYear ?? comparative, `covers ${g}`);
     for (const s of files.filter((f) => sourceOfFile(f.name, f.kind) === "STATEMENT" && fileQuarter(f) === g)) add(s, `statements for ${g}`);
   }
   add([...mis].filter((f) => f.kind === "MIS").sort(byLatest)[0], "latest MIS (five years of history)");

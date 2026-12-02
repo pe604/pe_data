@@ -45,8 +45,10 @@ describe("targeted fill: the files", () => {
     const picked = pickFillFiles(files, [], new Set(["MIS_Dec 2025.xlsx", "MIS_Aug 2026.xlsx"])).map((p) => p.file.name);
     expect(picked).toEqual(["MIS_Aug 2026.xlsx", "Kimbal MIS Data_October'26.xlsx"]);
   });
-  it("a gap with no file of its year takes the first file of the next year", () => {
-    const picked = pickFillFiles([f("MIS_May 2026.xlsx", "FY27-Q1"), f("MIS_Sep 2026.xlsx", "FY27-Q2")], ["FY26-Q3"]).map((p) => p.file.name);
-    expect(picked).toEqual(["MIS_May 2026.xlsx", "MIS_Sep 2026.xlsx"]);
+  it("a gap with no file of its year takes the same quarter a year later, never another quarter", () => {
+    const fs = [f("PL - APRIL TO JUNE.xlsx", "FY27-Q1"), f("Result_Q3FY27.pdf", "FY27-Q3", "RESULT_NOTE"), f("MIS_Mar 2027.xlsx", "FY27-Q4")];
+    expect(pickFillFiles(fs, ["FY26-Q3"]).map((p) => p.why)).toEqual(["covers FY26-Q3", "latest MIS (five years of history)"]);
+    expect(pickFillFiles(fs, ["FY26-Q3"])[0]?.file.name).toBe("Result_Q3FY27.pdf");
+    expect(pickFillFiles([f("PL - APRIL TO JUNE.xlsx", "FY27-Q1")], ["FY26-Q3"]).map((p) => p.why)).toEqual(["latest MIS (five years of history)"]);
   });
 });
