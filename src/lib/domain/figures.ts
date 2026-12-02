@@ -210,7 +210,8 @@ export function pickReading<R extends Reading>(rs: R[]): R | undefined {
 export function unitFactor(a: number, b: number): number | null {
   if (!a || !b) return null;
   const r = Math.abs(a / b);
-  for (const f of [10, 100, 1000, 10_000, 100_000, 10_000_000]) {
+  // Every ratio between two money scales (Rupees, Thousand, Lakh, Mn, Cr, Bn): a lakh read as rupees, rupees as billions.
+  for (const f of [10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000, 1_000_000_000]) {
     if (Math.abs(r / f - 1) <= 0.02) return f;
     if (Math.abs(r * f - 1) <= 0.02) return 1 / f;
   }

@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import { believable, decideScale, oneScale, scaleInText, statedScale } from "@/lib/domain/moneyScale";
+import { unitFactor } from "@/lib/domain/figures";
+
+// Money scale decided by code (SPEC §15.17, 2026-12-02). Made-up texts and figures only.
+describe("the unit a text states", () => {
+  it("reads the usual ways an Indian MIS states its unit", () => {
+    expect(scaleInText("Rs in Lakhs")).toBe("Lakh");
+    expect(scaleInText("(₹ Cr)")).toBe("Cr");
+    expect(scaleInText("INR Crores")).toBe("Cr");
+    expect(scaleInText("INR mn")).toBe("Mn");
+    expect(scaleInText("Sales Value (In Mn)")).toBe("Mn");
+    expect(scaleInText("USD Bn")).toBe("Bn");
+    expect(scaleInText("Amount in '000")).toBe("Thousand");
+    expect(scaleInText("Amount in Rs")).toBe("Rupees");
+    expect(scaleInText("(INR)")).toBe("Rupees");
+  });
+  it("ignores counts and plain labels", () => {
+    expect(scaleInText("Customers (in lakhs)")).toBeNull();
+    expect(scaleInText("# lakhs")).toBeNull();
+    expect(scaleInText("Production volume (lakh units)")).toBeNull();
+    expect(scaleInText("Revenue from operations")).toBeNull();
+    expect(scaleInText("Lakhs and crores")).toBeNull(); // two families: no answer
+  });
+  it("one scale across a table's header, or none when they disagree", () => {
+    expect(oneScale(["MIS for March", "Rs in Lakhs", "Particulars"])).toBe("Lakh");
+    expect(oneScale(["Rs in Lakhs", "INR Cr"])).toBeNull();
+  });
+  it("a PDF's stated unit, not its narrative", () => {
+    expect(statedScale("Statement of profit and loss\n(₹ in Lakhs)\nRevenue 1,234")).toBe("Lakh");
+    expect(statedScale("All amounts in INR million unless stated")).toBe("Mn");
+    expect(statedScale("We served 2 lakh customers and opened 3 stores")).toBeNull();
+    expect(statedScale("Rs. in Crores ... Rs. in Lakhs")).toBeNull();
+  });
+});
+
+describe("a money row's scale", () => {
+  it("the file's words beat the model's tag", () => {
+    expect(decideScale({ rowTexts: ["Cash and bank balance", "INR"], model: "Bn" })).toEqual({ scale: "Rupees", by: "row" });
+    expect(decideScale({ rowTexts: ["EBITDA"], tableTexts: ["Rs in Lakhs"], model: "Cr" })).toEqual({ scale: "Lakh", by: "table" });
+    expect(decideScale({ rowTexts: ["Revenue"], documentScale: "Cr", model: "Lakh" })).toEqual({ scale: "Cr", by: "document" });
+  });
+  it("Excel with no words: large figures are rupees, whatever the model said (the Theater case)", () => {
+    // A month of a small brand in rupees: cash in the crores, EBITDA a loss in the lakhs.
+    const raws = [300_100_000, 297_709_538.4, -6_026_112, -5_356_870, 88_370_000];
+    expect(decideScale({ rowTexts: ["Cash and bank balance"], tableTexts: ["MIS"], tableRaws: raws, model: "Bn" })).toEqual({ scale: "Rupees", by: "size" });
+    expect(decideScale({ rowTexts: ["EBITDA"], tableTexts: ["MIS"], tableRaws: raws, model: "Lakh" })).toEqual({ scale: "Rupees", by: "size" });
+  });
+  it("a stated unit that would make the figures impossible is not believed (a lakh heading over rupee figures)", () => {
+    const rupees = [12_400_000, 9_800_000, 15_100_000, 30_000_000];
+    expect(decideScale({ rowTexts: ["Cash and bank balances"], tableTexts: ["(₹ in Lakhs)"], tableRaws: rupees, model: "Lakh" })).toEqual({ scale: "Rupees", by: "size" });
+    expect(believable("Lakh", rupees)).toBe(false);
+    expect(believable("Lakh", [1240, 980, 1510])).toBe(true);
+    expect(decideScale({ rowTexts: ["Cash"], tableTexts: ["(₹ in Lakhs)"], tableRaws: [1240, 980, 1510], model: "Cr" })).toEqual({ scale: "Lakh", by: "table" });
+  });
+  it("small figures with no words keep the model's tag", () => {
+    expect(decideScale({ rowTexts: ["Revenue"], tableRaws: [12.4, 9.8, 15.1], model: "Cr" })).toEqual({ scale: "Cr", by: "model" });
+    expect(decideScale({ rowTexts: ["Revenue"], tableRaws: [1240.5, 980.2, 1510.7], model: "Lakh" })).toEqual({ scale: "Lakh", by: "model" });
+  });
+});
+
+describe("a unit slip between two sources", () => {
+  it("recognises every ratio between money scales", () => {
+    expect(unitFactor(31_250_000_000, 31.25)).toBe(1_000_000_000); // rupees read as billions
+    expect(unitFactor(116_621.9, 1.166219)).toBe(100_000); // rupees read as lakhs
+    expect(unitFactor(2.5, 2_500_000)).toBe(1 / 1_000_000);
+    expect(unitFactor(10.2, 10.0)).toBeNull();
+  });
+});

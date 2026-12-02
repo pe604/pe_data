@@ -21,6 +21,8 @@ import {
   type ReadValue,
 } from "@/lib/domain/misHistory";
 import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
+import { believable, decideScale, oneScale, statedScale } from "@/lib/domain/moneyScale";
+import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
 import { execFile } from "node:child_process";
 import { env, misModel, misPdfModel } from "@/lib/env";
@@ -229,13 +231,37 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
   const rows: DraftRow[] = [];
   map.tables.forEach((t, ti) => {
     const cols = t.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.col) && isPeriodKey(c.period));
+    // Money scale by code (SPEC §15.17, 2026-12-02): the sheet's own words, then the size of its cells. A unit word
+    // above one of the table's period columns ("(₹ in Lakhs)" over a year-total column) applies to that column only;
+    // one elsewhere in the header (the title, the label column) to the whole table.
+    const sheet = sheets.find((s) => s.name === t.sheet);
+    const words = (row: number) => [...(sheet?.rows.get(row)?.values() ?? [])].filter((g) => g.num === null && g.text).map((g) => g.text);
+    const first = Math.min(...t.rows.map((r) => r.row));
+    const headerRows = Array.from({ length: 12 }, (_, i) => first - 12 + i).filter((r) => r > 0);
+    const periodCols = new Set(cols.map((c) => c.col.toUpperCase()));
+    const headerCells = headerRows.flatMap((hr) => [...(sheet?.rows.get(hr) ?? new Map<string, GridCell>())].filter(([, g]) => g.num === null && g.text));
+    const colScale = new Map<string, MoneyScale>();
+    for (const c of periodCols) {
+      const s = oneScale(headerCells.filter(([col]) => col === c).map(([, g]) => g.text));
+      // Only when it is believable for that column's figures ("(₹ in Lakhs)" over rupee figures is not).
+      const raws = t.rows.filter((r) => r.unit === "money").map((r) => cellNumber(sheets, t.sheet, r.row, c)).filter((n): n is number => n !== null);
+      if (s && believable(s, raws)) colScale.set(c, s);
+    }
+    const tableTexts = [t.sheet, ...headerCells.filter(([col]) => !periodCols.has(col)).map(([, g]) => g.text)];
+    const tableRaws = t.rows
+      .filter((r) => r.unit === "money")
+      .flatMap((r) => cols.filter((c) => !colScale.has(c.col.toUpperCase())).map((c) => cellNumber(sheets, t.sheet, r.row, c.col)).filter((n): n is number => n !== null));
     t.rows.forEach((r, ri) => {
-      const spec: RowSpec = { ...r, section: t.section.trim(), label: r.label.trim() };
+      const decided = r.unit === "money" ? decideScale({ rowTexts: words(r.row), tableTexts, tableRaws, model: r.scale }) : null;
+      const spec: RowSpec = { ...r, scale: decided ? decided.scale : r.scale, section: t.section.trim(), label: r.label.trim() };
       const values: ReadValue[] = [];
       for (const c of cols) {
         const n = cellNumber(sheets, t.sheet, r.row, c.col);
         if (n === null || values.some((v) => v.period === c.period)) continue;
-        values.push({ period: c.period, value: toStored(n, spec), raw: String(n) });
+        // The row's own words win; else a unit stated over this column; else the table's.
+        const own = colScale.get(c.col.toUpperCase());
+        const cellSpec = decided && decided.by !== "row" && own ? { ...spec, scale: own } : spec;
+        values.push({ period: c.period, value: toStored(n, cellSpec), raw: String(n) });
       }
       rows.push({
         ref: `T${ti}R${ri}`,
@@ -397,7 +423,10 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
   }
   if (specs.length && failed.size === specs.length) throw new AiError("failed", "The MIS could not be read. Try again, or enter the figures by hand.");
   const seen = new Map<string, number>(); // label → how many rows with it so far, to pick the right text line
-  const rows: DraftRow[] = specs.map((s) => {
+  // Money scale by code (SPEC §15.17, 2026-12-02): the row's label, then the document's stated unit, then the model.
+  const documentScale = statedScale(text);
+  const rows: DraftRow[] = specs.map((spec) => {
+    const s: typeof spec = spec.unit === "money" ? { ...spec, scale: decideScale({ rowTexts: [spec.label], documentScale, model: spec.scale }).scale } : spec;
     const own = lineKey(s.label.split(" – ").pop() ?? s.label);
     const occurrence = seen.get(own) ?? 0;
     seen.set(own, occurrence + 1);
@@ -519,7 +548,9 @@ async function readImageOnce(image: ImageInput, fileName: string, companyName: s
   const rows: DraftRow[] = [];
   map.tables.forEach((t, ti) =>
     t.rows.forEach((r, ri) => {
-      const spec: RowSpec = { ...r, section: t.section.trim(), label: r.label.trim() };
+      // Money scale by code (SPEC §15.17, 2026-12-02): an image has no text layer, so the row's label, else the model.
+      const scale = r.unit === "money" ? decideScale({ rowTexts: [r.label], model: r.scale }).scale : r.scale;
+      const spec: RowSpec = { ...r, scale, section: t.section.trim(), label: r.label.trim() };
       const values: ReadValue[] = [];
       for (const v of r.values) {
         const n = parseFigure(v.raw);
