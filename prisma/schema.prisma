@@ -225,6 +225,8 @@ model Company {
   misLines    MisLine[]
   misIssues   MisIssue[]
   dashPlan    DashPlan?
+  lineLinks   LineLink[]
+  businessUnits BusinessUnitMap?
   resultFormat ResultFormat?
   misReadJobs  MisReadJob[]
   reminders   ReminderLog[]
@@ -790,6 +792,8 @@ model MisLine {
   values    MisValue[]
   readings  MisReading[]
   issues    MisIssue[]
+  linksDown LineLink[] @relation("LinkParent")
+  linksUp   LineLink[] @relation("LinkChild")
 
   @@unique([companyId, entity, section, key])
   @@index([companyId, sortOrder])
@@ -843,7 +847,7 @@ model MisIssue {
   lineId      String?
   line        MisLine?  @relation(fields: [lineId], references: [id], onDelete: Cascade)
   period      String?
-  /// CONFLICT, SUM, UNIT, MAYBE_SAME, UNPLACED
+  /// CONFLICT, SUM, UNIT, MAYBE_SAME, UNPLACED, MAP (business map: links that don't tie, SPEC §15.18)
   kind        String
   /// Dedup key, e.g. "CONFLICT:<lineId>:FY27-Q1", so a re-read updates the issue rather than adding one
   key         String
@@ -859,6 +863,48 @@ model MisIssue {
 
   @@unique([companyId, key])
   @@index([companyId, status])
+}
+
+/// How a company's lines connect (SPEC §15.18, business map): one row per child of an equation. Rows of one equation
+/// share a groupId; a parent can have several groups (breakdowns), the drill-down shows the best one first.
+model LineLink {
+  id              String   @id @default(cuid())
+  companyId       String
+  company         Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  groupId         String
+  parentId        String
+  parent          MisLine  @relation("LinkParent", fields: [parentId], references: [id], onDelete: Cascade)
+  childId         String
+  child           MisLine  @relation("LinkChild", fields: [childId], references: [id], onDelete: Cascade)
+  /// SUM (parent = Σ sign × child), RATIO (sign 1 numerator, -1 denominator), DRIVER (child drives parent),
+  /// UNLINK (a person said "not a part of": never linked again by a rebuild)
+  op              String
+  sign            Int      @default(1)
+  /// FORMULA (the workbook's own), LAYOUT (labels), AI, MANUAL (a person; never overwritten)
+  source          String
+  /// DRIVER only: VOLUME, BASE, PRICE, GROSS
+  driverKind      String?
+  /// Where it came from, e.g. "BU-wise!R14 (file name)"
+  origin          String?
+  /// Periods where the figures tie (0 for drivers), and the largest gap seen (share, 0.03 = 3%)
+  verifiedPeriods Int      @default(0)
+  worstGap        Float?
+  createdAt       DateTime @default(now())
+
+  @@unique([groupId, childId])
+  @@index([companyId])
+  @@index([parentId])
+  @@index([childId])
+}
+
+/// The business units the AI business map found (SPEC §15.18): names with their revenue, cost and KPI lines (ids).
+model BusinessUnitMap {
+  companyId String   @id
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// [{ name, revenue: lineId[], costs: lineId[], drivers: [{ line, revenue, kind }] }]
+  units     Json
+  model     String
+  updatedAt DateTime @updatedAt
 }
 
 /// A company's dashboard plan (SPEC §15.17 phase 3): what the business is, the metrics that matter and the charts.

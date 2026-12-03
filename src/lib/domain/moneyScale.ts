@@ -44,7 +44,8 @@ export function statedScale(text: string): MoneyScale | null {
   return oneScale([...hits, ...more].filter((s): s is MoneyScale => s !== null));
 }
 
-export type ScaleSource = "row" | "table" | "document" | "size" | "model";
+/** parts: the row's parts in the same file add up to it and agree on a scale (business map, 2026-12-03) */
+export type ScaleSource = "row" | "table" | "document" | "size" | "model" | "parts";
 
 /**
  * A money row whose figures are 10,000x smaller than the document's typical money figure: a misread (a fragment copied

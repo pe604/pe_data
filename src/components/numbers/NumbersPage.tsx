@@ -3,14 +3,17 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStatements, planDashboard, type StatementsData } from "@/actions/figures";
 import { listCompanyFiles } from "@/actions/files";
+import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
+import { LINK_KINDS, linkedIds, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
   buildTable,
   defaultGrain,
   defaultRange,
+  figure,
   fitColumns,
   foldAll,
   GRAIN_LABELS,
@@ -22,6 +25,7 @@ import {
   visibleRows,
   windowOf,
   type Grain,
+  type StatementLine,
   type Tab,
   type TableRow,
 } from "@/lib/domain/statements";
@@ -135,22 +139,56 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const layout = useMemo(() => (d?.plan && entity === "" ? (d.plan.plan.pnl ?? []) : []), [d, entity]);
   const plan = d?.plan && entity === "" ? d.plan.plan : null;
   const placed = useMemo(() => new Set([...segments, ...layout.flatMap((i) => [i.line, i.pct]).filter((x): x is string => !!x)]), [segments, layout]);
+  const links = useMemo(() => d?.links ?? [], [d]);
+  const units = useMemo(() => (d && entity === "" ? d.units : []), [d, entity]);
   const tables = useMemo(() => {
     // As Screener: standard lines on view, the company's own folded under one row, revenue opening to its segments.
-    // Business KPIs: only the few the plan picked, by their analyst names; every other line of the files one click away.
+    // Business KPIs (SPEC §15.18): the plan's KPIs (North Star first), one block per business unit, the linked figures
+    // with their breakdowns, then every line no link touches, one click away.
     const none = { keep: new Set<string>() };
+    const cellsOf = (l: StatementLine) =>
+      shown.map((p) => {
+        const f = figure(l, p);
+        return { value: f?.value ?? null, how: f?.how ?? null, issue: issues.has(`${l.id}|${p}`) };
+      });
+    const linked = linkedIds(links);
+    const blocks = unitRows(units, lines, links, shown, cellsOf);
+    // The linked KPI lines as their trees. A plain line already in a unit's block, or inside a tree, isn't repeated on
+    // its own (with its margin row).
+    const trees = buildTable(lines.filter((l) => linked.has(l.id) && !placed.has(l.id)), "ops", shown, issues, false, undefined, [], [], links);
+    const inBlocks = new Set(blocks.flatMap((r) => (r.line ? [r.line] : [])));
+    const nested = new Set(trees.filter((r) => r.depth > 0 && r.line).map((r) => r.line));
+    const dropped = new Set(trees.filter((r) => r.depth === 0 && !r.children.length && r.kind !== "MARGIN" && r.line && (inBlocks.has(r.line) || nested.has(r.line))).map((r) => r.id));
+    const linkedOps = trees.filter((r) => !dropped.has(r.id) && !(r.owner && dropped.has(r.owner)));
     return {
-      pnl: buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout),
-      bs: buildTable(lines, "bs", shown, issues, false, none),
-      cf: buildTable(lines, "cf", shown, issues, ttm, none),
+      pnl: buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
+      bs: buildTable(lines, "bs", shown, issues, false, none, [], [], links),
+      cf: buildTable(lines, "cf", shown, issues, ttm, none, [], [], links),
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
       ratios: plan
         ? [...buildRatios(lines, shown, plan.stdRatios), ...kpiRows(plan.ratios, lines, shown, issues, false)]
         : buildRatios(lines, shown),
       // Lines the P&L already shows (its rows and segments) are not repeated among the files' other lines.
-      ops: [...kpiRows(allKpis, lines, shown, issues), ...foldAll(buildTable(lines.filter((l) => !placed.has(l.id)), "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`)],
+      ops: [
+        ...kpiRows(allKpis, lines, shown, issues),
+        ...blocks,
+        ...linkedOps,
+        ...foldAll(buildTable(lines.filter((l) => !placed.has(l.id) && !linked.has(l.id)), "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`),
+      ],
     };
-  }, [lines, shown, issues, ttm, allKpis, segments, layout, placed, plan]);
+  }, [lines, shown, issues, ttm, allKpis, segments, layout, placed, plan, links, units]);
+  const onLink = async (input: Parameters<typeof linkLine>[1]) => {
+    const r = await linkLine(state.companyId, input).catch(() => null);
+    if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
+    toast("Linked.");
+    setVersion((n) => n + 1);
+  };
+  const onUnlink = async (lineId: string) => {
+    const r = await unlinkLine(state.companyId, lineId).catch(() => null);
+    if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
+    toast("Unlinked.");
+    setVersion((n) => n + 1);
+  };
   // The sections this company has (an empty table is not shown, nor its link).
   const sections = TABS.filter((t) => {
     if (t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
@@ -308,6 +346,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   onIssue={() => go("issues")}
                   onDrill={grain === "M" ? undefined : drill}
                   toast={toast}
+                  menu={t === "ratios" ? undefined : { lines, links, onLink, onUnlink }}
                   extra={
                     t === "ops" && entity === "" && d.canPlan ? (
                       <button className="linkbtn" type="button" onClick={() => void planKpis()} disabled={planning}>
@@ -364,6 +403,7 @@ function StatementTable({
   onDrill,
   toast,
   extra,
+  menu,
 }: {
   id: string;
   title: string;
@@ -376,8 +416,13 @@ function StatementTable({
   onDrill?: (r: { from: string; to: string }) => void;
   toast: (m: string) => void;
   extra?: ReactNode;
+  /** The line menu (Part of…, Driver of…, Unlink), SPEC §15.18 */
+  menu?: MenuProps;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const [menuAt, setMenuAt] = useState<{ lineId: string; top: number; left: number } | null>(null);
+  const menuLine = menuAt && menu ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
+  const closeMenu = useCallback(() => setMenuAt(null), []);
   const rows = visibleRows(all, open);
   const toggle = (rid: string) => {
     const next = new Set(open);
@@ -512,6 +557,20 @@ function StatementTable({
                         r.label
                       )}
                       {(r.unit === "NUM" || r.unit === "INR") && r.unitLabel ? <span className="muted np-unit"> {r.unitLabel}</span> : null}
+                      {menu && r.line && r.kind !== "MARGIN" && (
+                        <button
+                          type="button"
+                          className="np-more"
+                          aria-label={`Links for ${r.label}`}
+                          aria-haspopup="menu"
+                          onClick={(e) => {
+                            const b = e.currentTarget.getBoundingClientRect();
+                            setMenuAt({ lineId: r.line ?? "", top: b.bottom + 4, left: Math.max(8, Math.min(b.left, window.innerWidth - 300)) });
+                          }}
+                        >
+                          ⋯
+                        </button>
+                      )}
                     </th>
                     {cut(r.cells).map((c, i) => (
                       <td key={i} className={c.how && r.kind !== "MARGIN" && !r.id.startsWith("kpi:") ? "np-derived" : undefined} title={c.how ?? undefined}>
@@ -531,7 +590,120 @@ function StatementTable({
           </tbody>
         </table>
       </div>
+      {menu && menuAt && menuLine && <LineMenu key={menuAt.lineId} at={menuAt} line={menuLine} {...menu} onClose={closeMenu} />}
     </>
+  );
+}
+
+interface MenuProps {
+  lines: StatementLine[];
+  links: LinkItem[];
+  onLink: (input: Parameters<typeof linkLine>[1]) => Promise<void>;
+  onUnlink: (lineId: string) => Promise<void>;
+}
+
+const KIND_TEXT: Record<LinkKind, string> = {
+  VOLUME: "Volume: orders, amount transacted, disbursed",
+  BASE: "Base: assets, loan book, subscribers",
+  PRICE: "Price: fee per order, take rate",
+  GROSS: "Gross: the revenue before what is passed on",
+};
+
+/** A line's links (SPEC §15.18): make it a part or a driver of another line, or unlink it. Saved as the team's own. */
+function LineMenu({ at, line, lines, links, onLink, onUnlink, onClose }: MenuProps & { at: { top: number; left: number }; line: StatementLine; onClose: () => void }) {
+  const [step, setStep] = useState<"menu" | "part" | "driver">("menu");
+  const [target, setTarget] = useState("");
+  const [less, setLess] = useState(false);
+  const [kind, setKind] = useState<LinkKind>("VOLUME");
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>("button, select")?.focus();
+  }, [step]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const click = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && onClose();
+    document.addEventListener("keydown", key);
+    document.addEventListener("mousedown", click);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("mousedown", click);
+    };
+  }, [onClose]);
+  const parents = links.filter((l) => l.childId === line.id && l.op !== "UNLINK");
+  const names = new Map(lines.map((l) => [l.id, l.label]));
+  const options = lines.filter((l) => l.id !== line.id && l.entity === line.entity).sort((a, b) => a.label.localeCompare(b.label));
+  const save = async (f: () => Promise<void>) => {
+    setBusy(true);
+    await f();
+    setBusy(false);
+    onClose();
+  };
+  return (
+    <div className="pop np-linkmenu" ref={box} style={{ top: at.top, left: at.left }} role="dialog" aria-label={`Links for ${line.label}`}>
+      <h4>{line.label}</h4>
+      {step === "menu" && (
+        <div className="menu" role="menu">
+          <button type="button" role="menuitem" onClick={() => setStep("part")}>
+            Part of…
+          </button>
+          <button type="button" role="menuitem" onClick={() => setStep("driver")}>
+            Driver of…
+          </button>
+          {parents.length > 0 && (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => void save(() => onUnlink(line.id))}>
+              Unlink from {[...new Set(parents.map((p) => names.get(p.parentId) ?? "a line"))].join(", ")}
+            </button>
+          )}
+        </div>
+      )}
+      {step !== "menu" && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!target) return;
+            void save(() => onLink(step === "part" ? { as: "PART", childId: line.id, parentId: target, sign: less ? -1 : 1 } : { as: "DRIVER", childId: line.id, parentId: target, kind }));
+          }}
+        >
+          <label className="field">
+            <span>{step === "part" ? "A part of" : "Drives"}</span>
+            <select className="sel" value={target} onChange={(e) => setTarget(e.target.value)} required>
+              <option value="">Pick a line</option>
+              {options.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                  {l.section ? ` (${l.section})` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          {step === "part" ? (
+            <label className="ck">
+              <input type="checkbox" checked={less} onChange={(e) => setLess(e.target.checked)} /> Subtracted (a &quot;less&quot; line)
+            </label>
+          ) : (
+            <label className="field">
+              <span>As its</span>
+              <select className="sel" value={kind} onChange={(e) => setKind(e.target.value as LinkKind)}>
+                {LINK_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {KIND_TEXT[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="foot">
+            <button className="btn-ghost sm" type="button" onClick={() => setStep("menu")}>
+              Back
+            </button>
+            <button className="btn sm" type="submit" disabled={busy || !target}>
+              Save
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 

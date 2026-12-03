@@ -62,7 +62,7 @@ const toRef = (l: LineRow): LineRef => ({
   values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
 });
 
-async function upsertIssue(tx: Tx, companyId: string, key: string, data: { kind: string; lineId?: string | null; period?: string | null; detail: object }) {
+export async function upsertIssue(tx: Tx, companyId: string, key: string, data: { kind: string; lineId?: string | null; period?: string | null; detail: object }) {
   const existing = await tx.misIssue.findUnique({ where: { companyId_key: { companyId, key } }, select: { status: true, detail: true } });
   // A dismissed issue stays dismissed unless what it is about changed; an open or resolved one is refreshed.
   if (existing?.status === "DISMISSED" && JSON.stringify(existing.detail) === JSON.stringify(data.detail)) return;
@@ -114,7 +114,17 @@ export async function mergeLineInto(
   const aliases = [...new Set([...into.aliases, from.label, ...from.aliases])].filter((a) => lineKey(a) !== lineKey(into.label)).slice(-20);
   await tx.misLine.update({ where: { id: into.id }, data: { aliases } });
   if (issueId) await tx.misIssue.update({ where: { id: issueId }, data: { status: "RESOLVED", lineId: into.id, resolvedById: userId, resolvedAt: new Date() } });
-  await tx.misLine.delete({ where: { id: from.id } }); // its values, readings and other issues go with it
+  // Business map links move to the line kept (SPEC §15.18); one that would link the line to itself, or that its
+  // equation already has, is dropped.
+  const links = await tx.lineLink.findMany({ where: { OR: [{ parentId: from.id }, { childId: from.id }] } });
+  for (const l of links) {
+    const parentId = l.parentId === from.id ? into.id : l.parentId;
+    const childId = l.childId === from.id ? into.id : l.childId;
+    const taken = childId !== l.childId && (await tx.lineLink.findUnique({ where: { groupId_childId: { groupId: l.groupId, childId } }, select: { id: true } }));
+    if (parentId === childId || taken) await tx.lineLink.delete({ where: { id: l.id } });
+    else await tx.lineLink.update({ where: { id: l.id }, data: { parentId, childId } });
+  }
+  await tx.misLine.delete({ where: { id: from.id } }); // its values, readings, issues and remaining links go with it
   await settleMany(tx, companyId, [...new Set(readings.map((r) => r.period))].map((period) => ({ lineId: into.id, period })), userId);
 }
 

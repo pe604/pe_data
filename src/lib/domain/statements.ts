@@ -4,6 +4,7 @@
 // Unit-tested in tests/unit/statements.test.ts.
 import { isStatementSection, STD_LINES, stdByCode } from "./figures";
 import { lineKey, periodLabel, periodMonths, type LineKind, type LineUnit } from "./misHistory";
+import { breakdowns, driverRows, type LinkGroup, type LinkItem } from "./lineLinks";
 import { findSplits } from "./numbers";
 import { periodValue, quarterKey, yearKey } from "./resultCalc";
 import type { LineData } from "./resultFormat";
@@ -222,6 +223,8 @@ export interface TableRow {
   ttm: number | null;
   /** A margin row's line (it shows whenever that line shows) */
   owner?: string | null;
+  /** The line this row shows, when its id is not the line's own (a driver, a business unit's row) */
+  line?: string;
 }
 
 const KEY_STD = new Set(["REV_OPS", "GROSS_PROFIT", "EBITDA", "PBT", "PAT", "NET_WORTH", "DEBT", "CASH", "CFO"]);
@@ -307,6 +310,8 @@ export function buildTable(
   segments: readonly string[] = [],
   /** The P&L between revenue and EBITDA as the plan lays it out for this business (P&L tab only) */
   layout: readonly LayoutItem[] = [],
+  /** The business map's links (SPEC §15.18): a parent's default breakdown replaces the guesses from labels and figures */
+  links: readonly LinkItem[] = [],
 ): TableRow[] {
   const laid = tab === "pnl" ? layout : [];
   const laidIds = new Set(laid.flatMap((i) => [i.line, i.pct]).filter((x): x is string => !!x));
@@ -333,6 +338,51 @@ export function buildTable(
   }
   // The files' own P&L lines placed by their names (2026-12-03), so they never land in "More lines" by default.
   const placedOwn = tab === "pnl" ? placeOwnPnl(lines, all, kids, pctOf, laidIds) : { subtotals: [] as string[] };
+  // The business map (SPEC §15.18): a parent's default breakdown is its parts, wherever the guesses had put them.
+  // Only sums nest (a ratio's numerator and denominator are not its parts; they prove the margin rows), and a standard
+  // line (revenue, EBITDA, …) keeps its place in the statement: it is never a link's part.
+  // Only links whose parent is in this table: another tab's line (Key Metrics' own CM2) never takes a part from here.
+  const ids = new Set(all.map((l) => l.id));
+  const here = new Set(lines.map((l) => l.id));
+  const stdLine = new Set(all.filter((l) => l.std).map((l) => l.id));
+  const withStd = new Set(links.filter((x) => x.op === "SUM" && stdLine.has(x.childId)).map((x) => x.groupId));
+  const bd = breakdowns(links.filter((x) => (x.op === "SUM" || x.op === "DRIVER") && !withStd.has(x.groupId) && here.has(x.parentId) && ids.has(x.childId)));
+  {
+    const stdOf = new Map(all.map((l) => [l.id, l.std]));
+    const labelOf = new Map(all.map((l) => [l.id, l.label]));
+    // A driver shows as a driver (with its rate), not also as a part.
+    for (const [p, b] of bd) {
+      const drivers = new Set(b.drivers.flatMap((g) => g.children.map((c) => c.id)));
+      if (drivers.size) kids.set(p, (kids.get(p) ?? []).filter((c) => !drivers.has(c)));
+    }
+    const up = new Map<string, string>();
+    for (const [p, cs] of kids) for (const c of cs) up.set(c, p);
+    const above = (id: string, seen = new Set<string>()): Set<string> => {
+      const p = up.get(id);
+      if (!p || seen.has(p)) return seen;
+      seen.add(p);
+      return above(p, seen);
+    };
+    const mains = [...bd.values()].flatMap((b) => (b.main ? [b.main] : []));
+    const rank: Record<string, number> = { MANUAL: 0, FORMULA: 1, LAYOUT: 2, AI: 3 };
+    mains.sort((a, b) => (rank[a.source] ?? 9) - (rank[b.source] ?? 9) || b.verified - a.verified);
+    const linked = new Set<string>();
+    for (const g of mains) {
+      const parts = g.children
+        .map((c) => c.id)
+        // A line under one parent only; no loops; in the P&L a subtotal (CM1, CM2, EBITDA) stays a row of the waterfall.
+        .filter((c) => c !== g.parentId && !stdOf.get(c) && !linked.has(c) && !above(g.parentId).has(c) && !(tab === "pnl" && isSubtotal(labelOf.get(c) ?? "", null)));
+      if (!parts.length) continue;
+      // The breakdown first; the parts the labels and figures had already put there stay after it.
+      const before = kids.get(g.parentId) ?? [];
+      for (const [p, cs] of kids) kids.set(p, cs.filter((c) => !parts.includes(c)));
+      kids.set(g.parentId, [...parts, ...before.filter((c) => !parts.includes(c))]);
+      for (const c of parts) {
+        linked.add(c);
+        up.set(c, g.parentId);
+      }
+    }
+  }
   const parentOf = new Map<string, string>();
   for (const [p, cs] of kids) for (const c of cs) parentOf.set(c, p);
   // An issue on a month shows on the quarter and year it falls in too.
@@ -387,23 +437,51 @@ export function buildTable(
   // A margin the files give (EBITDA margin %) sits under its line, not at the foot of the table.
   const ownedPct = new Set([...MARGINS.filter(([amount, pct]) => byStd.has(amount) && byStd.has(pct)).map(([, pct]) => byStd.get(pct)?.id ?? ""), ...pctOf.values()]);
   const out: TableRow[] = [];
+  const byIdAll = new Map(all.map((l) => [l.id, l]));
+  const emitted = new Set<string>();
   const emit = (l: StatementLine, depth: number) => {
-    if (!hasAny(l)) return;
-    const children = (kids.get(l.id) ?? []).map((id) => all.find((x) => x.id === id)).filter((x): x is StatementLine => !!x && hasAny(x));
+    if (!hasAny(l) || emitted.has(l.id)) return;
+    emitted.add(l.id);
+    const children = (kids.get(l.id) ?? []).map((id) => byIdAll.get(id)).filter((x): x is StatementLine => !!x && hasAny(x) && !emitted.has(x.id));
+    // The business map's rows under this line: its drivers with the rate each implies, then its other breakdowns.
+    const b = bd.get(l.id);
+    const extra: TableRow[] = [];
+    for (const g of b?.drivers ?? []) extra.push(...driverRows(l, g, byIdAll, periods, `${l.id}:`, depth + 1, l.id, cellsOf));
+    // In the P&L, a breakdown that restates the waterfall (EBITDA = CM2 − fixed costs) is not another breakdown.
+    const others = (b?.others ?? []).filter((g) => g.children.some((c) => byIdAll.has(c.id)) && !(tab === "pnl" && g.children.some((c) => isSubtotal(byIdAll.get(c.id)?.label ?? "", null))));
+    if (others.length) {
+      const oid = `${l.id}:other`;
+      const heads: TableRow[] = [];
+      const rowsUnder: TableRow[] = [];
+      for (const g of others) {
+        const hid = `${l.id}:alt:${g.groupId}`;
+        const parts = g.children.map((c) => ({ c, line: byIdAll.get(c.id) })).filter((x): x is { c: { id: string; sign: number }; line: StatementLine } => !!x.line && hasAny(x.line));
+        if (!parts.length) continue;
+        heads.push({ id: hid, label: breakdownLabel(g), unit: l.unit, unitLabel: null, kind: "FLOW", depth: depth + 2, key: false, children: parts.map((x) => `${hid}:${x.c.id}`), parent: oid, group: l.section, cells: periods.map(() => ({ value: null, how: null, issue: false })), ttm: null });
+        for (const x of parts)
+          rowsUnder.push({ id: `${hid}:${x.c.id}`, line: x.c.id, label: `${g.op === "SUM" && x.c.sign < 0 ? "Less: " : g.op === "RATIO" ? (x.c.sign > 0 ? "÷ numerator: " : "÷ denominator: ") : ""}${x.line.label}`, unit: x.line.unit, unitLabel: x.line.unitLabel, kind: x.line.kind, depth: depth + 3, key: false, children: [], parent: hid, group: x.line.section, cells: cellsOf(x.line), ttm: null });
+      }
+      if (heads.length) {
+        extra.push({ id: oid, label: "Other breakdowns", unit: l.unit, unitLabel: null, kind: "FLOW", depth: depth + 1, key: false, children: heads.map((h) => h.id), parent: l.id, group: l.section, cells: periods.map(() => ({ value: null, how: null, issue: false })), ttm: null });
+        for (const h of heads) extra.push(h, ...rowsUnder.filter((r) => r.parent === h.id));
+      }
+    }
     out.push({
       id: l.id,
+      line: l.id,
       label: l.label,
       unit: l.unit,
       unitLabel: l.unitLabel,
       kind: l.kind,
       depth,
       key: !!l.std && KEY_STD.has(l.std),
-      children: children.map((c) => c.id),
+      children: [...children.map((c) => c.id), ...extra.filter((r) => r.parent === l.id && r.kind !== "MARGIN").map((r) => r.id)],
       parent: parentOf.get(l.id) ?? null,
       group: l.section,
       cells: cellsOf(l),
       ttm: ttmOf(l),
     });
+    const tail = extra;
     // As Screener: growth on a year earlier under revenue, and Tax % under tax.
     if (l.std === "REV_OPS") {
       out.push({
@@ -496,6 +574,7 @@ export function buildTable(
         });
     }
     for (const c of children) emit(c, depth + 1);
+    out.push(...tail);
   };
   // With the plan's P&L: revenue, the plan's rows in its order, then EBITDA, other income and everything below it as
   // Screener shows them. Standard operating lines the plan left out (total expenses, materials…) go to the fold.
@@ -537,6 +616,13 @@ export function buildTable(
     ...placedOwn.subtotals,
   ]);
   return foldOwn(grouped, tab, keep);
+}
+
+/** An other breakdown's heading: where it came from and how many parts. */
+function breakdownLabel(g: LinkGroup): string {
+  const from = g.source === "FORMULA" ? "the workbook's formula" : g.source === "LAYOUT" ? "the labels" : g.source === "AI" ? "the AI" : "the team";
+  const n = g.children.length;
+  return g.op === "RATIO" ? `As a ratio, from ${from}` : `${n} ${n === 1 ? "part" : "parts"}, from ${from}`;
 }
 
 /**

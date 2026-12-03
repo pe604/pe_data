@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { readMisHistory, type MisReadDraft } from "@/lib/ai/misRead";
 import { AiError, aiUsage } from "@/lib/ai/provider";
 import { storage } from "@/lib/storage";
+import { refreshBusinessMap } from "@/lib/numbers/businessMap";
 import { saveRead, tidyLines, type SaveSummary } from "./store";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -53,6 +54,9 @@ async function runJob(jobId: string) {
     const saved = await saveRead(job.companyId, job.file.id, draft, job.createdById);
     // A line this file renamed joins the line it continues (no AI); a failure here never loses the read.
     await tidyLines(job.companyId, job.createdById).catch((e) => console.error("[mis-read-job] tidy failed", jobId, (e as { code?: string })?.code ?? (e as Error)?.name));
+    // A new workbook's formulas rebuild the business map's links (SPEC §15.18, no AI); never loses the read.
+    if (/\.(xlsx|xlsm)$/i.test(job.file.originalName))
+      await refreshBusinessMap(job.companyId, job.createdById).catch((e) => console.error("[mis-read-job] business map failed", jobId, (e as { code?: string })?.code ?? (e as Error)?.name));
     console.log("[mis-read-job] saved", jobId, saved.figures, "figures", saved.issues, "issues", `$${(aiUsage.costUsd - before).toFixed(4)}`);
     const result: SavedRead = { fileName: job.file.originalName, saved };
     await db.misReadJob.updateMany({

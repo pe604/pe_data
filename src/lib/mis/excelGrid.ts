@@ -10,6 +10,8 @@ export interface GridCell {
   num: number | null;
   /** Number formatted as a percentage in Excel (0.98 shown as 98%) */
   pct: boolean;
+  /** The cell's formula without "=" (shared formulas translated to this cell), for the business map's links */
+  formula?: string;
 }
 
 export interface GridSheet {
@@ -68,7 +70,15 @@ export async function readWorkbook(data: Buffer): Promise<GridSheet[]> {
       row.eachCell({ includeEmpty: false }, (cell, c) => {
         if (c > MAX_COLS || cell.isMerged && cell.master !== cell) return;
         const g = cellOf(cell);
-        if (g) cells.set(colLetter(c), g);
+        if (!g) return;
+        // exceljs gives a shared formula's own text for every cell it covers; a broken one throws.
+        let formula: string | undefined;
+        try {
+          formula = cell.formula || undefined;
+        } catch {
+          formula = undefined;
+        }
+        cells.set(colLetter(c), formula ? { ...g, formula } : g);
       });
       if (cells.size) rows.set(r, cells);
     });
