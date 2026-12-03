@@ -506,3 +506,40 @@ export function columnPeriods(votes: { sheet: string; col: string; period: strin
   }
   return out;
 }
+
+// ─── Equal lines and the reader's scale (decisions of 2026-12-03) ───────────
+
+/**
+ * Two lines a workbook formula says are equal ("='BU-wise'!K14") are one line when their figures tie within 2% in
+ * every period both have (at least one).
+ */
+export function tiesEverywhere(a: Series, b: Series): { shared: number; ties: boolean } {
+  const shared = Object.keys(a).filter((p) => b[p] !== undefined);
+  return { shared: shared.length, ties: shared.length > 0 && shared.every((p) => gapOf(a[p] ?? 0, b[p] ?? 0) <= TIE) };
+}
+
+/**
+ * The reader's scale fix: a row whose parts in the same file add up to it at the cells' own figures is in the parts'
+ * unit. When the parts agree on one scale and the row was given another, the row takes theirs (this stops the 10x
+ * slips at the source). `raws` are the cells as the sheet holds them, by period. Returns row key → the scale to use.
+ */
+export function partsScale<S extends string>(
+  rows: readonly { key: string; scale: S | null; raws: Series }[],
+  parts: ReadonlyMap<string, readonly { key: string; sign: number }[]>,
+): Map<string, S> {
+  const at = new Map(rows.map((r) => [r.key, r]));
+  const out = new Map<string, S>();
+  for (const [k, ps] of parts) {
+    const row = at.get(k);
+    if (!row || !ps.length) continue;
+    const members = ps.map((p) => ({ sign: p.sign, r: at.get(p.key) }));
+    const scales = new Set(members.map((m) => m.r?.scale ?? null));
+    const s = [...scales][0];
+    if (scales.size !== 1 || !s || s === row.scale) continue;
+    const shared = Object.keys(row.raws).filter((p) => members.every((m) => m.r?.raws[p] !== undefined) && row.raws[p] !== 0);
+    if (!shared.length) continue;
+    const ties = shared.every((p) => gapOf(row.raws[p] ?? 0, members.reduce((sum, m) => sum + m.sign * (m.r?.raws[p] ?? 0), 0)) <= 0.005);
+    if (ties) out.set(k, s);
+  }
+  return out;
+}

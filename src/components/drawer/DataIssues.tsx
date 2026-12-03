@@ -11,6 +11,7 @@ const KIND_LABELS: Record<IssueItem["kind"], string> = {
   UNIT: "Unit looks wrong",
   MAYBE_SAME: "Possible duplicate line",
   UNPLACED: "Not placed",
+  MAP: "Doesn't tie",
 };
 
 /**

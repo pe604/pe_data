@@ -1572,3 +1572,10 @@ table.grid{min-width:1240px}
 .np-pager{display:inline-flex;gap:10px;margin-right:6px;padding-right:12px;border-right:1px solid var(--rule)}
 .np-pager .linkbtn:disabled{color:var(--muted);opacity:.45;cursor:default;text-decoration:none}
 .np-key .np-label .np-toggle{font-weight:600}
+
+/* Business map line menu (SPEC §15.18) */
+.np-more{background:none;border:0;padding:0 4px;margin-left:4px;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;opacity:.55}
+.np-table tr:hover .np-more,.np-more:focus-visible{opacity:1}
+.np-more:hover{color:var(--green)}
+.np-more:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.np-linkmenu .sel{width:100%}

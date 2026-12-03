@@ -22,6 +22,7 @@ import {
 } from "@/lib/domain/misHistory";
 import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
 import { believable, decideScale, misreadSmall, oneScale, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
+import { partsScale, rowFormula } from "@/lib/domain/businessMap";
 import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
 import { execFile } from "node:child_process";
@@ -238,6 +239,10 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
   ].join("\n");
   const map = await ask(excelZ, excelJson, prompt, null, o.model ?? misModel);
   const rows: DraftRow[] = [];
+  // Pass 1: each money row's scale from the file's words and sizes. Pass 2 (partsScale): a row whose parts add up to it
+  // in this file takes the scale the parts agree on (2026-12-03: smallcase rows a power of ten off their own parts).
+  type Pending = { ti: number; ri: number; t: (typeof map.tables)[number]; r: (typeof map.tables)[number]["rows"][number]; cols: { col: string; period: string }[]; colScale: Map<string, MoneyScale>; decided: { scale: MoneyScale; by: ScaleSource } | null; spec: RowSpec };
+  const pending: Pending[] = [];
   map.tables.forEach((t, ti) => {
     const cols = t.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.col) && isPeriodKey(c.period));
     // Money scale by code (SPEC §15.17, 2026-12-02): the sheet's own words, then the size of its cells. A unit word
@@ -264,29 +269,54 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       const rowRaws = cols.filter((c) => !colScale.has(c.col.toUpperCase())).map((c) => cellNumber(sheets, t.sheet, r.row, c.col)).filter((n): n is number => n !== null);
       const decided = r.unit === "money" ? decideScale({ rowTexts: words(r.row), tableTexts, tableRaws, rowRaws, model: r.scale }) : null;
       const spec: RowSpec = { ...r, scale: decided ? decided.scale : r.scale, section: t.section.trim(), label: r.label.trim() };
-      const values: ReadValue[] = [];
-      for (const c of cols) {
-        const n = cellNumber(sheets, t.sheet, r.row, c.col);
-        if (n === null || values.some((v) => v.period === c.period)) continue;
-        // The row's own words win; else a unit stated over this column; else the table's.
-        const own = colScale.get(c.col.toUpperCase());
-        const cellSpec = decided && decided.by !== "row" && own ? { ...spec, scale: own } : spec;
-        values.push({ period: c.period, value: toStored(n, cellSpec), raw: String(n) });
-      }
-      rows.push({
-        ref: `T${ti}R${ri}`,
-        entity: t.entity.trim(),
-        section: spec.section,
-        label: spec.label,
-        unit: lineUnit(spec),
-        unitLabel: spec.unit === "number" ? spec.unitLabel : null,
-        kind: spec.kind,
-        values,
-        flags: monthsVsTotals(spec.kind, values, fmtFor(spec)),
-        ...(decided ? { scaleBy: decided.by } : {}),
-      });
+      pending.push({ ti, ri, t, r, cols, colScale, decided, spec });
     });
   });
+  // The parts each money row's formulas name (same columns), and the cells as the sheet holds them.
+  const money = pending.filter((p) => p.r.unit === "money" && p.decided);
+  const keyOf = (sheet: string, row: number) => `${sheet}|${row}`;
+  const partsOf = new Map<string, { key: string; sign: number }[]>();
+  for (const p of money) {
+    const cells = sheets.find((s) => s.name === p.t.sheet)?.rows.get(p.r.row);
+    const fs = new Map(p.cols.map((c) => [c.col.toUpperCase(), cells?.get(c.col.toUpperCase())?.formula ?? ""] as const).filter(([, f]) => f));
+    const rf = fs.size ? rowFormula(p.t.sheet, p.r.row, fs) : null;
+    if (rf?.op === "SUM") partsOf.set(keyOf(p.t.sheet, p.r.row), rf.terms.map((x) => ({ key: keyOf(x.ref.sheet, x.ref.row), sign: x.sign })));
+  }
+  const fix = partsScale(
+    money.map((p) => ({
+      key: keyOf(p.t.sheet, p.r.row),
+      scale: p.decided?.scale ?? null,
+      raws: Object.fromEntries(p.cols.map((c) => [c.period, cellNumber(sheets, p.t.sheet, p.r.row, c.col)]).filter((x): x is [string, number] => x[1] !== null)),
+    })),
+    partsOf,
+  );
+  for (const p of pending) {
+    const { t, r, cols, colScale, ti, ri } = p;
+    const to = fix.get(keyOf(t.sheet, r.row));
+    const decided = to ? { scale: to, by: "parts" as const } : p.decided;
+    const spec: RowSpec = to ? { ...p.spec, scale: to } : p.spec;
+    const values: ReadValue[] = [];
+    for (const c of cols) {
+      const n = cellNumber(sheets, t.sheet, r.row, c.col);
+      if (n === null || values.some((v) => v.period === c.period)) continue;
+      // The row's own words (or its parts) win; else a unit stated over this column; else the table's.
+      const own = colScale.get(c.col.toUpperCase());
+      const cellSpec = decided && decided.by !== "row" && decided.by !== "parts" && own ? { ...spec, scale: own } : spec;
+      values.push({ period: c.period, value: toStored(n, cellSpec), raw: String(n) });
+    }
+    rows.push({
+      ref: `T${ti}R${ri}`,
+      entity: t.entity.trim(),
+      section: spec.section,
+      label: spec.label,
+      unit: lineUnit(spec),
+      unitLabel: spec.unit === "number" ? spec.unitLabel : null,
+      kind: spec.kind,
+      values,
+      flags: monthsVsTotals(spec.kind, values, fmtFor(spec)),
+      ...(decided ? { scaleBy: decided.by } : {}),
+    });
+  }
   return finish("excel", rows);
 }
 

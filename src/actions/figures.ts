@@ -10,6 +10,7 @@ import { SOURCE_LABELS } from "@/lib/domain/figures";
 import { AiError } from "@/lib/ai/provider";
 import { defaultPlan, type DashPlan } from "@/lib/domain/dashPlan";
 import type { StatementLine } from "@/lib/domain/statements";
+import type { LinkItem, UnitItem } from "@/lib/domain/lineLinks";
 import { aiConfigured } from "@/lib/env";
 import { mergeLineInto } from "@/lib/mis/store";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
@@ -24,7 +25,7 @@ export interface IssueItem {
   id: string;
   /** Every issue it stands for (a disagreement over several periods is one item) */
   ids: string[];
-  kind: "CONFLICT" | "SUM" | "UNIT" | "MAYBE_SAME" | "UNPLACED";
+  kind: "CONFLICT" | "SUM" | "UNIT" | "MAYBE_SAME" | "UNPLACED" | "MAP";
   status: "OPEN" | "RESOLVED" | "DISMISSED";
   lineId: string | null;
   line: string | null;
@@ -54,6 +55,9 @@ type Detail = {
   candidate?: string;
   candidateSection?: string;
   why?: string;
+  /** MAP: one sentence for the whole issue (a person's wording), and a note per period */
+  text?: string;
+  notes?: string[];
 };
 
 function titleOf(kind: string, d: Detail, line: string | null, period: string | null): string {
@@ -67,6 +71,8 @@ function titleOf(kind: string, d: Detail, line: string | null, period: string | 
       return `${d.row ?? line ?? "A row"} in ${d.fileName ?? "a file"}: the figures don't add up.`;
     case "MAYBE_SAME":
       return `"${d.row ?? line}" from ${d.fileName ?? "a file"} may be the same as "${d.candidate}" (${d.candidateSection}), but ${d.why ?? "they differ"}. Kept as its own line.`;
+    case "MAP":
+      return d.text ?? `${line ?? "A line"}: its business map links don't tie in ${d.notes?.length ?? 0} ${d.notes?.length === 1 ? "period" : "periods"}.`;
     default:
       return `${d.row ?? "A row"} in ${d.fileName ?? "a file"} could not be placed.`;
   }
@@ -84,7 +90,12 @@ export interface StatementsData {
   plan: { plan: DashPlan; model: string; updatedAt: string; stale: boolean } | null;
   /** Whether Plan again can run (an AI key is set) */
   canPlan: boolean;
+  /** The business map (SPEC §15.18): links between lines, and the business units */
+  links: LinkItem[];
+  units: UnitItem[];
 }
+
+const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()) }).passthrough());
 
 /** Everything the full-page numbers view needs (SPEC §15.17): every entity's lines with the figures shown. */
 export async function getStatements(companyId: string) {
@@ -92,10 +103,13 @@ export async function getStatements(companyId: string) {
     await requireRole();
     const cid = id.parse(companyId);
     const c = await investedCompany(cid);
-    const [lines, issues] = await Promise.all([
+    const [lines, issues, links, unitMap] = await Promise.all([
       db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true } } } }),
       loadIssues(cid, true),
+      db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
+      db.businessUnitMap.findUnique({ where: { companyId: cid }, select: { units: true } }),
     ]);
+    const units = unitsZ.safeParse(unitMap?.units ?? []);
     const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
     const all: StatementLine[] = lines.map((l) => ({
         id: l.id,
@@ -119,6 +133,17 @@ export async function getStatements(companyId: string) {
       lines: all,
       plan,
       canPlan: aiConfigured,
+      links: links.map((l) => ({
+        groupId: l.groupId,
+        parentId: l.parentId,
+        childId: l.childId,
+        op: l.op as LinkItem["op"],
+        sign: l.sign,
+        source: l.source as LinkItem["source"],
+        driverKind: l.driverKind,
+        verified: l.verifiedPeriods,
+      })),
+      units: units.success ? units.data.map((u) => ({ name: u.name, revenue: u.revenue })) : [],
       issueKeys: issues.filter((i) => i.lineId && i.period).map((i) => `${i.lineId}|${i.period}`),
       openIssues: toItems(issues).length,
     };
@@ -169,7 +194,7 @@ function toItems(rows: IssueRow[]): IssueItem[] {
       title: titleOf(i.kind, d, i.line?.label ?? null, i.period),
       choices: [],
       candidate: i.kind === "MAYBE_SAME" && d.candidateId ? { id: d.candidateId, label: d.candidate ?? "", section: d.candidateSection ?? "" } : null,
-      flags: d.flags ?? [],
+      flags: i.kind === "MAP" ? (d.notes ?? []).slice(-8) : (d.flags ?? []),
       note: i.note,
       createdAt: i.createdAt.toISOString(),
     });
