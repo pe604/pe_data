@@ -281,6 +281,9 @@ export type StoredReadV1 = z.infer<typeof storedV1Z>;
 export const storedAnyZ = z.discriminatedUnion("schema", [storedReadZ, storedV1Z]);
 export type StoredAny = z.infer<typeof storedAnyZ>;
 
+/** The two parts of a stored read the table rows use (highlights and the check), without loading the whole body. */
+export const rowReadBodyZ = z.object({ highlights: researchFields.highlights, sweetCheck: sweetCheckZ.nullable().optional() });
+
 /**
  * A stored read as the Read tab shows it, whichever schema: the research and the five findings, with the AI view and
  * the kind of business only for schema 2. A schema 1 read's scores are dropped here and never reach the page.

@@ -119,6 +119,7 @@ export interface SummaryItem {
   id: string;
   version: number;
   sourceFileName: string | null;
+  /** Only the version shown (the active one, else the latest) carries its text; the others are "" (picking one reloads). */
   markdown: string;
   edited: boolean;
   editedBy: string | null;
@@ -159,7 +160,7 @@ export interface CompanyDetail {
   summaries: SummaryItem[];
   activeSummaryId: string | null;
   comments: CommentItem[];
-  history: HistoryItem[];
+  /** History is not here: the History section loads it itself, 50 at a time (listHistory). */
   activeJob: JobItem | null;
   rounds: RoundItem[];
   contacts: ContactItem[];

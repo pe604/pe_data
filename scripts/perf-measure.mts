@@ -2,15 +2,16 @@
 // and prints one [perf] line per unit (total, summed DB time, query count, longest await chain, slowest query, size).
 //   PERF_LOG=1 npx tsx --conditions=react-server scripts/perf-measure.mts Kimbal smallcase Theater
 //   PERF_LOG=sql ...   also prints each query's SQL (placeholders only) for EXPLAIN
-// The server actions need a signed-in cookie, so this runs the same Prisma calls they make (copied from
-// src/actions/companies.ts getCompanyDetail, src/actions/figures.ts getStatements/listIssues,
-// src/actions/misHistory.ts listMisReads); loadDashboard is called as is. Prints names, counts and timings only.
+// The server actions need a signed-in cookie, so this calls the loaders behind them (loadDashboard, src/lib/server/
+// detail.ts) as is, and runs the same Prisma calls as src/actions/figures.ts getStatements/listIssues and
+// src/actions/misHistory.ts listMisReads (copied). Prints names, counts and timings only.
 import "dotenv/config";
 
 if (!process.env.PERF_LOG) process.env.PERF_LOG = "1";
 const { db } = await import("../src/lib/db");
 const { traced } = await import("../src/lib/server/perf");
-const { loadDashboard, getRow } = await import("../src/lib/server/company");
+const { loadDashboard } = await import("../src/lib/server/company");
+const { loadCompanyDetail, loadCompanyFiles, loadHistory } = await import("../src/lib/server/detail");
 const { storedPlan } = await import("../src/lib/numbers/plan");
 const { systemUser } = await import("../src/lib/auth/session");
 
@@ -19,23 +20,7 @@ if (!names.length) names.push("Kimbal", "smallcase", "Theater");
 
 const me = await systemUser();
 
-async function companyDetail(cid: string) {
-  return Promise.all([
-    getRow(cid),
-    db.company.findUniqueOrThrow({
-      where: { id: cid },
-      include: {
-        files: { include: { uploadedBy: { select: { name: true } } }, orderBy: { uploadedAt: "desc" } },
-        summaries: { include: { editedBy: { select: { name: true } } }, orderBy: { version: "asc" } },
-        comments: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "desc" } },
-        auditLogs: { include: { actor: { select: { name: true } } }, orderBy: { at: "desc" }, take: 500 },
-        rounds: { orderBy: [{ date: "asc" }, { createdAt: "asc" }] },
-        contacts: { orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] },
-      },
-    }),
-    db.summaryJob.findFirst({ where: { companyId: cid, status: { in: ["QUEUED", "RUNNING"] } }, include: { sourceFile: { select: { originalName: true } } }, orderBy: { createdAt: "desc" } }),
-  ]);
-}
+const companyDetail = (cid: string) => loadCompanyDetail(cid);
 
 const loadIssues = (cid: string, open: boolean) =>
   db.misIssue.findMany({
@@ -82,9 +67,10 @@ try {
         continue;
       }
       await traced(`${pass} ${c.name}: drawer getCompanyDetail`, () => companyDetail(c.id));
+      await traced(`${pass} ${c.name}: drawer history (first 50)`, () => loadHistory(c.id, null));
       if (c.status === "INVESTED") {
         await traced(`${pass} ${c.name}: numbers getStatements`, () => statements(c.id));
-        await traced(`${pass} ${c.name}: files tab getCompanyDetail (files only shown)`, () => companyDetail(c.id));
+        await traced(`${pass} ${c.name}: files tab listCompanyFiles`, () => loadCompanyFiles(c.id));
         await traced(`${pass} ${c.name}: files tab listMisReads`, () => misReads(c.id));
         await traced(`${pass} ${c.name}: data issues listIssues`, () => issuesList(c.id));
       }

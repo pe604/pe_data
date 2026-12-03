@@ -3,12 +3,13 @@ import { proposePlan } from "@/lib/ai/dashPlan";
 import { checkPlan, linesKey, planZ, type DashPlan } from "@/lib/domain/dashPlan";
 import type { StatementLine } from "@/lib/domain/statements";
 import { db } from "@/lib/db";
-import { numbersModel } from "@/lib/env";
+import { systemUser } from "@/lib/auth/session";
+import { aiConfigured, numbersModel } from "@/lib/env";
 import { UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 
 // The dashboard plan (SPEC §15.17 phase 3): made by a model from the consolidated line list, checked by code, stored
-// per company. Used by the server action (Plan again), the read job (new lines) and scripts/numbers-plan.mts.
+// per company. Used by the server action (Plan again), the background re-plan below and scripts/numbers-plan.mts.
 
 /** A company's consolidated lines that have figures, as the tables and the plan need them. */
 export async function mainLines(companyId: string): Promise<StatementLine[]> {
@@ -64,6 +65,41 @@ export async function makePlan(companyId: string, userId: string): Promise<{ pla
     await audit(tx, companyId, userId, [{ note: `Numbers dashboard planned (${checked.plan.metrics.length} metrics, ${checked.plan.charts.length} charts)` }]);
   });
   return checked;
+}
+
+// ─── Background re-plan (performance audit, 2026-12-03) ─────────────────────
+// The Numbers page used to ask the model for a plan on open when the stored one was out of date (5 to 20 s). Now the
+// page shows the stored plan and never waits: a re-plan runs here, in the background, after the lines change and when
+// a page finds the plan missing or out of date. One at a time per company; a change during a run plans once more.
+
+const g = globalThis as unknown as { __replan?: Map<string, boolean> };
+
+/** Fire-and-forget: re-plan a company's dashboard if its plan is missing or out of date. Never throws. */
+export function replanIfStale(companyId: string): void {
+  if (!aiConfigured) return;
+  g.__replan ??= new Map();
+  const running = g.__replan;
+  if (running.has(companyId)) {
+    running.set(companyId, true); // plan again when this run ends
+    return;
+  }
+  running.set(companyId, false);
+  void (async () => {
+    try {
+      do {
+        running.set(companyId, false);
+        const lines = await mainLines(companyId);
+        if (!lines.length) break;
+        const stored = await storedPlan(companyId, lines);
+        if (stored && !stored.stale) continue;
+        await makePlan(companyId, (await systemUser()).id);
+      } while (running.get(companyId));
+    } catch (e) {
+      console.error("[numbers-plan] background plan failed", companyId, (e as { code?: string })?.code ?? (e as Error)?.name);
+    } finally {
+      running.delete(companyId);
+    }
+  })();
 }
 
 /** Saves a plan the team changed (an item removed), with a History row. */

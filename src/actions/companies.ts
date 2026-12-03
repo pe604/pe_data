@@ -7,19 +7,18 @@ import { STAGES, type PersonRole } from "@/lib/domain/constants";
 import { dateToISO, isISODate, isoToDate, todayISO } from "@/lib/domain/dates";
 import { isDuplicateName, normCompany, parseBulkNames } from "@/lib/domain/names";
 import { checkLink } from "@/lib/domain/onedrive";
-import type { CompanyDetail, CompanyRow, DashboardData } from "@/lib/domain/types";
+import type { CompanyDetail, CompanyRow, DashboardData, HistoryItem } from "@/lib/domain/types";
 import { run, UserError } from "@/lib/server/action";
 import {
   audit,
   getRow,
   listText,
   loadDashboard,
-  asFund,
-  num,
   peopleOf,
   replacePeople,
   type Change,
 } from "@/lib/server/company";
+import { loadCompanyDetail, loadHistory } from "@/lib/server/detail";
 import { fmtDay, fmtPriority, fmtStage, fmtStatus } from "@/lib/server/format";
 import { storage } from "@/lib/storage";
 import { attachJobToCompany } from "@/lib/ai/jobs";
@@ -393,93 +392,14 @@ export async function deleteCompany(companyId: string, reason: string) {
 export async function getCompanyDetail(companyId: string) {
   return run<CompanyDetail>(async () => {
     await requireRole();
-    const cid = id.parse(companyId);
-    const [row, c, job] = await Promise.all([
-      getRow(cid),
-      db.company.findUniqueOrThrow({
-        where: { id: cid },
-        include: {
-          files: { include: { uploadedBy: { select: { name: true } } }, orderBy: { uploadedAt: "desc" } },
-          summaries: { include: { editedBy: { select: { name: true } } }, orderBy: { version: "asc" } },
-          comments: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "desc" } },
-          auditLogs: { include: { actor: { select: { name: true } } }, orderBy: { at: "desc" }, take: 500 },
-          rounds: { orderBy: [{ date: "asc" }, { createdAt: "asc" }] },
-          contacts: { orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] },
-        },
-      }),
-      db.summaryJob.findFirst({
-        where: { companyId: cid, status: { in: ["QUEUED", "RUNNING"] } },
-        include: { sourceFile: { select: { originalName: true } } },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
-    return {
-      row,
-      files: c.files.map((f) => ({
-        id: f.id,
-        originalName: f.originalName,
-        kind: f.kind,
-        mime: f.mime,
-        sizeBytes: f.sizeBytes,
-        uploadedBy: f.uploadedBy.name,
-        uploadedAt: f.uploadedAt.toISOString(),
-        quarter: f.quarter,
-      })),
-      summaries: c.summaries.map((s) => ({
-        id: s.id,
-        version: s.version,
-        sourceFileName: s.sourceFileName,
-        markdown: s.markdown,
-        edited: s.edited,
-        editedBy: s.editedBy?.name ?? null,
-        editedAt: s.editedAt?.toISOString() ?? null,
-        createdAt: s.createdAt.toISOString(),
-      })),
-      activeSummaryId: c.activeSummaryId,
-      comments: c.comments.map((x) => ({
-        id: x.id,
-        text: x.text,
-        author: x.author.name,
-        authorId: x.authorId,
-        createdAt: x.createdAt.toISOString(),
-        editedAt: x.editedAt?.toISOString() ?? null,
-      })),
-      history: c.auditLogs.map((a) => ({
-        id: a.id,
-        actor: a.actor.name,
-        field: a.field,
-        fromValue: a.fromValue,
-        toValue: a.toValue,
-        note: a.note,
-        at: a.at.toISOString(),
-      })),
-      activeJob: job
-        ? {
-            id: job.id,
-            status: job.status,
-            step: job.step,
-            error: job.error,
-            sourceFileName: job.sourceFile?.originalName ?? null,
-          }
-        : null,
-      rounds: c.rounds.map((r) => ({
-        id: r.id,
-        date: dateToISO(r.date) ?? "",
-        round: r.round,
-        instrument: r.instrument,
-        amount: Number(r.amount),
-        preMoney: num(r.preMoney),
-        stakePct: num(r.stakePct),
-        fund: asFund(r.fund),
-      })),
-      contacts: c.contacts.map((x) => ({
-        id: x.id,
-        name: x.name,
-        designation: x.designation,
-        email: x.email,
-        phone: x.phone,
-        isPrimary: x.isPrimary,
-      })),
-    };
+    return loadCompanyDetail(id.parse(companyId));
+  });
+}
+
+/** The History section's pages (50 at a time): `after` is the last id already shown. */
+export async function listHistory(companyId: string, after: string | null = null) {
+  return run<{ items: HistoryItem[]; more: boolean }>(async () => {
+    await requireRole();
+    return loadHistory(id.parse(companyId), after === null ? null : id.parse(after));
   });
 }

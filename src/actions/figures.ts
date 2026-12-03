@@ -12,7 +12,7 @@ import { defaultPlan, type DashPlan } from "@/lib/domain/dashPlan";
 import type { StatementLine } from "@/lib/domain/statements";
 import { aiConfigured } from "@/lib/env";
 import { mergeLineInto } from "@/lib/mis/store";
-import { mainLines, makePlan, savePlan, storedPlan } from "@/lib/numbers/plan";
+import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 import { investedCompany } from "@/lib/server/results";
@@ -110,11 +110,14 @@ export async function getStatements(companyId: string) {
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
       }));
     const main = all.filter((l) => l.entity === "" && Object.keys(l.values).length);
+    const plan = await storedPlan(cid, main);
+    // Missing or out of date: re-planned in the background; the page shows the stored plan and never waits on the AI.
+    if (main.length && (!plan || plan.stale)) replanIfStale(cid);
     return {
       company: c.name,
       entities: entities.length ? entities : [""],
       lines: all,
-      plan: await storedPlan(cid, main),
+      plan,
       canPlan: aiConfigured,
       issueKeys: issues.filter((i) => i.lineId && i.period).map((i) => `${i.lineId}|${i.period}`),
       openIssues: toItems(issues).length,
@@ -310,6 +313,7 @@ export async function fixIssue(companyId: string, issueIds: string[], fix: z.inp
       },
       { timeout: 120_000 },
     );
+    if (f.data.action === "merge") replanIfStale(cid); // a line merged away: the dashboard plan is redone in the background
     return null;
   });
 }
