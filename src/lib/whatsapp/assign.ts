@@ -1,7 +1,8 @@
 import "server-only";
+import { summarySchema } from "@/lib/ai/schema";
 import { db } from "@/lib/db";
 import { nameKey } from "@/lib/domain/names";
-import { assignmentText, headAlertText, TEAM_LABELS, TEAMS } from "@/lib/domain/reminders";
+import { type AssignmentBrief, assignmentText, headAlertText, TEAM_LABELS, TEAMS } from "@/lib/domain/reminders";
 import { whatsappConfigured } from "@/lib/env";
 import { audit, peopleOf } from "@/lib/server/company";
 import { storage } from "@/lib/storage";
@@ -21,8 +22,14 @@ export function notifyResearchAssigned(companyId: string, names: string[], actor
 }
 
 async function send(companyId: string, names: string[], actorId: string) {
-  const c = await db.company.findUnique({ where: { id: companyId }, select: { name: true, sector: { select: { name: true } } } });
+  const c = await db.company.findUnique({
+    where: { id: companyId },
+    select: { name: true, sector: { select: { name: true } }, activeSummary: { select: { json: true } } },
+  });
   if (!c) return;
+  // The brief comes from the active deck summary's AI output; a hand-written or invalid one gives no brief.
+  const parsed = summarySchema.safeParse(c.activeSummary?.json ?? null);
+  const brief: AssignmentBrief | null = parsed.success ? parsed.data : null;
   const people = await peopleOf(db, companyId);
   const deck = await db.file.findFirst({ where: { companyId, kind: "DECK" }, orderBy: { uploadedAt: "desc" } });
   const members = await db.teamMember.findMany({ where: { nameKey: { in: names.map(nameKey) } } });
@@ -37,7 +44,7 @@ async function send(companyId: string, names: string[], actorId: string) {
     }
     if (!m.remindersOn) continue;
     try {
-      await sendText(m.whatsappNumber, assignmentText({ name: m.name, company: c.name, sector: c.sector?.name ?? null, pe: people.PE, deck: !!deck }));
+      await sendText(m.whatsappNumber, assignmentText({ name: m.name, company: c.name, sector: c.sector?.name ?? null, pe: people.PE, deck: !!deck, brief }));
     } catch (e) {
       console.error("[assign] text failed", companyId, m.id, (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40));
       notes.push(`WhatsApp to ${m.name} failed`);

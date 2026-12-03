@@ -59,18 +59,56 @@ describe("reminderText", () => {
 });
 
 describe("Research assignment messages (SPEC §15.8)", () => {
-  it("names the company, sector and PE team, and mentions the deck", () => {
-    expect(assignmentText({ name: "Riya Shah", company: "Zooto", sector: "Consumer", pe: ["Keyur", "Arjun"], deck: true })).toBe(
-      "Hi Riya, you've been assigned *Zooto* (Consumer) on the deal pipeline. Keyur and Arjun from the PE team are working on it with you. The deck is attached below.",
+  it("invites them politely, with a short brief of the company, laid out for WhatsApp", () => {
+    const brief = {
+      subSector: "Snack brands",
+      location: "Pune",
+      round: "Series B",
+      business: ["Makes healthy  snacks\nsold online.", null, "Sells through quick commerce.", "Exports to the Gulf.", "A fourth point is dropped."],
+      differentiation: "Own factory and recipes.",
+    };
+    expect(assignmentText({ name: "Riya Shah", company: "Zooto", sector: "Consumer", pe: ["Keyur", "Arjun"], deck: true, brief })).toBe(
+      [
+        "Hi Riya,",
+        "",
+        "We've come across an interesting opportunity: *Zooto* (Consumer).",
+        "Since you look at this space, we'd love to work on it together.",
+        "",
+        "*Quick brief*",
+        "Snack brands · Pune · Series B",
+        "",
+        "• Makes healthy snacks sold online.",
+        "• Sells through quick commerce.",
+        "• Exports to the Gulf.",
+        "",
+        "*What sets it apart:* Own factory and recipes.",
+        "",
+        "Keyur and Arjun from the PE team will be working on it with you.",
+        "The deck is attached below.",
+        "",
+        "Looking forward to your thoughts!",
+      ].join("\n"),
     );
   });
 
-  it("handles one PE, no PE, three PEs and no deck", () => {
+  it("never says assigned; handles no brief, one PE, no PE, three PEs and no deck", () => {
     expect(assignmentText({ name: "Riya", company: "A", sector: null, pe: ["Keyur"], deck: false })).toBe(
-      "Hi Riya, you've been assigned *A* on the deal pipeline. Keyur from the PE team is working on it with you. There's no deck on the dashboard yet.",
+      [
+        "Hi Riya,",
+        "",
+        "We've come across an interesting opportunity: *A*.",
+        "Since you look at this space, we'd love to work on it together.",
+        "",
+        "Keyur from the PE team will be working on it with you.",
+        "We'll share the deck as soon as we have it.",
+        "",
+        "Looking forward to your thoughts!",
+      ].join("\n"),
     );
-    expect(assignmentText({ name: "Riya", company: "A", sector: null, pe: [], deck: true })).toContain("No one from the PE team is assigned yet.");
-    expect(assignmentText({ name: "Riya", company: "A", sector: null, pe: ["A", "B", "C"], deck: true })).toContain("A, B and C from the PE team are");
+    expect(assignmentText({ name: "Riya", company: "A", sector: null, pe: [], deck: true, brief: { business: [null, " "] } })).not.toContain("Quick brief");
+    expect(assignmentText({ name: "Riya", company: "A", sector: null, pe: [], deck: true })).toContain("The PE team will be in touch with you on it.");
+    expect(assignmentText({ name: "Riya", company: "A", sector: null, pe: ["A", "B", "C"], deck: true })).toContain("A, B and C from the PE team will be");
+    expect(assignmentText({ name: "Riya", company: "A", sector: null, pe: [], deck: false }).toLowerCase()).not.toContain("assigned");
   });
 
   it("only newly added names get a message", () => {

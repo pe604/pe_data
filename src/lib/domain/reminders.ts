@@ -49,15 +49,53 @@ export function newlyAdded(before: string[], after: string[]): string[] {
 /** "A", "A and B", "A, B and C". */
 const andList = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
-/** The WhatsApp message to a Research person newly assigned to a company (SPEC §15.8). */
-export function assignmentText(p: { name: string; company: string; sector: string | null; pe: string[]; deck: boolean }): string {
+/** A short brief of the company for the §15.8 message, from its active deck summary. */
+export interface AssignmentBrief {
+  subSector?: string | null;
+  location?: string | null;
+  round?: string | null;
+  business?: (string | null)[] | null;
+  differentiation?: string | null;
+}
+
+/** Whitespace collapsed, so a deck's line breaks don't break the WhatsApp layout. */
+const tidy = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+
+/** The brief's lines, or [] when the summary has nothing to show. At most three business points. */
+export function briefLines(b: AssignmentBrief | null | undefined): string[] {
+  if (!b) return [];
+  const facts = [b.subSector, b.location, b.round].map(tidy).filter(Boolean).join(" · ");
+  const points = (b.business ?? []).map(tidy).filter(Boolean).slice(0, 3);
+  const edge = tidy(b.differentiation);
+  if (!facts && !points.length && !edge) return [];
+  const out = ["*Quick brief*"];
+  if (facts) out.push(facts);
+  if (points.length) out.push("", ...points.map((p) => `• ${p}`));
+  if (edge) out.push("", `*What sets it apart:* ${edge}`);
+  return out;
+}
+
+/** The WhatsApp message to a Research person newly added to a company (SPEC §15.8). Blocks separated by a blank line. */
+export function assignmentText(p: { name: string; company: string; sector: string | null; pe: string[]; deck: boolean; brief?: AssignmentBrief | null }): string {
   const first = p.name.split(" ")[0];
   const what = `*${p.company}*${p.sector ? ` (${p.sector})` : ""}`;
   const team = p.pe.length
-    ? `${andList(p.pe)} from the PE team ${p.pe.length === 1 ? "is" : "are"} working on it with you.`
-    : "No one from the PE team is assigned yet.";
-  const deck = p.deck ? "The deck is attached below." : "There's no deck on the dashboard yet.";
-  return `Hi ${first}, you've been assigned ${what} on the deal pipeline. ${team} ${deck}`;
+    ? `${andList(p.pe)} from the PE team will be working on it with you.`
+    : "The PE team will be in touch with you on it.";
+  const deck = p.deck ? "The deck is attached below." : "We'll share the deck as soon as we have it.";
+  const brief = briefLines(p.brief);
+  return [
+    `Hi ${first},`,
+    "",
+    `We've come across an interesting opportunity: ${what}.`,
+    "Since you look at this space, we'd love to work on it together.",
+    ...(brief.length ? ["", ...brief] : []),
+    "",
+    team,
+    deck,
+    "",
+    "Looking forward to your thoughts!",
+  ].join("\n");
 }
 
 /** Sub-teams within Research (SPEC §15.9). */
