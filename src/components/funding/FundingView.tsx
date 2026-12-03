@@ -88,7 +88,7 @@ function RegionToggle({ region, onToggle }: { region: Region; onToggle: () => vo
   }, []);
   const us = region === "US";
   return (
-    <button type="button" className={`fd-flag${hidden ? " fd-paused" : ""}`} aria-pressed={us} aria-label={us ? "Show India rounds" : "Show US rounds"} title={us ? "Show India rounds" : "Show US rounds"} onClick={onToggle}>
+    <button type="button" className={`fd-flag${hidden ? " fd-paused" : ""}`} aria-label={us ? "Show India rounds" : "Show US rounds"} title={us ? "Show India rounds" : "Show US rounds"} onClick={onToggle}>
       {us ? <IndiaFlag /> : <UsFlag />}
     </button>
   );

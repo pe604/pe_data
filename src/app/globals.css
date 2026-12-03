@@ -1583,7 +1583,7 @@ table.grid{min-width:1240px}
 
 /* Funding v2 (SPEC §15.16.1): region toggle, search, theme radar, sub-sectors, India pull, changes, all rounds.
    Flag colours sit in the SVG (a fixed-brand exception); everything else uses the tokens. */
-.fd-search{height:34px;width:230px;max-width:100%}
+.fd-search{height:36px;width:230px;max-width:100%}
 .fd-flag{width:36px;height:36px;border-radius:50%;border:1px solid var(--rule);background:var(--surface);display:inline-grid;place-items:center;padding:0;flex:none;cursor:pointer;overflow:hidden;transition:border-color .15s}
 .fd-flag:hover{border-color:var(--muted)}
 .fd-flag svg{width:24px;height:16px;border-radius:2px;box-shadow:0 0 0 1px var(--rule);transform-origin:0 50%;animation:fd-wave 3s ease-in-out infinite}
@@ -1591,8 +1591,9 @@ table.grid{min-width:1240px}
 @keyframes fd-wave{0%,100%{transform:skewY(0) translateY(0)}25%{transform:skewY(-5deg) translateY(.5px)}50%{transform:skewY(0) translateY(0)}75%{transform:skewY(5deg) translateY(-.5px)}}
 @media (prefers-reduced-motion:reduce){.fd-flag svg{animation:none}}
 .fd-pull{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap;vertical-align:1px}
-.fd-pull-high{background:var(--green-soft);color:var(--green)}
-.fd-pull-medium{background:var(--gold-soft);color:var(--gold)}
+/* Teal carries strength; brass stays earned (P1, the active tab, the band rule). */
+.fd-pull-high{background:var(--green);color:var(--on-green)}
+.fd-pull-medium{background:var(--green-soft);color:var(--green)}
 .fd-pull-low{background:var(--rule-2);color:var(--muted)}
 .fd-radar{margin-top:8px}
 .fd-rt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
@@ -1606,8 +1607,8 @@ table.grid{min-width:1240px}
 .fd-rt-pull{display:flex;flex-direction:column;gap:4px;margin-top:2px}
 .fd-rt-note{font-size:12.5px;color:var(--ink-2)}
 .fd-sig{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap}
-.fd-sig-heating{background:var(--gold-soft);color:var(--gold)}
-.fd-sig-new{background:var(--green-soft);color:var(--green)}
+.fd-sig-heating{background:var(--green);color:var(--on-green)}
+.fd-sig-new{background:var(--green-soft);color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
 .fd-sig-cooling,.fd-sig-steady{background:var(--rule-2);color:var(--ink-2)}
 .fd-changes{margin:0 0 12px;padding:12px 18px}
 .fd-changes summary{cursor:pointer;font-weight:600;font-size:14px}
@@ -1634,7 +1635,7 @@ table.grid{min-width:1240px}
 .fd-secn::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}
 .fd-hq{margin-left:6px;font-size:12px;color:var(--muted)}
 .fd-bm{display:inline-block;font-size:11px;font-weight:600;padding:0 7px;margin-right:6px;border-radius:999px;border:1px solid var(--rule);color:var(--ink-2);vertical-align:1px}
-.fd-sugg{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;font-size:12.5px;color:var(--gold)}
+.fd-sugg{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;font-size:12.5px;color:var(--ink-2)}
 .fd-group-h{font-size:13px;font-weight:600;color:var(--ink-2);margin:12px 26px 0}
 .fd-sort{display:inline-flex;gap:8px;align-items:center}
 .fd-filed{margin-top:12px;padding:12px 0 0}
@@ -1644,7 +1645,12 @@ table.grid{min-width:1240px}
 @media (max-width:760px){
   .fd-rt-grid{grid-template-columns:1fr}
   .fd-flag{width:40px;height:40px}
-  .fd-search{width:100%}
+  .fd-search{width:100%;height:40px}
   .fd-changes{padding:12px 16px}
+  .fd-changes summary,.fd-filed summary{min-height:40px;display:flex;align-items:center}
+  .fd-filed summary{padding:0 16px}
+  .fd-pad{padding:16px}
   .fd-group-h{margin:12px 16px 0}
+  .fd-chg-k{min-width:0;width:100%}
+  .fd-rt{padding:14px 16px}
 }
