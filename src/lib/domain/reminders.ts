@@ -88,7 +88,7 @@ export function assignmentText(p: { name: string; company: string; sector: strin
     `Hi ${first},`,
     "",
     `We've come across an interesting opportunity: ${what}.`,
-    "Since you have expertise in this space, we'd love to work on it together.",
+    "Since you look at this space, we'd love to work on it together.",
     ...(brief.length ? ["", ...brief] : []),
     "",
     team,
