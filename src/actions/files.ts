@@ -6,16 +6,25 @@ import { isDeckFile } from "@/lib/ai/deck";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { FILE_KIND_LABELS, FILE_KINDS } from "@/lib/domain/constants";
-import type { CompanyRow, JobItem } from "@/lib/domain/types";
+import type { CompanyRow, FileItem, JobItem } from "@/lib/domain/types";
 import { aiConfigured } from "@/lib/env";
 import { run, UserError } from "@/lib/server/action";
 import { audit, getRow } from "@/lib/server/company";
+import { loadCompanyFiles } from "@/lib/server/detail";
 import { storage } from "@/lib/storage";
 import type { SummaryOutput } from "@/lib/ai/schema";
 
 const id = z.string().min(1).max(40);
 
 // ─── Files ───────────────────────────────────────────────────────────────────
+
+/** A company's files only, newest first: for lists that show nothing else (the Numbers page's Files tab). */
+export async function listCompanyFiles(companyId: string) {
+  return run<FileItem[]>(async () => {
+    await requireRole();
+    return loadCompanyFiles(id.parse(companyId));
+  });
+}
 
 export async function setFileKind(fileId: string, kind: string) {
   return run<null>(async () => {

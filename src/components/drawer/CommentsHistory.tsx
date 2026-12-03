@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { listHistory } from "@/actions/companies";
 import { addComment, editComment } from "@/actions/misc";
 import { FIELD_LABELS } from "@/lib/domain/constants";
 import { fmtTime } from "@/lib/domain/dates";
-import type { CompanyDetail } from "@/lib/domain/types";
+import type { CompanyDetail, HistoryItem } from "@/lib/domain/types";
 import { useStore } from "../store";
 
 export function CommentsTab({
@@ -117,11 +118,37 @@ export function CommentsTab({
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
+/** Loads its own history, 50 at a time; reloads from the newest whenever the drawer reloads (`detail` changes). */
 export function HistoryTab({ detail }: { detail: CompanyDetail }) {
-  if (!detail.history.length) return <p className="muted">No changes recorded yet.</p>;
+  const { toast } = useStore();
+  const cid = detail.row.id;
+  const [page, setPage] = useState<{ cid: string; items: HistoryItem[]; more: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void listHistory(cid).then((r) => {
+      if (!live) return;
+      if (r.ok) setPage({ cid, ...r.data });
+      else toast(r.error);
+    });
+    return () => {
+      live = false;
+    };
+  }, [cid, detail, toast]);
+  const older = async () => {
+    if (!page) return;
+    setBusy(true);
+    const r = await listHistory(cid, page.items[page.items.length - 1]?.id ?? null);
+    setBusy(false);
+    if (!r.ok) return toast(r.error);
+    setPage((p) => (p && p.cid === cid ? { cid, items: [...p.items, ...r.data.items], more: r.data.more } : p));
+  };
+  if (!page || page.cid !== cid) return <p className="muted">Loading…</p>;
+  if (!page.items.length) return <p className="muted">No changes recorded yet.</p>;
   return (
+    <>
     <ul className="hist">
-      {detail.history.map((e) => (
+      {page.items.map((e) => (
         <li key={e.id}>
           <time>{fmtTime(e.at)}</time>
           <span className="what">
@@ -137,5 +164,11 @@ export function HistoryTab({ detail }: { detail: CompanyDetail }) {
         </li>
       ))}
     </ul>
+    {page.more && (
+      <button className="btn sm" type="button" style={{ marginTop: 12 }} onClick={older} disabled={busy}>
+        {busy ? "Loading…" : "Show older changes"}
+      </button>
+    )}
+    </>
   );
 }

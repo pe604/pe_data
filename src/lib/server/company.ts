@@ -3,19 +3,20 @@ import { db, type Tx } from "@/lib/db";
 import { PERSON_ROLES, type PersonRole } from "@/lib/domain/constants";
 import { dateToISO } from "@/lib/domain/dates";
 import { nameKey, titleCase } from "@/lib/domain/names";
-import type { CompanyRow, DashboardData, Me, TeamMemberOption } from "@/lib/domain/types";
+import type { CompanyRow, DashboardData, FileItem, Me, TeamMemberOption } from "@/lib/domain/types";
 import { safeHref } from "@/lib/domain/onedrive";
 import { FUNDS, holdingOf, type Fund } from "@/lib/domain/portfolio";
 import { themeOptions } from "@/lib/domain/thesis";
-import { highlightsOf, isViewStage, plainWords, readStale, storedAnyZ, viewHidden } from "@/lib/domain/read";
+import { highlightsOf, isViewStage, plainWords, readStale, rowReadBodyZ, viewHidden } from "@/lib/domain/read";
 import { todayISO } from "@/lib/domain/dates";
 import { currentThesis } from "@/lib/server/thesis";
 
 /** DB text → Fund (null for rounds entered before funds existed). */
 export const asFund = (f: string | null): Fund | null => (FUNDS as readonly string[]).includes(f ?? "") ? (f as Fund) : null;
 import { aiConfigured, env } from "@/lib/env";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 
+/** The shape of a row's sources (built by loadRowSources, which loads each relation as its own query). */
 export const rowInclude = {
   sector: { select: { name: true } },
   people: { include: { teamMember: { select: { name: true } } }, orderBy: { position: "asc" } },
@@ -30,8 +31,8 @@ export const rowInclude = {
     select: { date: true, text: true, createdBy: { select: { name: true } } },
     orderBy: [{ date: "desc" }, { createdAt: "desc" }],
   },
-  // Analyst read (SPEC §17.10): the stage and its line; the body is read here for its highlights and never sent to the
-  // table. `overall` (schema 1) is not selected: no number from a read reaches the page.
+  // Analyst read (SPEC §17.10): the stage and its line. `body` holds only the highlights and the check (rowReadBodyZ),
+  // never sent to the table. `overall` (schema 1) is not selected: no number from a read reaches the page.
   activeRead: { select: { stage: true, reason: true, readAt: true, loadedAt: true, thesisVersion: true, body: true } },
   // The newest deck, for staleness and the waiting list (SPEC §17.3, §17.7).
   files: { where: { kind: "DECK" }, select: { uploadedAt: true }, orderBy: { uploadedAt: "desc" }, take: 1 },
@@ -56,6 +57,29 @@ export async function rowContext(tx: Tx | typeof db = db): Promise<RowContext> {
   };
 }
 
+/** A company file as the lists show it: only the fields shown (no storage key). */
+export const fileItemSelect = {
+  id: true,
+  originalName: true,
+  kind: true,
+  mime: true,
+  sizeBytes: true,
+  uploadedAt: true,
+  quarter: true,
+  uploadedBy: { select: { name: true } },
+} satisfies Prisma.FileSelect;
+
+export const toFileItem = (f: Prisma.FileGetPayload<{ select: typeof fileItemSelect }>): FileItem => ({
+  id: f.id,
+  originalName: f.originalName,
+  kind: f.kind,
+  mime: f.mime,
+  sizeBytes: f.sizeBytes,
+  uploadedBy: f.uploadedBy.name,
+  uploadedAt: f.uploadedAt.toISOString(),
+  quarter: f.quarter,
+});
+
 /** Prisma Decimal | null → number | null. */
 export const num = (d: Prisma.Decimal | null | undefined) => (d === null || d === undefined ? null : Number(d));
 
@@ -66,7 +90,7 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
     c.people.filter((p) => p.role === role).map((p) => p.teamMember.name);
   const latest = c.comments[0];
   const r = c.activeRead;
-  const parsed = r ? storedAnyZ.safeParse(r.body) : null;
+  const parsed = r ? rowReadBodyZ.safeParse(r.body) : null;
   const body = parsed?.success ? parsed.data : null;
   const lastDeck = c.files[0]?.uploadedAt ?? null;
   return {
@@ -117,14 +141,76 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
   };
 }
 
+const groupBy = <T extends { companyId: string | null }>(rows: T[]) => {
+  const m = new Map<string, T[]>();
+  for (const r of rows) {
+    if (!r.companyId) continue;
+    const a = m.get(r.companyId);
+    if (a) a.push(r);
+    else m.set(r.companyId, [r]);
+  }
+  return m;
+};
+
+/**
+ * Rows' sources in the shape of `rowInclude`, loaded as separate queries side by side (one or two round trips) rather
+ * than one nested query (one round trip per relation, one after another). A read's body is not loaded: only its
+ * highlights and sweet spot check, picked out in SQL. `ids` null = every company.
+ */
+async function loadRowSources(ids: string[] | null, tx: Tx | typeof db): Promise<RowSource[]> {
+  const byCo = ids ? { companyId: { in: ids } } : {};
+  const [companies, people, comments, files, rounds, updates, reads, bodies] = await Promise.all([
+    tx.company.findMany({ where: ids ? { id: { in: ids } } : {}, include: { sector: { select: { name: true } } } }),
+    tx.companyPerson.findMany({ where: byCo, include: rowInclude.people.include, orderBy: rowInclude.people.orderBy }),
+    tx.comment.findMany({ where: byCo, select: { companyId: true, ...rowInclude.comments.select }, orderBy: rowInclude.comments.orderBy }),
+    tx.file.groupBy({ by: ["companyId", "kind"], where: ids ? byCo : { companyId: { not: null } }, _count: { _all: true }, _max: { uploadedAt: true } }),
+    tx.investmentRound.findMany({ where: byCo, select: { companyId: true, ...rowInclude.rounds.select } }),
+    tx.companyUpdate.findMany({ where: byCo, select: { companyId: true, ...rowInclude.updates.select }, orderBy: rowInclude.updates.orderBy }),
+    tx.analystRead.findMany({
+      where: { activeFor: ids ? { is: { id: { in: ids } } } : { isNot: null } },
+      select: { companyId: true, stage: true, reason: true, readAt: true, loadedAt: true, thesisVersion: true },
+    }),
+    tx.$queryRaw<{ companyId: string; highlights: unknown; sweetCheck: unknown }[]>`
+      SELECT r."companyId", r.body->'highlights' AS highlights, r.body->'sweetCheck' AS "sweetCheck"
+      FROM "AnalystRead" r JOIN "Company" c ON c."activeReadId" = r.id
+      ${ids ? Prisma.sql`WHERE c.id IN (${Prisma.join(ids)})` : Prisma.empty}`,
+  ]);
+  const [peopleBy, commentsBy, filesBy, roundsBy, updatesBy] = [groupBy(people), groupBy(comments), groupBy(files), groupBy(rounds), groupBy(updates)];
+  const readBy = new Map(reads.map((r) => [r.companyId, r]));
+  const bodyBy = new Map(bodies.map((b) => [b.companyId, { highlights: b.highlights, sweetCheck: b.sweetCheck ?? undefined }]));
+  return companies.map((c) => {
+    const f = filesBy.get(c.id) ?? [];
+    const lastDeck = f.find((x) => x.kind === "DECK")?._max.uploadedAt ?? null;
+    const r = readBy.get(c.id);
+    return {
+      ...c,
+      people: peopleBy.get(c.id) ?? [],
+      comments: commentsBy.get(c.id) ?? [],
+      _count: { files: f.reduce((n, x) => n + x._count._all, 0) },
+      rounds: roundsBy.get(c.id) ?? [],
+      updates: updatesBy.get(c.id) ?? [],
+      activeRead: r ? { ...r, body: (bodyBy.get(c.id) ?? null) as Prisma.JsonValue } : null,
+      files: lastDeck ? [{ uploadedAt: lastDeck }] : [],
+    };
+  });
+}
+
 export async function getRow(id: string, tx: Tx | typeof db = db): Promise<CompanyRow> {
-  const [c, ctx] = await Promise.all([tx.company.findUniqueOrThrow({ where: { id }, include: rowInclude }), rowContext(tx)]);
+  const [[c], ctx] = await Promise.all([loadRowSources([id], tx), rowContext(tx)]);
+  // Same as findUniqueOrThrow: run() and the routes turn P2025 into "That company no longer exists".
+  if (!c) throw Object.assign(new Error("Company not found"), { code: "P2025" });
   return toRow(c, ctx);
 }
 
+/** Every company's row (the dashboard, the Excel export). */
+export async function loadAllRows(): Promise<CompanyRow[]> {
+  const [sources, ctx] = await Promise.all([loadRowSources(null, db), rowContext()]);
+  return sources.map((c) => toRow(c, ctx));
+}
+
 export async function loadDashboard(me: Me): Promise<DashboardData> {
-  const [companies, sectors, team, peLog, thesis, ctx] = await Promise.all([
-    db.company.findMany({ include: rowInclude }),
+  const [companies, sectors, team, peLog, thesis] = await Promise.all([
+    loadAllRows(),
     db.sector.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }),
     db.teamMember.findMany({ orderBy: { name: "asc" } }),
     db.auditLog.findFirst({
@@ -133,10 +219,9 @@ export async function loadDashboard(me: Me): Promise<DashboardData> {
       include: { actor: { select: { name: true } } },
     }),
     currentThesis(),
-    rowContext(),
   ]);
   return {
-    companies: companies.map((c) => toRow(c, ctx)),
+    companies,
     sectors: sectors.map((s) => ({ id: s.id, name: s.name })),
     themes: themeOptions(thesis),
     team: team.map(toTeamOption),

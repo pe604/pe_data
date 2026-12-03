@@ -65,6 +65,9 @@ const schema = z.object({
   MAIL_PASSWORD: z.string().optional().default(""),
   MAIL_DEFAULT_SENDER: z.string().optional().default(""),
   NODE_ENV: z.string().optional().default("development"),
+  // Performance audit: "1" logs a timing line per action, page and route (and a Server-Timing header on routes);
+  // "sql" also logs each query's SQL with its duration (for EXPLAIN). Off when unset. Never logs values.
+  PERF_LOG: z.enum(["", "1", "sql"]).optional().default(""),
 });
 
 const blankToUndefined = Object.fromEntries(

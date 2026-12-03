@@ -9,6 +9,7 @@ import { comparePeriods, isPeriodKey, LINE_KINDS, LINE_UNITS, lineKey, matchLine
 import type { MisLineItem, MisReadJobItem, MisReadView } from "@/lib/domain/types";
 import { aiConfigured } from "@/lib/env";
 import { queueRead, type StoredRead } from "@/lib/mis/readJobs";
+import { replanIfStale } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 
@@ -256,6 +257,7 @@ export async function saveMisFigures(companyId: string, fileId: string | null, r
       },
       { timeout: 120_000, maxWait: 20_000 },
     );
+    replanIfStale(cid); // new lines: the dashboard plan is redone in the background
     return historyOf(cid);
   });
 }
@@ -283,6 +285,7 @@ export async function setMisFigure(companyId: string, lineId: string, p: string,
       }
       await audit(tx, cid, me.id, [{ note: `${val === null ? "Cleared" : "Set"} ${line.label} for ${periodLabel(per)}${val === null ? "" : ` to ${val}`}` }]);
     });
+    replanIfStale(cid); // a line's first or last figure changes which lines the plan reads
     return historyOf(cid);
   });
 }
@@ -334,6 +337,7 @@ export async function saveMisLine(companyId: string, lineId: string | null, inpu
         await audit(tx, cid, me.id, [{ note: `Added MIS line ${p.label}` }]);
       }
     });
+    replanIfStale(cid);
     return historyOf(cid);
   });
 }
@@ -351,6 +355,7 @@ export async function deleteMisLine(companyId: string, lineId: string) {
       await tx.misLine.delete({ where: { id: lid } });
       await audit(tx, cid, me.id, [{ note: `Deleted MIS line ${line.label} and its ${line._count.values} figures` }]);
     });
+    replanIfStale(cid);
     return historyOf(cid);
   });
 }

@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStatements, planDashboard, type StatementsData } from "@/actions/figures";
-import { getCompanyDetail } from "@/actions/companies";
+import { listCompanyFiles } from "@/actions/files";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
 import { periodLabel } from "@/lib/domain/misHistory";
@@ -194,19 +194,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     if (!r?.ok) toast(r && !r.ok ? r.error : "The KPIs could not be picked. Check your connection and try again.");
     else setVersion((n) => n + 1);
   };
-  // No KPIs picked yet, or new lines since: the AI picks them on its own, once per company per visit (a page of every
-  // MIS line is not a dashboard). The button stays for picking again.
-  const autoPlanned = useRef<string | null>(null);
-  useEffect(() => {
-    if (!d || !d.canPlan || autoPlanned.current === state.companyId) return;
-    if (d.plan && !d.plan.stale) return;
-    if (!d.lines.some((l) => l.entity === "" && Object.keys(l.values).length)) return;
-    autoPlanned.current = state.companyId;
-    // planKpis sets state after its call resolves, and once per company.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void planKpis();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d, state.companyId]);
+  // No KPIs picked yet, or new lines since: the server re-plans in the background (performance audit, 2026-12-03); the
+  // page shows the stored plan and never waits on the AI. The button stays for picking again now.
 
   return (
     <div className="pview np">
@@ -550,14 +539,14 @@ function StatementTable({
 function FilesTab({ companyId, onChanged }: { companyId: string; onChanged: () => void }) {
   const [files, setFiles] = useState<FileItem[] | null>(null);
   const reload = useCallback(async () => {
-    const r = await getCompanyDetail(companyId).catch(() => null);
-    if (r?.ok) setFiles(r.data.files);
+    const r = await listCompanyFiles(companyId).catch(() => null);
+    if (r?.ok) setFiles(r.data);
     onChanged();
   }, [companyId, onChanged]);
   useEffect(() => {
     let live = true;
-    void getCompanyDetail(companyId).then((r) => {
-      if (live && r.ok) setFiles(r.data.files);
+    void listCompanyFiles(companyId).then((r) => {
+      if (live && r.ok) setFiles(r.data);
     });
     return () => {
       live = false;
