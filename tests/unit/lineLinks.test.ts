@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { partsScale, tiesEverywhere } from "@/lib/domain/businessMap";
-import { breakdowns, linkedIds, rateCells, rateLabel, unitRows, type LinkItem } from "@/lib/domain/lineLinks";
+import { breakdowns, isContribution, linkedIds, rateCells, rateLabel, unitRevenueLabel, unitRows, type LinkItem } from "@/lib/domain/lineLinks";
 import { buildTable, figure, visibleRows, type StatementLine } from "@/lib/domain/statements";
 
 // Business map drill-downs (SPEC §15.18). Made-up figures, never a company's.
@@ -64,6 +64,47 @@ describe("implied rates", () => {
     const fee = line({ label: "Fee per order", unit: "NUM", values: { "FY27-Q1": 5 } });
     expect(rateCells(rev, fee, "PRICE", Q).every((c) => c.value === null)).toBe(true);
   });
+
+  // Review of 2026-12-03: counts kept in lakhs or thousands are scaled back before dividing (made-up figures of the
+  // sizes the team expects).
+  it("gives rupees per order on orders kept in lakhs (₹35–40, not ₹35 lakh)", () => {
+    const net = line({ label: "Transaction revenue", values: { "FY27-Q1": 3, "FY27-Q2": 2.8 } });
+    const orders = line({ label: "Inflow orders", unit: "NUM", unitLabel: "# lakhs", values: { "FY27-Q1": 8, "FY27-Q2": 7.5 } });
+    const [a, b] = rateCells(net, orders, "VOLUME", Q).map((c) => c.value ?? 0);
+    expect(a).toBeCloseTo(37.5, 6); // ₹3 Cr over 8 lakh orders
+    expect(b).toBeCloseTo(37.33, 2);
+    for (const v of [a, b]) expect(v >= 35 && v <= 40).toBe(true);
+  });
+  it("gives rupees a year per subscription on subscriptions kept in thousands", () => {
+    const pro = line({ label: "Pro subscriptions revenue", values: { "FY27-Q1": 0.75, "FY27-Q2": 0.8 } });
+    const subs = line({ label: "Active pro subscriptions", unit: "NUM", unitLabel: "# (000s)", kind: "STOCK", values: { "FY27-Q1": 18, "FY27-Q2": 19 } });
+    const cells = rateCells(pro, subs, "BASE", Q).map((c) => c.value ?? 0);
+    expect(cells[0]).toBeCloseTo(1666.67, 1); // ₹0.75 Cr a quarter × 4 over 18,000
+    for (const v of cells) expect(v >= 1500 && v <= 2000).toBe(true);
+    expect(rateLabel("BASE", subs)).toBe("₹ a year per active pro subscriptions");
+    const gross = line({ label: "Subscription gross revenue", values: { "FY27-Q1": 50, "FY27-Q2": 52 } });
+    const active = line({ label: "Active subscriptions", unit: "NUM", unitLabel: "# (000s)", kind: "STOCK", values: { "FY27-Q1": 200, "FY27-Q2": 206 } });
+    expect(rateCells(gross, active, "BASE", Q)[0]?.value).toBeCloseTo(10_000, 6); // ≈ ₹10,000 a year each
+  });
+  it("reads the count's scale from its name when the unit label says nothing", () => {
+    const orders = line({ label: "Inflow orders (# lakhs)", unit: "NUM", values: { "FY27-Q1": 8 } });
+    expect(rateCells(rev, orders, "VOLUME", Q)[0]?.value).toBeCloseTo(37.5, 6);
+  });
+  it("shows no rate, with the reason on hover, where a figure has an open issue or the rate is not sane", () => {
+    const assets = line({ id: "A", label: "Assets", kind: "STOCK", values: { "FY27-Q1": 600, "FY27-Q2": 8 } });
+    const r = line({ id: "R", label: "Fee revenue", values: { "FY27-Q1": 3, "FY27-Q2": 4 } });
+    const plain = rateCells(r, assets, "BASE", Q);
+    expect(plain[0]?.value).toBe(2);
+    expect(plain[1]?.value).toBeNull(); // 4 a quarter on 8 = 200% a year: outside 0–30%
+    expect(plain[1]?.how).toMatch(/outside 0–30% a year/);
+    const flagged = rateCells(r, assets, "BASE", Q, new Set(["A|FY27-Q1"]));
+    expect(flagged[0]?.value).toBeNull();
+    expect(flagged[0]?.how).toBe("Not shown: Assets has an open data issue in this period");
+    const gross = line({ label: "Gross", values: { "FY27-Q1": 2, "FY27-Q2": 16 } });
+    expect(rateCells(r, gross, "GROSS", Q).map((c) => c.value)).toEqual([null, 25]); // a take rate above 100% is not shown
+    const transacted = line({ label: "Amount transacted", values: { "FY27-Q1": 300, "FY27-Q2": 2 } });
+    expect(rateCells(r, transacted, "VOLUME", Q).map((c) => c.value)).toEqual([1, null]); // 200% of a flow
+  });
 });
 
 describe("drill-down rows", () => {
@@ -115,19 +156,60 @@ describe("drill-down rows", () => {
   });
 });
 
-describe("business unit blocks", () => {
-  it("lists a unit's drivers (volume before base), then its revenue with the implied rate", () => {
-    const rev = line({ id: "R", label: "Credit revenue", values: { "FY27-Q1": 3, "FY27-Q2": 4 } });
-    const book = line({ id: "B", label: "Loan book", kind: "STOCK", values: { "FY27-Q1": 600, "FY27-Q2": 800 } });
-    const disb = line({ id: "V", label: "Amount disbursed", values: { "FY27-Q1": 150, "FY27-Q2": 300 } });
-    const links = [
-      link({ groupId: "g1", parentId: "R", childId: "B", op: "DRIVER", source: "AI", driverKind: "BASE" }),
-      link({ groupId: "g2", parentId: "R", childId: "V", op: "DRIVER", source: "AI", driverKind: "VOLUME" }),
+describe("business unit blocks (layout of 2026-12-03)", () => {
+  const rev = line({ id: "R", label: "Total Revenues", values: { "FY27-Q1": 3, "FY27-Q2": 4 } });
+  const fee = line({ id: "F", label: "Processing fee", values: { "FY27-Q1": 0.5, "FY27-Q2": 0.6 } });
+  const book = line({ id: "B", label: "Loan book", kind: "STOCK", values: { "FY27-Q1": 600, "FY27-Q2": 800 } });
+  const disb = line({ id: "V", label: "Amount disbursed", values: { "FY27-Q1": 150, "FY27-Q2": 300 } });
+  const loans = line({ id: "N", label: "Loans disbursed", unit: "NUM", values: { "FY27-Q1": 2000, "FY27-Q2": 2400 } });
+  const cm = line({ id: "C", label: "CM1", values: { "FY27-Q1": 2, "FY27-Q2": 3 } });
+  const empty = line({ id: "E", label: "Old revenue", values: { "FY25-Q1": 1 } });
+  const links = [
+    link({ groupId: "g1", parentId: "R", childId: "B", op: "DRIVER", source: "AI", driverKind: "BASE" }),
+    link({ groupId: "g2", parentId: "R", childId: "V", op: "DRIVER", source: "AI", driverKind: "VOLUME" }),
+    link({ groupId: "g3", parentId: "F", childId: "N", op: "DRIVER", source: "AI", driverKind: "VOLUME" }),
+  ];
+  const all = [rev, fee, book, disb, loans, cm, empty];
+  const rows = unitRows([{ name: "Secured Credit (LAMF/LAS)", revenue: ["R", "F", "C", "E"] }, { name: "Empty", revenue: ["nothing"] }], all, links, Q, cellsOf);
+
+  it("shows the volume, the base, the revenue named for its unit and one rate; the rest under the unit's +", () => {
+    expect(visibleRows(rows, new Set()).map((r) => r.label)).toEqual(["Secured Credit (LAMF/LAS)", "Amount disbursed", "Loan book", "Secured Credit revenue", "Yield, % a year of Loan book"]);
+    expect(rows.find((r) => r.id === "unit:0:R:rate")?.cells.map((c) => c.value)).toEqual([2, 2]);
+    expect(rows.find((r) => r.label === "Secured Credit revenue")?.key).toBe(true);
+    const open = visibleRows(rows, new Set(["unit:0"])).map((r) => r.label);
+    expect(open).toEqual([
+      "Secured Credit (LAMF/LAS)",
+      "Amount disbursed",
+      "Loan book",
+      "Secured Credit revenue",
+      "Yield, % a year of Loan book",
+      "% of Amount disbursed",
+      "Loans disbursed",
+      "Processing fee",
+      "₹ per loans disbursed",
+    ]);
+  });
+  it("takes the revenue's largest base, the whole book before the part one channel enabled", () => {
+    const part = line({ id: "BE", label: "Loan book – enabled", kind: "STOCK", values: { "FY27-Q1": 1, "FY27-Q2": 51 } });
+    const ls = [
+      link({ groupId: "p1", parentId: "R", childId: "BE", op: "DRIVER", source: "AI", driverKind: "BASE" }),
+      link({ groupId: "p2", parentId: "R", childId: "B", op: "DRIVER", source: "MANUAL", driverKind: "BASE" }),
     ];
-    const rows = unitRows([{ name: "Secured credit", revenue: ["R"] }, { name: "Empty", revenue: ["nothing"] }], [rev, book, disb], links, Q, cellsOf);
-    expect(rows.map((r) => r.label)).toEqual(["Secured credit", "Amount disbursed", "Loan book", "Credit revenue", "% of Amount disbursed", "Yield, % a year of Loan book"]);
-    expect(rows[0]?.children).toEqual(["unit:0:V", "unit:0:B", "unit:0:R"]);
-    expect(rows.find((r) => r.label === "Credit revenue")?.key).toBe(true);
+    const r = unitRows([{ name: "Credit", revenue: ["R", "F"] }], [rev, fee, book, part], ls, Q, cellsOf);
+    expect(visibleRows(r, new Set()).map((x) => x.label)).toEqual(["Credit", "Loan book", "Credit revenue", "Yield, % a year of Loan book"]);
+  });
+  it("leaves out CM lines, rows with no figure on view and units with none", () => {
+    expect(rows.some((r) => r.line === "C" || r.line === "E")).toBe(false);
+    expect(rows.some((r) => r.label === "Empty")).toBe(false);
+  });
+  it("names a generic revenue line for its unit, and leaves a specific one", () => {
+    expect(unitRevenueLabel("Tools", "Tickertape (Tools)")).toBe("Tickertape revenue");
+    expect(unitRevenueLabel("Total Revenues", "Tickertape (Tools)")).toBe("Tickertape revenue");
+    expect(unitRevenueLabel("Interest Income", "Secured Credit (LAMF/LAS)")).toBe("Interest Income");
+    expect(unitRevenueLabel("Credit Revenue", "Secured Credit (LAMF/LAS)")).toBe("Credit revenue");
+    expect(isContribution("Contribution Margin 2 (CM2)")).toBe(true);
+    expect(isContribution("CM1 %")).toBe(true);
+    expect(isContribution("Commissions")).toBe(false);
   });
 });
 

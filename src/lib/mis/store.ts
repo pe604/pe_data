@@ -1,6 +1,6 @@
 import "server-only";
 import { todayISO } from "@/lib/domain/dates";
-import { isActualPeriod } from "@/lib/domain/statements";
+import { endMonth, isActualPeriod } from "@/lib/domain/statements";
 import { db, type Tx } from "@/lib/db";
 import type { MisReadDraft } from "@/lib/ai/misRead";
 import { proposeTargets } from "@/lib/ai/misMap";
@@ -219,10 +219,25 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   const valueAt = new Map(values.map((v) => [`${v.lineId}|${v.period}`, v]));
   const issueAt = new Map(issues.map((i) => [i.key, i]));
 
+  // Each file's last month with figures: among files of one kind, the one that runs latest wins (pickReading).
+  const fileIds = [...new Set(readings.map((r) => r.fileId))];
+  const asOf = new Map<string, string>();
+  if (fileIds.length)
+    for (const r of await tx.misReading.findMany({ where: { fileId: { in: fileIds } }, select: { fileId: true, period: true }, distinct: ["fileId", "period"] })) {
+      const m = endMonth(r.period);
+      if (m && m > (asOf.get(r.fileId) ?? "")) asOf.set(r.fileId, m);
+    }
   // Year-to-date figures read as a quarter (Q2–Q4 only): for the few suspects, the line's other figures decide.
   const kindOf = new Map((await tx.misLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, kind: true } })).map((l) => [l.id, l.kind]));
   const toRs = (k: string) =>
-    (readingsAt.get(k) ?? []).map((r) => ({ value: Number(r.value), source: r.source as ReadSource, fileId: r.fileId, fileName: r.file.originalName, uploadedAt: r.file.uploadedAt.toISOString() }));
+    (readingsAt.get(k) ?? []).map((r) => ({
+      value: Number(r.value),
+      source: r.source as ReadSource,
+      fileId: r.fileId,
+      fileName: r.file.originalName,
+      uploadedAt: r.file.uploadedAt.toISOString(),
+      asOf: asOf.get(r.fileId),
+    }));
   const suspect = (k: string, period: string) => {
     const q = /^FY(\d{2})-Q([2-4])$/.exec(period);
     if (!q) return null;
@@ -291,7 +306,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
     const rs = toRs(k).filter((r) => !left?.has(r.fileId));
     const current = valueAt.get(k);
     const held = current && (current.pinned || current.source === "MANUAL" || current.source === "IMPORT");
-    const best = pickReading(rs);
+    const best = pickReading(rs, { exact: unitOf.get(lineId) === "NUM" });
     if (!held) {
       if (best && !current) {
         createValues.push({ lineId, period, value: best.value, source: best.source, sourceFileId: best.fileId, updatedById: userId });
@@ -305,7 +320,10 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
     // Only disagreements a person must look at (SPEC §15.17 issue rules); restatements and rounding settle quietly.
     const unit = unitOf.get(lineId) ?? "INR_CR";
     const shownFile = held ? null : (best?.fileId ?? null);
-    const others = shown ? rs.filter((r) => r.fileId !== shownFile && needsPerson(shown, r, unit)) : [];
+    // A figure held by the business map's unit rule (SPEC §15.18) settled a power-of-ten disagreement: the other
+    // reading stays in the history, not as a conflict.
+    const scaled = (r: { value: number }) => !!(held && current?.pinned && shown && unitFactor(shown.value, r.value));
+    const others = shown ? rs.filter((r) => r.fileId !== shownFile && !scaled(r) && needsPerson(shown, r, unit)) : [];
     const key = keyOf(k);
     const existing = issueAt.get(key);
     if (shown && others.length) {

@@ -28,6 +28,11 @@ const { buildBusinessMap, saveBusinessMap } = await import("../src/lib/numbers/b
 const { expectedValue, gapOf } = await import("../src/lib/domain/businessMap");
 const { systemUser } = await import("../src/lib/auth/session");
 type Overrides = NonNullable<Parameters<typeof saveBusinessMap>[2]["overrides"]>;
+const fmt = (n: number | undefined | null, unit = "") => {
+  if (n === undefined || n === null || !Number.isFinite(n)) return "–";
+  const s = Math.abs(n) >= 100 ? n.toLocaleString("en-IN", { maximumFractionDigits: 1 }) : n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  return unit === "PCT" ? `${s}%` : s;
+};
 
 /**
  * The team's decisions for one company (2026-12-03), found by line name. smallcase: the workbook's Summary row 18
@@ -52,7 +57,86 @@ async function overridesFor(companyId: string, name: string): Promise<Overrides>
   const gross = find("Gross Revenue", "P&L");
   if (rev && gross) out.manual?.push({ parentId: rev, childId: gross, op: "DRIVER", driverKind: "GROSS", origin: "Team decision 2026-12-03: audited FY26 revenue from operations matches the MIS net revenue" });
   else console.log("! smallcase: Revenue from operations or Gross Revenue [P&L] not found; no take-rate link");
+  // Review of 2026-12-03, point 4: lines that are one where the files' figures differ by more than rounding (the rule
+  // joins the rest). Tickertape's accrued revenue is one line; its cash-flow figure stays apart, each named for its basis.
+  out.joins = [];
+  out.renames = [];
+  const tools = find("Tools", "P&L");
+  const tickertape = ["Total Revenues|Tickertape", "tickertape Revenue|P&L", "Tickertape|Key Metrics", "Tools (Tickertape Pro Subscriptions & Ads)|Financials"]
+    .map((k) => find(k.split("|")[0] ?? "", k.split("|")[1] ?? ""))
+    .filter((x): x is string => !!x);
+  if (tools && tickertape.length) {
+    out.joins.push({ keepId: tools, dropIds: tickertape, origin: "review of 2026-12-03: the Tickertape revenue lines are one" });
+    out.renames.push({ lineId: tools, label: "Tickertape revenue (accrued)" });
+  } else console.log("! smallcase: Tools [P&L] not found; Tickertape revenue lines not joined");
+  const cash = find("Tickertape Revenues (Cashflow)", "Tickertape by CASE");
+  if (cash) out.renames.push({ lineId: cash, label: "Tickertape revenue (cash flow)" });
+  const amc = find("AMC", "Assets Under Management");
+  const totalAum = find("Total Assets Under Management", "Assets Under Management");
+  if (amc && totalAum) out.joins.push({ keepId: amc, dropIds: [totalAum], origin: "review of 2026-12-03: AMC, AUM, AUM (Exit) and Total AUM are one" });
+  else console.log("! smallcase: AMC or Total Assets Under Management not found; not joined");
+  // Transaction revenue: Key Metrics rounds to one decimal and differs by 9% in Q1 FY27, so the rule leaves them apart;
+  // the smallcases block's line (two decimals, to Q2 FY27) is kept.
+  const txn = find("Transaction Revenues", "smallcases");
+  const txnKm = find("Transaction", "Key Metrics");
+  if (txn && txnKm) out.joins.push({ keepId: txn, dropIds: [txnKm], origin: "review of 2026-12-03: Transaction, Transaction Revenues and Net Revenues – Transaction-based are one" });
+  if (txn) out.renames.push({ lineId: txn, label: "Transaction revenue" });
+  // Credit revenue is earned on the whole loan book (the AI linked it to the part one channel enabled).
+  const creditRev = find("Credit Revenue", "P&L");
+  const loanBook = find("Net Loan Book", "Credit - Secured Loans");
+  if (creditRev && loanBook) out.manual?.push({ parentId: creditRev, childId: loanBook, op: "DRIVER", driverKind: "BASE", origin: "review of 2026-12-03: credit revenue's base is the whole loan book" });
+  // Names the joins left poor: the kept line takes the name of what it holds.
+  const smallcaseAssets = find("Total AUM", "Key Metrics");
+  if (smallcaseAssets) out.renames.push({ lineId: smallcaseAssets, label: "Assets in smallcases" });
+  const feeAssets = find("Fee-Based AUM", "Key Metrics");
+  if (feeAssets) out.renames.push({ lineId: feeAssets, label: "Fee-based assets" });
+  // The AMC's investors: the FY26 summary says lakhs (7.2), the Sep 2026 MIS gives thousands (720) under the same row;
+  // the group total (thousands) ties only with thousands.
+  const amcInvestors = find("Index Funds & ETFs (AMC)", "Key Metrics");
+  if (amcInvestors) {
+    out.units = [{ lineId: amcInvestors, unitLabel: "# (000s)" }];
+    out.renames.push({ lineId: amcInvestors, label: "AMC investors (index funds & ETFs)" });
+  }
   return out;
+}
+
+/**
+ * The team's plan changes for one company (review of 2026-12-03), applied after the map is saved, as a plan of the
+ * team's (never re-planned in the background). smallcase: the headline investors are smallcase's own (Model
+ * Portfolios), the group's total incl. AMC under them; revenue per investor is smallcase revenue over them; no fixed
+ * costs ratio.
+ */
+async function planFor(companyId: string, name: string, userId: string): Promise<string | null> {
+  if (!/smallcase/i.test(name)) return null;
+  const { mainLines } = await import("../src/lib/numbers/plan");
+  const { checkPlan, linesKey, planZ } = await import("../src/lib/domain/dashPlan");
+  const { audit } = await import("../src/lib/server/company");
+  const lines = await mainLines(companyId);
+  const find = (label: string, section: string) => lines.find((l) => l.label === label && l.section === section)?.id;
+  const row = await db.dashPlan.findUnique({ where: { companyId } });
+  const parsed = planZ.safeParse(row?.plan);
+  if (!parsed.success) return "no stored plan";
+  const plan = parsed.data;
+  // The smallcase-only investor line is the one the rules kept of Model Portfolios / Active Investors [smallcases].
+  const own = find("Active Investors", "smallcases") ?? find("Model Portfolios (smallcases)", "Key Metrics");
+  const group = find("Active Investors", "Key Metrics");
+  const smallcaseRevenue = find("Investment Products", "P&L");
+  if (!own || !group || !smallcaseRevenue) return "smallcase investor or revenue line not found";
+  const metrics = plan.metrics.filter((m) => m.id !== "group_investors");
+  const at = metrics.findIndex((m) => m.id === "m3");
+  if (at < 0) return "metric m3 not found";
+  metrics[at] = { ...(metrics[at] as (typeof metrics)[number]), label: "smallcase investors", as: "VALUE", line: own, num: null, den: null, why: "Model Portfolios (smallcases) investors; the group's total incl. AMC opens under it", under: null };
+  metrics.splice(at + 1, 0, { id: "group_investors", label: "Active investors, group incl. AMC", as: "VALUE", line: group, num: null, den: null, why: "smallcase and Zerodha Fund House investors together", under: "m3" });
+  const per = metrics.findIndex((m) => m.id === "m5");
+  if (per >= 0) metrics[per] = { ...(metrics[per] as (typeof metrics)[number]), label: "Revenue per smallcase investor", as: "PER_UNIT", line: null, num: smallcaseRevenue, den: own, why: "smallcase revenue (Investment Products) over smallcase investors, per quarter", under: null };
+  const ratios = plan.ratios.filter((r) => !/^fixed costs to/i.test(r.label));
+  const checked = checkPlan({ ...plan, metrics, ratios }, lines);
+  if (!checked) return "plan check failed";
+  await db.$transaction(async (tx) => {
+    await tx.dashPlan.update({ where: { companyId }, data: { plan: checked.plan, linesKey: linesKey(lines), model: "team", updatedById: userId } });
+    await audit(tx, companyId, userId, [{ note: "Numbers dashboard changed by the team: smallcase investors on top (group total incl. AMC under it), revenue per smallcase investor, no fixed costs ratio" }]);
+  });
+  return null;
 }
 
 if (all) {
@@ -95,19 +179,21 @@ if (!dry) {
     console.log(`lines added from the workbook: ${r.linesAdded}; lines joined by a formula: ${r.joined}; possible duplicates asked: ${r.maybeSame}`);
     console.log(`unit slips converted: ${r.converted}; held (a person's figure): ${r.held}`);
     console.log(`lines with a "doesn't tie" issue: ${r.issues}; business units: ${map.units.length}; AI cost: US$${r.aiCostUsd.toFixed(3)}`);
+    console.log(`\nlines joined (${r.merged.length}):`);
+    for (const x of r.merged) console.log(`- ${x.from} → ${x.into} (${x.how === "TEAM" ? "the team's list" : x.how === "SCALED" ? "same figures, some a power of ten apart" : "same figures"})`);
+    console.log(`\npower-of-ten figures decided (${r.repaired.length}), by line:`);
+    const byLine = new Map<string, typeof r.repaired>();
+    for (const x of r.repaired) byLine.set(x.line, [...(byLine.get(x.line) ?? []), x]);
+    for (const [l, xs] of byLine) console.log(`- ${l}: ${xs.length} figures; ${[...new Set(xs.map((x) => x.why))].join(", ")}; e.g. ${xs[xs.length - 1]?.period} ${fmt(xs[xs.length - 1]?.from)} → ${fmt(xs[xs.length - 1]?.to)}${[...new Set(xs.map((x) => x.by).filter(Boolean))].map((b) => `; proved by ${b}`).join("")}`);
+    const planned = await planFor(c.id, c.name, me.id);
+    if (planned) console.log(`! plan not changed: ${planned}`);
     const open = await db.misIssue.groupBy({ by: ["kind"], where: { companyId: c.id, status: "OPEN" }, _count: true });
-    console.log(`open data issues now: ${open.map((o) => `${o.kind} ${o._count}`).join(", ") || "none"}`);
+    console.log(`\nopen data issues now: ${open.map((o) => `${o.kind} ${o._count}`).join(", ") || "none"}`);
   } finally {
     await db.$disconnect();
   }
   process.exit(0);
 }
-
-const fmt = (n: number | undefined | null, unit = "") => {
-  if (n === undefined || n === null || !Number.isFinite(n)) return "–";
-  const s = Math.abs(n) >= 100 ? n.toLocaleString("en-IN", { maximumFractionDigits: 1 }) : n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
-  return unit === "PCT" ? `${s}%` : s;
-};
 
 try {
   const c = await db.company.findFirstOrThrow({ where: { name: { contains: companyArg ?? "", mode: "insensitive" } }, select: { id: true, name: true } });
