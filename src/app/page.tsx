@@ -4,6 +4,7 @@ import { fundingOnly } from "@/lib/env";
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth/session";
 import { loadDashboard } from "@/lib/server/company";
+import { traced } from "@/lib/server/perf";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   // Not signed in (or the 10 days are up): the sign-in page (SPEC §3.1).
   const me = await currentUser();
   if (!me) redirect("/login");
-  const [data, sp] = await Promise.all([loadDashboard(me), searchParams]);
+  // Performance audit: timed when PERF_LOG is set (src/lib/server/perf.ts).
+  const [{ result: data }, sp] = await Promise.all([traced("page:/ loadDashboard", () => loadDashboard(me)), searchParams]);
   const query = new URLSearchParams(
     Object.entries(sp).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : [[k, v]])),
   ).toString();
