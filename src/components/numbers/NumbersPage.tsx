@@ -6,7 +6,7 @@ import { listCompanyFiles } from "@/actions/files";
 import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
-import { LINK_KINDS, linkedIds, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
+import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
@@ -129,7 +129,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   // On top and in the charts only the KPIs whose figures hold up; all stay in the Business KPIs table.
   const kpis = useMemo(() => {
     const byId = new Map(lines.map((l) => [l.id, l]));
-    return allKpis.filter((m) => kpiUsable(m, byId, shown));
+    return allKpis.filter((m) => !m.under && kpiUsable(m, byId, shown));
   }, [allKpis, lines, shown]);
   const set = (patch: Partial<NumbersState>) => setState({ ...state, ...patch });
   const range = defaultRange(grain, periods);
@@ -143,23 +143,20 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const units = useMemo(() => (d && entity === "" ? d.units : []), [d, entity]);
   const tables = useMemo(() => {
     // As Screener: standard lines on view, the company's own folded under one row, revenue opening to its segments.
-    // Business KPIs (SPEC §15.18): the plan's KPIs (North Star first), one block per business unit, the linked figures
-    // with their breakdowns, then every line no link touches, one click away.
+    // Business KPIs (SPEC §15.18, layout of 2026-12-03): the plan's KPIs (North Star first), one block per business
+    // unit (its trees live only there), then every other line with a figure on view, one click away. CM1 and CM2 are
+    // P&L subtotals and never show here.
     const none = { keep: new Set<string>() };
     const cellsOf = (l: StatementLine) =>
       shown.map((p) => {
         const f = figure(l, p);
         return { value: f?.value ?? null, how: f?.how ?? null, issue: issues.has(`${l.id}|${p}`) };
       });
-    const linked = linkedIds(links);
-    const blocks = unitRows(units, lines, links, shown, cellsOf);
-    // The linked KPI lines as their trees. A plain line already in a unit's block, or inside a tree, isn't repeated on
-    // its own (with its margin row).
-    const trees = buildTable(lines.filter((l) => linked.has(l.id) && !placed.has(l.id)), "ops", shown, issues, false, undefined, [], [], links);
+    const kpiLines = lines.filter((l) => !isContribution(l.label));
+    const blocks = unitRows(units, kpiLines, links, shown, cellsOf, issues);
     const inBlocks = new Set(blocks.flatMap((r) => (r.line ? [r.line] : [])));
-    const nested = new Set(trees.filter((r) => r.depth > 0 && r.line).map((r) => r.line));
-    const dropped = new Set(trees.filter((r) => r.depth === 0 && !r.children.length && r.kind !== "MARGIN" && r.line && (inBlocks.has(r.line) || nested.has(r.line))).map((r) => r.id));
-    const linkedOps = trees.filter((r) => !dropped.has(r.id) && !(r.owner && dropped.has(r.owner)));
+    const rest = kpiLines.filter((l) => !placed.has(l.id) && !inBlocks.has(l.id) && shown.some((p) => figure(l, p) !== null));
+    const kpiMetrics = allKpis.filter((m) => ![m.line, m.num, m.den].some((id) => id && lines.some((l) => l.id === id && isContribution(l.label))));
     return {
       pnl: buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
       bs: buildTable(lines, "bs", shown, issues, false, none, [], [], links),
@@ -170,10 +167,9 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
         : buildRatios(lines, shown),
       // Lines the P&L already shows (its rows and segments) are not repeated among the files' other lines.
       ops: [
-        ...kpiRows(allKpis, lines, shown, issues),
+        ...kpiRows(kpiMetrics, lines, shown, issues),
         ...blocks,
-        ...linkedOps,
-        ...foldAll(buildTable(lines.filter((l) => !placed.has(l.id) && !linked.has(l.id)), "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`),
+        ...foldAll(buildTable(rest, "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`),
       ],
     };
   }, [lines, shown, issues, ttm, allKpis, segments, layout, placed, plan, links, units]);

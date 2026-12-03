@@ -4,6 +4,7 @@
 // figure; the model never supplies one. Pure and client-safe; unit-tested in tests/unit/dashPlan.test.ts.
 import { z } from "zod";
 import { lineKey, periodMonths, type LineUnit } from "./misHistory";
+import { countScale, lineCountScale } from "./lineLinks";
 import { buildRatios, endMonth, figure, grainOf, partsTree, periodBefore, YEAR_BACK, type Grain, type StatementLine, type TableRow } from "./statements";
 
 /** How a metric is worked out: a line as is, or one line over another. */
@@ -23,6 +24,8 @@ export const metricZ = z.object({
   num: idZ.nullable(),
   den: idZ.nullable(),
   why: z.string().trim().max(300),
+  /** The metric this one opens under in Business KPIs (a total under its main part), set by the team; never on a card */
+  under: idZ.nullable().optional(),
 });
 export const chartZ = z.object({
   type: z.enum(CHART_TYPES),
@@ -183,7 +186,9 @@ export function checkPlan(raw: DashPlanInput, lines: StatementLine[]): { plan: D
       continue;
     }
     ids.add(m.id);
-    metrics.push(m.as === "VALUE" ? { ...m, num: null, den: null } : { ...m, line: null });
+    // A metric opens under one listed before it, or under none.
+    const under = m.under && ids.has(m.under) && m.under !== m.id ? m.under : null;
+    metrics.push({ ...(m.as === "VALUE" ? { ...m, num: null, den: null } : { ...m, line: null }), under });
   }
   if (!metrics.length) return null;
   const charts: PlanChart[] = [];
@@ -224,15 +229,8 @@ export function checkPlan(raw: DashPlanInput, lines: StatementLine[]): { plan: D
   return { plan: { business: raw.business, metrics, charts, segments, pnl, stdRatios, ratios }, dropped };
 }
 
-/** What a count's unit label multiplies by: "# (000s)" 1,000, "lakhs" 1,00,000, "Mn" 10,00,000, "crore" 1,00,00,000. */
-export function countScale(label: string | null | undefined): number {
-  const t = (label ?? "").toLowerCase();
-  if (/\b(cr|crores?)\b/.test(t)) return 1e7;
-  if (/\b(mn|million|mio|m)\b/.test(t)) return 1e6;
-  if (/\blakhs?\b|\blacs?\b|\blac\b/.test(t)) return 1e5;
-  if (/000s|'000|\bthousands?\b|\bk\b/.test(t)) return 1e3;
-  return 1;
-}
+// What a count's unit label multiplies by lives with the business map's rates (one rule for both).
+export { countScale };
 
 /** Whether a metric can be worked out: its lines exist; a % divides like by like; a per-unit figure is money over a count. */
 export function metricFits(m: Metric, byId: ReadonlyMap<string, StatementLine>): boolean {
@@ -351,7 +349,7 @@ export function metricValue(m: Metric, byId: ReadonlyMap<string, StatementLine>,
   if (m.as === "PCT") return (a / b) * 100;
   // ₹ Cr per unit → ₹ per unit; a count kept in thousands, lakhs or millions is scaled back first (2026-12-02:
   // 3,521 "(000s)" active investors had made revenue per investor ₹95,696 instead of ₹96).
-  if (m.as === "PER_UNIT") return (a * 1e7) / (b * countScale(d.unitLabel));
+  if (m.as === "PER_UNIT") return (a * 1e7) / (b * lineCountScale(d));
   return a / b;
 }
 
@@ -611,27 +609,35 @@ export function dropSpikes(vs: (number | null)[]): (number | null)[] {
 export function kpiRows(metrics: Metric[], lines: StatementLine[], periods: string[], issues: ReadonlySet<string> = new Set(), northStar = true): TableRow[] {
   const byId = new Map(lines.map((l) => [l.id, l]));
   const name = (id: string | null) => byId.get(id ?? "")?.label ?? "?";
-  return metrics
+  const rows = metrics
     .map((m, i): TableRow => {
       const unit = metricUnit(m, byId);
       const src = m.as === "VALUE" ? `From "${name(m.line)}"` : `"${name(m.num)}" ${m.as === "PCT" ? "as % of" : "over"} "${name(m.den)}"`;
       const lineIds = m.as === "VALUE" ? [m.line] : [m.num, m.den];
+      const under = m.under && metrics.some((x) => x.id === m.under) ? `kpi:${m.under}` : null;
       return {
         id: `kpi:${m.id}`,
         label: m.label,
         unit,
         unitLabel: m.as === "VALUE" && unit === "NUM" ? (byId.get(m.line ?? "")?.unitLabel ?? null) : unit === "INR" ? "₹ per unit" : null,
         kind: "FLOW",
-        depth: 0,
+        depth: under ? 1 : 0,
         key: northStar && i === 0,
         children: [],
-        parent: null,
+        parent: under,
         group: "",
         cells: periods.map((p) => ({ value: metricValue(m, byId, p), how: m.why ? `${src}. ${m.why}` : src, issue: lineIds.some((id) => id && issues.has(`${id}|${p}`)) })),
         ttm: null,
       };
     })
     .filter((r) => r.cells.some((c) => c.value !== null));
+  // A metric set under another opens beneath it (the group's total under the company's own figure).
+  const out: TableRow[] = [];
+  for (const r of rows.filter((x) => !x.parent || !rows.some((y) => y.id === x.parent))) {
+    const kids = rows.filter((x) => x.parent === r.id);
+    out.push({ ...r, children: kids.map((k) => k.id) }, ...kids);
+  }
+  return out.map((r) => (r.parent && !out.some((y) => y.id === r.parent) ? { ...r, parent: null, depth: 0 } : r));
 }
 
 /** The plan's metrics that are the company's own (not a standard P&L or balance-sheet figure, which always show). */

@@ -225,6 +225,8 @@ export interface TableRow {
   owner?: string | null;
   /** The line this row shows, when its id is not the line's own (a driver, a business unit's row) */
   line?: string;
+  /** On view whenever the table is (a business unit's main rows, SPEC §15.18), whatever its depth */
+  pinned?: boolean;
 }
 
 const KEY_STD = new Set(["REV_OPS", "GROSS_PROFIT", "EBITDA", "PBT", "PAT", "NET_WORTH", "DEBT", "CASH", "CFO"]);
@@ -446,7 +448,7 @@ export function buildTable(
     // The business map's rows under this line: its drivers with the rate each implies, then its other breakdowns.
     const b = bd.get(l.id);
     const extra: TableRow[] = [];
-    for (const g of b?.drivers ?? []) extra.push(...driverRows(l, g, byIdAll, periods, `${l.id}:`, depth + 1, l.id, cellsOf));
+    for (const g of b?.drivers ?? []) extra.push(...driverRows(l, g, byIdAll, periods, `${l.id}:`, depth + 1, l.id, cellsOf, issues));
     // In the P&L, a breakdown that restates the waterfall (EBITDA = CM2 − fixed costs) is not another breakdown.
     const others = (b?.others ?? []).filter((g) => g.children.some((c) => byIdAll.has(c.id)) && !(tab === "pnl" && g.children.some((c) => isSubtotal(byIdAll.get(c.id)?.label ?? "", null))));
     if (others.length) {
@@ -974,13 +976,14 @@ export function buildRatios(all: StatementLine[], periods: string[], only?: read
 export function visibleRows(rows: TableRow[], open: ReadonlySet<string>): TableRow[] {
   const shown = new Set<string>();
   const byId = new Map(rows.map((r) => [r.id, r]));
+  // A margin row shows with its line; one with a parent of its own (a unit's extra rate) opens with that parent.
   const visible = (r: TableRow): boolean => {
-    if (r.kind === "MARGIN" || r.depth === 0) return true;
+    if (r.depth === 0 || r.pinned || (r.kind === "MARGIN" && !r.parent)) return true;
     const p = r.parent ? byId.get(r.parent) : undefined;
     return !!p && open.has(p.id) && visible(p);
   };
   return rows.filter((r) => {
-    const v = r.kind === "MARGIN" ? visible(byId.get(r.owner ?? r.id.replace(/:(margin|growth)$/, "")) ?? r) : visible(r);
+    const v = r.kind === "MARGIN" && !r.parent && !r.pinned ? visible(byId.get(r.owner ?? r.id.replace(/:(margin|growth)$/, "")) ?? r) : visible(r);
     if (v) shown.add(r.id);
     return v;
   });

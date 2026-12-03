@@ -91,7 +91,9 @@ export function replanIfStale(companyId: string): void {
         const lines = await mainLines(companyId);
         if (!lines.length) break;
         const stored = await storedPlan(companyId, lines);
-        if (stored && !stored.stale) continue;
+        // A plan the team changed by hand (model "team") is re-checked against the lines, never re-planned here: only
+        // Plan again replaces it.
+        if (stored && (!stored.stale || stored.model === "team")) continue;
         await makePlan(companyId, (await systemUser()).id);
       } while (running.get(companyId));
     } catch (e) {
