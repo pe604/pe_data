@@ -331,6 +331,8 @@ export function buildTable(
       if (top.pct) pctOf.set(top.line, top.pct);
     }
   }
+  // The files' own P&L lines placed by their names (2026-12-03), so they never land in "More lines" by default.
+  const placedOwn = tab === "pnl" ? placeOwnPnl(lines, all, kids, pctOf, laidIds) : { subtotals: [] as string[] };
   const parentOf = new Map<string, string>();
   for (const [p, cs] of kids) for (const c of cs) parentOf.set(c, p);
   // An issue on a month shows on the quarter and year it falls in too.
@@ -349,6 +351,16 @@ export function buildTable(
       return { value: f?.value ?? null, how: f?.how ?? null, issue: hasIssue(l.id, p) };
     });
   const hasAny = (l: LineData) => periods.some((p) => figure(l, p) !== null);
+  // A margin the files give only for some quarters is worked out for the rest (2026-12-03): Theater's gross margin %
+  // was blank wherever the quarter came from a statement rather than the MIS.
+  const fillMargin = (cells: Cell[], amount: LineData, base: LineData | undefined): Cell[] =>
+    cells.map((c, i) => {
+      if (c.value !== null || !base) return c;
+      const p = periods[i] ?? "";
+      const a = figure(amount, p)?.value;
+      const r = figure(base, p)?.value;
+      return a != null && r ? { value: (a / r) * 100, how: "Worked out from the two lines", issue: false } : c;
+    });
   const ttmOf = (l: LineData): number | null => {
     if (!ttm || l.kind !== "FLOW" || !periods.length) return null;
     const last = periods[periods.length - 1] ?? "";
@@ -419,7 +431,8 @@ export function buildTable(
     const ownPct = pctOf.get(l.id);
     const pctLine = ownPct ? all.find((x) => x.id === ownPct) : undefined;
     if (pctLine && hasAny(pctLine)) {
-      out.push({ id: pctLine.id, label: pctLine.label, unit: pctLine.unit, unitLabel: null, kind: "MARGIN", depth: depth + 1, key: false, children: [], parent: null, group: l.section, cells: cellsOf(pctLine), ttm: null, owner: l.id });
+      const base = pctLine.std === "PBT_PCT" || /\bpbt\b|profit before|ebitda|ebidta|ebtda|\bpat\b|profit after|cm ?[1-4]|contribution|gross/.test(lineKey(pctLine.label)) ? revenue : undefined;
+      out.push({ id: pctLine.id, label: pctLine.label, unit: pctLine.unit, unitLabel: null, kind: "MARGIN", depth: depth + 1, key: false, children: [], parent: null, group: l.section, cells: fillMargin(cellsOf(pctLine), l, base), ttm: null, owner: l.id });
     }
     const pbt = byStd.get("PBT");
     if (l.std === "TAX" && pbt && !byStd.has("TAX_PCT")) {
@@ -477,7 +490,7 @@ export function buildTable(
           children: [],
           parent: null,
           group: l.section,
-          cells: cellsOf(pct),
+          cells: fillMargin(cellsOf(pct), l, revenue),
           ttm: null,
           owner: l.id,
         });
@@ -495,11 +508,18 @@ export function buildTable(
     ? [
         ...ordered.filter((l) => l.std === "REV_OPS"),
         ...laid.filter((i) => !i.parent).map((i) => all.find((l) => l.id === i.line)).filter((l): l is StatementLine => !!l),
+        ...placedOwn.subtotals.map((id) => all.find((l) => l.id === id)).filter((l): l is StatementLine => !!l),
         ...ordered.filter((l) => l.std && !laidIds.has(l.id) && rank(l) >= ebitdaAt).sort((a, b) => rank(a) - rank(b)),
         ...ordered.filter((l) => demoted.has(l.id)),
-        ...ordered.filter((l) => !l.std && !laidIds.has(l.id)),
+        ...ordered.filter((l) => !l.std && !laidIds.has(l.id) && !placedOwn.subtotals.includes(l.id)),
       ]
-    : ordered;
+    : tab === "pnl" && placedOwn.subtotals.length
+      ? [
+          ...ordered.filter((l) => l.std && rank(l) < ebitdaAt),
+          ...placedOwn.subtotals.map((id) => all.find((l) => l.id === id)).filter((l): l is StatementLine => !!l),
+          ...ordered.filter((l) => !placedOwn.subtotals.includes(l.id) && !(l.std && rank(l) < ebitdaAt)),
+        ]
+      : ordered;
   for (const l of topOrder) if (!parentOf.has(l.id) && !ownedPct.has(l.id)) emit(l, 0);
   // Parts whose total sits in another tab still show here, at the top level.
   for (const l of ordered) if (parentOf.has(l.id) && !out.some((r) => r.id === l.id) && tabOf(all.find((x) => x.id === parentOf.get(l.id)) ?? l) !== tab) emit(l, 0);
@@ -514,6 +534,7 @@ export function buildTable(
     ...all.filter((l) => l.std && !demoted.has(l.id) && (ALWAYS_SHOWN.has(l.std) || enough(l.id))).map((l) => l.id),
     ...[...fold.keep].filter(enough),
     ...laid.filter((i) => !i.parent).map((i) => i.line),
+    ...placedOwn.subtotals,
   ]);
   return foldOwn(grouped, tab, keep);
 }
@@ -881,3 +902,58 @@ export function visibleRows(rows: TableRow[], open: ReadonlySet<string>): TableR
 
 /** Statement sections used by isStatementSection, re-exported for the page's grouping. */
 export { isStatementSection };
+
+
+// ─── The files' own P&L lines, placed by their names ────────────────────────
+
+const REVENUE_BUILD = /\b(gmv|gross merchandise|gross (sales|revenue)|returns?|cancell?ations?|discounts?|gst|net revenue|net sales)\b/;
+const EBITDA_VARIANT = /^(ebtda|ebdita|ebitda before \w+|adjusted ebitda|adj ebitda)$/;
+
+/**
+ * The company's own P&L lines placed where a partner expects them (2026-12-03), whatever the plan named:
+ * - CM2, CM3 (any "contribution margin n") are subtotals in the waterfall, after the plan's rows and before EBITDA;
+ * - a "<line> %" from the files is that line's margin (CM2 %, PBT %), never a row of its own;
+ * - the revenue build-up (GMV, returns, cancellations, gross revenue, GST) opens under Revenue +;
+ * - a spelling of EBITDA the files use (EBTDA) opens under EBITDA +.
+ * Changes `kids` and `pctOf` in place; returns the subtotal lines to place.
+ */
+export function placeOwnPnl(
+  lines: StatementLine[],
+  all: StatementLine[],
+  kids: Map<string, string[]>,
+  pctOf: Map<string, string>,
+  laidIds: ReadonlySet<string>,
+): { subtotals: string[] } {
+  const isChild = (id: string) => [...kids.values()].some((cs) => cs.includes(id));
+  const free = lines.filter((l) => !l.std && !laidIds.has(l.id) && !isChild(l.id));
+  const money = free.filter((l) => l.unit === "INR_CR" && l.kind === "FLOW");
+  const cmNo = (l: StatementLine) => {
+    const m = /\b(?:cm|contribution(?: margin| profit)?) ?([1-4])\b/.exec(lineKey(l.label));
+    return m ? Number(m[1]) : null;
+  };
+  const laidCms = new Set(all.filter((l) => laidIds.has(l.id)).map(cmNo).filter((n): n is number => n !== null));
+  const subtotals = money
+    .filter((l) => cmNo(l) !== null && !laidCms.has(cmNo(l) as number))
+    .sort((a, b) => (cmNo(a) ?? 0) - (cmNo(b) ?? 0))
+    .map((l) => l.id);
+  const addKid = (parent: string, id: string) => kids.set(parent, [...new Set([...(kids.get(parent) ?? []), id])]);
+  const revenue = all.find((l) => l.std === "REV_OPS" && l.kind !== "RATIO");
+  const ebitda = all.find((l) => l.std === "EBITDA");
+  for (const l of money) {
+    if (subtotals.includes(l.id)) continue;
+    const k = lineKey(l.label.replace(/^\s*less\s*:?/i, ""));
+    if (revenue && REVENUE_BUILD.test(k)) addKid(revenue.id, l.id);
+    else if (ebitda && EBITDA_VARIANT.test(k)) addKid(ebitda.id, l.id);
+  }
+  // "<line> %": the margin of the line with that name (CM2 % → CM 2, PBT% → profit before tax).
+  const STD_SHORT: Record<string, string[]> = { PBT: ["pbt", "profit before tax", "ebt"], PAT: ["pat", "profit after tax", "net profit"], EBITDA: ["ebitda", "ebidta"], GROSS_PROFIT: ["gross profit", "gross margin", "gm"] };
+  const keyOf = (s: string) => lineKey(s).replace(/%/g, " ").replace(/\b(margin|percent|ratio)\b/g, " ").replace(/\s+/g, "").trim();
+  const owners = all.filter((l) => l.kind === "FLOW" && l.unit === "INR_CR" && !pctOf.has(l.id));
+  for (const p of free.filter((l) => l.unit === "PCT" && /%|percent|margin/i.test(l.label))) {
+    if ([...pctOf.values()].includes(p.id)) continue;
+    const k = keyOf(p.label);
+    const owner = owners.find((o) => keyOf(o.label) === k || (o.std && (STD_SHORT[o.std] ?? []).some((n) => n.replace(/\s+/g, "") === k)));
+    if (owner && !(owner.std && ["GROSS_PROFIT", "EBITDA", "PAT"].includes(owner.std))) pctOf.set(owner.id, p.id);
+  }
+  return { subtotals };
+}

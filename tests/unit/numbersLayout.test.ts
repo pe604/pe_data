@@ -202,3 +202,39 @@ describe("per-unit figures over counts kept in thousands or lakhs", () => {
     expect(v).toBeCloseTo(95.68, 1);
   });
 });
+
+describe("the files' own P&L lines placed by their names (Theater, 2026-12-03)", () => {
+  const rv = line({ id: "rv", label: "Revenue from operations", std: "REV_OPS", values: vals([15, 12, 6, 10]) });
+  const gmv = line({ id: "gmv", label: "Total GMV (before Discount)", values: vals([27, 23, 12, 19]) });
+  const ret = line({ id: "ret", label: "Less: Returns", values: vals([4, 3, 2.5, 4.4]) });
+  const gst = line({ id: "gst", label: "Less: GST on Net Revenue", values: vals([1.6, 1.3, 0.9, 1.4]) });
+  const gp = line({ id: "gp", label: "Gross profit", std: "GROSS_PROFIT", values: vals([9.8, 7, 3.6, 5.7]) });
+  const gpp = line({ id: "gpp", label: "Gross margin %", std: "GROSS_PCT", unit: "PCT", kind: "RATIO", values: { [qs[2] as string]: 58.1, [qs[3] as string]: 59.6 } });
+  const cm1 = line({ id: "cm1", label: "CM 1", values: vals([7.9, 4.2, 2.6, 4.2]) });
+  const cm2 = line({ id: "cm2", label: "CM 2", values: vals([2.8, -0.2, 0.01, 0.31]) });
+  const cm2p = line({ id: "cm2p", label: "CM2 %", unit: "PCT", kind: "RATIO", values: vals([19, -2, 0.1, 3.2]) });
+  const cm3 = line({ id: "cm3", label: "CM 3", values: vals([2.6, -0.3, -0.1, 0.02]) });
+  const eb = line({ id: "eb", label: "EBITDA", std: "EBITDA", values: vals([1.2, -2.6, -1.6, -1.8]) });
+  const ebt = line({ id: "ebt", label: "EBTDA", values: vals([1.2, -2.6, -1.6, -1.8]) });
+  const pbt = line({ id: "pbt", label: "Profit before tax", std: "PBT", values: vals([1.2, -2.6, -1.6, -1.8]) });
+  const pbtp = line({ id: "pbtp", label: "PBT%", unit: "PCT", kind: "RATIO", values: vals([8, -22, -26, -19]) });
+  const all = [rv, gmv, ret, gst, gp, gpp, cm1, cm2, cm2p, cm3, eb, ebt, pbt, pbtp];
+  const plan = [{ line: "gp", parent: null, pct: "gpp" }, { line: "cm1", parent: null, pct: null }];
+  const rows = buildTable(all, "pnl", qs, new Set(), false, { keep: new Set() }, [], plan);
+  it("CM2 and CM3 sit in the waterfall; nothing is left in More lines", () => {
+    const top = visibleRows(rows, new Set()).filter((r) => r.depth === 0).map((r) => r.label);
+    expect(top).toEqual(["Revenue from operations", "Gross profit", "CM 1", "CM 2", "CM 3", "EBITDA", "Profit before tax"]);
+  });
+  it("the revenue build-up opens under Revenue +, EBTDA under EBITDA +, CM2 % and PBT% as margins", () => {
+    expect(rows.find((r) => r.id === "rv")?.children).toEqual(expect.arrayContaining(["gmv", "ret", "gst"]));
+    expect(rows.find((r) => r.id === "eb")?.children).toContain("ebt");
+    expect(rows.find((r) => r.id === "cm2p")?.owner).toBe("cm2");
+    expect(rows.find((r) => r.id === "pbtp")?.owner).toBe("pbt");
+  });
+  it("a margin the files give for some quarters is worked out for the rest", () => {
+    const m = rows.find((r) => r.id === "gpp");
+    expect(m?.cells[0]?.value).toBeCloseTo((9.8 / 15) * 100);
+    expect(m?.cells[0]?.how).toBe("Worked out from the two lines");
+    expect(m?.cells[2]?.value).toBe(58.1);
+  });
+});
