@@ -16,8 +16,10 @@ const ORDER = [
   // Portfolio, news and reminders (SPEC §15)
   "InvestmentRound", "QuarterSetting", "QuarterCheck", "Meeting", "CompanyContact", "CompanyUpdate", "ReminderRun",
   "ReminderLog", "NewsWatch", "NewsItem", "MisLine", "MisValue", "MisReading", "MisIssue", "DashPlan", "MisFigure", "MisReadJob", "ResultFormat",
-  // Events and funding (SPEC §15.14–15.16)
-  "EventSector", "Event", "EventSeen", "FundingDeal", "FundingSeen", "FundingNote",
+  // Business map (SPEC §15.18)
+  "LineLink", "BusinessUnitMap",
+  // Events and funding (SPEC §15.14–15.16.1). Rows are copied with `select *`, so new FundingDeal columns travel too.
+  "EventSector", "Event", "EventSeen", "FundingDeal", "FundingSeen", "FundingNote", "FundingSector", "FundingSubSector", "FundingTaxonomyChange",
   // Thesis and fit rating (SPEC §17)
   "ThesisVersion", "ThesisRow", "FitRating", "FitInput", "FitJob", "AnalystRead",
 ];

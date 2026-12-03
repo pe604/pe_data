@@ -5,6 +5,8 @@ export async function register() {
     if (fundingOnly || !jobsOn) return;
     const { ensureSectors } = await import("@/lib/server/bootstrap");
     await ensureSectors().catch((e) => console.error("[bootstrap] sectors failed", (e as { code?: string }).code));
+    const { ensureFundingTaxonomy } = await import("@/lib/funding/taxonomy");
+    await ensureFundingTaxonomy().catch((e) => console.error("[bootstrap] funding sectors failed", (e as { code?: string }).code));
     const { startWorker } = await import("@/lib/ai/jobs");
     startWorker();
     const { startMisReadWorker } = await import("@/lib/mis/readJobs");

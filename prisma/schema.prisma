@@ -520,8 +520,28 @@ model FundingDeal {
   stage      String
   /// EQUITY, DEBT or ACQUISITION
   kind       String
-  /// A FUNDING_SECTORS name
+  /// A FundingSector name (older rows may hold a name from before §15.16.1, mapped on display)
   sector     String
+  /// A FundingSubSector name within the sector; null until tagged (and for Form D-only rows)
+  subSector  String?
+  /// One of BUSINESS_MODELS (domain/fundingTaxonomy.ts)
+  businessModel String?
+  /// The sector before the retag script rewrote it (SPEC §15.16.1)
+  legacySector  String?
+  /// IN or US
+  region     String   @default("IN")
+  /// US rounds only: HIGH, MEDIUM or LOW
+  indiaPull  String?
+  /// US rounds only: at most 14 words, never a figure
+  indiaNote  String?
+  /// Headquarters as reported ("Austin, TX")
+  hq         String?
+  /// NEWS, FORM_D or BOTH
+  origin     String   @default("NEWS")
+  /// SEC accession number of the matching Form D filing
+  secAccession String? @unique
+  /// A re-tag waiting for a person (edited rounds only): { sector, subSector, businessModel, changeId }
+  suggestion Json?
   what       String?
   lead       String?
   investors  String[]
@@ -537,6 +557,67 @@ model FundingDeal {
 
   @@index([date])
   @@index([key])
+  @@index([region, date])
+}
+
+/// Funding sectors (SPEC §15.16.1). Seeded with 14 plus "Other"; changed only by an Admin applying a proposal.
+model FundingSector {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  /// The colour token: --fs-<slug> in globals.css
+  slug       String   @unique
+  /// SVG path for the tile icon
+  icon       String
+  /// ACTIVE or MERGED
+  status     String   @default("ACTIVE")
+  /// The sector id a MERGED sector went into
+  mergedInto String?
+  locked     Boolean  @default(false)
+  order      Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  subSectors FundingSubSector[]
+}
+
+/// Sub-sectors within a funding sector, kept up to date by the monthly review (SPEC §15.16.1).
+model FundingSubSector {
+  id         String        @id @default(cuid())
+  name       String
+  sectorId   String
+  sector     FundingSector @relation(fields: [sectorId], references: [id])
+  /// ACTIVE, NEW (first 60 days), RETIRED or MERGED
+  status     String        @default("ACTIVE")
+  /// The sub-sector id a MERGED one went into
+  mergedInto String?
+  /// The sub-sector a SPLIT one came from
+  parentId   String?
+  locked     Boolean       @default(false)
+  firstSeen  DateTime      @db.Date
+  /// SEED, REVIEW or a user id
+  createdBy  String
+  createdAt  DateTime      @default(now())
+
+  @@unique([sectorId, name])
+}
+
+/// One change made (or, for SECTOR_PROPOSAL, proposed) by the monthly review.
+model FundingTaxonomyChange {
+  id          String    @id @default(cuid())
+  /// "2026-12"
+  month       String
+  /// SPLIT, ADD, MERGE, RETIRE or SECTOR_PROPOSAL
+  kind        String
+  from        String[]
+  to          String[]
+  roundsMoved Int       @default(0)
+  /// Built by code from the numbers
+  reason      String
+  appliedAt   DateTime?
+  /// REVIEW or a user id; "DISMISSED:<userId>" for a dismissed proposal
+  appliedBy   String?
+  createdAt   DateTime  @default(now())
+
+  @@index([month])
 }
 
 /// Every headline already read, so none is paid for twice.

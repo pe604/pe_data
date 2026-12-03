@@ -1,16 +1,11 @@
 import "server-only";
 import { writeColumn, writeWeekNote } from "@/lib/ai/fundingColumn";
-import { extractDeals } from "@/lib/ai/fundingDeals";
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { todayISO } from "@/lib/domain/dates";
 import {
   addMonths,
-  FUNDING_SITES,
-  FUNDING_TERMS,
-  fundingNewsUrl,
   lastFullWeek,
-  mergeDeal,
   monthLabel,
   monthName,
   monthOf,
@@ -18,31 +13,28 @@ import {
   monthWhatsapp,
   parseBenchmark,
   periodStats,
-  rejectReason,
-  sameRound,
-  toDealRow,
   weekLabel,
   weekRange,
   weekWhatsapp,
   type Benchmark,
-  type DealRowData,
   type FundingColumn,
   type FundingWeekNote,
 } from "@/lib/domain/funding";
 import { parseGoogleNewsRss } from "@/lib/domain/news";
 import { aiConfigured, appUrl, fundingModel, fundingWhatsappTo, whatsappConfigured } from "@/lib/env";
 import { sendDocument, sendText } from "@/lib/whatsapp/evolution";
+import { addDaysISO, errCode, headlines, readAndStore } from "./collect";
 import { dealsBetween, ourSectorCounts } from "./data";
 import { fillGaps } from "./fill";
 import { letterCaption, letterFileName, renderLetter } from "./letter";
 import { loadLetter } from "./letterData";
+import { loadTaxonomy, taxonomyTick } from "./taxonomy";
+import { backfillUsWeek, collectUsRecent, readFormD } from "./us";
 
-// Funding tracker (SPEC §15.16). Google News is free; one cheap AI call reads 60 headlines; the column costs about
-// $0.20 a month and the weekly note about $0.05. Logs counts, ids and error codes only: never headlines or AI output.
+// Funding tracker (SPEC §15.16, §15.16.1). Google News and SEC EDGAR are free; one cheap AI call reads 60 headlines;
+// the column costs about $0.20 a month and the weekly note about $0.05. The letter, notes and WhatsApp are India-only.
+// Logs counts, ids, tokens, cost and error codes only: never headlines, filings or AI output.
 
-const BATCH = 60;
-const errCode = (e: unknown) => (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40);
-const day = (iso: string) => new Date(iso + "T00:00:00Z");
 const istDate = (ts: string) => todayISO(new Date(ts));
 const benchKey = (month: string) => `funding:benchmark:${month}`;
 
@@ -52,107 +44,12 @@ async function claim(key: string): Promise<boolean> {
 }
 const has = async (key: string) => !!(await db.appSetting.findUnique({ where: { key } }));
 
-type Headline = { key: string; title: string; url: string; outlet: string | null; date: string };
-
-async function headlines(windows: ({ days: number } | { after: string; before: string })[], from: string, to: string): Promise<Headline[]> {
-  const seenTitle = new Set<string>();
-  const out: Omit<Headline, "key">[] = [];
-  for (const site of FUNDING_SITES)
-    for (const term of FUNDING_TERMS)
-      for (const w of windows) {
-        try {
-          const res = await fetch(fundingNewsUrl(site, term, w), {
-            headers: { "User-Agent": "Mozilla/5.0 (compatible; NiveshaayPipeline/1.0)", Accept: "application/rss+xml, application/xml" },
-            signal: AbortSignal.timeout(20_000),
-          });
-          if (!res.ok) throw Object.assign(new Error("news_http"), { status: res.status });
-          for (const r of parseGoogleNewsRss(await res.text())) {
-            if (!r.publishedAt || seenTitle.has(r.title)) continue;
-            const date = istDate(r.publishedAt);
-            if (date < from || date >= to) continue;
-            seenTitle.add(r.title);
-            out.push({ title: r.title, url: r.url, outlet: r.outlet, date });
-          }
-        } catch (e) {
-          console.error("[funding] news failed", errCode(e));
-        }
-        await new Promise((r) => setTimeout(r, 300)); // gentle on Google News
-      }
-  const seen = new Set((await db.fundingSeen.findMany({ where: { url: { in: out.map((h) => h.url) } }, select: { url: true } })).map((s) => s.url));
-  return out.filter((h) => !seen.has(h.url)).map((h, i) => ({ ...h, key: `H${i + 1}` }));
-}
-
-/** Reads the headlines, keeps real rounds, and folds them into the deal list. */
-async function readAndStore(list: Headline[]): Promise<{ read: number; added: number; merged: number; dropped: number }> {
-  let read = 0;
-  let added = 0;
-  let merged = 0;
-  let dropped = 0;
-  if (!list.length) return { read, added, merged, dropped };
-  const dates = list.map((h) => h.date).sort();
-  const near = await db.fundingDeal.findMany({ where: { date: { gte: day(addDaysISO(dates[0], -30)), lte: day(addDaysISO(dates[dates.length - 1], 30)) } } });
-  const known = near.map((r) => ({
-    id: r.id,
-    edited: r.edited,
-    data: {
-      company: r.company,
-      key: r.key,
-      amountUsdM: r.amountUsdM,
-      round: r.round,
-      stage: r.stage,
-      kind: r.kind,
-      sector: r.sector,
-      what: r.what,
-      lead: r.lead,
-      investors: r.investors,
-      date: r.date.toISOString().slice(0, 10),
-      sources: r.sources as unknown as DealRowData["sources"],
-    } as DealRowData, // stage, kind and sector were written from the same lists
-  }));
-  for (let i = 0; i < list.length; i += BATCH) {
-    const batch = list.slice(i, i + BATCH);
-    let found;
-    try {
-      found = await extractDeals(batch.map((h) => ({ key: h.key, title: h.title })));
-    } catch (e) {
-      console.error("[funding] extract failed", errCode(e)); // not marked seen, so the next read retries these
-      continue;
-    }
-    read += batch.length;
-    for (const x of found) {
-      const h = batch.find((b) => b.key === x.key);
-      if (!h) continue;
-      if (rejectReason(x, h.title)) {
-        dropped++;
-        continue;
-      }
-      const row = toDealRow(x, h);
-      const match = known.find((k) => sameRound(k.data, row));
-      if (match) {
-        const patch = mergeDeal({ ...match.data, edited: match.edited }, row);
-        await db.fundingDeal.update({ where: { id: match.id }, data: { ...patch, ...(patch.date ? { date: day(patch.date) } : {}), ...(patch.sources ? { sources: patch.sources as object[] } : {}) } });
-        Object.assign(match.data, patch);
-        merged++;
-        continue;
-      }
-      const c = await db.fundingDeal.create({ data: { ...row, date: day(row.date), sources: row.sources as object[] } });
-      known.push({ id: c.id, edited: false, data: row });
-      added++;
-    }
-    await db.fundingSeen.createMany({ data: batch.map((h) => ({ url: h.url })), skipDuplicates: true });
-  }
-  return { read, added, merged, dropped };
-}
-
-function addDaysISO(iso: string, n: number): string {
-  return new Date(day(iso).getTime() + n * 86_400_000).toISOString().slice(0, 10);
-}
-
 /** The last few days, twice a day, then the gaps those rounds left. */
 export async function collectRecent(now = new Date()): Promise<void> {
   const today = todayISO(now);
-  const r = await readAndStore(await headlines([{ days: 3 }], addDaysISO(today, -4), addDaysISO(today, 1)));
-  console.log(`[funding] recent: ${r.read} read, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped`);
+  const t = await loadTaxonomy();
+  const r = await readAndStore(await headlines([{ days: 3 }], addDaysISO(today, -4), addDaysISO(today, 1)), "IN", t);
+  console.log(`[funding] recent: ${r.read} read, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
   await fillGaps(today);
 }
 
@@ -162,8 +59,8 @@ export async function backfillMonth(month: string, today: string): Promise<void>
   const end = to < today ? to : addDaysISO(today, 1);
   const windows: { after: string; before: string }[] = [];
   for (let a = from; a < end; a = addDaysISO(a, 7)) windows.push({ after: addDaysISO(a, -1), before: addDaysISO(a, 8) < end ? addDaysISO(a, 8) : end });
-  const r = await readAndStore(await headlines(windows, from, end));
-  console.log(`[funding] backfill ${month}: ${r.read} read, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped`);
+  const r = await readAndStore(await headlines(windows, from, end), "IN", await loadTaxonomy());
+  console.log(`[funding] backfill ${month}: ${r.read} read, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
 }
 
 /** Entrackr's monthly report headline, for the benchmark. Stored once found. */
@@ -296,9 +193,25 @@ export async function fundingTick(now = new Date()): Promise<void> {
     return;
   }
 
-  // The last few days, twice a day.
+  // The last few days, twice a day: India first, then the US in the same tick (SPEC §15.16.1).
   const slot = hour >= 18 ? "pm" : hour >= 8 ? "am" : null;
-  if (slot && (await claim(`funding:collect:${today}:${slot}`))) await collectRecent(now);
+  if (slot && (await claim(`funding:collect:${today}:${slot}`))) {
+    await collectRecent(now);
+    try {
+      await collectUsRecent(now, await loadTaxonomy());
+    } catch (e) {
+      console.error("[funding] us read failed", errCode(e));
+    }
+  }
+
+  // US news 8 weeks back on first start (one week a tick), SEC Form D once a day, the sub-sector review on the 1st.
+  try {
+    const t = await loadTaxonomy();
+    if (!(await backfillUsWeek(today, t))) await readFormD(today, hour, t);
+  } catch (e) {
+    console.error("[funding] us backfill or form d failed", errCode(e));
+  }
+  await taxonomyTick(today, hour);
 
   // The column for last month: from the 3rd (when Entrackr's report is out), or earlier once the benchmark is found.
   if (hour >= 10 && !(await db.fundingNote.findUnique({ where: { period: last } }))) {

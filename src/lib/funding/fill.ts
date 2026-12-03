@@ -24,7 +24,8 @@ async function claim(key: string): Promise<boolean> {
  */
 export async function fillGaps(today: string, limit = FILL_PER_RUN): Promise<{ tried: number; filled: number; cost: number }> {
   const rows = await db.fundingDeal.findMany({
-    where: { kind: "EQUITY", edited: false, hidden: false, date: { gte: day(addDaysISO(today, -45)) } },
+    // India only: US rounds are not searched (SPEC §15.16.1 keeps the paid search to India).
+    where: { region: "IN", kind: "EQUITY", edited: false, hidden: false, date: { gte: day(addDaysISO(today, -45)) } },
     orderBy: { date: "desc" },
   });
   const costBefore = aiUsage.costUsd;
