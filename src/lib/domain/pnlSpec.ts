@@ -7,6 +7,8 @@ import { z } from "zod";
 import { figure, type StatementLine, type TableRow } from "./statements";
 import type { MisLayout, MisLayoutRow } from "./misLayout";
 import { quarterKey } from "./resultCalc";
+import { matches, type ReadingProfile } from "./readRules";
+import { comparePeriods } from "./misHistory";
 
 const idZ = z.string().min(1).max(60);
 
@@ -184,6 +186,7 @@ const REVENUE = new Set(["REV_OPS", "TOTAL_INC"]);
 const PROFIT = new Set(["EBITDA", "PBT", "PAT"]);
 const isRevenueLabel = (s: string) => /\b(net\s+)?(revenues?|sales|income from operations|total income)\b/i.test(s) && !/%|growth|cost|expense/i.test(s);
 const isEbitdaLabel = (s: string) => /\bebitda\b/i.test(s) && !/%|margin/i.test(s);
+const isProfitLabel = (s: string) => /\b(ebitda|pbt|pat|profit before tax|profit after tax|net profit|profit for the (year|period))\b/i.test(s) && !/%|margin/i.test(s);
 /** The same figures within 0.5% (or a rounding speck), period by period, on at least 3 periods both have. */
 const tiesSum = (a: Readonly<Record<string, number>>, parts: readonly Readonly<Record<string, number>>[]): boolean => {
   const ps = Object.keys(a).filter((p) => parts.every((x) => x[p] !== undefined));
@@ -194,6 +197,52 @@ const tiesSum = (a: Readonly<Record<string, number>>, parts: readonly Readonly<R
     return Math.abs(v - s) <= Math.max(0.005 * Math.max(Math.abs(v), Math.abs(s)), 0.011);
   });
 };
+
+/**
+ * Below the line, separated (SPEC §15.19): where the company shows an adjusted EBITDA, it is the headline, and the one-
+ * offs between it and the reported EBITDA sit under it, the reported EBITDA last ("EBITDA (reported)").
+ */
+export function adjustedHeadline(rows: PnlSpecRow[], pattern?: string): PnlSpecRow[] {
+  const isAdj = (r: PnlSpecRow) => (pattern ? matches(pattern, r.label) : /\badjusted\s+ebitda\b/i.test(r.label) && !/%|margin/i.test(r.label));
+  const a = rows.findIndex(isAdj);
+  const adj = rows[a];
+  if (a < 0 || !adj) return rows;
+  const e = rows.findIndex((r, i) => i > a && !isAdj(r) && isEbitdaLabel(r.label));
+  const reported = rows[e];
+  if (e < 0 || !reported || e - a > 12) return rows.map((r, i) => (i === a ? { ...r, key: true } : r));
+  const head: PnlSpecRow = {
+    ...adj,
+    key: true,
+    children: [...(adj.children ?? []), ...rows.slice(a + 1, e), { ...reported, label: /reported/i.test(reported.label) ? reported.label : `${reported.label} (reported)`, key: false }],
+  };
+  return [...rows.slice(0, a), head, ...rows.slice(e + 1)];
+}
+
+/**
+ * Check every total (SPEC §15.19): a row whose parts are all money flows must equal their sum, within 2% (or a rounding
+ * speck), in each period the file gave all of them. Worded for the company: "Revenue ≠ its parts in FY27-Q2".
+ */
+export function partsProblems(rows: readonly PnlSpecRow[], byId: ReadonlyMap<string, StatementLine>): string[] {
+  const out: string[] = [];
+  const walk = (r: PnlSpecRow) => {
+    const kids = r.children ?? [];
+    const line = r.line ? byId.get(r.line) : undefined;
+    const parts = kids.map((k) => (k.line ? byId.get(k.line) : undefined));
+    if (line && line.unit === "INR_CR" && line.kind === "FLOW" && parts.length >= 2 && parts.every((p) => p && p.unit === "INR_CR" && p.kind === "FLOW")) {
+      const off = Object.keys(line.values).filter((p) => {
+        if (!parts.every((x) => x?.values[p] !== undefined)) return false;
+        const s = parts.reduce((t, x) => t + (x?.values[p] ?? 0), 0);
+        const v = line.values[p] ?? 0;
+        return Math.abs(v - s) > Math.max(0.02 * Math.max(Math.abs(v), Math.abs(s)), 0.011);
+      });
+      const latest = off.sort((x, y) => comparePeriods(y, x))[0];
+      if (latest) out.push(`${r.label} ≠ the sum of its parts in ${latest}${off.length > 1 ? ` (and ${off.length - 1} more periods)` : ""}`);
+    }
+    for (const k of kids) walk(k);
+  };
+  for (const r of rows) walk(r);
+  return out;
+}
 
 /** Why a company's latest MIS can't give its P&L, or what is off in the one it gives (for the audit). */
 export interface AutoPnl {
@@ -215,16 +264,25 @@ export interface AutoPnl {
  * b. no such sheet, or no layout: null, and the standard P&L stays.
  * Rows no line ties to can't be filled for older periods: left out, and counted as a problem.
  */
-export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[]): AutoPnl {
+export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[], profile?: ReadingProfile | null): AutoPnl {
   const none = (why: string): AutoPnl => ({ spec: null, sheet: null, blocks: [], problems: [why] });
   if (!layout?.sheets.length) return none("no Excel MIS layout");
   const byId = new Map(lines.filter((l) => l.entity === "").map((l) => [l.id, l]));
   const stdOf = (r: MisLayoutRow) => (r.lineId ? (byId.get(r.lineId)?.std ?? null) : null);
-  const scored = layout.sheets
-    .map((s) => ({ s, rev: s.rows.some((r) => REVENUE.has(stdOf(r) ?? "")), prof: s.rows.some((r) => PROFIT.has(stdOf(r) ?? "")), tied: s.rows.filter((r) => r.lineId && byId.has(r.lineId)).length }))
-    .filter((x) => x.rev && x.prof)
-    .sort((a, b) => b.tied - a.tied);
-  const pick = scored[0];
+  const tiedRow = (r: MisLayoutRow) => !!r.lineId && byId.has(r.lineId);
+  // Revenue and a profit line by standard code; else (no sheet so coded) by the tied rows' own names.
+  const score = (byName: boolean) =>
+    layout.sheets
+      .map((s) => ({
+        s,
+        rev: s.rows.some((r) => tiedRow(r) && (REVENUE.has(stdOf(r) ?? "") || (byName && isRevenueLabel(r.label)))),
+        prof: s.rows.some((r) => tiedRow(r) && (PROFIT.has(stdOf(r) ?? "") || (byName && isProfitLabel(r.label)))),
+        tied: s.rows.filter(tiedRow).length,
+      }))
+      .filter((x) => x.rev && x.prof)
+      .sort((a, b) => b.tied - a.tied);
+  const named = profile?.pnlSheet ? layout.sheets.find((s) => matches(profile.pnlSheet, s.name)) : undefined;
+  const pick = named ? { s: named } : (score(false)[0] ?? score(true)[0]);
   if (!pick) return none("no sheet ties to both revenue and EBITDA, PBT or PAT");
   const sheet = pick.s;
   const problems: string[] = [];
@@ -268,7 +326,7 @@ export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[
 
   let rows: PnlSpecRow[];
   if (!blockMode) {
-    rows = nest(withRows.flatMap((x) => x.rows), "");
+    rows = adjustedHeadline(nest(withRows.flatMap((x) => x.rows), ""), profile?.headline);
   } else {
     const names = blocks.map((b) => b.head ?? "");
     const parts = blocks.map((b) => ({ b, rev: revenueOf(b), nested: nest(b.rows, `${b.head} `) }));
@@ -302,6 +360,15 @@ export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[
     }
   }
   if (!rows.length) return none(`the ${sheet.name} sheet has no rows that tie to lines`);
+  // Basis written on the line (SPEC §15.19): "MIS basis", "100% of SPVs".
+  const withBasis = (rs: PnlSpecRow[]): PnlSpecRow[] =>
+    rs.map((r) => {
+      const b = profile?.basis?.find((x) => matches(x.label, r.label));
+      const label = b && !r.label.toLowerCase().includes(b.text.toLowerCase()) ? `${r.label} (${b.text})`.slice(0, 120) : r.label;
+      return { ...r, label, ...(r.children ? { children: withBasis(r.children) } : {}) };
+    });
+  rows = withBasis(rows);
+  problems.push(...partsProblems(rows, byId));
   const spec: PnlSpec = { fileName: layout.fileName, setAt: "", rows };
   const parsed = pnlSpecZ.safeParse(spec);
   if (!parsed.success) return { spec: null, sheet: sheet.name, blocks: blockMode ? blocks.map((b) => b.head ?? "") : [], problems: [...problems, "the layout is too large to show as a P&L"] };

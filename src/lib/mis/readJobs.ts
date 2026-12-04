@@ -6,6 +6,7 @@ import { storage } from "@/lib/storage";
 import { refreshBusinessMap } from "@/lib/numbers/businessMap";
 import { applyLatestFormat } from "@/lib/numbers/latestFormat";
 import { refreshMisLayout } from "@/lib/numbers/misLayout";
+import { loadReadingProfile } from "@/lib/numbers/readingProfile";
 import { saveRead, tidyLines, type SaveSummary } from "./store";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -50,7 +51,9 @@ async function runJob(jobId: string) {
     const job = await db.misReadJob.findUniqueOrThrow({ where: { id: jobId }, include: { file: true, company: { select: { name: true } } } });
     if (!job.file) throw new AiError("failed", "That file no longer exists. Upload it again.");
     const before = aiUsage.costUsd;
-    const draft = await readMisHistory(await storage().read(job.file.storageKey), job.file.originalName, job.company.name);
+    // The company's reading profile (SPEC §15.19), where the rules for every company can't decide.
+    const profile = await loadReadingProfile(job.companyId);
+    const draft = await readMisHistory(await storage().read(job.file.storageKey), job.file.originalName, job.company.name, { profile });
     if (!draft.rows.length) throw new AiError("failed", "No P&L or business figures found in this file.");
     // No review (SPEC §15.17): saved straight away; anything doubtful becomes a data issue.
     const saved = await saveRead(job.companyId, job.file.id, draft, job.createdById);

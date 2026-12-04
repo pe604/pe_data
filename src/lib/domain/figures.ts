@@ -277,7 +277,7 @@ const names = (l: Pick<LineRef, "label" | "aliases">) => [l.label, ...l.aliases]
 
 /**
  * Where a row goes without asking a model (SPEC §15.17), or null to ask:
- * 1. a line of the same entity and section with this name (or a name seen before);
+ * 1. a line of the same entity and section with this name (or a name seen before) and unit;
  * 2. a standard line by name, unit and kind: the company's line with that code, or an un-coded line of the entity whose
  *    name is that standard line (adopted), or a new standard line;
  * 3. the only line of the entity, in any section, with this name, unit and kind.
@@ -285,7 +285,8 @@ const names = (l: Pick<LineRef, "label" | "aliases">) => [l.label, ...l.aliases]
 export function placeRow(row: RowRef, lines: LineRef[]): { lineId: string } | { std: StdLine; adopt?: string } | null {
   const k = lineKey(row.label);
   const mine = lines.filter((l) => l.entity === row.entity);
-  const same = mine.find((l) => lineKey(l.section) === lineKey(row.section) && names(l).includes(k));
+  // Never a money row onto a percent line of the same name, or the other way (SPEC §15.19: Mokobara's "CM 1").
+  const same = mine.find((l) => lineKey(l.section) === lineKey(row.section) && names(l).includes(k) && l.unit === row.unit);
   if (same) return { lineId: same.id };
   const std = stdFor(row.label, row.unit, row.kind, row.section);
   if (std) {

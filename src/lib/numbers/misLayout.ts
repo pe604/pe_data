@@ -6,6 +6,8 @@ import type { LineKind } from "@/lib/domain/misHistory";
 import { figure } from "@/lib/domain/statements";
 import { readWorkbook } from "@/lib/mis/excelGrid";
 import { storage } from "@/lib/storage";
+import { todayISO } from "@/lib/domain/dates";
+import { loadReadingProfile } from "./readingProfile";
 
 // "As in the MIS" (SPEC §15.18): the layout of a company's latest MIS workbook, tied to its lines by their figures, kept
 // in AppSetting (one JSON per company; it holds labels and line ids, and figures only for rows no line ties to).
@@ -54,7 +56,7 @@ export async function refreshMisLayout(companyId: string): Promise<MisLayout | n
       Object.fromEntries(l.readings.filter((r) => r.fileId === file.id).map((r) => [r.period, Number(r.value)])),
     ] };
   });
-  const layout = buildMisLayout({ id: file.id, name: file.originalName }, sheets, candidates);
+  const layout = buildMisLayout({ id: file.id, name: file.originalName }, sheets, candidates, { profile: await loadReadingProfile(companyId), asOf: todayISO().slice(0, 7) });
   const value = JSON.stringify(layout);
   await db.appSetting.upsert({ where: { key: key(companyId) }, create: { key: key(companyId), value }, update: { value } });
   return layout;

@@ -700,7 +700,8 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
       const fileFactor = fileVote && fileVote.n >= 3 && fileVote.n >= 0.6 * votes.length ? fileVote.f : null;
       if (fileFactor) {
         rows.forEach((r, i) => {
-          if (r.unit !== "INR_CR" || evidence[i]?.same) return;
+          // A unit the company's reading profile gives is final (SPEC §15.19).
+          if (r.unit !== "INR_CR" || evidence[i]?.same || r.scaleBy === "profile") return;
           r.values = r.values.map((v) => ({ ...v, value: v.value / fileFactor }));
           r.flags = [...r.flags, `Converted: the file's money figures were ${fileFactor >= 1 ? `${fileFactor}x` : `1/${Math.round(1 / fileFactor)}`} the other files', in another unit.`];
         });
@@ -793,7 +794,9 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           await tx.misLine.update({ where: { id: line.id }, data: { aliases: line.aliases } });
         }
         // A money figure off by 10x, 100x, 1000x from what the line shows: a unit read wrongly. Flagged, not saved.
-        if (r.unit === "INR_CR") {
+        // Profit lines swing and cross breakeven (a month near zero restated tenfold): never judged a unit slip
+        // row by row (SPEC §15.19); a whole file in another unit is still caught above.
+        if (r.unit === "INR_CR" && !isProfitLine(line.std, line.label)) {
           const known = r.values.filter((v) => line?.values[v.period] !== undefined);
           const off = r.values.map((v) => ({ v, f: line?.values[v.period] !== undefined ? unitFactor(v.value, line.values[v.period] ?? 0) : null })).filter((x) => x.f);
           // Clear-cut (SPEC §15.17 issue rules): every figure the line already has is off by the same power of ten
@@ -822,7 +825,8 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
             sum.issues++;
             continue;
           }
-          if (f && !guessed && big && backed >= 2) {
+          // A unit the company's reading profile gives (SPEC §15.19) is final: never bent to other files.
+          if (f && !guessed && big && backed >= 2 && r.scaleBy !== "profile") {
             r.values = r.values.map((v) => ({ ...v, value: v.value / f }));
             r.flags = [...r.flags, `Converted: the file states a unit its figures don't fit; they were ${f >= 1 ? `${f}x` : `1/${Math.round(1 / f)}`} what ${backed} other files give.`];
           } else if (f && !guessed) {
@@ -832,7 +836,7 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
               detail: { fileName: file.originalName, row: r.label, factor: f, periods: off.map((x) => x.v.period) },
             });
             sum.issues++;
-            if (big) continue;
+            if (big && r.scaleBy !== "profile") continue;
           } else if (f) {
             r.values = r.values.map((v) => ({ ...v, value: v.value / f }));
             r.flags = [...r.flags, `Converted: the file's figures were ${f >= 1 ? `${f}x` : `1/${Math.round(1 / f)}`} the other files', in another unit.`];
