@@ -14,6 +14,7 @@ import type { LinkItem, UnitItem } from "@/lib/domain/lineLinks";
 import { aiConfigured } from "@/lib/env";
 import { mergeLineInto } from "@/lib/mis/store";
 import type { MisLayout } from "@/lib/domain/misLayout";
+import { pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
@@ -99,6 +100,8 @@ export interface StatementsData {
   units: UnitItem[];
   /** "As in the MIS" (SPEC §15.18): the latest Excel MIS's layout, tied to the lines; null when there is none */
   misLayout: MisLayout | null;
+  /** The P&L as the team set it from the latest MIS (SPEC §15.18); null for the standard P&L */
+  pnlSpec: PnlSpec | null;
 }
 
 const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
@@ -109,13 +112,21 @@ export async function getStatements(companyId: string) {
     await requireRole();
     const cid = id.parse(companyId);
     const c = await investedCompany(cid);
-    const [lines, issues, links, unitMap, misLayout] = await Promise.all([
+    const [lines, issues, links, unitMap, misLayout, specRow] = await Promise.all([
       db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true } } } }),
       loadIssues(cid, true),
       db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
       db.businessUnitMap.findUnique({ where: { companyId: cid }, select: { units: true } }),
       loadMisLayout(cid),
+      db.appSetting.findUnique({ where: { key: `numbers:pnl-spec:${cid}` } }),
     ]);
+    let pnlSpec: PnlSpec | null = null;
+    try {
+      const p = specRow ? pnlSpecZ.safeParse(JSON.parse(specRow.value)) : null;
+      pnlSpec = p?.success ? p.data : null;
+    } catch {
+      pnlSpec = null;
+    }
     const units = unitsZ.safeParse(unitMap?.units ?? []);
     const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
     const all: StatementLine[] = lines.map((l) => ({
@@ -154,6 +165,7 @@ export async function getStatements(companyId: string) {
       issueKeys: issues.filter((i) => i.lineId && i.period).map((i) => `${i.lineId}|${i.period}`),
       openIssues: toItems(issues).length,
       misLayout,
+      pnlSpec,
     };
   });
 }

@@ -8,6 +8,7 @@ import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPla
 import { todayISO } from "@/lib/domain/dates";
 import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
 import { misTableRows } from "@/lib/domain/misLayout";
+import { specTableRows } from "@/lib/domain/pnlSpec";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
@@ -162,7 +163,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     return {
       // As in the MIS (SPEC §15.18): the latest MIS workbook's own sheets and rows, every period filled from the lines.
       asmis: d?.misLayout && entity === "" ? misTableRows(d.misLayout, lines, shown, issues) : [],
-      pnl: buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
+      // The P&L as the team set it from the latest MIS, where there is one (SPEC §15.18); else the standard one.
+      pnl: d?.pnlSpec && entity === "" ? specTableRows(d.pnlSpec, lines, shown, issues) : buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
       bs: buildTable(lines, "bs", shown, issues, false, none, [], [], links),
       cf: buildTable(lines, "cf", shown, issues, ttm, none, [], [], links),
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
@@ -349,7 +351,11 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   toast={toast}
                   menu={t === "ratios" ? undefined : { lines, links, onLink, onUnlink }}
                   extra={
-                    t === "asmis" && d.misLayout ? (
+                    t === "pnl" && entity === "" && d.pnlSpec ? (
+                      <span className="muted np-src" title="Rows, order and nesting as set from this MIS; older periods are filled from every file read">
+                        As in {d.pnlSpec.fileName}
+                      </span>
+                    ) : t === "asmis" && d.misLayout ? (
                       <span className="muted np-src" title="Rows, order and indents as this file sets them out; older periods are filled from every file read">
                         {d.misLayout.fileName}
                       </span>
