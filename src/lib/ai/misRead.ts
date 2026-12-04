@@ -23,6 +23,7 @@ import {
 import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
 import { decideScale, misreadSmall, oneScale, rescalable, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
 import { partsScale, rowFormula } from "@/lib/domain/businessMap";
+import { completeSheet, sheetEntities } from "@/lib/domain/excelBlocks";
 import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
 import { execFile } from "node:child_process";
@@ -50,6 +51,8 @@ export interface DraftRow {
    * guess. Only a guess may be converted to match other files on save.
    */
   scaleBy?: ScaleSource;
+  /** Excel: the block heading of a row in a later block where names repeat (CASE, then AMC): keyed by block + name */
+  block?: string;
 }
 
 export interface MisReadDraft {
@@ -241,9 +244,32 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
   const rows: DraftRow[] = [];
   // Pass 1: each money row's scale from the file's words and sizes. Pass 2 (partsScale): a row whose parts add up to it
   // in this file takes the scale the parts agree on (2026-12-03: smallcase rows a power of ten off their own parts).
-  type Pending = { ti: number; ri: number; t: (typeof map.tables)[number]; r: (typeof map.tables)[number]["rows"][number]; cols: { col: string; period: string }[]; colScale: Map<string, MoneyScale>; decided: { scale: MoneyScale; by: ScaleSource } | null; spec: RowSpec };
+  // Every row of every block (SPEC §15.17, 2026-12-04): rows the map left out inside a table are read too, and rows of
+  // a later block where names repeat (CASE, then AMC) are keyed by block + name.
+  type MapRow = (typeof map.tables)[number]["rows"][number];
+  const completed = new Map<(typeof map.tables)[number], (MapRow & { block: string | null })[]>();
+  for (const name of new Set(map.tables.map((t) => t.sheet))) {
+    const sheet = sheets.find((s) => s.name === name);
+    const mine = map.tables.filter((t) => t.sheet === name);
+    if (!sheet) {
+      for (const t of mine) completed.set(t, t.rows.map((r) => ({ ...r, block: null })));
+      continue;
+    }
+    const done = completeSheet(
+      sheet.rows,
+      mine.map((t) => ({ cols: t.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.col) && isPeriodKey(c.period)).map((c) => c.col), section: t.section, rows: t.rows })),
+      (tpl, row, label, pct): MapRow => (pct ? { ...tpl, row, label, unit: "percent", scale: null, unitLabel: null, kind: "RATIO" } : { ...tpl, row, label }),
+    );
+    mine.forEach((t, i) => completed.set(t, done[i] ?? []));
+  }
+  const ents = sheetEntities(map.tables, fileName, companyName);
+  const tables = map.tables.map((t, i) => {
+    const e = ents[i] ?? { entity: t.entity, block: null };
+    return { ...t, entity: e.entity, rows: (completed.get(t) ?? []).map((r) => ({ ...r, block: r.block ?? e.block })) };
+  });
+  type Pending = { ti: number; ri: number; t: (typeof tables)[number]; r: (typeof tables)[number]["rows"][number]; cols: { col: string; period: string }[]; colScale: Map<string, MoneyScale>; decided: { scale: MoneyScale; by: ScaleSource } | null; spec: RowSpec };
   const pending: Pending[] = [];
-  map.tables.forEach((t, ti) => {
+  tables.forEach((t, ti) => {
     const cols = t.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.col) && isPeriodKey(c.period));
     // Money scale by code (SPEC §15.17, 2026-12-02): the sheet's own words, then the size of its cells. A unit word
     // above one of the table's period columns ("(₹ in Lakhs)" over a year-total column) applies to that column only;
@@ -267,7 +293,7 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
     t.rows.forEach((r, ri) => {
       const rowRaws = cols.filter((c) => !colScale.has(c.col.toUpperCase())).map((c) => cellNumber(sheets, t.sheet, r.row, c.col)).filter((n): n is number => n !== null);
       const decided = r.unit === "money" ? decideScale({ rowTexts: words(r.row), tableTexts, tableRaws, rowRaws, model: r.scale }) : null;
-      const spec: RowSpec = { ...r, scale: decided ? decided.scale : r.scale, section: t.section.trim(), label: r.label.trim() };
+      const spec: RowSpec = { ...r, scale: decided ? decided.scale : r.scale, section: (r.block ?? t.section).trim(), label: r.label.trim() };
       pending.push({ ti, ri, t, r, cols, colScale, decided, spec });
     });
   });
@@ -316,6 +342,7 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       values,
       flags: monthsVsTotals(spec.kind, values, fmtFor(spec)),
       ...(decided ? { scaleBy: decided.by } : {}),
+      ...(r.block ? { block: r.block } : {}),
     });
   }
   return finish("excel", rows);

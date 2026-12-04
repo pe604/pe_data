@@ -7,7 +7,6 @@ import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
 import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
-import { misTableRows } from "@/lib/domain/misLayout";
 import { specTableRows } from "@/lib/domain/pnlSpec";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
@@ -61,7 +60,7 @@ export function numbersQuery(s: NumbersState): string {
 }
 
 /** Old addresses named tabs that are now sections: overview → key figures. */
-const OLD_TABS: Record<string, Tab> = { overview: "summary" };
+const OLD_TABS: Record<string, Tab> = { overview: "summary", asmis: "pnl" };
 
 export function numbersFromQuery(search: string): NumbersState | null {
   const p = new URLSearchParams(search);
@@ -161,10 +160,9 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     const rest = kpiLines.filter((l) => !placed.has(l.id) && !inBlocks.has(l.id) && shown.some((p) => figure(l, p) !== null));
     const kpiMetrics = allKpis.filter((m) => ![m.line, m.num, m.den].some((id) => id && lines.some((l) => l.id === id && isContribution(l.label))));
     return {
-      // As in the MIS (SPEC §15.18): the latest MIS workbook's own sheets and rows, every period filled from the lines.
-      asmis: d?.misLayout && entity === "" ? misTableRows(d.misLayout, lines, shown, issues) : [],
-      // The P&L as the team set it from the latest MIS, where there is one (SPEC §15.18); else the standard one.
-      pnl: d?.pnlSpec && entity === "" ? specTableRows(d.pnlSpec, lines, shown, issues) : buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
+      // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's, else the one read from the latest
+      // Excel MIS; the standard P&L where neither can be used. "As in the MIS" is no longer a section of its own.
+      pnl: d?.pnlSpec && entity === "" ? specTableRows(d.pnlSpec, lines, shown, issues, ttm) : buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
       bs: buildTable(lines, "bs", shown, issues, false, none, [], [], links),
       cf: buildTable(lines, "cf", shown, issues, ttm, none, [], [], links),
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
@@ -193,7 +191,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   };
   // The sections this company has (an empty table is not shown, nor its link).
   const sections = TABS.filter((t) => {
-    if (t === "asmis" || t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
+    if (t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
     if (t === "issues") return (d?.openIssues ?? 0) > 0;
     if (t === "compare") return periods.length > 0;
     return true;
@@ -335,7 +333,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             )}
           </section>
 
-          {(["asmis", "pnl", "bs", "cf", "ratios", "ops"] as const).map((t) =>
+          {(["pnl", "bs", "cf", "ratios", "ops"] as const).map((t) =>
             tables[t].length ? (
               <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>
                 <StatementTable
@@ -345,19 +343,15 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   {...trimColumns(tables[t], shown)}
                   grain={grain}
                   ttm={ttm && (t === "pnl" || t === "cf")}
-                  grouped={t === "asmis"}
+                  grouped={false}
                   onIssue={() => go("issues")}
                   onDrill={grain === "M" ? undefined : drill}
                   toast={toast}
                   menu={t === "ratios" ? undefined : { lines, links, onLink, onUnlink }}
                   extra={
                     t === "pnl" && entity === "" && d.pnlSpec ? (
-                      <span className="muted np-src" title="Rows, order and nesting as set from this MIS; older periods are filled from every file read">
+                      <span className="muted np-src" title="Rows, order and nesting as this MIS sets them out; older periods are filled from every file read">
                         As in {d.pnlSpec.fileName}
-                      </span>
-                    ) : t === "asmis" && d.misLayout ? (
-                      <span className="muted np-src" title="Rows, order and indents as this file sets them out; older periods are filled from every file read">
-                        {d.misLayout.fileName}
                       </span>
                     ) : t === "ops" && entity === "" && d.canPlan ? (
                       <button className="linkbtn" type="button" onClick={() => void planKpis()} disabled={planning}>
@@ -496,7 +490,7 @@ function StatementTable({
       <div className="np-sec-head">
         <h3 id={`np-${id}-h`} className="np-h">
           {title}
-          {id !== "ratios" && id !== "ops" && id !== "asmis" && <span className="np-h-sub">₹ Cr</span>}
+          {id !== "ratios" && id !== "ops" && <span className="np-h-sub">₹ Cr</span>}
         </h3>
         <span className="np-sec-tools">
           {periods.length > cols.length && (

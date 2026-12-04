@@ -412,12 +412,15 @@ export function mostlyAgree(a: Record<string, number>, b: Record<string, number>
  * Two lines that are one kept twice (2026-12-02): the same name, entity, unit and kind, standard codes that don't
  * clash, and figures that mostly agree wherever both have one, none of them half apart. Returns the first such pair.
  */
-export function sameNameTwin<T extends SeriesRef & { id: string }>(lines: T[]): [T, T] | null {
+export function sameNameTwin<T extends SeriesRef & { id: string }>(lines: T[], may: (a: T, b: T) => boolean = () => true): [T, T] | null {
   for (let i = 0; i < lines.length; i++) {
     for (let j = i + 1; j < lines.length; j++) {
       const a = lines[i] as T;
       const b = lines[j] as T;
       if (a.entity !== b.entity || a.unit !== b.unit || a.kind !== b.kind) continue;
+      // One file giving both lines other figures for a period: two measures, whatever the name (2026-12-04: smallcase's
+      // CASE gross revenues and the CASE + AMC total, 17% apart, were joined).
+      if (!may(a, b)) continue;
       if (!sameName(a.label, b.label)) continue;
       // Clashing standard codes (2026-12-03): one tag is wrong only when the figures are the same figure in at least
       // two periods (Insolare's "Total Expenses" read from the LODR P&L and the MIS P&L).
