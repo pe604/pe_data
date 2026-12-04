@@ -204,7 +204,7 @@ export async function fundingTick(now = new Date()): Promise<void> {
     }
   }
 
-  // US news 8 weeks back on first start (one week a tick), SEC Form D once a day, the sub-sector review on the 1st.
+  // US news 13 weeks back on first start (one week a tick), SEC Form D once a day, the sub-sector review on the 1st.
   try {
     const t = await loadTaxonomy();
     if (!(await backfillUsWeek(today, t))) await readFormD(today, hour, t);

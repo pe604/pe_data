@@ -10,8 +10,8 @@ import { addDaysISO, day, errCode, headlines, readAndStore } from "./collect";
 // US rounds (SPEC §15.16.1): Google News for US outlets twice a day, and SEC Form D filings once a day. Free sources
 // only. Logs counts, ids, tokens and cost only: never headlines, filings or AI output.
 
-/** Weeks of US news read back on first start, one a tick. */
-const BACKFILL_WEEKS = 8;
+/** Weeks of US news and Form D filings read back, one week (or day) a tick; 13 = about 3 months (the team, 2026-12-04). */
+export const BACKFILL_WEEKS = 13;
 /** Form D filings read in one tick (the rest wait for the next; each is marked seen once read). */
 const FORM_D_PER_TICK = 400;
 /** Under 2 requests a second to sec.gov. */
@@ -30,7 +30,7 @@ export async function collectUsRecent(now: Date, t: Taxonomy): Promise<void> {
   console.log(`[funding] us recent: ${r.read} read, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
 }
 
-/** One unread week of the last 8, newest first. True when a week was read (so the tick does nothing else heavy). */
+/** One unread week of the last 13, newest first. True when a week was read (so the tick does nothing else heavy). */
 export async function backfillUsWeek(today: string, t: Taxonomy): Promise<boolean> {
   let w = lastFullWeek(today);
   for (let i = 0; i < BACKFILL_WEEKS; i++, w = weekOf(addDaysISO(weekRange(w)[0], -1))) {
@@ -62,17 +62,18 @@ const isWeekday = (iso: string) => {
 };
 
 /**
- * Form D, after 09:00 IST: the newest unread US business day of the last 8 weeks (yesterday or earlier), one a tick.
- * Nothing runs without SEC_USER_AGENT.
+ * Form D, after 09:00 IST: the newest unread US business day of the last 13 weeks (yesterday or earlier), one a tick.
+ * Nothing runs without SEC_USER_AGENT. True when a day was worked on (scripts/funding-us-backfill.mts loops on it).
  */
-export async function readFormD(today: string, hour: number, t: Taxonomy): Promise<void> {
-  if (!secUserAgent || hour < 9) return;
+export async function readFormD(today: string, hour: number, t: Taxonomy): Promise<boolean> {
+  if (!secUserAgent || hour < 9) return false;
   for (let d = addDaysISO(today, -1); d >= addDaysISO(today, -BACKFILL_WEEKS * 7); d = addDaysISO(d, -1)) {
     if (!isWeekday(d) || (await has(`funding:formd:${d}`))) continue;
     const finished = await readFormDDay(d, today, t);
     if (finished) await claim(`funding:formd:${d}`);
-    return;
+    return true;
   }
+  return false;
 }
 
 /** One day's Form D filings. True when the whole day is done (or has no index, e.g. a US holiday). */

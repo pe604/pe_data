@@ -1123,7 +1123,7 @@ export function FundingView({ region, setRegion }: { region: Region; setRegion: 
       {stats.count === 0 && !data.column ? (
         <div className="fd-card fd-column-empty">
           <h2 className="fd-empty-h">No rounds read yet for {data.period.kind === "MONTH" ? data.period.label : `the week of ${data.period.label}`}</h2>
-          <p>{data.since ? "Rounds appear here as the news reports them. The news is read twice a day." : us ? "The first read of US news and filings is under way. Rounds for the last 8 weeks appear over the next few hours." : "The first read of the news is under way. Rounds for the last two months appear within the hour."}</p>
+          <p>{data.since ? "Rounds appear here as the news reports them. The news is read twice a day." : us ? "The first read of US news and filings is under way. Rounds for the last 3 months appear over the next few hours." : "The first read of the news is under way. Rounds for the last two months appear within the hour."}</p>
         </div>
       ) : (
         <>
