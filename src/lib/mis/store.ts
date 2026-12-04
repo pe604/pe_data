@@ -34,6 +34,7 @@ import { blockFile, blockOf, columnSlip, cumulativeColumn, cumulativeRead, cumul
 import { comparePeriods, lineKey, periodLabel, periodMonths, type LineKind } from "@/lib/domain/misHistory";
 import { periodValue, quarterKey } from "@/lib/domain/resultCalc";
 import { audit } from "@/lib/server/company";
+import { blockLabel, blockLine, offTheirLine } from "@/lib/domain/excelBlocks";
 import type { Prisma } from "@/generated/prisma/client";
 
 // Saving a read file into a company's figures (SPEC §15.17): no review. Every reading is kept; the figure shown for a
@@ -165,7 +166,25 @@ export async function tidyLines(companyId: string, userId: string): Promise<numb
     await db.$transaction((tx) => mergeLineInto(tx, companyId, drop, keep, m.id, userId), { timeout: 120_000 });
     merged++;
   }
+  // Lines one file gives other figures for the same period are two measures, never one kept twice or renamed.
+  const measuresApart = async () => {
+    const at = new Map<string, { lineId: string; value: number }[]>();
+    for (const r of await db.misReading.findMany({ where: { line: { companyId } }, select: { lineId: true, period: true, value: true, fileId: true } })) {
+      const k = `${r.fileId}|${r.period}`;
+      at.set(k, [...(at.get(k) ?? []), { lineId: r.lineId, value: Number(r.value) }]);
+    }
+    const apart = new Set<string>();
+    for (const xs of at.values())
+      for (let i = 0; i < xs.length; i++)
+        for (let j = i + 1; j < xs.length; j++) {
+          const a = xs[i];
+          const b = xs[j];
+          if (a && b && a.lineId !== b.lineId && !sameFigure(a.value, b.value, "NUM")) apart.add(`${a.lineId}|${b.lineId}`).add(`${b.lineId}|${a.lineId}`);
+        }
+    return (a: { id: string }, b: { id: string }) => !apart.has(`${a.id}|${b.id}`);
+  };
   // 2. Lines renamed between files.
+  let may = await measuresApart();
   for (let round = 0; round < 60; round++) {
     const lines = (await load()).filter((l) => l.values.length);
     let pair: [L, L] | null = null;
@@ -173,7 +192,7 @@ export async function tidyLines(companyId: string, userId: string): Promise<numb
       for (let j = i + 1; j < lines.length; j++) {
         const a = lines[i] as L;
         const b = lines[j] as L;
-        if (isRename({ ...a, values: vals(a) }, { ...b, values: vals(b) })) {
+        if (may(a, b) && isRename({ ...a, values: vals(a) }, { ...b, values: vals(b) })) {
           pair = [a, b];
           break outer;
         }
@@ -191,9 +210,13 @@ export async function tidyLines(companyId: string, userId: string): Promise<numb
   // 3. The same name kept twice (2026-12-02): same entity, unit and kind, and figures that agree wherever both have
   // one (or never overlap). smallcase's People, Technology & Infra and Rent & Admin had been split by a restatement.
   // Lines whose figures are far apart (CASE People ≈26 vs AMC People ≈4) are different measures and stay apart.
+  may = await measuresApart();
   for (let round = 0; round < 60; round++) {
     const lines = (await load()).filter((l) => l.values.length);
-    const pair = sameNameTwin(lines.map((l) => ({ ...l, values: vals(l) })));
+    const pair = sameNameTwin(
+      lines.map((l) => ({ ...l, values: vals(l) })),
+      may,
+    );
     if (!pair) break;
     const [a, b] = pair.map((x) => lines.find((l) => l.id === x.id) as L);
     const latest = (l: L) => l.values.reduce((m, v) => (v.period > m ? v.period : m), "");
@@ -619,7 +642,8 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
 
   // Ask the model only about rows that don't place by name, before the transaction (it takes seconds).
   const before = (await loadLines(db, companyId)).map(toRef);
-  const unplaced = rows.filter((r) => !placeRow(r, before));
+  // A later block's row (keyed by block + name) is placed by its block, never by name alone, and never asked about.
+  const unplaced = rows.filter((r) => !r.block && !placeRow(r, before));
   let proposals = new Map<string, string>();
   // One retry: an empty or failed answer is usually a passing provider hiccup, and without the mapping a row named
   // differently becomes a second line for a figure the company already has.
@@ -682,14 +706,51 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
         });
       }
 
+      // What the other files gave each line (the latest file per period; this file's readings were deleted above): what
+      // a row is checked against, never the figures shown, which this file's last read may have set.
+      const history = new Map<string, Record<string, number>>();
+      for (const x of await tx.misReading.findMany({ where: { line: { companyId } }, select: { lineId: true, period: true, value: true, file: { select: { uploadedAt: true } } }, orderBy: { file: { uploadedAt: "asc" } } })) {
+        const h = history.get(x.lineId) ?? {};
+        h[x.period] = Number(x.value);
+        history.set(x.lineId, h);
+      }
+      const existing = new Set(lines.map((l) => l.id));
+      const asHistory = () => lines.map((l) => (existing.has(l.id) ? { ...l, values: history.get(l.id) ?? {} } : l));
+      // Two rows of this file reaching one line by name with other figures: the one the other files agree with keeps it,
+      // whatever order the model listed them in; the other is keyed by its own section (SPEC §15.17, 2026-12-04).
+      const off = offTheirLine(
+        rows.map((r) => {
+          const p = r.block ? null : placeRow(r, lines);
+          // Placed by name, else where the model's mapping sends it (an existing line).
+          const proposed = proposals.get(r.ref);
+          const target = p && "lineId" in p ? p.lineId : !p && !r.block && proposed?.startsWith("line:") ? proposed.slice(5) : null;
+          return { ref: r.ref, section: r.section, target, unit: r.unit, values: r.values };
+        }),
+        (id) => history.get(id) ?? {},
+      );
+      for (const r of rows) {
+        const b = off.get(r.ref);
+        if (b) r.block = b;
+      }
+
       // The line each row of this file went to, and what this file wrote where (two rows, one line).
       const rowLine = new Map<string, LineRef>();
       const written = new Map<string, { value: number; row: string }>();
       const newReadings: Prisma.MisReadingCreateManyInput[] = [];
       for (const r of rows) {
         let line: LineRef | undefined;
-        const placed = placeRow(r, lines);
-        if (placed && "lineId" in placed) line = lines.find((l) => l.id === placed.lineId);
+        // A later block's row (SPEC §15.17, 2026-12-04: smallcase's AMC under CASE): the block's line by name, or the line
+        // its figures agree with, else a new line in the block's section; never the first block's line by name.
+        const block = r.block;
+        const placed = block ? null : placeRow(r, lines);
+        if (block) {
+          const found = blockLine({ ...r, block }, asHistory(), (id, period, value) => {
+            const w = written.get(`${id}|${period}`);
+            return !!w && !sameFigure(w.value, value, r.unit);
+          });
+          line = (found && lines.find((l) => l.id === found.id)) || (await newLine({ ...r, label: blockLabel({ ...r, block }, lines) }));
+        }
+        else if (placed && "lineId" in placed) line = lines.find((l) => l.id === placed.lineId);
         else if (placed && placed.adopt) {
           line = lines.find((l) => l.id === placed.adopt);
           if (line) {

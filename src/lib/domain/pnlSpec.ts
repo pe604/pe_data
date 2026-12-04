@@ -5,6 +5,8 @@
 
 import { z } from "zod";
 import { figure, type StatementLine, type TableRow } from "./statements";
+import type { MisLayout, MisLayoutRow } from "./misLayout";
+import { quarterKey } from "./resultCalc";
 
 const idZ = z.string().min(1).max(60);
 
@@ -34,7 +36,7 @@ const rowZ: z.ZodType<PnlSpecRow> = z.lazy(() =>
     sum: z.array(z.object({ id: idZ, sign: z.union([z.literal(1), z.literal(-1)]) })).min(1).max(12).nullable().optional(),
     ratio: z.object({ num: idZ, den: idZ }).nullable().optional(),
     key: z.boolean().optional(),
-    children: z.array(rowZ).max(20).optional(),
+    children: z.array(rowZ).max(60).optional(),
     other: z.array(rowZ).max(10).optional(),
   }),
 );
@@ -44,7 +46,7 @@ export const pnlSpecZ = z.object({
   fileName: z.string().max(300),
   /** Who set it and when (History says the same) */
   setAt: z.string(),
-  rows: z.array(rowZ).min(1).max(40),
+  rows: z.array(rowZ).min(1).max(120),
 });
 export type PnlSpec = z.infer<typeof pnlSpecZ>;
 
@@ -108,7 +110,7 @@ export function specValue(id: string, period: string, byRow: ReadonlyMap<string,
 }
 
 /** The spec as table rows for the periods on view: main rows on view, the rest under their row's +. */
-export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], periods: readonly string[], issues: ReadonlySet<string>): TableRow[] {
+export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], periods: readonly string[], issues: ReadonlySet<string>, ttm = false): TableRow[] {
   const byRow = new Map(specRows(spec.rows).map((r) => [r.id, r]));
   const byLine = new Map(lines.map((l) => [l.id, l]));
   const out: TableRow[] = [];
@@ -133,7 +135,7 @@ export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], pe
         const f = specValue(r.id, p, byRow, byLine);
         return f ? { value: f.value, how: f.how, issue: !!line && issues.has(`${line.id}|${p}`) } : { value: null, how: null, issue: false };
       }),
-      ttm: null,
+      ttm: ttm ? specTtm(r.id, periods, byRow, byLine) : null,
       ...(line ? { line: line.id } : {}),
     });
     for (const k of kids) add(k, depth + 1, r.id);
@@ -144,4 +146,166 @@ export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], pe
   };
   for (const r of spec.rows) add(r, 0, null);
   return out;
+}
+
+/**
+ * A row's trailing twelve months at the last period on view, when that is a quarter: the four quarters to it, each
+ * complete (all three months, SPEC §15.18 2026-12-04), added up; a ratio of the two rows' TTMs. Null when any is
+ * missing or the row is a balance.
+ */
+export function specTtm(id: string, periods: readonly string[], byRow: ReadonlyMap<string, PnlSpecRow>, byLine: ReadonlyMap<string, StatementLine>): number | null {
+  const last = periods[periods.length - 1] ?? "";
+  const q = /^FY(\d{2})-Q([1-4])$/.exec(last);
+  if (!q) return null;
+  const fy = Number(q[1]);
+  const n = Number(q[2]);
+  const four = [0, 1, 2, 3].map((k) => (n - k >= 1 ? quarterKey(fy, n - k) : quarterKey(fy - 1, n - k + 4)));
+  const sum = (rid: string): number | null => {
+    const r = byRow.get(rid);
+    if (!r) return null;
+    if (r.ratio) return null;
+    const flowsOnly = (x: PnlSpecRow): boolean => (x.line ? byLine.get(x.line)?.kind === "FLOW" : (x.sum ?? []).every((s) => { const y = byRow.get(s.id); return !!y && flowsOnly(y); }));
+    if (!flowsOnly(r)) return null;
+    const vs = four.map((p) => specValue(rid, p, byRow, byLine)?.value ?? null);
+    return vs.every((v) => v !== null) ? (vs as number[]).reduce((a, b) => a + b, 0) : null;
+  };
+  const r = byRow.get(id);
+  if (r?.ratio) {
+    const a = sum(r.ratio.num);
+    const b = sum(r.ratio.den);
+    return a !== null && b ? (a / b) * 100 : null;
+  }
+  return sum(id);
+}
+
+// ─── The P&L from the latest MIS, for every company (SPEC §15.18, 2026-12-04) ────────────────────────────────────
+
+const REVENUE = new Set(["REV_OPS", "TOTAL_INC"]);
+const PROFIT = new Set(["EBITDA", "PBT", "PAT"]);
+const isRevenueLabel = (s: string) => /\b(net\s+)?(revenues?|sales|income from operations|total income)\b/i.test(s) && !/%|growth|cost|expense/i.test(s);
+const isEbitdaLabel = (s: string) => /\bebitda\b/i.test(s) && !/%|margin/i.test(s);
+/** The same figures within 0.5% (or a rounding speck), period by period, on at least 3 periods both have. */
+const tiesSum = (a: Readonly<Record<string, number>>, parts: readonly Readonly<Record<string, number>>[]): boolean => {
+  const ps = Object.keys(a).filter((p) => parts.every((x) => x[p] !== undefined));
+  if (ps.length < 3) return false;
+  return ps.every((p) => {
+    const s = parts.reduce((t, x) => t + (x[p] ?? 0), 0);
+    const v = a[p] ?? 0;
+    return Math.abs(v - s) <= Math.max(0.005 * Math.max(Math.abs(v), Math.abs(s)), 0.011);
+  });
+};
+
+/** Why a company's latest MIS can't give its P&L, or what is off in the one it gives (for the audit). */
+export interface AutoPnl {
+  spec: PnlSpec | null;
+  /** The sheet the P&L came from */
+  sheet: string | null;
+  /** Business blocks under one total (smallcase: CASE, AMC) */
+  blocks: string[];
+  /** What keeps it from being a clean P&L; empty when clean */
+  problems: string[];
+}
+
+/**
+ * The P&L as the latest MIS sets it out (SPEC §15.18, decisions of 2026-12-04):
+ * a. the P&L sheet is the one whose rows tie to revenue and to EBITDA, PBT or PAT (the most tied rows when several do);
+ *    its rows, order, nesting (indents) and bold rows are the P&L's. Where the sheet has separate business blocks (a
+ *    heading over each, each with its own revenue), their total is on top with the blocks' revenues under it: the
+ *    line that ties to their sum (a summary sheet's), else the sum; and the same for EBITDA at the foot.
+ * b. no such sheet, or no layout: null, and the standard P&L stays.
+ * Rows no line ties to can't be filled for older periods: left out, and counted as a problem.
+ */
+export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[]): AutoPnl {
+  const none = (why: string): AutoPnl => ({ spec: null, sheet: null, blocks: [], problems: [why] });
+  if (!layout?.sheets.length) return none("no Excel MIS layout");
+  const byId = new Map(lines.filter((l) => l.entity === "").map((l) => [l.id, l]));
+  const stdOf = (r: MisLayoutRow) => (r.lineId ? (byId.get(r.lineId)?.std ?? null) : null);
+  const scored = layout.sheets
+    .map((s) => ({ s, rev: s.rows.some((r) => REVENUE.has(stdOf(r) ?? "")), prof: s.rows.some((r) => PROFIT.has(stdOf(r) ?? "")), tied: s.rows.filter((r) => r.lineId && byId.has(r.lineId)).length }))
+    .filter((x) => x.rev && x.prof)
+    .sort((a, b) => b.tied - a.tied);
+  const pick = scored[0];
+  if (!pick) return none("no sheet ties to both revenue and EBITDA, PBT or PAT");
+  const sheet = pick.s;
+  const problems: string[] = [];
+  const lineRows = sheet.rows.filter((r) => r.kind === "line");
+  const untied = lineRows.filter((r) => !r.lineId || !byId.has(r.lineId));
+  if (untied.length) problems.push(`${untied.length} of ${lineRows.length} rows tie to no line (left out)`);
+
+  // Blocks: headings that each lead a run of rows with its own revenue.
+  type Run = { head: string | null; rows: { r: MisLayoutRow; i: number }[] };
+  const runs: Run[] = [];
+  sheet.rows.forEach((r, i) => {
+    if (r.kind === "head") runs.push({ head: r.label, rows: [] });
+    else if (r.lineId && byId.has(r.lineId)) {
+      if (!runs.length) runs.push({ head: null, rows: [] });
+      runs[runs.length - 1]?.rows.push({ r, i });
+    }
+  });
+  const withRows = runs.filter((x) => x.rows.length);
+  const revenueOf = (run: Run) => run.rows.find((x) => REVENUE.has(stdOf(x.r) ?? "")) ?? run.rows.find((x) => isRevenueLabel(x.r.label) && !/gross/i.test(x.r.label)) ?? run.rows.find((x) => isRevenueLabel(x.r.label));
+  const blocks = withRows.filter((x) => x.head && revenueOf(x));
+  const blockMode = blocks.length >= 2 && blocks.length === withRows.length;
+
+  // Nesting by indent within a run: a row sits under the nearest row above it with a smaller depth.
+  const used = new Set<string>();
+  const nest = (rows: { r: MisLayoutRow; i: number }[], prefix: string): PnlSpecRow[] => {
+    const top: PnlSpecRow[] = [];
+    const stack: { depth: number; row: PnlSpecRow }[] = [];
+    for (const { r, i } of rows) {
+      const line = r.lineId ?? "";
+      if (used.has(line)) continue; // a line once: the first row that ties to it
+      used.add(line);
+      const row: PnlSpecRow = { id: `m${i}`, label: stack.length ? r.label : `${prefix}${r.label}`, line, ...(r.bold ? { key: true } : {}) };
+      while (stack.length && (stack[stack.length - 1]?.depth ?? 0) >= r.depth) stack.pop();
+      const parent = stack[stack.length - 1]?.row;
+      if (parent) parent.children = [...(parent.children ?? []), row];
+      else top.push(row);
+      stack.push({ depth: r.depth, row });
+    }
+    return top;
+  };
+
+  let rows: PnlSpecRow[];
+  if (!blockMode) {
+    rows = nest(withRows.flatMap((x) => x.rows), "");
+  } else {
+    const names = blocks.map((b) => b.head ?? "");
+    const parts = blocks.map((b) => ({ b, rev: revenueOf(b), nested: nest(b.rows, `${b.head} `) }));
+    const findRow = (rs: PnlSpecRow[], id: string): PnlSpecRow | null => {
+      for (const r of rs) {
+        if (r.id === id) return r;
+        const k = findRow([...(r.children ?? []), ...(r.other ?? [])], id);
+        if (k) return k;
+      }
+      return null;
+    };
+    const valuesOf = (lineId: string | null | undefined) => (lineId ? (byId.get(lineId)?.values ?? {}) : {});
+    // The total: a line that ties to the blocks' sum (a summary sheet's), else their sum.
+    const total = (label: string, ids: { id: string; line: string }[]): PnlSpecRow => {
+      const parts = ids.map((x) => valuesOf(x.line));
+      const given = [...byId.values()].find((l) => !ids.some((x) => x.line === l.id) && l.kind === "FLOW" && tiesSum(l.values, parts));
+      return given ? { id: `total:${label}`, label, line: given.id, key: true } : { id: `total:${label}`, label, key: true, sum: ids.map((x) => ({ id: x.id, sign: 1 as const })) };
+    };
+    const revRows = parts.map((p) => (p.rev ? findRow(p.nested, `m${p.rev.i}`) : null));
+    const revIds = parts.flatMap((p) => (p.rev ? [{ id: `m${p.rev.i}`, line: p.rev.r.lineId ?? "" }] : []));
+    const top = total(`Net revenue, ${names.join(" + ")} (MIS)`, revIds);
+    // The blocks' revenues (with their breakdowns) under the total; each block's other rows after it.
+    const detach = (rs: PnlSpecRow[], id: string): PnlSpecRow[] => rs.filter((r) => r.id !== id).map((r) => ({ ...r, ...(r.children ? { children: detach(r.children, id) } : {}) }));
+    top.children = revRows.filter((r): r is PnlSpecRow => !!r);
+    rows = [top];
+    for (const p of parts) rows.push(...(p.rev ? detach(p.nested, `m${p.rev.i}`) : p.nested));
+    const ebitdas = parts.map((p) => p.b.rows.find((x) => isEbitdaLabel(x.r.label) || stdOf(x.r) === "EBITDA"));
+    if (ebitdas.every((x) => !!x)) {
+      const ids = ebitdas.map((x) => ({ id: `m${x?.i}`, line: x?.r.lineId ?? "" }));
+      if (ids.every((x) => findRow(rows, x.id))) rows.push(total(`EBITDA, ${names.join(" + ")}`, ids));
+    }
+  }
+  if (!rows.length) return none(`the ${sheet.name} sheet has no rows that tie to lines`);
+  const spec: PnlSpec = { fileName: layout.fileName, setAt: "", rows };
+  const parsed = pnlSpecZ.safeParse(spec);
+  if (!parsed.success) return { spec: null, sheet: sheet.name, blocks: blockMode ? blocks.map((b) => b.head ?? "") : [], problems: [...problems, "the layout is too large to show as a P&L"] };
+  problems.push(...specProblems(parsed.data, lines));
+  // Revenue and a profit line must show for the latest complete quarter.
+  return { spec: parsed.data, sheet: sheet.name, blocks: blockMode ? blocks.map((b) => b.head ?? "") : [], problems };
 }

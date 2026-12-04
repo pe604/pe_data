@@ -14,7 +14,7 @@ import type { LinkItem, UnitItem } from "@/lib/domain/lineLinks";
 import { aiConfigured } from "@/lib/env";
 import { mergeLineInto } from "@/lib/mis/store";
 import type { MisLayout } from "@/lib/domain/misLayout";
-import { pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
+import { autoPnl, pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
@@ -142,6 +142,8 @@ export async function getStatements(companyId: string) {
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
       }));
     const main = all.filter((l) => l.entity === "" && Object.keys(l.values).length);
+    // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's where set, else read from the layout.
+    if (!pnlSpec) pnlSpec = autoPnl(misLayout, all).spec;
     const plan = await storedPlan(cid, main);
     // Missing or out of date: re-planned in the background; the page shows the stored plan and never waits on the AI.
     if (main.length && (!plan || plan.stale)) replanIfStale(cid);
