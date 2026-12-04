@@ -61,31 +61,27 @@ export function misreadSmall(row: number[], doc: number[]): boolean {
   return md > 0 && mr * 10_000 < md;
 }
 
-/** Above this a typical figure (₹ Cr) is not believable for the firm's companies: a stated unit that implies it is wrong. */
-export const MAX_TYPICAL_CR = 10_000;
-
 const median = (xs: number[]) => {
   const s = xs.filter((n) => Number.isFinite(n) && n !== 0).map(Math.abs).sort((a, b) => a - b);
   return s.length ? (s[Math.floor(s.length / 2)] ?? 0) : 0;
 };
 
-/**
- * Is a stated scale believable for these raw figures? A "(₹ in Lakhs)" heading over rupee figures makes a month's cash
- * a lakh crore: such a heading is not believed, and the size of the figures decides instead.
- */
-export const believable = (scale: MoneyScale, raws: number[]) => median(raws) * TO_CR_FACTOR[scale] <= MAX_TYPICAL_CR;
-/** Below this a whole table's typical figure (₹ Cr, i.e. ₹10,000) is not believable either: crore figures read as rupees. */
-export const MIN_TYPICAL_CR = 0.001;
-const believableTable = (scale: MoneyScale, raws: number[]) => {
-  const m = median(raws) * TO_CR_FACTOR[scale];
-  return m <= MAX_TYPICAL_CR && (m === 0 || m >= MIN_TYPICAL_CR);
-};
-const TO_CR_FACTOR: Record<MoneyScale, number> = { Rupees: 1e-7, Thousand: 1e-4, Lakh: 0.01, Mn: 0.1, Cr: 1, Bn: 100 };
+/** A scale the file states (row, column, table header or document), as opposed to one taken from size or the model. */
+export const stated = (by: ScaleSource) => by === "row" || by === "table" || by === "document";
 
 /**
- * A money row's scale: the row's own words, else the table's (or document's) stated unit, else, for Excel cells with
- * no words at all, rupees when the figures are large whole numbers (an Indian MIS in thousands or lakhs says so), else
- * the model's tag.
+ * May a row's figures be rescaled to the scale its parts agree on (they add up to it only at that scale)? Only when the
+ * file states no unit for it, on the row, over any of its columns or in the table's header (2026-12-03: a stated unit is
+ * never bent, however large the figures it gives; smallcase's ₹39,146 Cr of assets were cut by ten).
+ */
+export const rescalable = (by: ScaleSource, columnStated: boolean) => !stated(by) && by !== "parts" && !columnStated;
+
+/**
+ * A money row's scale: the row's own words, else the table's (or document's) stated unit, always as the file states it
+ * (2026-12-03: no plausibility cap; a figure that looks too large is a data issue, not a reason to rescale). With no
+ * stated unit: rupees when the figures are large (in the millions; in the lakhs when mostly whole numbers, as an
+ * Indian MIS in thousands or lakhs says so), else the model's tag. A row with no stated unit may later take its parts'
+ * scale (see rescalable).
  */
 export function decideScale(o: {
   rowTexts: string[];
@@ -93,41 +89,24 @@ export function decideScale(o: {
   documentScale?: MoneyScale | null;
   /** The table's raw money figures, for the size rule (Excel only) */
   tableRaws?: number[];
-  /** This row's own raw figures: a scale must be believable for them too (a rupee row under a lakh heading) */
+  /** This row's own raw figures, for the size rule when nothing is stated (a balance row with one or two periods) */
   rowRaws?: number[];
   model: MoneyScale | null;
 }): { scale: MoneyScale; by: ScaleSource } {
-  const raws0 = o.tableRaws ?? [];
-  const own = o.rowRaws ?? [];
-  // The table must be neither impossibly large nor impossibly small; a single row only not impossibly large (one small
-  // expense line can be a few thousand rupees).
-  const ok = (s: MoneyScale) => (!raws0.length || believableTable(s, raws0)) && (!own.length || believable(s, own));
-  // Figures in the millions are rupees, however few there are (a balance row with one or two periods).
-  const big = (xs: number[]) => xs.length > 0 && median(xs) >= 1_000_000;
-  if (own.length && big(own) && !believable(oneScale(o.rowTexts) ?? "Cr", own)) {
-    // The row's own size wins over any heading that would make it impossible.
-    const words = [oneScale(o.rowTexts), oneScale(o.tableTexts ?? []), o.documentScale ?? null].find((s): s is MoneyScale => !!s && believable(s, own));
-    return words ? { scale: words, by: "table" } : { scale: "Rupees", by: "size" };
-  }
   const row = oneScale(o.rowTexts);
-  if (row && ok(row)) return { scale: row, by: "row" };
+  if (row) return { scale: row, by: "row" };
   const table = oneScale(o.tableTexts ?? []);
-  if (table && ok(table)) return { scale: table, by: "table" };
-  if (o.documentScale && ok(o.documentScale)) return { scale: o.documentScale, by: "document" };
+  if (table) return { scale: table, by: "table" };
+  if (o.documentScale) return { scale: o.documentScale, by: "document" };
+  // Nothing stated. Figures in the millions are rupees, however few the row has.
+  const own = o.rowRaws ?? [];
+  if (own.length && median(own) >= 1_000_000) return { scale: "Rupees", by: "size" };
   const raws = (o.tableRaws ?? []).filter((n) => Number.isFinite(n) && n !== 0).map(Math.abs);
   if (raws.length >= 3) {
-    const sorted = [...raws].sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+    const m = median(raws);
     const whole = raws.filter((n) => Math.abs(n - Math.round(n)) < 1e-6).length / raws.length;
     // Figures in the millions are rupees (paise from formulas allowed); in the lakhs, only when mostly whole numbers.
-    if (median >= 1_000_000 || (median >= 100_000 && whole >= 0.5)) return { scale: "Rupees", by: "size" };
+    if (m >= 1_000_000 || (m >= 100_000 && whole >= 0.5)) return { scale: "Rupees", by: "size" };
   }
-  // The model's tag, unless it too implies impossible figures. Then: rupees for figures in the lakhs or more (never
-  // "thousands" by elimination: that turned a rupee cash row into ₹1,000s of Cr), else the largest believable scale.
-  const model = o.model ?? "Cr";
-  if (ok(model)) return { scale: model, by: "model" };
-  const all = [...raws0, ...own];
-  if (all.length && median(all) >= 100_000) return { scale: "Rupees", by: "size" };
-  const fallback = (["Cr", "Mn", "Lakh", "Thousand", "Rupees"] as MoneyScale[]).find(ok) ?? "Rupees";
-  return { scale: fallback, by: "size" };
+  return { scale: o.model ?? "Cr", by: "model" };
 }

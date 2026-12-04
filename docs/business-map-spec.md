@@ -44,8 +44,31 @@ Every relation below comes from the workbook's own formulas, and was re-checked 
    - **AI business map:** the model lists revenue streams, cost buckets and KPI drivers per business unit from the line list and the sector.
    - **Manual:** a person links or unlinks lines in the UI.
 3. **Code proves every SUM and RATIO.** A link is kept when it ties within 2% in at least 75% of shared periods (minimum 2). A link that ties in most periods but breaks in some raises a Data issue naming the likely cause (10×, lakh vs thousand, a missing part, a definition change). DRIVER links don't have to tie; they show the implied rate (yield, revenue per user, take rate) per period.
-4. **Drill-downs everywhere.** Any line with SUM children gets a +, in the P&L, the balance sheet and the KPIs. Revenue + opens business units; each unit + opens its revenue parts and its drivers, with the implied rate. The Business KPIs tab becomes one block per business unit (volume → base → revenue), not a flat list. "All lines from the files" keeps only lines with no link.
+4. **Where each kind of link shows (revised 2026-12-03).**
+   - **P&L and balance sheet:** only SUM links. Revenue + opens segment-wise revenue (business units, and gross -> net with the take rate where both exist). No volumes, AOV, orders or yields here.
+   - **Business KPIs:** the full breakup. One block per business unit: segment revenue, its volume, its base, its implied rate, then the rest under the unit's +.
+   - "All lines from the files" keeps only lines with no link.
 5. **Derived metrics from links.** Take rate, yield on AUM, revenue per subscriber and loan yield are computed from linked lines, so they always agree with the figures shown.
+
+## The semantic layer (added 2026-12-03)
+The map's real job is to make every number understood, so the dashboard (and the AI) can compare any metric with any other, Power BI style.
+
+**A metric dictionary per line** (filled by the map, editable by a person):
+- name, short definition, business unit / segment
+- role: revenue, cost, profit/subtotal, volume, base (assets, book, AUM, users), rate/ratio, balance-sheet item
+- unit and scale (Rs Cr, count, lakh, 000s, %), kind (flow or stock)
+- how it rolls up over time: flows add (quarter = sum of months), stocks take the period-end figure, rates are recomputed from their numerator and denominator (never summed or averaged)
+- how it is computed, if derived (numerator, denominator, annualised or not)
+- basis where relevant: gross/net, accrued/cash, consolidated/standalone, group/one unit
+
+**Explore view (metric comparison):**
+- Pick any metrics (EBITDA, marketing spend, revenue, a segment's revenue, a KPI) and see them over time on one chart: monthly / quarterly / yearly, with correct roll-ups from the dictionary.
+- Left and right axes for Rs vs counts or %; index to 100 or YoY % to compare shapes.
+- Build a ratio from any two metrics (marketing / revenue, EBITDA / assets); the dictionary picks the right roll-up and annualises stock-based ratios.
+- Table under the chart with the figures; export to Excel; save a view per company.
+- Warns when a comparison mixes bases (gross vs net, group vs one unit) or a metric has an open data issue in the period.
+
+**AI on top of it:** questions like "why did EBITDA margin fall in Q2" are answered from the dictionary and the links (which segment, which cost line, which driver moved), not from loose line names.
 
 ## Source file
 OneDrive: Common Data - Private Equity/Valuations/Q2 - 2027 Sept'26/Smallcase/CASE Platforms - MIS & Metrics (till Sep 2026).xlsx (sheets Summary, Financials, BU-wise hold the formulas above).

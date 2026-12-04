@@ -12,6 +12,10 @@ export interface GridCell {
   pct: boolean;
   /** The cell's formula without "=" (shared formulas translated to this cell), for the business map's links */
   formula?: string;
+  /** Text cells: indent level (Excel's indent, or 2 leading spaces / a leading "--" per level), for the MIS layout */
+  indent?: number;
+  /** Text cells: bold */
+  bold?: boolean;
 }
 
 export interface GridSheet {
@@ -51,8 +55,15 @@ function cellOf(cell: ExcelJS.Cell): GridCell | null {
     if (!Number.isFinite(raw)) return null;
     return { text: pct ? `${+(raw * 100).toFixed(4)}%` : String(+raw.toFixed(6)), num: raw, pct };
   }
-  const text = String(raw).replace(/\s+/g, " ").trim();
-  return text ? { text, num: null, pct: false } : null;
+  const str = String(raw);
+  const text = str.replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  // How far the sheet indents the label: Excel's indent, else leading spaces (2 a level) or "--" / "-" markers.
+  const spaces = /^ */.exec(str)?.[0].length ?? 0;
+  const dashes = /^\s*(-{1,2})\s/.exec(str) ? 1 : 0;
+  const indent = (cell.alignment?.indent ?? 0) || Math.floor(spaces / 2) + dashes;
+  const bold = !!cell.font?.bold;
+  return { text, num: null, pct: false, ...(indent ? { indent } : {}), ...(bold ? { bold } : {}) };
 }
 
 /** Visible sheets of an .xlsx/.xlsm as cell grids. */

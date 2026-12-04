@@ -4,7 +4,7 @@
 // Unit-tested in tests/unit/statements.test.ts.
 import { isStatementSection, STD_LINES, stdByCode } from "./figures";
 import { lineKey, periodLabel, periodMonths, type LineKind, type LineUnit } from "./misHistory";
-import { breakdowns, driverRows, type LinkGroup, type LinkItem } from "./lineLinks";
+import { breakdowns, driverTag, type LinkGroup, type LinkItem } from "./lineLinks";
 import { findSplits } from "./numbers";
 import { periodValue, quarterKey, yearKey } from "./resultCalc";
 import type { LineData } from "./resultFormat";
@@ -15,18 +15,20 @@ export const GRAIN_LABELS: Record<Grain, string> = { M: "Monthly", Q: "Quarterly
 export const DEFAULT_SPAN: Record<Grain, number> = { M: 12, Q: 12, Y: 10 };
 
 /** The sections of the one-scroll numbers page, in page order (SPEC §15.17, 2026-12-01). */
-export const TABS = ["summary", "pnl", "bs", "cf", "ratios", "ops", "charts", "issues", "files"] as const;
+export const TABS = ["summary", "asmis", "pnl", "bs", "cf", "ratios", "ops", "charts", "compare", "issues", "files"] as const;
 export type Tab = (typeof TABS)[number];
 /** The sections that are statement tables built from lines (Ratios is worked out from them). */
 export type TableTab = "pnl" | "bs" | "cf" | "ops";
 export const TAB_LABELS: Record<Tab, string> = {
   summary: "Key figures",
+  asmis: "As in the MIS",
   pnl: "Profit & loss",
   bs: "Balance sheet",
   cf: "Cash flow",
   ratios: "Ratios",
   ops: "Business KPIs",
   charts: "Charts",
+  compare: "Compare",
   issues: "Data issues",
   files: "Files",
 };
@@ -227,6 +229,8 @@ export interface TableRow {
   line?: string;
   /** On view whenever the table is (a business unit's main rows, SPEC §15.18), whatever its depth */
   pinned?: boolean;
+  /** What drives it, as a tag beside its name ("= Orders × AOV", SPEC §15.18); never part of its drill-down */
+  tag?: string;
 }
 
 const KEY_STD = new Set(["REV_OPS", "GROSS_PROFIT", "EBITDA", "PBT", "PAT", "NET_WORTH", "DEBT", "CASH", "CFO"]);
@@ -295,6 +299,29 @@ export function partsTree(lines: StatementLine[], periods: string[]): Map<string
   return kids;
 }
 
+/** How far (in percentage points) a file's margin may be from the one worked out from the lines shown. */
+export const MARGIN_AGREE_POINTS = 1;
+
+/**
+ * A margin row as shown (review of 2026-12-04, B2): worked out from the two lines on the page wherever both have a
+ * figure. The file's own margin shows only where it agrees within a point; where it doesn't (smallcase's MIS margin is
+ * on gross revenue, the page's revenue is net), the worked-out one shows and the hover gives the file's. Where a line is
+ * missing the file's margin stays (a margin the files give only for some quarters is worked out for the rest).
+ */
+export function reconcileMargin(cells: Cell[], periods: string[], amount: LineData, base: LineData | undefined): Cell[] {
+  return cells.map((c, i) => {
+    if (!base) return c;
+    const p = periods[i] ?? "";
+    const a = figure(amount, p)?.value;
+    const r = figure(base, p)?.value;
+    if (a == null || !r) return c;
+    const worked = (a / r) * 100;
+    if (c.value === null) return { value: worked, how: "Worked out from the two lines", issue: false };
+    if (Math.abs(c.value - worked) <= MARGIN_AGREE_POINTS) return c;
+    return { value: worked, how: `Worked out from the two lines; the file gives ${c.value.toFixed(1)}%, on another base`, issue: c.issue };
+  });
+}
+
 /**
  * The rows of one tab for the chosen periods (SPEC §15.17): standard lines first in statement order, then the
  * company's own lines in figures-history order; parts under their totals (collapsed until opened); a margin row under
@@ -348,7 +375,10 @@ export function buildTable(
   const here = new Set(lines.map((l) => l.id));
   const stdLine = new Set(all.filter((l) => l.std).map((l) => l.id));
   const withStd = new Set(links.filter((x) => x.op === "SUM" && stdLine.has(x.childId)).map((x) => x.groupId));
-  const bd = breakdowns(links.filter((x) => (x.op === "SUM" || x.op === "DRIVER") && !withStd.has(x.groupId) && here.has(x.parentId) && ids.has(x.childId)));
+  const bd = breakdowns(
+    links.filter((x) => (x.op === "SUM" || x.op === "DRIVER") && !withStd.has(x.groupId) && here.has(x.parentId) && ids.has(x.childId)),
+    new Map(all.map((l) => [l.id, l])),
+  );
   {
     const stdOf = new Map(all.map((l) => [l.id, l.std]));
     const labelOf = new Map(all.map((l) => [l.id, l.label]));
@@ -366,7 +396,7 @@ export function buildTable(
       return above(p, seen);
     };
     const mains = [...bd.values()].flatMap((b) => (b.main ? [b.main] : []));
-    const rank: Record<string, number> = { MANUAL: 0, FORMULA: 1, LAYOUT: 2, AI: 3 };
+    const rank: Record<string, number> = { MANUAL: 0, FORMULA: 1, LAYOUT: 2, FIGURES: 3, AI: 4 };
     mains.sort((a, b) => (rank[a.source] ?? 9) - (rank[b.source] ?? 9) || b.verified - a.verified);
     const linked = new Set<string>();
     for (const g of mains) {
@@ -403,16 +433,7 @@ export function buildTable(
       return { value: f?.value ?? null, how: f?.how ?? null, issue: hasIssue(l.id, p) };
     });
   const hasAny = (l: LineData) => periods.some((p) => figure(l, p) !== null);
-  // A margin the files give only for some quarters is worked out for the rest (2026-12-03): Theater's gross margin %
-  // was blank wherever the quarter came from a statement rather than the MIS.
-  const fillMargin = (cells: Cell[], amount: LineData, base: LineData | undefined): Cell[] =>
-    cells.map((c, i) => {
-      if (c.value !== null || !base) return c;
-      const p = periods[i] ?? "";
-      const a = figure(amount, p)?.value;
-      const r = figure(base, p)?.value;
-      return a != null && r ? { value: (a / r) * 100, how: "Worked out from the two lines", issue: false } : c;
-    });
+  const fillMargin = (cells: Cell[], amount: LineData, base: LineData | undefined): Cell[] => reconcileMargin(cells, periods, amount, base);
   const ttmOf = (l: LineData): number | null => {
     if (!ttm || l.kind !== "FLOW" || !periods.length) return null;
     const last = periods[periods.length - 1] ?? "";
@@ -445,10 +466,11 @@ export function buildTable(
     if (!hasAny(l) || emitted.has(l.id)) return;
     emitted.add(l.id);
     const children = (kids.get(l.id) ?? []).map((id) => byIdAll.get(id)).filter((x): x is StatementLine => !!x && hasAny(x) && !emitted.has(x.id));
-    // The business map's rows under this line: its drivers with the rate each implies, then its other breakdowns.
+    // The business map's rows under this line: its other breakdowns only. Its drivers are a tag beside its name
+    // ("= Orders × AOV", 2026-12-04): the + opens to the breakup, never to the drivers.
     const b = bd.get(l.id);
     const extra: TableRow[] = [];
-    for (const g of b?.drivers ?? []) extra.push(...driverRows(l, g, byIdAll, periods, `${l.id}:`, depth + 1, l.id, cellsOf, issues));
+    const tag = driverTag(b?.drivers ?? [], byIdAll);
     // In the P&L, a breakdown that restates the waterfall (EBITDA = CM2 − fixed costs) is not another breakdown.
     const others = (b?.others ?? []).filter((g) => g.children.some((c) => byIdAll.has(c.id)) && !(tab === "pnl" && g.children.some((c) => isSubtotal(byIdAll.get(c.id)?.label ?? "", null))));
     if (others.length) {
@@ -482,6 +504,7 @@ export function buildTable(
       group: l.section,
       cells: cellsOf(l),
       ttm: ttmOf(l),
+      ...(tag ? { tag } : {}),
     });
     const tail = extra;
     // As Screener: growth on a year earlier under revenue, and Tax % under tax.
@@ -622,9 +645,11 @@ export function buildTable(
 
 /** An other breakdown's heading: where it came from and how many parts. */
 function breakdownLabel(g: LinkGroup): string {
-  const from = g.source === "FORMULA" ? "the workbook's formula" : g.source === "LAYOUT" ? "the labels" : g.source === "AI" ? "the AI" : "the team";
+  const from = g.source === "FORMULA" ? "the workbook's formula" : g.source === "LAYOUT" ? "the labels" : g.source === "FIGURES" ? "the figures" : g.source === "AI" ? "the AI" : "the team";
   const n = g.children.length;
-  return g.op === "RATIO" ? `As a ratio, from ${from}` : `${n} ${n === 1 ? "part" : "parts"}, from ${from}`;
+  if (g.op === "RATIO") return `As a ratio, from ${from}`;
+  const off = g.adds === false && g.proof ? `; doesn't add up (ties in ${g.proof.ties} of ${g.proof.shared} periods)` : "";
+  return `${n} ${n === 1 ? "part" : "parts"}, from ${from}${off}`;
 }
 
 /**

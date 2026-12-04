@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { believable, decideScale, misreadSmall, oneScale, scaleInText, statedScale } from "@/lib/domain/moneyScale";
+import { decideScale, misreadSmall, oneScale, rescalable, scaleInText, statedScale } from "@/lib/domain/moneyScale";
 import { unitFactor } from "@/lib/domain/figures";
 
 // Money scale decided by code (SPEC §15.17, 2026-12-02). Made-up texts and figures only.
@@ -46,31 +46,29 @@ describe("a money row's scale", () => {
     expect(decideScale({ rowTexts: ["Cash and bank balance"], tableTexts: ["MIS"], tableRaws: raws, model: "Bn" })).toEqual({ scale: "Rupees", by: "size" });
     expect(decideScale({ rowTexts: ["EBITDA"], tableTexts: ["MIS"], tableRaws: raws, model: "Lakh" })).toEqual({ scale: "Rupees", by: "size" });
   });
-  it("a stated unit that would make the figures impossible is not believed (a lakh heading over rupee figures)", () => {
+  it("a stated unit is never rescaled, however large the figures (a platform's assets and AUM, 2026-12-03)", () => {
+    // ₹ Cr stated over the table: 42,500 and 17,200 stay as read (the old ₹10,000 Cr cap cut them by ten).
+    const table = [42_500, 17_200, 12_300, 55_000, 3_100];
+    expect(decideScale({ rowTexts: ["Assets in smallcases"], tableTexts: ["(₹ Cr)"], tableRaws: table, rowRaws: [42_500], model: "Cr" })).toEqual({ scale: "Cr", by: "table" });
+    expect(decideScale({ rowTexts: ["AUM (Exit)"], tableTexts: ["(₹ Cr)"], tableRaws: table, rowRaws: [17_200], model: "Mn" })).toEqual({ scale: "Cr", by: "table" });
+    expect(decideScale({ rowTexts: ["AUM (₹ Cr)"], rowRaws: [17_200, 16_140], model: "Mn" })).toEqual({ scale: "Cr", by: "row" });
+    expect(decideScale({ rowTexts: ["AUM"], documentScale: "Cr", tableRaws: table, rowRaws: [17_200], model: "Lakh" })).toEqual({ scale: "Cr", by: "document" });
+    // A lakh heading over rupee figures is kept as stated too: the store's unit check raises it as a data issue.
     const rupees = [12_400_000, 9_800_000, 15_100_000, 30_000_000];
-    expect(decideScale({ rowTexts: ["Cash and bank balances"], tableTexts: ["(₹ in Lakhs)"], tableRaws: rupees, model: "Lakh" })).toEqual({ scale: "Rupees", by: "size" });
-    expect(believable("Lakh", rupees)).toBe(false);
-    expect(believable("Lakh", [1240, 980, 1510])).toBe(true);
-    expect(decideScale({ rowTexts: ["Cash"], tableTexts: ["(₹ in Lakhs)"], tableRaws: [1240, 980, 1510], model: "Cr" })).toEqual({ scale: "Lakh", by: "table" });
+    expect(decideScale({ rowTexts: ["Cash and bank balances"], tableTexts: ["(₹ in Lakhs)"], tableRaws: rupees, rowRaws: rupees, model: "Lakh" })).toEqual({ scale: "Lakh", by: "table" });
+    expect(decideScale({ rowTexts: ["Revenue"], documentScale: "Rupees", tableRaws: [12.4, 9.8, 15.1], rowRaws: [12.4], model: "Cr" })).toEqual({ scale: "Rupees", by: "document" });
   });
-  it("a rupee row under a lakh heading is decided on its own figures, even with only two of them (Theater's cash)", () => {
-    const lakhTable = [1240, 980, 1510, 870, 1105]; // P&L rows really in lakhs
-    const cashRow = [29_770_953, 18_540_000]; // rupees, two periods
-    expect(decideScale({ rowTexts: ["Cash and Bank balances"], tableTexts: ["(₹ in Lakhs)"], tableRaws: [...lakhTable, ...cashRow], rowRaws: cashRow, model: "Lakh" })).toEqual({
-      scale: "Rupees",
-      by: "size",
-    });
-    // The P&L rows of the same table keep the heading's lakhs
-    expect(decideScale({ rowTexts: ["Net Revenue"], tableTexts: ["(₹ in Lakhs)"], tableRaws: lakhTable, rowRaws: [1240, 980], model: "Cr" })).toEqual({ scale: "Lakh", by: "table" });
-    // Never "thousands" by elimination for large figures
-    expect(decideScale({ rowTexts: ["Cash"], rowRaws: [29_770_953], model: "Bn" }).scale).toBe("Rupees");
+  it("with nothing stated, large figures are rupees, even a row with only two of them", () => {
+    expect(decideScale({ rowTexts: ["Cash"], rowRaws: [29_770_953, 18_540_000], model: "Bn" })).toEqual({ scale: "Rupees", by: "size" });
+    expect(decideScale({ rowTexts: ["Assets"], rowRaws: [42_500], model: "Cr" })).toEqual({ scale: "Cr", by: "model" });
   });
-  it("a whole table of crore figures stated as rupees is not believed (too small), but one tiny row is fine", () => {
-    const crores = [12.4, 9.8, 15.1, 3.2, 0.4];
-    expect(decideScale({ rowTexts: ["Revenue"], documentScale: "Rupees", tableRaws: crores, rowRaws: [12.4], model: "Cr" })).toEqual({ scale: "Cr", by: "model" });
-    // A rupee table with one small expense row keeps rupees for that row
-    const rupees = [124_000_000, 98_000_000, 151_000_000, 4_500];
-    expect(decideScale({ rowTexts: ["Bank charges"], documentScale: "Rupees", tableRaws: rupees, rowRaws: [4_500], model: "Cr" })).toEqual({ scale: "Rupees", by: "document" });
+  it("only a row with no stated unit may take its parts' scale", () => {
+    expect(rescalable("model", false)).toBe(true);
+    expect(rescalable("size", false)).toBe(true);
+    expect(rescalable("model", true)).toBe(false); // a unit stated over one of its columns
+    expect(rescalable("row", false)).toBe(false);
+    expect(rescalable("table", false)).toBe(false);
+    expect(rescalable("document", false)).toBe(false);
   });
   it("a row 10,000x smaller than the rest of the document is a misread, not a figure", () => {
     const doc = [12_345_678, 98_765_432, 23_456_789, 3_456_789, 45_678_901, 7_890_123, 999];

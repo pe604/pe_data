@@ -6,7 +6,8 @@ import { lineKey } from "./misHistory";
 
 export const LINK_OPS = ["SUM", "RATIO", "DRIVER"] as const;
 export type LinkOp = (typeof LINK_OPS)[number];
-export const LINK_SOURCES = ["FORMULA", "LAYOUT", "AI", "MANUAL"] as const;
+/** FIGURES: found by the figures alone (a set of lines that adds up to another, SPEC §15.18, 2026-12-04). */
+export const LINK_SOURCES = ["FORMULA", "LAYOUT", "FIGURES", "AI", "MANUAL"] as const;
 export type LinkSource = (typeof LINK_SOURCES)[number];
 
 /** Within 2% is a tie (docs/business-map-spec.md, design 3). */
@@ -301,6 +302,160 @@ export function proveLink(op: "SUM" | "RATIO", parent: Series, children: Member[
     worstGap: checks.reduce((w, c) => Math.max(w, c.gap), 0),
     periods: checks,
   };
+}
+
+// ─── Sums found by the figures (2026-12-04) ─────────────────────────────────
+
+export interface SumLine {
+  id: string;
+  section: string;
+  unit: string;
+  kind: string;
+  /** What the line's figures multiply by to compare with others of its unit (a count in lakh: 1e5); 1 for money */
+  scale: number;
+  values: Series;
+  /** Its name: a profit or margin line (what is left after costs) is never a part of a breakup */
+  label?: string;
+  /** Its standard line (revenue, employee cost, tax, …): a standard line is never a found part */
+  std?: string | null;
+}
+export interface FoundSum {
+  parentId: string;
+  children: string[];
+  shared: number;
+  ties: number;
+}
+
+const MAX_PARTS = 6;
+const MAX_CANDIDATES = 14;
+/** What is left after costs (revenue = costs + EBITDA is arithmetic, not a breakup): never a found part. */
+const RESIDUAL = /\b(ebitda|ebit|profit|pat|pbt|margin|cm\s*\d|contribution|surplus|loss|tax|taxes|depreciation|amorti[sz]ation)\b/i;
+/** A cost: its parts are costs, and a cost is never a part of anything else (revenue = expenses + tax is a coincidence). */
+const COSTLIKE = /\b(costs?|expenses?|expenditure|salar(y|ies)|employee|payouts?|purchases?|materials?|opex|overheads?|spends?|marketing|advertis\w*|commissions?|rent|fees paid|finance cost|interest expense)\b/i;
+/** A row named for a period ("Aug", "Q3", "FY26"): a table read sideways, never a parent or a part. */
+const PERIODISH = /^\s*((jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(\s*[-'’]?\s*\d{2,4})?|q[1-4](\s*fy\s*\d{2,4})?|h[12](\s*fy\s*\d{2,4})?|fy\s*\d{2,4})\s*$/i;
+/** The side of a balance sheet a line is on: assets never add up to a liability (the balance sheet's identity). */
+const sideOf = (label: string) => (/\b(liabilit\w*|equity|net worth|borrowings?|payables?|provisions?)\b/i.test(label) ? "L" : /\bassets?\b/i.test(label) ? "A" : null);
+/** Gross or net: a gross line's parts are never net lines, nor the other way (smallcase's dry run, 2026-12-04). */
+const basisOf = (label: string) => (/\bgross\b/i.test(label) ? "G" : /\bnet\b/i.test(label) ? "N" : null);
+/** A line's name without its unit or brackets, for "the same line in another table" (never its own part). */
+const nameKey = (label: string) => label.toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+/** The tie a found sum needs: tighter than a formula's (more sets tried, more chances of a coincidence). */
+const FIG_TIE = 0.01;
+const FIG_MIN_TIES = 3;
+
+function* combos(n: number, k: number, start = 0, acc: number[] = []): Generator<number[]> {
+  if (acc.length === k) {
+    yield acc;
+    return;
+  }
+  for (let i = start; i <= n - (k - acc.length); i++) yield* combos(n, k, i + 1, [...acc, i]);
+}
+
+/**
+ * Lines that add up to another, found by trying sets of 2 to 6 of them (SPEC §15.18, 2026-12-04). Only lines of the
+ * same unit and kind, compared in one unit (`scale`), each no larger than the parent, at least 1% of it in some period
+ * and never negative. Never a standard line, a profit, tax or depreciation line as a part; a cost's parts are costs and
+ * a cost is a part of costs only (revenue = expenses + tax is a coincidence of the figures, not a breakup); never a
+ * net line under a gross one or the other way, an asset under a liability, the same name from another table, or a row
+ * named for a period. The parts come from the parent's own table, else all from one other table. A set is kept when
+ * it ties within 1% in 75% of the periods all of them share and in at least 3 periods for 2 parts, one more for each
+ * part more, and one more again for parts from another table (more sets tried, more chances of a coincidence). The fewest parts that tie win (the coarsest breakup); at that
+ * size the best set wins (most ties, most periods), other sets that share no line with it are kept as other
+ * breakdowns, and a different set as good as the best that overlaps it makes the parent ambiguous: no link. Lines with
+ * the same figures as another candidate count once (the one with more periods).
+ */
+export function findSums(lines: SumLine[]): { found: FoundSum[]; ambiguous: string[] } {
+  const found: FoundSum[] = [];
+  const ambiguous: string[] = [];
+  const sv = (l: SumLine): Series => Object.fromEntries(Object.entries(l.values).map(([p, v]) => [p, v * l.scale]));
+  const scaled = new Map(lines.map((l) => [l.id, sv(l)]));
+  const usable = lines.filter((l) => l.unit !== "PCT" && l.kind !== "RATIO" && Object.keys(l.values).length >= FIG_MIN_TIES && !PERIODISH.test(l.label ?? ""));
+  for (const parent of usable) {
+    const pv = scaled.get(parent.id) ?? {};
+    const pps = Object.keys(pv).filter((p) => (pv[p] ?? 0) > 0);
+    if (pps.length < FIG_MIN_TIES) continue;
+    const parentCost = COSTLIKE.test(parent.label ?? "");
+    const parentSide = sideOf(parent.label ?? "");
+    const parentName = nameKey(parent.label ?? "");
+    const parentBasis = basisOf(parent.label ?? "");
+    const shareWith = (cv: Series) => pps.filter((p) => cv[p] !== undefined);
+    const raw = usable
+      .filter(
+        (c) =>
+          c.id !== parent.id &&
+          c.unit === parent.unit &&
+          c.kind === parent.kind &&
+          !c.std &&
+          !RESIDUAL.test(c.label ?? "") &&
+          COSTLIKE.test(c.label ?? "") === parentCost &&
+          !(parentSide && sideOf(c.label ?? "") && sideOf(c.label ?? "") !== parentSide) &&
+          !(parentName && nameKey(c.label ?? "") === parentName) &&
+          !(parentBasis && basisOf(c.label ?? "") && basisOf(c.label ?? "") !== parentBasis),
+      )
+      .map((c) => ({ c, cv: scaled.get(c.id) ?? {} }))
+      .filter(({ cv }) => {
+        const sh = shareWith(cv);
+        if (sh.length < FIG_MIN_TIES) return false;
+        // No larger than the parent, never negative, and not the parent's own figures (a copy of it).
+        if (sh.some((p) => (cv[p] ?? 0) < 0 || (cv[p] ?? 0) > (pv[p] ?? 0) * 1.01 + 0.015)) return false;
+        if (sh.every((p) => gapOf(pv[p] ?? 0, cv[p] ?? 0) <= TIE)) return false;
+        // A part that matters: at least 1% of the parent in some period.
+        return sh.some((p) => (cv[p] ?? 0) >= (pv[p] ?? 0) * 0.01);
+      })
+      .sort((a, b) => shareWith(b.cv).length - shareWith(a.cv).length);
+    // Copies of one another count once.
+    const cands: typeof raw = [];
+    for (const x of raw) {
+      const dup = cands.find((y) => {
+        const sh = Object.keys(x.cv).filter((p) => y.cv[p] !== undefined);
+        return sh.length >= 2 && sh.every((p) => gapOf(x.cv[p] ?? 0, y.cv[p] ?? 0) <= 0.005);
+      });
+      if (!dup) cands.push(x);
+    }
+    // The smallest sets first; the search stops at the first size where a set ties (the coarsest breakup).
+    // Each part more needs one tie more (2 parts 3 ties, 4 parts 5): more lines tried, more chances of a coincidence.
+    const run = (pool: typeof cands, sameSection: boolean) => {
+      const n = Math.min(pool.length, MAX_CANDIDATES);
+      for (let k = 2; k <= Math.min(MAX_PARTS, n); k++) {
+        const need = (sameSection ? FIG_MIN_TIES : FIG_MIN_TIES + 1) + (k - 2);
+        const hits: FoundSum[] = [];
+        for (const idx of combos(n, k)) {
+          const parts = idx.map((i) => pool[i]).filter((x): x is (typeof pool)[number] => !!x);
+          const shared = pps.filter((p) => parts.every((x) => x.cv[p] !== undefined));
+          if (shared.length < need) continue;
+          let ties = 0;
+          for (const p of shared) if (gapOf(pv[p] ?? 0, parts.reduce((s, x) => s + (x.cv[p] ?? 0), 0)) <= FIG_TIE) ties++;
+          if (ties >= need && ties / shared.length >= KEEP_SHARE) {
+            hits.push({ parentId: parent.id, children: parts.map((x) => x.c.id), shared: shared.length, ties });
+            if (hits.length > 50) break; // far too many ways to add up: ambiguous whatever the rest say
+          }
+        }
+        if (hits.length) return hits;
+      }
+      return [];
+    };
+    // Its own table first; else the parts all from one other table (a breakup table), never a mix of tables.
+    let hits = run(cands.filter((x) => x.c.section === parent.section), true);
+    if (!hits.length) {
+      const others = [...new Set(cands.map((x) => x.c.section))].filter((sec) => sec !== parent.section);
+      const all = others.flatMap((sec) => run(cands.filter((x) => x.c.section === sec), false));
+      const fewest = Math.min(...all.map((h) => h.children.length));
+      hits = all.filter((h) => h.children.length === fewest);
+    }
+    if (!hits.length) continue;
+    hits.sort((a, b) => b.ties - a.ties || b.shared - a.shared);
+    const best = hits[0] as FoundSum;
+    const rival = hits.slice(1).find((h) => h.ties === best.ties && h.shared === best.shared && h.children.length === best.children.length && h.children.some((c) => best.children.includes(c)));
+    if (rival) {
+      ambiguous.push(parent.id);
+      continue;
+    }
+    const kept = [best];
+    for (const h of hits.slice(1)) if (kept.length < 3 && kept.every((k) => !k.children.some((c) => h.children.includes(c)))) kept.push(h);
+    found.push(...kept);
+  }
+  return { found, ambiguous };
 }
 
 /** "10×", "1/10", "100× (lakh vs thousand)" for a factor on a line with that unit label. */

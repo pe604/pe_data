@@ -14,6 +14,7 @@ import {
   causeText,
   columnPeriods,
   factorText,
+  findSums,
   impliedRate,
   layoutLinks,
   matchRows,
@@ -30,10 +31,10 @@ import {
   type Series,
   type SheetRow,
 } from "@/lib/domain/businessMap";
-import { comparePeriods, lineKey, moneyToCr } from "@/lib/domain/misHistory";
+import { comparePeriods, lineKey, moneyToCr, periodLabel } from "@/lib/domain/misHistory";
 import { oneScale } from "@/lib/domain/moneyScale";
 import { lineCountScale } from "@/lib/domain/lineLinks";
-import { sameValue, scaleRepairs, twinPairs, type Repair, type RepairLine, type RepairWhy, type ScaleLine, type SumEq } from "@/lib/domain/scaleRepair";
+import { farPeriods, sameValue, scaleRepairs, tenFactor, twinPairs, type Asked, type Repair, type RepairLine, type RepairWhy, type ScaleLine, type SumEq } from "@/lib/domain/scaleRepair";
 import { readWorkbook, type GridSheet } from "@/lib/mis/excelGrid";
 import { storage } from "@/lib/storage";
 
@@ -136,6 +137,8 @@ export interface BusinessMap {
   missing: MissingPart[];
   equalities: Equality[];
   fixes: SlipFix[];
+  /** Lines two different sets of parts add up to equally well: no FIGURES link (2026-12-04) */
+  ambiguous: string[];
 }
 
 const POWERS = [10, 100, 1000, 0.1, 0.01, 0.001];
@@ -210,6 +213,7 @@ export async function buildBusinessMap(companyId: string, opts: { ai: boolean; a
   const incomplete: string[] = [];
   const missing: MissingPart[] = [];
   const equalities: Equality[] = [];
+  const ambiguous: string[] = [];
   // A line's figure a power of ten off this file's own, on a row that matches the line elsewhere: file|sheet|row|period.
   const slipAt = new Map<string, { lineId: string; factor: number; fileName: string }>();
   const addIssue =(key: string, lineId: string, period: string, note: string) => {
@@ -380,6 +384,13 @@ export async function buildBusinessMap(companyId: string, opts: { ai: boolean; a
   for (const l of layoutLinks(lines.map((x) => ({ id: x.id, section: x.section, label: x.label, unit: x.unit, entity: "" }))))
     candidates.push({ parentId: l.parentId, op: "SUM", source: "LAYOUT", children: l.children, from: "label", proof: null });
 
+  // 2b. By the figures (2026-12-04): sets of lines that add up to another, in one unit, proved over the periods.
+  const sums = findSums(
+    lines.filter((l) => l.unit !== "PCT").map((l) => ({ id: l.id, section: l.section, label: l.label, std: l.std, unit: l.unit, kind: l.kind, scale: l.unit === "INR_CR" ? 1 : lineCountScale(l), values: l.values })),
+  );
+  ambiguous.push(...sums.ambiguous);
+  for (const s of sums.found) candidates.push({ parentId: s.parentId, op: "SUM", source: "FIGURES", children: s.children.map((lineId) => ({ lineId, sign: 1 as const })), from: `figures: ${s.ties} of ${s.shared} periods tie`, proof: null });
+
   // 3. AI business map.
   let units: AiMap["units"] = [];
   const before = aiUsage.costUsd;
@@ -411,7 +422,7 @@ export async function buildBusinessMap(companyId: string, opts: { ai: boolean; a
   const aiCostUsd = aiUsage.costUsd - before;
 
   // 4. One of each (formula first, then layout, then AI), proved.
-  const rank: Record<LinkSource, number> = { MANUAL: 0, FORMULA: 1, LAYOUT: 2, AI: 3 };
+  const rank: Record<LinkSource, number> = { MANUAL: 0, FORMULA: 1, LAYOUT: 2, FIGURES: 3, AI: 4 };
   const seen = new Map<string, MapLink>();
   for (const c of [...candidates].sort((a, b) => rank[a.source] - rank[b.source])) {
     // A sum is one equation whichever line it is written for (Fee = 1P + 3P, or 3P = Fee − 1P): one of each.
@@ -472,7 +483,8 @@ export async function buildBusinessMap(companyId: string, opts: { ai: boolean; a
 
   // 5. Issues from kept links: each period that breaks, with its likely cause.
   for (const c of kept) {
-    if (!c.proof) continue;
+    // A sum found by the figures raises no issue in the periods that don't tie: it is a link, not a check.
+    if (!c.proof || c.source === "FIGURES") continue;
     const parent = byId.get(c.parentId);
     const kids = c.children.map((x) => byId.get(x.lineId));
     const names = { parent: parent?.label ?? "", children: kids.map((k) => k?.label ?? "") };
@@ -497,7 +509,7 @@ export async function buildBusinessMap(companyId: string, opts: { ai: boolean; a
     i.periods = order.map((x) => x.p);
     i.notes = order.map((x) => x.note);
   }
-  return { lines, kept, failed, issues: [...issues.values()].filter((i) => i.periods.length), workbook, units, aiCostUsd, incomplete, ai, missing, equalities, fixes: [...fixes.values()] };
+  return { lines, kept, failed, issues: [...issues.values()].filter((i) => i.periods.length), workbook, units, aiCostUsd, incomplete, ai, missing, equalities, fixes: [...fixes.values()], ambiguous };
 }
 
 const fmt = (n: number) => (Math.abs(n) >= 100 ? n.toLocaleString("en-IN", { maximumFractionDigits: 1 }) : n.toLocaleString("en-IN", { maximumFractionDigits: 2 }));
@@ -509,12 +521,25 @@ export interface MapOverrides {
   wrongFormulas?: { aId: string; bId: string; text: string }[];
   /** Links a person decided, saved as MANUAL (kept by every rebuild) */
   manual?: { parentId: string; childId: string; op: "SUM" | "DRIVER"; sign?: 1 | -1; driverKind?: string; origin: string }[];
-  /** Lines a person said are one (the first kept), joined whatever the figures say */
+  /** Links a person removed (an AI link pairing the wrong lines): deleted, with an UNLINK marker */
+  unlinks?: { parentId: string; childId: string; origin: string }[];
+  /** Lines a person said are one (the first kept), joined while no period is more than 25% apart */
   joins?: { keepId: string; dropIds: string[]; origin: string }[];
   /** Lines renamed by a person (a basis named: "Tickertape revenue (cash flow)") */
   renames?: { lineId: string; label: string }[];
   /** A count line's unit a person corrected (a workbook that says lakhs over figures in thousands) */
   units?: { lineId: string; unitLabel: string }[];
+  /**
+   * A money figure files give a power of ten apart that no equation decides shows the larger reading. Only where the
+   * team checked that rule against the workbook (smallcase, 2026-12-03); elsewhere it is a data issue.
+   */
+  larger?: boolean;
+  /**
+   * A figure one sheet repeats by mistake, decided by the tie (2026-12-03): the line takes the figure of the line it
+   * is the same measure as (`sameAs`), only while that one ties with every sum it is in for the period; the issue is
+   * opened in the team's words.
+   */
+  tieFixes?: { lineId: string; period: string; sameAs: string; text: string }[];
 }
 
 export interface SaveReport {
@@ -530,6 +555,12 @@ export interface SaveReport {
   held: number;
   /** Lines joined as one (2026-12-03): by the figures, or by the team; "scaled" when one was a power of ten off */
   merged: { from: string; into: string; how: "FIGURES" | "SCALED" | "TEAM"; fromId: string; intoId: string }[];
+  /** Joins the team asked for, not made: a period more than 25% apart (2026-12-03) */
+  blocked: { from: string; into: string; periods: string[] }[];
+  /** Figures a power of ten apart that no equation decides, opened as data issues instead (MapOverrides.larger off) */
+  asked: number;
+  /** The team's tie fixes: made (true) or not (the other line did not tie) */
+  tieFixed: { line: string; period: string; made: boolean }[];
   /** Figures a power of ten off, now shown as the rule decides (held) */
   repaired: { line: string; period: string; from: number; to: number; why: RepairWhy; reading: boolean; by?: string }[];
 }
@@ -547,11 +578,18 @@ const countReading = (r: number, conv: number, there: number | undefined) => {
  * the kept line's unit (19.7 lakh is 1,970 thousand), unless a file already gave it in that unit; a money line's move
  * as the files gave them, and the power-of-ten rule decides what shows. Returns what was joined.
  */
-async function joinTwins(companyId: string, userId: string, m: BusinessMap, joins: NonNullable<MapOverrides["joins"]>): Promise<SaveReport["merged"]> {
+async function joinTwins(
+  companyId: string,
+  userId: string,
+  m: BusinessMap,
+  joins: NonNullable<MapOverrides["joins"]>,
+  blocked: SaveReport["blocked"],
+): Promise<SaveReport["merged"]> {
   const merged: SaveReport["merged"] = [];
   const load = () => db.misLine.findMany({ where: { companyId, entity: "" }, include: { values: { select: { period: true, value: true } } } });
   type L = Awaited<ReturnType<typeof load>>[number];
   const vals = (l: L) => Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)]));
+  const asScale = (l: L): ScaleLine => ({ ...l, unit: l.unit as ScaleLine["unit"], kind: l.kind as ScaleLine["kind"], values: vals(l) });
   const scale = (l: L) => (l.unit === "NUM" ? lineCountScale(l) : 1);
   const join = async (keep: L, drop: L, how: SaveReport["merged"][number]["how"], note: string) => {
     const conv = scale(drop) / scale(keep);
@@ -584,6 +622,12 @@ async function joinTwins(companyId: string, userId: string, m: BusinessMap, join
       const keep = lines.find((l) => l.id === j.keepId);
       const drop = lines.find((l) => l.id === id);
       if (!keep || !drop || keep.id === drop.id || keep.unit !== drop.unit) continue;
+      // Never two lines with a period more than 25% apart (2026-12-03), even when the team asked.
+      const far = farPeriods(asScale(keep), asScale(drop));
+      if (far.length) {
+        blocked.push({ from: `${drop.label} [${drop.section}]`, into: `${keep.label} [${keep.section}]`, periods: far });
+        continue;
+      }
       await join(keep, drop, "TEAM", `Lines joined by the team: "${drop.label}" is "${keep.label}" (${j.origin})`);
     }
   }
@@ -620,6 +664,48 @@ async function joinTwins(companyId: string, userId: string, m: BusinessMap, join
   return merged;
 }
 
+/**
+ * The dry run's account of a save (nothing written): the joins the rules would make, the ones the 25% rule now stops
+ * (that the old one-far-period rule made), the team's joins it stops, and the power-of-ten decisions on today's figures
+ * (before the joins and the settle a save does first, so a save can differ a little).
+ */
+export async function previewSave(companyId: string, m: BusinessMap, overrides: MapOverrides = {}) {
+  const lines = (await db.misLine.findMany({ where: { companyId, entity: "" }, include: { values: { select: { period: true, value: true } } } })).filter((l) => l.values.length);
+  const asScale = (l: (typeof lines)[number]): ScaleLine => ({ ...l, unit: l.unit as ScaleLine["unit"], kind: l.kind as ScaleLine["kind"], values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])) });
+  const sl = lines.map(asScale);
+  const links = await db.lineLink.findMany({ where: { companyId, op: "SUM" }, select: { groupId: true, parentId: true, childId: true } });
+  const groups = new Map<string, string[]>();
+  for (const l of links) groups.set(l.groupId, [...new Set([...(groups.get(l.groupId) ?? [l.parentId]), l.childId])]);
+  for (const k of m.kept.filter((x) => x.op === "SUM")) groups.set(`new:${k.parentId}:${k.children.map((c) => c.lineId).join(",")}`, [k.parentId, ...k.children.map((c) => c.lineId)]);
+  const inEq = new Set([...groups.values()].flatMap((ids) => ids.flatMap((a) => ids.map((b) => `${a}|${b}`))));
+  const together = (a: string, b: string) => inEq.has(`${a}|${b}`);
+  const name = new Map(lines.map((l) => [l.id, `${l.label} [${l.section}]`]));
+  const now = twinPairs(sl, together);
+  const key = (p: { a: string; b: string }) => [p.a, p.b].sort().join("|");
+  const nowKeys = new Set(now.map(key));
+  const byId = new Map(sl.map((l) => [l.id, l]));
+  const blocked = twinPairs(sl, together, { oneFar: true })
+    .filter((p) => !nowKeys.has(key(p)))
+    .map((p) => ({ a: name.get(p.a) ?? p.a, b: name.get(p.b) ?? p.b, periods: farPeriods(byId.get(p.a) as ScaleLine, byId.get(p.b) as ScaleLine) }));
+  for (const j of overrides.joins ?? [])
+    for (const d of j.dropIds) {
+      const a = byId.get(j.keepId);
+      const b = byId.get(d);
+      if (a && b && farPeriods(a, b).length) blocked.push({ a: `${name.get(d)} (team's join)`, b: name.get(j.keepId) ?? j.keepId, periods: farPeriods(a, b) });
+    }
+  const { repairs, asked } = await planRepairs(companyId, m, overrides.larger === true);
+  const open = await db.misIssue.groupBy({ by: ["kind"], where: { companyId, status: "OPEN" }, _count: true });
+  return {
+    joins: now.map((p) => ({ a: name.get(p.a) ?? p.a, b: name.get(p.b) ?? p.b, scaled: p.scaled > 0 })),
+    formulaJoins: m.equalities.length,
+    blocked,
+    repairs: repairs.reduce<Record<string, number>>((s, r) => ({ ...s, [r.why]: (s[r.why] ?? 0) + 1 }), {}),
+    asked: asked.length,
+    issues: Object.fromEntries(open.map((o) => [o.kind, o._count])) as Record<string, number>,
+    mapIssues: m.issues.length,
+  };
+}
+
 /** What joinTwins would join today, as groups of labels (dry run: nothing written; the saved links say what is one equation). */
 export async function previewTwins(companyId: string): Promise<{ lines: string[]; scaled: boolean }[]> {
   const lines = (await db.misLine.findMany({ where: { companyId, entity: "" }, include: { values: { select: { period: true, value: true } } } })).filter((l) => l.values.length);
@@ -650,14 +736,84 @@ export async function previewTwins(companyId: string): Promise<{ lines: string[]
  * Every figure of the company settled again in one pass (the year-to-date check sees a statement's whole table at
  * once), then the power-of-ten rule (scaleRepairs): each figure it decides is held, with a History row per line.
  */
-async function repairScale(companyId: string, userId: string, m: BusinessMap): Promise<SaveReport["repaired"]> {
+async function repairScale(companyId: string, userId: string, m: BusinessMap, larger: boolean): Promise<{ repaired: SaveReport["repaired"]; asked: number }> {
   const all = await db.misReading.findMany({ where: { line: { companyId } }, select: { lineId: true, period: true }, distinct: ["lineId", "period"] });
   await db.$transaction((tx) => settleMany(tx, companyId, all, userId), { timeout: 300_000 });
+  const { lines, repairs, asked } = await planRepairs(companyId, m, larger);
+  const files = new Map((await db.file.findMany({ where: { companyId }, select: { id: true, originalName: true, kind: true } })).map((f) => [f.id, f]));
+  // No equation decides: a data issue (2026-12-03). The disagreement's conflict issue (settleMany), where open, is it:
+  // a person picks the reading there; else one per line, worded for the team.
+  const conflicts = new Set(
+    (await db.misIssue.findMany({ where: { companyId, kind: "CONFLICT", status: "OPEN" }, select: { lineId: true, period: true } })).map((i) => `${i.lineId}|${i.period}`),
+  );
+  const toOpen = asked.filter((a) => !conflicts.has(`${a.lineId}|${a.period}`));
+  if (toOpen.length) {
+    const byLine = new Map<string, typeof asked>();
+    for (const a of toOpen) byLine.set(a.lineId, [...(byLine.get(a.lineId) ?? []), a]);
+    await db.$transaction(async (tx) => {
+      for (const [id, xs] of byLine) {
+        const l = lines.find((x) => x.id === id);
+        const ps = xs.map((x) => x.period).sort(comparePeriods);
+        const names = [...new Set(xs.flatMap((x) => x.fileIds).map((f) => (f ? files.get(f)?.originalName : null)).filter((x): x is string => !!x))];
+        await upsertIssue(tx, companyId, `UNIT:TEN:${id}`, {
+          kind: "UNIT",
+          lineId: id,
+          period: ps[ps.length - 1] ?? null,
+          detail: {
+            row: l?.label,
+            periods: ps,
+            fileName: names.join(", "),
+            factor: tenFactor(Math.max(...(xs[0]?.values.map(Math.abs) ?? [1])), Math.min(...(xs[0]?.values.map(Math.abs) ?? [1]))) ?? undefined,
+            text: `${l?.label ?? "A line"}: files give figures ten, a hundred or a thousand times apart in ${ps.map(periodLabel).join(", ")}, and no sum decides which is right. Pick the right one.`,
+          },
+        });
+      }
+    });
+  }
+  return { repaired: await holdRepairs(companyId, userId, lines, repairs, files), asked: asked.length };
+}
+
+/** MapOverrides.tieFixes: held only while the figure taken ties with every sum its line is in. */
+async function tieFixes(companyId: string, userId: string, m: BusinessMap, fixes: NonNullable<MapOverrides["tieFixes"]>): Promise<SaveReport["tieFixed"]> {
+  const out: SaveReport["tieFixed"] = [];
+  for (const f of fixes) {
+    const lines = await db.misLine.findMany({ where: { companyId }, include: { values: true } });
+    const at = (id: string) => lines.find((l) => l.id === id)?.values.find((v) => v.period === f.period);
+    const line = lines.find((l) => l.id === f.lineId);
+    const src = at(f.sameAs);
+    const sums = m.kept.filter((k) => k.op === "SUM" && (k.parentId === f.sameAs || k.children.some((c) => c.lineId === f.sameAs)));
+    const tied =
+      !!src &&
+      sums.length > 0 &&
+      sums.every((k) => {
+        const p = at(k.parentId);
+        const parts = k.children.map((c) => ({ v: at(c.lineId), sign: c.sign }));
+        if (!p || parts.some((x) => !x.v)) return false;
+        return sameValue(Number(p.value), parts.reduce((s, x) => s + x.sign * Number(x.v?.value ?? 0), 0), "INR_CR");
+      });
+    out.push({ line: line ? `${line.label} [${line.section}]` : f.lineId, period: f.period, made: tied && !!line });
+    if (!tied || !line || !src) continue;
+    await db.$transaction(async (tx) => {
+      await tx.misValue.upsert({
+        where: { lineId_period: { lineId: f.lineId, period: f.period } },
+        create: { lineId: f.lineId, period: f.period, value: src.value, source: src.source, sourceFileId: src.sourceFileId, pinned: true, updatedById: userId },
+        update: { value: src.value, source: src.source, sourceFileId: src.sourceFileId, pinned: true, updatedById: userId },
+      });
+      await upsertIssue(tx, companyId, `CONFLICT:TIE:${f.lineId}:${f.period}`, { kind: "CONFLICT", lineId: f.lineId, period: f.period, detail: { row: line.label, text: f.text } });
+      await audit(tx, companyId, userId, [{ note: `Figure decided by the sum it ties with: "${line.label}", ${f.period} (the team's review of 2026-12-03)` }]);
+    });
+  }
+  return out;
+}
+
+/** The power-of-ten decisions, read only (the dry run's, and repairScale's after settling). */
+async function planRepairs(companyId: string, m: BusinessMap, larger: boolean) {
   const lines = await db.misLine.findMany({
     where: { companyId, entity: "" },
     include: { values: { select: { period: true, value: true, sourceFileId: true, pinned: true, source: true } }, readings: { select: { period: true, value: true, fileId: true } } },
   });
-  const sums: SumEq[] = m.kept.filter((k) => k.op === "SUM").map((k) => ({ parentId: k.parentId, children: k.children.map((c) => ({ id: c.lineId, sign: c.sign })) }));
+  // A sum found only by the figures never decides a figure (2026-12-04): it was found because most periods tie.
+  const sums: SumEq[] = m.kept.filter((k) => k.op === "SUM" && k.source !== "FIGURES").map((k) => ({ parentId: k.parentId, children: k.children.map((c) => ({ id: c.lineId, sign: c.sign })) }));
   const manual = await db.lineLink.findMany({ where: { companyId, source: "MANUAL", op: "SUM" } });
   const mg = new Map<string, SumEq>();
   for (const l of manual) mg.set(l.groupId, { parentId: l.parentId, children: [...(mg.get(l.groupId)?.children ?? []), { id: l.childId, sign: l.sign }] });
@@ -681,13 +837,23 @@ async function repairScale(companyId: string, userId: string, m: BusinessMap): P
       readings: Object.fromEntries(Object.entries(readings).filter(([p]) => own.some((v) => v.period === p))),
     };
   });
-  const repairs = scaleRepairs(input, eqs).filter((r) => {
+  const asked: Asked[] = [];
+  const repairs = scaleRepairs(input, eqs, { larger, asked }).filter((r) => {
     const v = lines.find((l) => l.id === r.lineId)?.values.find((x) => x.period === r.period);
     return v && !v.pinned && v.source !== "MANUAL" && v.source !== "IMPORT";
   });
+  return { lines, repairs, asked };
+}
+
+async function holdRepairs(
+  companyId: string,
+  userId: string,
+  lines: Awaited<ReturnType<typeof planRepairs>>["lines"],
+  repairs: Repair[],
+  files: Map<string, { id: string; originalName: string; kind: string }>,
+): Promise<SaveReport["repaired"]> {
   if (!repairs.length) return [];
   const label = new Map(lines.map((l) => [l.id, l.label]));
-  const files = new Map((await db.file.findMany({ where: { companyId }, select: { id: true, originalName: true, kind: true } })).map((f) => [f.id, f]));
   await db.$transaction(
     async (tx) => {
       const byLine = new Map<string, Repair[]>();
@@ -731,7 +897,7 @@ const linkKey = (op: string, parentId: string, children: { lineId: string; sign:
  * keeps the AI links and units already saved (a new Excel read). Never logs figures or labels.
  */
 export async function saveBusinessMap(companyId: string, userId: string, opts: { ai: boolean; overrides?: MapOverrides }): Promise<{ report: SaveReport; map: BusinessMap }> {
-  const report: SaveReport = { links: { FORMULA: 0, LAYOUT: 0, AI: 0, MANUAL: 0 }, failed: 0, issues: 0, aiCostUsd: 0, linesAdded: 0, joined: 0, maybeSame: 0, converted: 0, held: 0, merged: [], repaired: [] };
+  const report: SaveReport = { links: { FORMULA: 0, LAYOUT: 0, FIGURES: 0, AI: 0, MANUAL: 0 }, failed: 0, issues: 0, aiCostUsd: 0, linesAdded: 0, joined: 0, maybeSame: 0, converted: 0, held: 0, merged: [], blocked: [], repaired: [], asked: 0, tieFixed: [] };
   let m = await buildBusinessMap(companyId, { ai: opts.ai });
   report.aiCostUsd = m.aiCostUsd;
   const again = async () => {
@@ -862,7 +1028,7 @@ export async function saveBusinessMap(companyId: string, userId: string, opts: {
 
   // 5. Lines kept twice joined, names the team set, then every figure settled again and power-of-ten slips decided
   // (decisions of 2026-12-03).
-  report.merged = await joinTwins(companyId, userId, m, opts.overrides?.joins ?? []);
+  report.merged = await joinTwins(companyId, userId, m, opts.overrides?.joins ?? [], report.blocked);
   if (report.merged.length) await again();
   for (const r of opts.overrides?.renames ?? []) {
     const l = await db.misLine.findUnique({ where: { id: r.lineId }, select: { label: true, aliases: true, companyId: true } });
@@ -880,13 +1046,23 @@ export async function saveBusinessMap(companyId: string, userId: string, opts: {
       await audit(tx, companyId, userId, [{ note: `Unit corrected by the team: "${l.label}" is in ${u.unitLabel}, not ${l.unitLabel ?? "units"}` }]);
     });
   }
-  report.repaired = await repairScale(companyId, userId, m);
+  const rs = await repairScale(companyId, userId, m, opts.overrides?.larger === true);
+  report.repaired = rs.repaired;
+  report.asked = rs.asked;
+  report.tieFixed = await tieFixes(companyId, userId, m, opts.overrides?.tieFixes ?? []);
   if (report.repaired.length || opts.overrides?.renames?.length || opts.overrides?.units?.length) await again();
 
   // 4. Links, units and issues.
-  const replace: LinkSource[] = m.ai ? ["FORMULA", "LAYOUT", "AI"] : ["FORMULA", "LAYOUT"];
+  const replace: LinkSource[] = m.ai ? ["FORMULA", "LAYOUT", "FIGURES", "AI"] : ["FORMULA", "LAYOUT", "FIGURES"];
   await db.$transaction(
     async (tx) => {
+      // Links a person removed: the link goes (whatever made it) and an UNLINK marker keeps it from coming back.
+      for (const u of opts.overrides?.unlinks ?? []) {
+        const hit = await tx.lineLink.findMany({ where: { companyId, parentId: u.parentId, childId: u.childId, op: { not: "UNLINK" } }, select: { groupId: true } });
+        if (hit.length) await tx.lineLink.deleteMany({ where: { companyId, groupId: { in: hit.map((h) => h.groupId) } } });
+        if (!(await tx.lineLink.findFirst({ where: { companyId, parentId: u.parentId, childId: u.childId, op: "UNLINK" } })))
+          await tx.lineLink.create({ data: { companyId, groupId: randomUUID(), parentId: u.parentId, childId: u.childId, op: "UNLINK", sign: 1, source: "MANUAL", origin: u.origin.slice(0, 300) } });
+      }
       const old = await tx.lineLink.findMany({ where: { companyId } });
       const unlinked = new Set(old.filter((l) => l.op === "UNLINK").map((l) => `${l.parentId}|${l.childId}`));
       const kept = old.filter((l) => l.op !== "UNLINK" && !replace.includes(l.source as LinkSource));
@@ -940,13 +1116,57 @@ export async function saveBusinessMap(companyId: string, userId: string, opts: {
       if (close.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: close } }, data: { status: "RESOLVED", resolvedAt: new Date() } });
       const n = report.links;
       await audit(tx, companyId, userId, [
-        { note: `Business map saved: ${n.FORMULA} formula, ${n.LAYOUT} label and ${n.AI} AI links${n.MANUAL ? `, ${n.MANUAL} set by the team` : ""}; ${report.issues} ${report.issues === 1 ? "line" : "lines"} to check` },
+        { note: `Business map saved: ${n.FORMULA} formula, ${n.LAYOUT} label, ${n.FIGURES} figure and ${n.AI} AI links${n.MANUAL ? `, ${n.MANUAL} set by the team` : ""}; ${report.issues} ${report.issues === 1 ? "line" : "lines"} to check` },
       ]);
     },
     { timeout: 120_000 },
   );
   report.failed = m.failed.length;
   return { report, map: m };
+}
+
+/**
+ * The sums the figures prove, saved alone (SPEC §15.18, rollout of 2026-12-04): links only. No line is added, joined or
+ * renamed, no figure or reading is changed, no issue opened, no AI call; the links already saved (formula, labels, AI,
+ * the team's) stay as they are. Old FIGURES links are replaced; a set any saved link already makes, or one a person
+ * unlinked, is left out. Never logs figures or labels.
+ */
+export async function saveFigureLinks(companyId: string, userId: string): Promise<{ saved: number; skipped: number; ambiguous: number }> {
+  const m = await buildBusinessMap(companyId, { ai: false });
+  const found = m.kept.filter((c) => c.source === "FIGURES" && c.op === "SUM");
+  let saved = 0;
+  let skipped = 0;
+  await db.$transaction(
+    async (tx) => {
+      const old = await tx.lineLink.findMany({ where: { companyId } });
+      const unlinked = new Set(old.filter((l) => l.op === "UNLINK").map((l) => `${l.parentId}|${l.childId}`));
+      const groups = new Map<string, { op: string; parentId: string; children: { lineId: string; sign: number }[] }>();
+      for (const l of old.filter((x) => x.op !== "UNLINK" && x.source !== "FIGURES")) {
+        const g = groups.get(l.groupId) ?? { op: l.op, parentId: l.parentId, children: [] };
+        g.children.push({ lineId: l.childId, sign: l.sign });
+        groups.set(l.groupId, g);
+      }
+      const have = new Set([...groups.values()].map((g) => linkKey(g.op, g.parentId, g.children)));
+      await tx.lineLink.deleteMany({ where: { companyId, source: "FIGURES" } });
+      const rows: Prisma.LineLinkCreateManyInput[] = [];
+      for (const c of found) {
+        const key = linkKey(c.op, c.parentId, c.children);
+        if (have.has(key) || c.children.some((x) => unlinked.has(`${c.parentId}|${x.lineId}`))) {
+          skipped++;
+          continue;
+        }
+        have.add(key);
+        const groupId = randomUUID();
+        for (const x of c.children)
+          rows.push({ companyId, groupId, parentId: c.parentId, childId: x.lineId, op: "SUM", sign: x.sign, source: "FIGURES", driverKind: null, origin: c.from.slice(0, 300), verifiedPeriods: c.proof?.ties ?? 0, worstGap: c.proof?.worstGap ?? null });
+        saved++;
+      }
+      if (rows.length) await tx.lineLink.createMany({ data: rows });
+      await audit(tx, companyId, userId, [{ note: `Business map: ${saved} ${saved === 1 ? "sum" : "sums"} the figures prove saved as links (no figure changed)` }]);
+    },
+    { timeout: 120_000 },
+  );
+  return { saved, skipped, ambiguous: m.ambiguous.length };
 }
 
 /**

@@ -235,6 +235,8 @@ describe("the files' own P&L lines placed by their names (Theater, 2026-12-03)",
     const m = rows.find((r) => r.id === "gpp");
     expect(m?.cells[0]?.value).toBeCloseTo((9.8 / 15) * 100);
     expect(m?.cells[0]?.how).toBe("Worked out from the two lines");
-    expect(m?.cells[2]?.value).toBe(58.1);
+    // The file's 58.1% is 1.9 points off the lines shown (60%): the worked-out margin shows (review of 2026-12-04, B2).
+    expect(m?.cells[2]?.value).toBeCloseTo(60);
+    expect(m?.cells[2]?.how).toMatch(/the file gives 58\.1%/);
   });
 });
