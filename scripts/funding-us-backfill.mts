@@ -3,6 +3,7 @@
 // reads them again. Form D needs SEC_USER_AGENT and makes no AI call; news is one model call per batch of headlines.
 //   npx tsx --conditions=react-server scripts/funding-us-backfill.mts            (dry run: what is left to read)
 //   npx tsx --conditions=react-server scripts/funding-us-backfill.mts --write    (reads and saves)
+//   ... --write --formd-only                                                      (Form D only: no AI cost)
 // Stops news reading once it has spent US$3. Prints counts and costs only: never headlines, filings or names.
 import "dotenv/config";
 import { aiUsage } from "../src/lib/ai/provider";
@@ -16,6 +17,7 @@ import { BACKFILL_WEEKS, backfillUsWeek, readFormD } from "../src/lib/funding/us
 
 const LIMIT_USD = 3;
 const write = process.argv.includes("--write");
+const formDOnly = process.argv.includes("--formd-only"); // skip news (the only part that costs money)
 const today = todayISO();
 const has = async (key: string) => !!(await db.appSetting.findUnique({ where: { key } }));
 
@@ -34,7 +36,7 @@ try {
     await ensureFundingTaxonomy();
     const t = await loadTaxonomy();
     let n = 0;
-    while (aiUsage.costUsd < LIMIT_USD && (await backfillUsWeek(today, t))) n++;
+    while (!formDOnly && aiUsage.costUsd < LIMIT_USD && (await backfillUsWeek(today, t))) n++;
     console.log(`News: ${n} weeks read, ${aiUsage.tokensIn + aiUsage.tokensOut} tokens, US$${aiUsage.costUsd.toFixed(3)}${aiUsage.costUsd >= LIMIT_USD ? " (stopped at the US$3 limit)" : ""}.`);
     let calls = 0;
     // Each call works on one day (up to 400 filings); a long day takes a few calls. Capped so a failing day can't loop.
