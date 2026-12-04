@@ -102,6 +102,14 @@ async function readFormDDay(date: string, today: string, t: Taxonomy): Promise<b
       if (!res.ok) throw Object.assign(new Error("sec_http"), { status: res.status });
       xml = await res.text();
     } catch (e) {
+      // 404/410: the SEC has no such document, and never will. Marked seen, or its day never finishes and every older
+      // day waits behind it (2026-12-04: one missing filing on 25 Nov held the whole window for 264 tries).
+      const status = (e as { status?: unknown }).status;
+      if (status === 404 || status === 410) {
+        dropped++;
+        await db.fundingSeen.createMany({ data: [{ url: `sec:${f.accession}` }], skipDuplicates: true });
+        continue;
+      }
       failed++;
       if (failed <= 3) console.error("[funding] form d doc failed", f.accession, errCode(e));
       continue; // not marked seen: tried again next tick
