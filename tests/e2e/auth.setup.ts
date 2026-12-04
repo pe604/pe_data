@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Client } from "pg";
 import { E2E_DB, E2E_DB_ENV } from "../../playwright.config";
 import { dbConfig, pgSsl } from "../../src/lib/db-config";
+import { isOtherSub, otherSub, SEED_TAXONOMY } from "../../src/lib/domain/fundingTaxonomy";
 import { madeUpRead, madeUpReadV1, type Stage } from "./madeUpRead";
 
 // Fresh test database for every run: migrate, wipe, and add the fixtures the tests use.
@@ -78,6 +79,57 @@ async function resetTestDb() {
     sectors: [{ name: "Consumer", headline: "Food leads consumer", text: "[[Kiran Foods]] took $12M." }],
   };
   await db.query(`insert into "FundingNote"(period, kind, data, model, unchecked) values ($1, 'MONTH', $2, 'anthropic/claude-opus-5.5', '{}')`, [month, JSON.stringify(column)]);
+  // Funding v2 (SPEC §15.16.1), made up: the seed sectors and sub-sectors (the wipe above removes the app's own),
+  // sub-sectors on the India rounds, US rounds over four months for the radar, a Form D filing and this month's changes.
+  for (const [i, s] of SEED_TAXONOMY.entries()) {
+    const sid = `e2e-fs-${s.slug}`;
+    await db.query(`insert into "FundingSector"(id, name, slug, icon, "order", locked) values ($1, $2, $3, $4, $5, $6)`, [sid, s.name, s.slug, s.icon, s.name === "Other" ? 1000 : i, s.name === "Other"]);
+    for (const [j, sub] of [...s.subs, otherSub(s.name)].entries()) {
+      await db.query(`insert into "FundingSubSector"(id, name, "sectorId", status, locked, "firstSeen", "createdBy") values ($1, $2, $3, 'ACTIVE', $4, '2026-01-01', 'SEED')`, [`${sid}-${j}`, sub, sid, isOtherSub(sub)]);
+    }
+  }
+  const monthsBack = (n: number) => {
+    const d = new Date(last);
+    d.setUTCMonth(d.getUTCMonth() - n);
+    return d.toISOString().slice(0, 7);
+  };
+  await db.query(`insert into "FundingSubSector"(id, name, "sectorId", status, locked, "firstSeen", "createdBy") values ('e2e-fs-new', 'Solid-state batteries', 'e2e-fs-en', 'NEW', false, $1::date, 'REVIEW')`, [`${month}-01`]);
+  for (const [id, sub] of [["e2e-fd-0", "Robotics and physical AI"], ["e2e-fd-1", "Food, beverage and nutrition"], ["e2e-fd-2", "Grid and T&D equipment"], ["e2e-fd-3", "Beauty and personal care"]]) {
+    await db.query(`update "FundingDeal" set "subSector" = $2 where id = $1`, [id, sub]);
+  }
+  type Us = [string, number | null, string, string, string, string, string | null, string | null, string, string, number];
+  const us: Us[] = [
+    // company, $M, round, stage, sector, sub-sector, India pull, India note, HQ, lead, months back
+    ["Ampvale Energy", 60, "Series B", "GROWTH", "Energy and power", "Batteries and storage", "HIGH", "Cell plants need parts Indian suppliers already make", "Austin, TX", "Fund Gamma", 0],
+    ["Cobaltine", 25, "Series A", "EARLY", "Energy and power", "Batteries and storage", "MEDIUM", "Chemistry needs nickel supply India lacks today", "Reno, NV", "Fund Delta", 0],
+    ["Gridnest", 18, "Series A", "EARLY", "Energy and power", "Batteries and storage", "HIGH", "Home storage fits rooftop solar growth in India", "Denver, CO", "Fund Gamma", 0],
+    ["Voltstack", null, "Seed", "SEED", "Energy and power", "Batteries and storage", "LOW", "Needs US utility contracts to work", "Boise, ID", "Fund Epsilon", 0],
+    ["Solidcell Labs", 30, "Series A", "EARLY", "Energy and power", "Solid-state batteries", "MEDIUM", "Early science, a licensing angle for Indian cell makers", "Boston, MA", "Fund Zeta", 0],
+    ["Copilotly", 45, "Series B", "GROWTH", "AI and enterprise software", "AI agents and copilots", "HIGH", "Agents for back offices, a large Indian services market", "San Francisco, CA", "Fund Eta", 0],
+    ["Ledgerbee", 12, "Seed", "SEED", "Fintech", "Payments", "LOW", "Built on US card networks", "New York, NY", "Fund Theta", 0],
+    ["Ampvale Energy", 20, "Series A", "EARLY", "Energy and power", "Batteries and storage", null, null, "Austin, TX", "Fund Gamma", 1],
+    ["Drydock Power", 15, "Seed", "SEED", "Energy and power", "Batteries and storage", null, null, "Tulsa, OK", "Fund Delta", 2],
+    ...[1, 2, 3].flatMap((m) => [0, 1, 2].map((k): Us => [`Paystream ${m}${k}`, 10, "Series A", "EARLY", "Fintech", "Payments", null, null, "Miami, FL", `Fund P${k}`, m])),
+  ];
+  for (const [i, [company, amt, round, stage, sector, sub, pull, note, hq, lead, back]] of us.entries()) {
+    await db.query(
+      `insert into "FundingDeal"(id, company, key, "amountUsdM", round, stage, kind, sector, "subSector", region, "indiaPull", "indiaNote", hq, origin, lead, investors, date, sources, "updatedAt")
+       values ($1, $2, $3, $4, $5, $6, 'EQUITY', $7, $8, 'US', $9, $10, $11, 'NEWS', $12, '{}', $13::date, $14, now())`,
+      [`e2e-us-${i}`, company, company.toLowerCase().replace(/[^a-z0-9]/g, ""), amt, round, stage, sector, sub, pull, note, hq, lead, `${monthsBack(back)}-${back === 3 ? "01" : String(5 + (i % 20)).padStart(2, "0")}`, JSON.stringify([{ outlet: "TechCrunch", url: `https://example.com/us/${i}` }])],
+    );
+  }
+  await db.query(
+    `insert into "FundingDeal"(id, company, key, "amountUsdM", round, stage, kind, sector, region, hq, origin, "secAccession", investors, date, sources, "updatedAt")
+     values ('e2e-us-formd', 'Brightloop Health', 'brightloophealth', 7.5, 'Filed, not announced', 'OTHER', 'EQUITY', 'Healthcare and life sciences', 'US', 'Boston, MA', 'FORM_D', '0009999999-26-000001', '{}', $1::date, $2, now())`,
+    [`${month}-18`, JSON.stringify([{ outlet: "SEC Form D", url: "https://www.sec.gov/" }])],
+  );
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  await db.query(
+    `insert into "FundingTaxonomyChange"(id, month, kind, "from", "to", "roundsMoved", reason, "appliedAt") values
+       ('e2e-chg-add', $1, 'ADD', '{"Other in energy and power"}', '{"Solid-state batteries"}', 5, '5 rounds in 60 days sat in Other in energy and power.', now()),
+       ('e2e-chg-prop', $1, 'SECTOR_PROPOSAL', '{"SPLIT","AI and enterprise software"}', '{}', 0, 'AI and enterprise software was over 30% of rounds for 3 months.', null)`,
+    [thisMonth],
+  );
   // Thesis (SPEC §17): a made-up version, never the real seed. Voltaris and Mokobara sit in the grid theme.
   await db.query(`insert into "ThesisVersion"(version, label, note) values (1, '1.0', 'Test thesis')`);
   const theme = (name: string, status: string, d: Record<string, unknown> = {}) => ({

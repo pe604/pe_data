@@ -16,7 +16,7 @@ import { fmtDate } from "@/lib/domain/dates";
 import { FILED_ROUND } from "@/lib/domain/formD";
 import { change, DEAL_KINDS, INR_PER_USD, linkPieces, money, periodRange, periodStats, sectorInfo, shortDate, type FundingDealItem, type PeriodStats, type SectorStat } from "@/lib/domain/funding";
 import { echoLine, largestThemes, radarTiles, SIGNAL_LABEL, themeMomentum, type ThemeRow } from "@/lib/domain/fundingRadar";
-import { BUSINESS_MODELS, INDIA_PULL_LABEL, isOtherSub, SORT_LABELS, sortRounds, subKey, type IndiaPull, type Region, type SortMode } from "@/lib/domain/fundingTaxonomy";
+import { BUSINESS_MODELS, INDIA_PULL_LABEL, isOtherSub, LEGACY_SECTORS, SORT_LABELS, sortRounds, subKey, type IndiaPull, type Region, type SortMode } from "@/lib/domain/fundingTaxonomy";
 import { useToast } from "../ui/toast";
 
 /** A share of the money: "<1%" rather than "0%" for a small one. */
@@ -889,7 +889,8 @@ function SectorPanel({
   onSettle: (id: string, accept: boolean) => void;
 }) {
   // (read-only in the funding-only deployment: no Edit or Leave out)
-  const take = data.column?.sectors.find((t) => t.name === x.name);
+  // A month's column written before SPEC §15.16.1 names its sectors the old way.
+  const take = data.column?.sectors.find((t) => t.name === x.name || LEGACY_SECTORS[t.name] === x.name);
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;

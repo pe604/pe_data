@@ -984,7 +984,7 @@ button.ev-check-tag:hover{border-color:var(--gold)}
 .fd-pstats{display:flex;gap:24px;margin-top:14px;font-size:13px;flex-wrap:wrap;color:var(--ink-2)}
 .fd-pstats b{font-size:18px;display:block;color:var(--ink)}
 .fd-close{border:1px solid var(--rule);background:var(--surface);border-radius:999px;height:36px;padding:0 14px;font-size:13px;flex:none}
-.fd-box{overflow-x:auto;padding:4px 26px 14px}
+.fd-box{overflow-x:auto;padding:4px 26px 14px;position:relative}
 .fd-table{border-collapse:collapse;width:100%;min-width:900px;font-size:13.5px}
 .fd-table th{font-size:12px;font-weight:600;color:var(--muted);text-align:left;padding:12px 12px 10px 0;border-bottom:1px solid var(--rule)}
 .fd-table td{padding:11px 12px 11px 0;border-bottom:1px solid var(--rule-2);vertical-align:top;color:var(--ink-2)}
@@ -1647,7 +1647,7 @@ table.grid{min-width:1240px}
   .fd-flag{width:40px;height:40px}
   .fd-search{width:100%;height:40px}
   .fd-changes{padding:12px 16px}
-  .fd-changes summary,.fd-filed summary{min-height:40px;display:flex;align-items:center}
+  .fd-changes summary,.fd-filed summary{min-height:40px;display:flex;align-items:center;flex-wrap:wrap;column-gap:6px}
   .fd-filed summary{padding:0 16px}
   .fd-pad{padding:16px}
   .fd-group-h{margin:12px 16px 0}

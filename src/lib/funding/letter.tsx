@@ -4,6 +4,7 @@ import path from "node:path";
 import { Document, Font, Link, Page, Path, StyleSheet, Svg, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import { fmtDate } from "@/lib/domain/dates";
 import { change, linkPieces, money, plain, sectorInfo, shortDate, type FundingDealItem, type PeriodStats } from "@/lib/domain/funding";
+import { LEGACY_SECTORS } from "@/lib/domain/fundingTaxonomy";
 import type { LetterData } from "./letterData";
 
 // The funding letter as a PDF (SPEC §15.16): an LP-style letter with a cover, the editor's letter, charts, sector
@@ -358,7 +359,7 @@ function Sectors({ d, urlFor }: { d: LetterData; urlFor: (n: string) => string |
       <Text style={s.h2}>The editor&apos;s take on each sector</Text>
       <Text style={s.h2sub}>Ranked by money raised.</Text>
       {d.stats.sectors.map((x) => {
-        const take = takes.find((t) => t.name === x.name);
+        const take = takes.find((t) => t.name === x.name || LEGACY_SECTORS[t.name] === x.name);
         const top = x.deals.filter((r) => r.amountUsdM != null).slice(0, 3);
         const col = sectorColour(x.name);
         return (

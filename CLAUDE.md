@@ -39,6 +39,8 @@ npx tsx --conditions=react-server scripts/users.mts list|add <email> "<Name>" [a
 npm run verify:export           # checks the Excel export formatting
 ```
 
+**Local test database (E2E).** The RDS user can't create databases, so `E2E_DATABASE_URL` points to a local Postgres (`embedded-postgres`, no admin rights) in `%LOCALAPPDATA%\halo-e2e-pg`, outside the repo. Start it before `npm run test:e2e` and leave it running: `node "$env:LOCALAPPDATA\halo-e2e-pg\start.mjs"` (Ctrl+C stops it). On first run it creates the UTF8 cluster, a random password in `password.txt` and `halo_test`. `.env` needs `E2E_DB_SSL=disable` for it.
+
 On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Programs\nodejs` and `...\mingit\cmd`; prefix shell commands with `$env:Path="$env:LOCALAPPDATA\Programs\nodejs;$env:LOCALAPPDATA\Programs\mingit\cmd;$env:Path"` if they aren't found.
 
 **Prisma 7:** generator `prisma-client` outputs to `src/generated/prisma` (git-ignored, regenerated on `npm install`); the DB URL lives in `prisma.config.ts`; the client uses the `@prisma/adapter-pg` driver adapter (`src/lib/db.ts`).
