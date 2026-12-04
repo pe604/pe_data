@@ -12,8 +12,12 @@ export const DEFAULT_READ_MODEL = "anthropic/claude-sonnet-5.5";
 /** The read's model: OPENROUTER_READ_MODEL when set, else Sonnet. */
 export const readModelFor = (override: string | undefined | null) => override?.trim() || DEFAULT_READ_MODEL;
 
-/** Shown as the read's author ("Read by the dashboard's AI on 3 Dec 2026"). */
-export const AUTO_READ_AUTHOR = "the dashboard's AI";
+/** An automatic read's author, shown on its author line, the Read tab and History (the team, 2026-12-04). */
+export const AUTO_READ_AUTHOR = "Auto read (unreviewed)";
+/** The author the first four automatic reads (2026-12-03) were stored with, before the label above. */
+export const LEGACY_AUTO_READ_AUTHOR = "the dashboard's AI";
+/** The History note when an automatic read loads: the label, the model that wrote it and the AI view. */
+export const autoReadNote = (model: string, stageLabel: string) => `${AUTO_READ_AUTHOR}, ${model}: AI view ${stageLabel}`;
 
 /**
  * What the web searches may use (SPEC §17.6, "nothing confidential leaves"): the company's name and the sector and
@@ -145,4 +149,4 @@ export function settleAutoRead(
 }
 
 /** The read is the dashboard's own (an automatic read), by its author. */
-export const isAutoRead = (read: Pick<Read, "author">) => read.author === AUTO_READ_AUTHOR;
+export const isAutoRead = (read: Pick<Read, "author">) => read.author === AUTO_READ_AUTHOR || read.author === LEGACY_AUTO_READ_AUTHOR;

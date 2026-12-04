@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
+import { isAutoRead } from "@/lib/domain/autoRead";
 import { isViewStage, MIN_REASON, shownRead, storedAnyZ, type ShownRead, type StoredAny, type ViewStage } from "@/lib/domain/read";
 import type { CompanyRow } from "@/lib/domain/types";
 import { run, UserError } from "@/lib/server/action";
@@ -30,6 +31,8 @@ export interface EarlierRead {
   readAt: string;
   /** The AI view, or null for a read in the earlier format */
   stage: ViewStage | null;
+  /** An automatic read (SPEC §17.14): shown as "Auto read (unreviewed)" */
+  auto: boolean;
   loadedBy: string;
   loadedAt: string;
 }
@@ -57,7 +60,7 @@ export async function getReadDetail(companyId: string) {
       where: { id: cid },
       select: {
         activeRead: { include: { loadedBy: { select: { name: true } } } },
-        reads: { orderBy: { loadedAt: "desc" }, select: { id: true, readAt: true, stage: true, loadedAt: true, loadedBy: { select: { name: true } } } },
+        reads: { orderBy: { loadedAt: "desc" }, select: { id: true, readAt: true, stage: true, author: true, loadedAt: true, loadedBy: { select: { name: true } } } },
       },
     });
     if (!c) throw new UserError("That company no longer exists. Reload the page.");
@@ -66,7 +69,7 @@ export async function getReadDetail(companyId: string) {
       active: c.activeRead ? await view(c.activeRead) : null,
       earlier: c.reads
         .filter((r) => r.id !== c.activeRead?.id)
-        .map((r) => ({ id: r.id, readAt: r.readAt.toISOString().slice(0, 10), stage: isViewStage(r.stage) ? r.stage : null, loadedBy: r.loadedBy.name, loadedAt: r.loadedAt.toISOString() })),
+        .map((r) => ({ id: r.id, readAt: r.readAt.toISOString().slice(0, 10), stage: isViewStage(r.stage) ? r.stage : null, auto: isAutoRead({ author: r.author }), loadedBy: r.loadedBy.name, loadedAt: r.loadedAt.toISOString() })),
       principles: Object.fromEntries(rows.flatMap((r) => (r.kind === "PRINCIPLE" ? [[r.code, r.data.text]] : []))),
     };
   });

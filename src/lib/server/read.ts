@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
+import { autoReadNote } from "@/lib/domain/autoRead";
 import { AUTO_PRIORITY_NOTE, autoPriority, canonicalRead, parseRead, readCompany, sameCompanyName, storedAnyZ, VIEW_STAGE_LABELS, type Read, type ReadContext, type Reason, type StoredAny, type StoredRead } from "@/lib/domain/read";
 import { companyThemes, themeOptions } from "@/lib/domain/thesis";
 import type { Prisma } from "@/generated/prisma/client";
@@ -57,6 +58,8 @@ export async function loadRead(
     companyId?: string;
     /** False for the automatic read: it never sets a priority (§17.9). */
     setPriority?: boolean;
+    /** The automatic read: the model that wrote it, named in the History note (§17.14). */
+    autoModel?: string;
   } = {},
 ): Promise<LoadedRead> {
   const ctx = ctxIn ?? (await readContext());
@@ -128,7 +131,7 @@ export async function loadRead(
       data: { activeReadId: id, ...(theme !== undefined ? { themeCode: theme } : {}), ...(priority !== null ? { priority } : {}) },
     });
     await audit(tx, companyId, actorId, [
-      { note: `${opts.setPriority === false ? "Automatic read" : "Read loaded"}: AI view ${VIEW_STAGE_LABELS[read.view.stage]}${priority !== null ? `. ${AUTO_PRIORITY_NOTE}` : ""}` },
+      { note: `${opts.autoModel ? autoReadNote(opts.autoModel, VIEW_STAGE_LABELS[read.view.stage]) : `Read loaded: AI view ${VIEW_STAGE_LABELS[read.view.stage]}`}${priority !== null ? `. ${AUTO_PRIORITY_NOTE}` : ""}` },
       ...(theme !== undefined ? [{ field: "theme", from: ctx.themeName(c.themeCode), to: ctx.themeName(theme) }] : []),
       ...(priority !== null ? [{ field: "priority", from: fmtPriority(c.priority), to: fmtPriority(priority) }] : []),
     ]);

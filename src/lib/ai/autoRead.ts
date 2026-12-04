@@ -1,7 +1,7 @@
 import "server-only";
 import { systemUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { numberSources, readJsonSchema, readModelFor, searchQueries, settleAutoRead, type FoundSource, type PublicFacts } from "@/lib/domain/autoRead";
+import { AUTO_READ_AUTHOR, numberSources, readJsonSchema, readModelFor, searchQueries, settleAutoRead, type FoundSource, type PublicFacts } from "@/lib/domain/autoRead";
 import { todayISO } from "@/lib/domain/dates";
 import { BUSINESS_TYPES, FACTOR_KEYS, FACTOR_QUESTIONS, parseRead, type Reason } from "@/lib/domain/read";
 import { companyThemes, themeOptions } from "@/lib/domain/thesis";
@@ -186,19 +186,19 @@ export async function writeAutoRead(companyId: string): Promise<AutoReadResult> 
     }
     if (!checked.ok) {
       console.warn("[auto-read] refused", companyId, checked.reasons.map((r) => r.code).join(","));
-      return fail("refused", `Automatic read not loaded: it failed the checks (${[...new Set(checked.reasons.map((r) => r.code))].join(", ")})`);
+      return fail("refused", `${AUTO_READ_AUTHOR}, ${READ_MODEL}: not loaded, it failed the checks (${[...new Set(checked.reasons.map((r) => r.code))].join(", ")})`);
     }
-    const loaded = await loadRead(read, actor.id, ctx, { companyId, setPriority: false });
+    const loaded = await loadRead(read, actor.id, ctx, { companyId, setPriority: false, autoModel: READ_MODEL });
     console.log("[auto-read] loaded", companyId, loaded.id, "sources", sources.length, "cost", cost());
     return { ok: true, readId: loaded.id, sources: sources.length, costUsd: cost() };
   } catch (e) {
     if (e instanceof ReadModelError) {
       console.error("[auto-read] read model failed", companyId, READ_MODEL, e.code);
-      return fail("model_failed", `Automatic read failed: ${READ_MODEL} did not write it (${e.code}). No other model was tried; the deal stays on the waiting list for a read`);
+      return fail("model_failed", `${AUTO_READ_AUTHOR}, ${READ_MODEL}: failed, the model did not write it (${e.code}). No other model was tried; the deal stays on the waiting list for a read`);
     }
     const code = (e as { code?: string })?.code ?? (e as { status?: number })?.status ?? (e as Error)?.name;
     console.error("[auto-read] failed", companyId, code);
-    return fail("failed", "Automatic read failed: the deal stays on the waiting list for a read");
+    return fail("failed", `${AUTO_READ_AUTHOR}, ${READ_MODEL}: failed, the deal stays on the waiting list for a read`);
   }
 }
 

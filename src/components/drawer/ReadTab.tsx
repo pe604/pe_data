@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { checkSweetSpot, getEarlierRead, getReadDetail, type ReadDetail, type ReadView } from "@/actions/read";
+import { AUTO_READ_AUTHOR, isAutoRead } from "@/lib/domain/autoRead";
 import { fmtDate } from "@/lib/domain/dates";
 import {
   BUSINESS_TYPE_LABELS,
@@ -212,6 +213,13 @@ export function ReadTab({ c }: { c: CompanyRow }) {
             Back to the current read
           </button>
         </div>
+      )}
+
+      {/* An automatic read says so first (SPEC §17.14): no person has reviewed it */}
+      {isAutoRead(r) && (
+        <p className="rd-auto" role="note">
+          {AUTO_READ_AUTHOR}
+        </p>
       )}
 
       {/* 1. The AI view, the team's priority beside it, why, and the reasons */}
@@ -439,7 +447,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
       {/* 12. Footer: who read it, Load a read, Earlier reads */}
       <footer className="fit-foot">
         <span className="hint">
-          Read by {r.author} on {fmtDate(r.readAt)}, thesis version {shown.thesisLabel}
+          {isAutoRead(r) ? AUTO_READ_AUTHOR : `Read by ${r.author}`} on {fmtDate(r.readAt)}, thesis version {shown.thesisLabel}
           {r.deckFile ? `, from ${r.deckFile}` : ""}
         </span>
         {!isEarlier && <LoadRead onLoaded={load} />}
@@ -461,6 +469,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
                 >
                   {fmtDate(e.readAt)}: {e.stage ? `AI view ${VIEW_STAGE_LABELS[e.stage]}` : "Earlier format"}
                 </button>{" "}
+                {e.auto && <span className="hint">{AUTO_READ_AUTHOR}, </span>}
                 <span className="hint">loaded by {e.loadedBy} on {fmtDate(e.loadedAt.slice(0, 10))}</span>
               </li>
             ))}

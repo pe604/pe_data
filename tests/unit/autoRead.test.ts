@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUTO_READ_AUTHOR, DEFAULT_READ_MODEL, numberSources, readJsonSchema, readModelFor, searchQueries, settleAutoRead } from "@/lib/domain/autoRead";
+import { AUTO_READ_AUTHOR, autoReadNote, DEFAULT_READ_MODEL, isAutoRead, numberSources, readJsonSchema, readModelFor, searchQueries, settleAutoRead } from "@/lib/domain/autoRead";
 import { rejectsTemperature } from "@/lib/domain/aiModels";
 
 // SPEC §17.14. Made-up company and sources only: never a real deck or read.
@@ -119,5 +119,16 @@ describe("the read's model (2026-12-04)", () => {
     expect(rejectsTemperature(DEFAULT_READ_MODEL)).toBe(true);
     expect(rejectsTemperature("anthropic/claude-opus-5.5")).toBe(true);
     expect(rejectsTemperature("google/gemini-3.5-flash")).toBe(false);
+  });
+});
+describe("auto read label (2026-12-04)", () => {
+  it("names an automatic read as unreviewed, the old author included", () => {
+    expect(AUTO_READ_AUTHOR).toBe("Auto read (unreviewed)");
+    expect(isAutoRead({ author: "Auto read (unreviewed)" })).toBe(true);
+    expect(isAutoRead({ author: "the dashboard's AI" })).toBe(true);
+    expect(isAutoRead({ author: "Claude, for the PE team" })).toBe(false);
+  });
+  it("puts the model in the History note", () => {
+    expect(autoReadNote("anthropic/claude-sonnet-5.5", "High")).toBe("Auto read (unreviewed), anthropic/claude-sonnet-5.5: AI view High");
   });
 });
