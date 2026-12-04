@@ -39,6 +39,8 @@ npx tsx --conditions=react-server scripts/users.mts list|add <email> "<Name>" [a
 npm run verify:export           # checks the Excel export formatting
 ```
 
+**Local test database (E2E).** The RDS user can't create databases, so `E2E_DATABASE_URL` points to a local Postgres (`embedded-postgres`, no admin rights) in `%LOCALAPPDATA%\halo-e2e-pg`, outside the repo. Start it before `npm run test:e2e` and leave it running: `node "$env:LOCALAPPDATA\halo-e2e-pg\start.mjs"` (Ctrl+C stops it). On first run it creates the UTF8 cluster, a random password in `password.txt` and `halo_test`. `.env` needs `E2E_DB_SSL=disable` for it.
+
 On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Programs\nodejs` and `...\mingit\cmd`; prefix shell commands with `$env:Path="$env:LOCALAPPDATA\Programs\nodejs;$env:LOCALAPPDATA\Programs\mingit\cmd;$env:Path"` if they aren't found.
 
 **Prisma 7:** generator `prisma-client` outputs to `src/generated/prisma` (git-ignored, regenerated on `npm install`); the DB URL lives in `prisma.config.ts`; the client uses the `@prisma/adapter-pg` driver adapter (`src/lib/db.ts`).
@@ -84,7 +86,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 │       ├── whatsapp/               # Evolution API client + intake poller (SPEC §14); idle reminders, assignment and team-head messages (§15.7–15.9)
 │       ├── news/                   # portfolio news agent (§15.10): Google News + LinkedIn via Apify, AI filter (ai/news.ts), WhatsApp alerts; pure helpers in domain/news.ts
 │       ├── events/                 # events tracker (§15.14): starting list, weekly scan (Google News, LinkedIn via Apify, listing sites; keyword check before AI); pure helpers in domain/events.ts and domain/eventListings.ts
-│       ├── funding/                # funding tab (§15.16): news read twice a day, deals merged, Opus column and weekly note, WhatsApp; pure helpers in domain/funding.ts
+│       ├── funding/                # funding tab (§15.16): news read twice a day, deals merged, Opus column and weekly note, WhatsApp (India only); us.ts (US news + SEC Form D, SEC_USER_AGENT), taxonomy.ts (sectors and sub-sectors in the DB, monthly review, §15.16.1); pure helpers in domain/funding.ts and domain/fundingTaxonomy.ts
 │       ├── domain/                 # pure, client-safe: constants, dates, names, view (filter/sort/URL), onedrive, types, thesis.ts and read.ts (SPEC §17)
 │       ├── server/                 # row loading/serialising, audit(), action wrapper, upload sniffing, HTTP errors; read.ts (loadRead, SPEC §17.11)
 │       └── excel/                  # export workbook builder

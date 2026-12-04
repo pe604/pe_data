@@ -1,31 +1,26 @@
 // Funding tracker (SPEC §15.16): pure helpers shared by the collector, the AI writer, WhatsApp and the Funding tab.
-// No React or Prisma here, so it can be unit-tested.
+// No React or Prisma here, so it can be unit-tested. Sectors live in the database (§15.16.1, domain/fundingTaxonomy.ts).
+import { LEGACY_SECTORS, OTHER, SEED_TAXONOMY, type Region } from "./fundingTaxonomy";
 
 /** Rupees per US dollar for converting crore figures. Stated on the page. */
 export const INR_PER_USD = 90;
 
-/** Sectors in display order; `slug` picks the tile colour (globals.css .fd-c-<slug>) and `icon` is an SVG path. */
-export const FUNDING_SECTORS = [
-  { name: "AI and software", slug: "ai", icon: "M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z" },
-  { name: "Fintech", slug: "fin", icon: "M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18" },
-  { name: "Consumer", slug: "con", icon: "M6 8h12l1 13H5L6 8zM9 8V6a3 3 0 0 1 6 0v2" },
-  { name: "Healthcare", slug: "hc", icon: "M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z" },
-  { name: "Energy transition", slug: "en", icon: "M13 3L5 13h6l-1 8 8-10h-6l1-8z" },
-  { name: "Mobility and EV", slug: "ev", icon: "M5 16l1.5-6a2 2 0 0 1 1.9-1.5h7.2a2 2 0 0 1 1.9 1.5L19 16M4 16h16v3H4zM7 19v1M17 19v1" },
-  { name: "Deep tech and space", slug: "dt", icon: "M5 19l3-1 1-3M14 4c3-1 5-1 6 0 1 1 1 3 0 6l-7 7-6-6 7-7zM15 9h.01" },
-  { name: "Defence", slug: "def", icon: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z" },
-  { name: "Manufacturing and industrials", slug: "mfg", icon: "M3 21V9l6 4V9l6 4V5h6v16H3zM7 17h2M12 17h2M17 17h1" },
-  { name: "Logistics", slug: "log", icon: "M2 7h12v10H2zM14 10h4l3 3v4h-7zM6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" },
-  { name: "Agritech", slug: "agri", icon: "M12 21V11M12 11c0-4 3-7 8-7 0 5-3 7-8 7zM12 14c0-3-2.5-5-7-5 0 4 2.5 5 7 5z" },
-  { name: "Edtech", slug: "edu", icon: "M2 9l10-5 10 5-10 5-10-5zM6 11v5c3 2 9 2 12 0v-5" },
-  { name: "Real estate and proptech", slug: "re", icon: "M5 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M15 10h3a1 1 0 0 1 1 1v10M3 21h18M9 8h2M9 12h2M9 16h2" },
-  { name: "Media and gaming", slug: "med", icon: "M7 8h10a4 4 0 0 1 4 4v3a2 2 0 0 1-3.5 1.3L15 14H9l-2.5 2.3A2 2 0 0 1 3 15v-3a4 4 0 0 1 4-4zM8 10v3M6.5 11.5h3M15.5 11.5h.01M17.5 10h.01" },
-  { name: "Other", slug: "oth", icon: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" },
-] as const;
-export type FundingSector = (typeof FUNDING_SECTORS)[number]["name"];
-export const FUNDING_SECTOR_NAMES = FUNDING_SECTORS.map((s) => s.name) as unknown as readonly [FundingSector, ...FundingSector[]];
-export const sectorInfo = (name: string) => FUNDING_SECTORS.find((s) => s.name === name) ?? FUNDING_SECTORS[FUNDING_SECTORS.length - 1];
-export const asSector = (name: string): FundingSector => sectorInfo(name).name;
+/** A sector's colour token and icon, as the client sees it. */
+export interface SectorLook {
+  name: string;
+  slug: string;
+  icon: string;
+}
+/**
+ * The look of a sector: from the given list (the database's), else the seed list (old names map), else "Other".
+ * `slug` picks the colour (globals.css .fd-c-<slug>).
+ */
+export function sectorInfo(name: string, list: SectorLook[] = []): SectorLook {
+  const seed = (n: string) => SEED_TAXONOMY.find((s) => s.name === n);
+  const other = seed(OTHER) ?? { name: OTHER, slug: "oth", icon: "" };
+  const hit = list.find((s) => s.name === name) ?? seed(name) ?? seed(LEGACY_SECTORS[name] ?? "");
+  return hit ? { name, slug: hit.slug, icon: hit.icon } : { name, slug: other.slug, icon: other.icon };
+}
 
 export const DEAL_KINDS = ["EQUITY", "DEBT", "ACQUISITION"] as const;
 export type DealKind = (typeof DEAL_KINDS)[number];
@@ -143,7 +138,20 @@ export interface FundingDealItem {
   round: string;
   stage: Stage;
   kind: DealKind;
-  sector: FundingSector;
+  /** The current sector name (old and merged names already mapped) */
+  sector: string;
+  /** The current sub-sector, null until tagged */
+  subSector: string | null;
+  businessModel: string | null;
+  region: Region;
+  indiaPull: string | null;
+  indiaNote: string | null;
+  hq: string | null;
+  /** NEWS, FORM_D or BOTH */
+  origin: string;
+  edited: boolean;
+  /** A re-tag waiting for a person to accept (edited rounds only) */
+  suggestion: { sector: string; subSector: string | null; businessModel: string | null } | null;
   what: string | null;
   lead: string | null;
   investors: string[];
@@ -182,14 +190,17 @@ export const SIZE_BANDS: [string, number, number][] = [
 const investorKey = (s: string) => s.toLowerCase().replace(/\b(india|capital|partners|ventures|venture|fund|management|advisors|the)\b/g, "").replace(/[^a-z0-9]/g, "");
 
 export interface SectorStat {
-  name: FundingSector;
+  name: string;
   slug: string;
   amount: number;
   count: number;
   median: number | null;
   share: number;
   deals: FundingDealItem[];
+  /** Its sub-sectors by rounds ("Other in" last; untagged rounds as "Not tagged yet") */
+  subs: { name: string; count: number; amount: number }[];
 }
+export const UNTAGGED = "Not tagged yet";
 export interface PeriodStats {
   total: number;
   count: number;
@@ -205,19 +216,38 @@ export interface PeriodStats {
   investors: { name: string; amount: number; count: number }[];
 }
 
-/** Figures for a set of deals. Only visible equity counts. */
-export function periodStats(all: FundingDealItem[]): PeriodStats {
+/** Figures for a set of deals. Only visible equity counts. `looks` gives each sector its colour (the database's list). */
+export function periodStats(all: FundingDealItem[], looks: SectorLook[] = []): PeriodStats {
   const deals = all.filter((d) => d.kind === "EQUITY" && !d.hidden);
   const known = deals.flatMap((d) => (d.amountUsdM == null ? [] : [d.amountUsdM]));
   const total = sum(deals);
   const share = (u: number) => (total ? Math.round((u / total) * 1000) / 10 : 0);
-  const sectors = FUNDING_SECTORS.map((s): SectorStat => {
-    const ds = deals.filter((d) => d.sector === s.name).sort((a, b) => (b.amountUsdM ?? -1) - (a.amountUsdM ?? -1) || a.company.localeCompare(b.company));
-    const amount = sum(ds);
-    return { name: s.name, slug: s.slug, amount, count: ds.length, median: median(ds.flatMap((d) => (d.amountUsdM == null ? [] : [d.amountUsdM]))), share: share(amount), deals: ds };
-  })
-    .filter((s) => s.count > 0)
-    .sort((a, b) => Number(a.name === "Other") - Number(b.name === "Other") || b.amount - a.amount || b.count - a.count);
+  const names = [...new Set(deals.map((d) => d.sector))];
+  const sectors = names
+    .map((name): SectorStat => {
+      const ds = deals.filter((d) => d.sector === name).sort((a, b) => (b.amountUsdM ?? -1) - (a.amountUsdM ?? -1) || a.company.localeCompare(b.company));
+      const amount = sum(ds);
+      const subs = new Map<string, { name: string; count: number; amount: number }>();
+      for (const d of ds) {
+        const n = d.subSector ?? UNTAGGED;
+        const e = subs.get(n) ?? { name: n, count: 0, amount: 0 };
+        e.count++;
+        e.amount = Math.round((e.amount + (d.amountUsdM ?? 0)) * 10) / 10;
+        subs.set(n, e);
+      }
+      const late = (n: string) => Number(n === UNTAGGED) * 2 + Number(n === OTHER || n.startsWith("Other in "));
+      return {
+        name,
+        slug: sectorInfo(name, looks).slug,
+        amount,
+        count: ds.length,
+        median: median(ds.flatMap((d) => (d.amountUsdM == null ? [] : [d.amountUsdM]))),
+        share: share(amount),
+        deals: ds,
+        subs: [...subs.values()].sort((a, b) => late(a.name) - late(b.name) || b.count - a.count || b.amount - a.amount),
+      };
+    })
+    .sort((a, b) => Number(a.name === OTHER) - Number(b.name === OTHER) || b.amount - a.amount || b.count - a.count);
   const growth = deals.filter((d) => d.stage === "GROWTH" || d.stage === "LATE");
   const inv = new Map<string, { name: string; amount: number; count: number }>();
   for (const d of deals) {
@@ -358,11 +388,15 @@ export const weekTexts = (n: FundingWeekNote) => [n.headline, ...n.body, ...n.hi
 /** Outlets searched on Google News (each with the search words below). */
 export const FUNDING_SITES = ["entrackr.com", "inc42.com", "vccircle.com", "livemint.com", "yourstory.com", "economictimes.indiatimes.com"];
 export const FUNDING_TERMS = ["raises", "funding round", "secures OR bags Series", "acquires stake PE"];
+/** US outlets and words (SPEC §15.16.1). */
+export const US_FUNDING_SITES = ["axios.com", "news.crunchbase.com", "techcrunch.com", "fortune.com", "finsmes.com", "businesswire.com", "prnewswire.com", "geekwire.com"];
+export const US_FUNDING_TERMS = ["raises", "funding round", '"Series A" OR "Series B" OR "seed round"', "growth equity"];
 
+const NEWS_LOCALE: Record<Region, string> = { IN: "hl=en-IN&gl=IN&ceid=IN:en", US: "hl=en-US&gl=US&ceid=US:en" };
 /** Google News search for one outlet and term, either the last `days` or a date window. */
-export function fundingNewsUrl(site: string, term: string, w: { days: number } | { after: string; before: string }): string {
+export function fundingNewsUrl(site: string, term: string, w: { days: number } | { after: string; before: string }, region: Region = "IN"): string {
   const when = "days" in w ? `when:${w.days}d` : `after:${w.after} before:${w.before}`;
-  return `https://news.google.com/rss/search?q=${encodeURIComponent(`site:${site} ${term} ${when}`)}&hl=en-IN&gl=IN&ceid=IN:en`;
+  return `https://news.google.com/rss/search?q=${encodeURIComponent(`site:${site} ${term} ${when}`)}&${NEWS_LOCALE[region]}`;
 }
 
 /** What the model read from a headline. */
@@ -382,6 +416,14 @@ export interface ExtractedDeal {
   lead: string | null;
   sector: string;
   what: string;
+  /** §15.16.1: checked by cleanTags before a row is built */
+  subSector?: string | null;
+  businessModel?: string | null;
+  /** US run only: US-headquartered */
+  us?: boolean;
+  hq?: string | null;
+  indiaPull?: string | null;
+  indiaNote?: string | null;
 }
 
 const NOT_A_ROUND = /\b(in talks|talks to|plans to raise|planning to raise|set to raise|looks to raise|eyes|seeks|to raise|mulls|in discussions|ipo|anchor|block deal|qip|stake sale|offer for sale|listing|files drhp|rights issue|preferential issue)\b/i;
@@ -404,11 +446,12 @@ export const LISTED_COMPANIES = new Set(
  * IPOs and listed-share trades, non-Indian companies, corporates and joint ventures, roundups, and implausible sizes.
  * Acquisitions are kept (for the column's contrast only).
  */
-export function rejectReason(x: ExtractedDeal, headline: string): string | null {
+export function rejectReason(x: ExtractedDeal, headline: string, region: Region = "IN"): string | null {
   if (!x.company.trim() || x.company.length > 80) return "no_company";
   if (x.status !== "DONE") return "not_done";
-  if (!x.indian) return "not_indian";
-  if (x.listed || LISTED_COMPANIES.has(fundingKey(x.company))) return "listed";
+  if (region === "IN" && !x.indian) return "not_indian";
+  if (region === "US" && !x.us) return "not_us";
+  if (x.listed || (region === "IN" && LISTED_COMPANIES.has(fundingKey(x.company)))) return "listed";
   if (x.kind === "EQUITY" && !x.startup) return "not_startup";
   if (x.kind !== "ACQUISITION" && NOT_A_ROUND.test(headline)) return "not_a_round";
   if (/\b(weekly|this week|funding roundup|startups raised|monthly funding|funding report)\b/i.test(headline)) return "roundup";
@@ -426,7 +469,13 @@ export interface DealRowData {
   round: string;
   stage: Stage;
   kind: DealKind;
-  sector: FundingSector;
+  sector: string;
+  subSector?: string | null;
+  businessModel?: string | null;
+  region?: Region;
+  hq?: string | null;
+  indiaPull?: string | null;
+  indiaNote?: string | null;
   what: string | null;
   lead: string | null;
   investors: string[];
@@ -434,8 +483,8 @@ export interface DealRowData {
   sources: FundingSource[];
 }
 
-/** A stored deal row from what the model read. */
-export function toDealRow(x: ExtractedDeal, src: { url: string; outlet: string | null; title: string; date: string }): DealRowData {
+/** A stored deal row from what the model read (its tags already checked by cleanTags). */
+export function toDealRow(x: ExtractedDeal, src: { url: string; outlet: string | null; title: string; date: string }, region: Region = "IN"): DealRowData {
   const round = x.kind === "DEBT" ? "Debt" : x.kind === "ACQUISITION" ? "Acquisition" : cleanRound(x.round);
   const investors = [...new Set(x.investors.map((i) => i.trim()).filter(Boolean))].slice(0, 12);
   return {
@@ -445,7 +494,13 @@ export function toDealRow(x: ExtractedDeal, src: { url: string; outlet: string |
     round,
     stage: x.kind === "EQUITY" ? stageFor(round) : "OTHER",
     kind: x.kind,
-    sector: asSector(x.sector),
+    sector: x.sector.trim() || OTHER,
+    subSector: x.subSector ?? null,
+    businessModel: x.businessModel ?? null,
+    region,
+    hq: region === "US" ? (x.hq ?? null) : null,
+    indiaPull: region === "US" ? (x.indiaPull ?? null) : null,
+    indiaNote: region === "US" ? (x.indiaNote ?? null) : null,
     what: x.what.trim().slice(0, 120) || null,
     lead: x.lead?.trim().slice(0, 80) || investors[0] || null,
     investors,
@@ -491,7 +546,16 @@ export function mergeDeal(
   }
   if (!cur.lead && add.lead) out.lead = add.lead;
   if (!cur.what && add.what) out.what = add.what;
-  if (cur.sector === "Other" && add.sector !== "Other") out.sector = add.sector;
+  if (cur.sector === OTHER && add.sector !== OTHER) {
+    out.sector = add.sector;
+    out.subSector = add.subSector ?? null;
+  } else if (!cur.subSector && add.subSector && add.sector === cur.sector) out.subSector = add.subSector;
+  if (!cur.businessModel && add.businessModel) out.businessModel = add.businessModel;
+  if (!cur.hq && add.hq) out.hq = add.hq;
+  if (!cur.indiaPull && add.indiaPull) {
+    out.indiaPull = add.indiaPull;
+    out.indiaNote = add.indiaNote ?? null;
+  }
   const inv = [...new Set([...cur.investors, ...add.investors])].slice(0, 12);
   if (inv.length !== cur.investors.length) out.investors = inv;
   if (add.date < cur.date) out.date = add.date;

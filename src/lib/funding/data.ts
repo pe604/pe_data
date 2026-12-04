@@ -1,8 +1,10 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { asSector, fundingKey, sameCompany, type DealKind, type FundingDealItem, type FundingSource, type Stage } from "@/lib/domain/funding";
+import { fundingKey, sameCompany, type DealKind, type FundingDealItem, type FundingSource, type Stage } from "@/lib/domain/funding";
+import { resolveSector, resolveSub, type Region, type Taxonomy } from "@/lib/domain/fundingTaxonomy";
+import { loadTaxonomy } from "./taxonomy";
 
-// Loading deals for the Funding tab and the writer (SPEC §15.16).
+// Loading deals for the Funding tab and the writer (SPEC §15.16, §15.16.1).
 
 const STATUS_LABEL = { PIPELINE: "In our pipeline", REJECTED: "Rejected by us", INVESTED: "In our portfolio" } as const;
 const day = (iso: string) => new Date(iso + "T00:00:00Z");
@@ -15,8 +17,19 @@ async function ourCompanies(): Promise<{ key: string; label: string }[]> {
 
 type Row = Awaited<ReturnType<typeof db.fundingDeal.findMany>>[number];
 
-export function toItem(r: Row, ours: { key: string; label: string }[]): FundingDealItem {
+type Suggestion = FundingDealItem["suggestion"];
+function asSuggestion(v: unknown, t: Taxonomy): Suggestion {
+  if (!v || typeof v !== "object") return null;
+  const s = v as { sector?: unknown; subSector?: unknown; businessModel?: unknown };
+  if (typeof s.sector !== "string") return null;
+  const sector = resolveSector(s.sector, t);
+  return { sector, subSector: typeof s.subSector === "string" ? resolveSub(sector, s.subSector, t) : null, businessModel: typeof s.businessModel === "string" ? s.businessModel : null };
+}
+
+/** A stored row as the tab shows it: old, merged and retired sector and sub-sector names mapped to the current list. */
+export function toItem(r: Row, ours: { key: string; label: string }[], t: Taxonomy): FundingDealItem {
   const key = r.key;
+  const sector = resolveSector(r.sector, t);
   return {
     id: r.id,
     company: r.company,
@@ -24,7 +37,16 @@ export function toItem(r: Row, ours: { key: string; label: string }[]): FundingD
     round: r.round,
     stage: r.stage as Stage,
     kind: r.kind as DealKind,
-    sector: asSector(r.sector),
+    sector,
+    subSector: resolveSub(sector, r.subSector, t),
+    businessModel: r.businessModel,
+    region: r.region === "US" ? "US" : "IN",
+    indiaPull: r.indiaPull,
+    indiaNote: r.indiaNote,
+    hq: r.hq,
+    origin: r.origin,
+    edited: r.edited,
+    suggestion: asSuggestion(r.suggestion, t),
     what: r.what,
     lead: r.lead,
     investors: r.investors,
@@ -35,13 +57,17 @@ export function toItem(r: Row, ours: { key: string; label: string }[]): FundingD
   };
 }
 
-/** Deals reported in [from, to). */
-export async function dealsBetween(from: string, to: string, opts: { withHidden?: boolean } = {}): Promise<FundingDealItem[]> {
-  const [rows, ours] = await Promise.all([
-    db.fundingDeal.findMany({ where: { date: { gte: day(from), lt: day(to) }, ...(opts.withHidden ? {} : { hidden: false }) }, orderBy: [{ amountUsdM: { sort: "desc", nulls: "last" } }, { company: "asc" }] }),
+/** Deals reported in [from, to), India unless `region` says otherwise (the letter, notes and WhatsApp stay India-only). */
+export async function dealsBetween(from: string, to: string, opts: { withHidden?: boolean; region?: Region; taxonomy?: Taxonomy } = {}): Promise<FundingDealItem[]> {
+  const [rows, ours, t] = await Promise.all([
+    db.fundingDeal.findMany({
+      where: { region: opts.region ?? "IN", date: { gte: day(from), lt: day(to) }, ...(opts.withHidden ? {} : { hidden: false }) },
+      orderBy: [{ amountUsdM: { sort: "desc", nulls: "last" } }, { company: "asc" }],
+    }),
     ourCompanies(),
+    opts.taxonomy ? Promise.resolve(opts.taxonomy) : loadTaxonomy(),
   ]);
-  return rows.map((r) => toItem(r, ours));
+  return rows.map((r) => toItem(r, ours, t));
 }
 
 /** Counts only, by our own sector names: decks received in 90 days and the invested portfolio. */

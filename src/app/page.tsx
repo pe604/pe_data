@@ -10,7 +10,10 @@ export const dynamic = "force-dynamic";
 
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[]>> }) {
   // The funding-only deployment shows the funding tracker and nothing else (no dashboard data is loaded).
-  if (fundingOnly) return <FundingApp />;
+  if (fundingOnly) {
+    const region = (await searchParams).region;
+    return <FundingApp initialRegion={typeof region === "string" && region.toLowerCase() === "us" ? "US" : "IN"} />;
+  }
   // Not signed in (or the 10 days are up): the sign-in page (SPEC §3.1).
   const me = await currentUser();
   if (!me) redirect("/login");
