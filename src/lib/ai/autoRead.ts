@@ -1,15 +1,15 @@
 import "server-only";
 import { systemUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { numberSources, readJsonSchema, searchQueries, settleAutoRead, type FoundSource, type PublicFacts } from "@/lib/domain/autoRead";
+import { numberSources, readJsonSchema, readModelFor, searchQueries, settleAutoRead, type FoundSource, type PublicFacts } from "@/lib/domain/autoRead";
 import { todayISO } from "@/lib/domain/dates";
 import { BUSINESS_TYPES, FACTOR_KEYS, FACTOR_QUESTIONS, parseRead, type Reason } from "@/lib/domain/read";
 import { companyThemes, themeOptions } from "@/lib/domain/thesis";
-import { aiConfigured, readModel } from "@/lib/env";
+import { aiConfigured, readModelOverride } from "@/lib/env";
 import { audit } from "@/lib/server/company";
 import { loadRead, readContext } from "@/lib/server/read";
 import { currentThesis } from "@/lib/server/thesis";
-import { aiProvider, aiUsage, webSearchJson } from "./provider";
+import { AiError, aiProvider, aiUsage, webSearchJson } from "./provider";
 
 // The automatic read (SPEC §17.14): when a Pipeline deal's deck summary is written, the dashboard writes its read.
 // 1. Web searches built only from public facts (name, sector, sub-sector): deck content never goes into a search.
@@ -18,6 +18,8 @@ import { aiProvider, aiUsage, webSearchJson } from "./provider";
 // 4. Loaded through loadRead like any read, as the Team user, never setting a priority.
 // Never log the summary, the results or the read: ids, counts, codes and cost only.
 
+// The read is written by Claude Sonnet only (the team, 2026-12-04); the searches stay on the cheap model.
+const READ_MODEL = readModelFor(readModelOverride);
 const SEARCH_MODEL = "google/gemini-3.5-flash";
 const RESULTS_PER_SEARCH = 6;
 
@@ -108,6 +110,16 @@ function userPrompt(company: string, summary: string, sources: FoundSource[], fa
   ].join("\n");
 }
 
+/** The read model's call failed (not served, refused, out of credit, timed out or empty): the read fails with this. */
+class ReadModelError extends Error {
+  code: string;
+  constructor(cause: unknown) {
+    super("read model failed");
+    const status = cause instanceof AiError ? cause.status : undefined;
+    this.code = cause instanceof AiError ? `${cause.code}${status ? ` ${status}` : ""}` : cause instanceof Error && cause.name === "TimeoutError" ? "timed out" : "error";
+  }
+}
+
 /** The outcome, for the History row and the script: ids, stage, counts and cost, never the read's text. */
 export type AutoReadResult = { ok: true; readId: string; sources: number; costUsd: number } | { ok: false; reason: string; costUsd: number };
 
@@ -146,15 +158,21 @@ export async function writeAutoRead(companyId: string): Promise<AutoReadResult> 
     const system = systemPrompt(thesis);
     const prompt = userPrompt(c.name, c.activeSummary.markdown, sources, failed);
     const write = async (extra: string) => {
-      const raw = await aiProvider().generateJson({
+      const raw = await aiProvider()
+        .generateJson({
         system,
         prompt: prompt + extra,
         jsonSchema: readJsonSchema(),
-        model: readModel,
+        model: READ_MODEL,
+        // Only this model: if it fails, the read fails (no other model writes a read).
+        fallback: false,
         // Room for the model's thinking as well as the read (about 5,000 tokens); at 16,000 a long deck ran out.
         maxTokens: 40000,
         signal: AbortSignal.timeout(300_000),
-      });
+      })
+        .catch((e: unknown) => {
+          throw new ReadModelError(e);
+        });
       return settleAutoRead(JSON.parse(raw), given);
     };
 
@@ -174,6 +192,10 @@ export async function writeAutoRead(companyId: string): Promise<AutoReadResult> 
     console.log("[auto-read] loaded", companyId, loaded.id, "sources", sources.length, "cost", cost());
     return { ok: true, readId: loaded.id, sources: sources.length, costUsd: cost() };
   } catch (e) {
+    if (e instanceof ReadModelError) {
+      console.error("[auto-read] read model failed", companyId, READ_MODEL, e.code);
+      return fail("model_failed", `Automatic read failed: ${READ_MODEL} did not write it (${e.code}). No other model was tried; the deal stays on the waiting list for a read`);
+    }
     const code = (e as { code?: string })?.code ?? (e as { status?: number })?.status ?? (e as Error)?.name;
     console.error("[auto-read] failed", companyId, code);
     return fail("failed", "Automatic read failed: the deal stays on the waiting list for a read");

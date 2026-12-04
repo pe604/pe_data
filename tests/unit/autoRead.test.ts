@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AUTO_READ_AUTHOR, numberSources, readJsonSchema, searchQueries, settleAutoRead } from "@/lib/domain/autoRead";
+import { AUTO_READ_AUTHOR, DEFAULT_READ_MODEL, numberSources, readJsonSchema, readModelFor, searchQueries, settleAutoRead } from "@/lib/domain/autoRead";
+import { rejectsTemperature } from "@/lib/domain/aiModels";
 
 // SPEC §17.14. Made-up company and sources only: never a real deck or read.
 
@@ -100,5 +101,23 @@ describe("automatic read: schema for the model", () => {
     const text = JSON.stringify(s);
     for (const k of ["maxLength", "minLength", "maxItems", "minItems", "pattern", "$schema", "\"const\""]) expect(text).not.toContain(k);
     expect(s.properties.schema).toEqual({ type: "number", enum: [2] });
+  });
+});
+
+describe("the read's model (2026-12-04)", () => {
+  it("is Claude Sonnet by default", () => {
+    expect(DEFAULT_READ_MODEL).toBe("anthropic/claude-sonnet-5.5");
+    expect(readModelFor(undefined)).toMatch(/^anthropic\/claude-sonnet-/);
+    expect(readModelFor("")).toBe(DEFAULT_READ_MODEL);
+    expect(readModelFor("  ")).toBe(DEFAULT_READ_MODEL);
+  });
+  it("never falls back to the summary model; OPENROUTER_READ_MODEL only overrides", () => {
+    expect(readModelFor("anthropic/claude-opus-5.5")).toBe("anthropic/claude-opus-5.5");
+    expect(readModelFor(undefined)).not.toMatch(/gemini/);
+  });
+  it("sends Sonnet 5 no temperature (its OpenRouter endpoints refuse it)", () => {
+    expect(rejectsTemperature(DEFAULT_READ_MODEL)).toBe(true);
+    expect(rejectsTemperature("anthropic/claude-opus-5.5")).toBe(true);
+    expect(rejectsTemperature("google/gemini-3.5-flash")).toBe(false);
   });
 });

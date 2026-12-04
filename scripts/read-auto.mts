@@ -8,6 +8,8 @@ import "dotenv/config";
 import { writeAutoRead } from "../src/lib/ai/autoRead";
 import { db } from "../src/lib/db";
 import { VIEW_STAGE_LABELS, isViewStage } from "../src/lib/domain/read";
+import { readModelFor } from "../src/lib/domain/autoRead";
+import { readModelOverride } from "../src/lib/env";
 
 const arg = (flag: string) => {
   const i = process.argv.indexOf(flag);
@@ -26,6 +28,7 @@ try {
     select: { id: true, name: true, activeSummary: { select: { json: true } } },
     orderBy: { createdAt: "asc" },
   });
+  console.log(`Read model: ${readModelFor(readModelOverride)} (no fallback)`);
   if (!companies.length) console.log(only ? `No Pipeline deal with a deck is called "${only}".` : "No Pipeline deal with a deck is waiting for a read.");
   let total = 0;
   for (const c of companies) {

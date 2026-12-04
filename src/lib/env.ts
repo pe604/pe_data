@@ -143,7 +143,7 @@ export const fundingModel = env.OPENROUTER_FUNDING_MODEL || "anthropic/claude-op
  */
 export const numbersModel = env.OPENROUTER_NUMBERS_MODEL || "anthropic/claude-opus-5.5";
 /**
- * The automatic read (SPEC §17.14): judgement over the deck summary, search results and thesis. The same default as
- * summaries; set OPENROUTER_READ_MODEL to try a stronger writer.
+ * The automatic read (SPEC §17.14): only an override. The default, Claude Sonnet, is DEFAULT_READ_MODEL in
+ * src/lib/domain/autoRead.ts; it never falls back to the summary model.
  */
-export const readModel = env.OPENROUTER_READ_MODEL || aiModel;
+export const readModelOverride = env.OPENROUTER_READ_MODEL;

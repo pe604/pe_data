@@ -4,6 +4,14 @@
 import { z } from "zod";
 import { EM_DASH, readZ, safeUrl, type Read } from "./read";
 
+/**
+ * The model that writes the read: Claude Sonnet (the team, 2026-12-04), the current id on OpenRouter's model list.
+ * OPENROUTER_READ_MODEL overrides it. There is no fallback: if this model fails, the read fails (no other model is tried).
+ */
+export const DEFAULT_READ_MODEL = "anthropic/claude-sonnet-5.5";
+/** The read's model: OPENROUTER_READ_MODEL when set, else Sonnet. */
+export const readModelFor = (override: string | undefined | null) => override?.trim() || DEFAULT_READ_MODEL;
+
 /** Shown as the read's author ("Read by the dashboard's AI on 3 Dec 2026"). */
 export const AUTO_READ_AUTHOR = "the dashboard's AI";
 

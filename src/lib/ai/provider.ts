@@ -1,5 +1,6 @@
 import "server-only";
 import { aiConfigured, aiModel, env } from "@/lib/env";
+import { rejectsTemperature } from "@/lib/domain/aiModels";
 
 /** Deck content ready for the model. `text` is the deck's own text (PDF text layer or slide text). */
 export type DeckInput =
@@ -20,12 +21,13 @@ export interface GenerateRequest {
   model?: string;
   /** Room for the answer; without it some providers cut long JSON answers off. */
   maxTokens?: number;
-  /** Defaults to 0.2. Claude Opus models on OpenRouter reject the setting, so it is left out for them. */
+  /** Defaults to 0.2. Claude Opus 5 and Sonnet 5 models on OpenRouter reject the setting, so it is left out for them. */
   temperature?: number;
+  /** False: only the asked-for model; a 404 fails the request instead of moving to FALLBACK_MODELS (the read, SPEC §17.14). */
+  fallback?: boolean;
 }
 
-/** Models whose OpenRouter endpoints refuse `temperature` (with require_parameters they return "No endpoints found"). */
-export const rejectsTemperature = (model: string) => /^anthropic\/claude-opus-5/.test(model);
+export { rejectsTemperature };
 
 /** Swappable model backend (SPEC §2). Returns the raw JSON text. */
 export interface AiProvider {
@@ -59,7 +61,7 @@ type ContentPart =
 
 /** OpenRouter chat completions (SPEC §2, §9, §13). Never logs deck content. */
 class OpenRouterProvider implements AiProvider {
-  async generateJson({ system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2 }: GenerateRequest): Promise<string> {
+  async generateJson({ system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2, fallback = true }: GenerateRequest): Promise<string> {
     const useModel = model ?? aiModel;
     const content: ContentPart[] = [];
     if (deck?.kind === "pdf") {
@@ -113,7 +115,7 @@ class OpenRouterProvider implements AiProvider {
     // A model OpenRouter no longer serves (404: retired, or no private provider left for it) moves on to the next one
     // (2026-12-02: google/gemini-2.5-pro was retired and every summary failed). Model names only in the log.
     let { res, body } = await call(useModel);
-    for (const next of fallbacksFor(useModel)) {
+    for (const next of fallback ? fallbacksFor(useModel) : []) {
       if (res.status !== 404) break;
       console.warn("[ai] model unavailable, trying another", useModel, "->", next);
       ({ res, body } = await call(next));
