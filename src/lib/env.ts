@@ -23,6 +23,8 @@ const schema = z.object({
   OPENROUTER_FUNDING_MODEL: z.string().optional().default(""),
   // The model that plans each company's numbers dashboard (SPEC §15.17 phase 3)
   OPENROUTER_NUMBERS_MODEL: z.string().optional().default(""),
+  // The model that writes the automatic read (SPEC §17.14)
+  OPENROUTER_READ_MODEL: z.string().optional().default(""),
   // S3-compatible file storage (SPEC §2). All files are encrypted before upload.
   AWS_S3_ENDPOINT_URL: z.string().url(),
   AWS_S3_BUCKET_NAME: z.string().min(1),
@@ -140,3 +142,8 @@ export const fundingModel = env.OPENROUTER_FUNDING_MODEL || "anthropic/claude-op
  * model, once per company and when its lines change; it reads line names only, never figures.
  */
 export const numbersModel = env.OPENROUTER_NUMBERS_MODEL || "anthropic/claude-opus-5.5";
+/**
+ * The automatic read (SPEC §17.14): judgement over the deck summary, search results and thesis. The same default as
+ * summaries; set OPENROUTER_READ_MODEL to try a stronger writer.
+ */
+export const readModel = env.OPENROUTER_READ_MODEL || aiModel;

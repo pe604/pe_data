@@ -868,7 +868,7 @@ A **Thesis** tab after Funding (a side view like Events and Funding; URL `?view=
 
 ### 17.5 The analyst read
 
-- **Who writes it.** Claude, working in a chat on the team's own subscription with web search, reading the dashboard's summary of the deck and the current thesis. The dashboard does no AI work for a read and spends nothing on OpenRouter for it. The dashboard stores, checks and shows the read.
+- **Who writes it.** Claude, working in a chat on the team's own subscription with web search, reading the dashboard's summary of the deck and the current thesis. The dashboard stores, checks and shows the read. Since 2026-12-03 the dashboard also writes a read itself when a Pipeline deal's deck is summarised (§17.14); a read from a chat session can still be loaded and replaces it.
 - **A read carries no score** (2026-11-28). It carries research, and an **AI view**: a suggestion of how soon a person should look at the deal, in words, with its reasons (§17.7).
 - **One read is one JSON document**, validated by `readZ` in `src/lib/domain/read.ts` (pure, unit-tested). Shape, schema 2:
 
@@ -964,7 +964,7 @@ These bind whoever writes a read. The checks marked **(code)** are also enforced
   - MEDIUM, LOW and UNSURE need no reason; `view.why` says what was found.
 - **Steps for comparing with the team** (pure function `viewStep`): VERY_HIGH 1, HIGH 2, MEDIUM 3, LOW 4. ON_HOLD and UNSURE have no step.
 - **Confidence** says how much of the read rests on sources outside the company: HIGH, MEDIUM or LOW, with a reason. It is shown in the Read tab, not in the table.
-- **Out of date** (pure function `readStale`, unit-tested). A read is out of date when a deck was uploaded after it was loaded, when the thesis version has changed since, or when `readAt` is more than 90 days ago. It is still shown, with the reason. Nothing is re-read automatically.
+- **Out of date** (pure function `readStale`, unit-tested). A read is out of date when a deck was uploaded after it was loaded, when the thesis version has changed since, or when `readAt` is more than 90 days ago. It is still shown, with the reason. A new deck on a Pipeline deal gets a fresh automatic read (§17.14); nothing else is re-read automatically.
 - **Nothing reorders.** No sort uses the AI view, and no AI view hides, blocks or moves a deal.
 
 ### 17.8 Flags and highlights
@@ -980,7 +980,7 @@ Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
 ### 17.9 The team's side
 
 - **The team's priority is `Company.priority`** (P1 to P5, §6), set by people as before. A read never changes a priority a person has set.
-- **Very high sets P1 when no one has set a priority** (decided 2026-12-01). When a read with stage VERY_HIGH is loaded for a **Pipeline** company whose priority is unset, the load sets the priority to P1 in the same transaction, with the usual priority audit row (unset to P1), and the read's audit note reads "Read loaded: AI view Very high. Priority set to P1 by the AI view (Very high)". Pure function `autoPriority({status, priority, stage})` in `src/lib/domain/read.ts`, unit-tested. It never applies when a priority is already set (any value), to Rejected companies, or to any other stage. It happens only at load: a later, lower read does not undo it; from then on the priority is the team's like any other. Reads loaded before this rule are not re-applied.
+- **Very high sets P1 when no one has set a priority** (decided 2026-12-01). When a read with stage VERY_HIGH is loaded for a **Pipeline** company whose priority is unset, the load sets the priority to P1 in the same transaction, with the usual priority audit row (unset to P1), and the read's audit note reads "Read loaded: AI view Very high. Priority set to P1 by the AI view (Very high)". Pure function `autoPriority({status, priority, stage})` in `src/lib/domain/read.ts`, unit-tested. It never applies when a priority is already set (any value), to Rejected companies, to any other stage, or to an automatic read (§17.14, 2026-12-03). It happens only at load: a later, lower read does not undo it; from then on the priority is the team's like any other. Reads loaded before this rule are not re-applied.
 - **The AI view shows on every deal, priority or not** (decided 2026-12-02; it had been hidden until the team set a priority). One constant, `HIDE_VIEW_UNTIL_PRIORITY`, in `src/lib/domain/read.ts`, now false; set it to true to hide the view again until a priority is set (the cell and the Read tab then read "Set priority to see"). With no priority, the Read tab shows "Team priority not set" beside the AI view, and Second look's "higher than the team" rule needs a priority to compare with.
 - **Second look** (pure function `secondLook`, unit-tested). A Pipeline company with a read is listed when any of these holds:
   - the AI view is two or more steps above the team's priority (`priority - viewStep >= 2`): "AI view is higher than the team's priority";
@@ -1028,7 +1028,7 @@ Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
   - `POST /api/reads`: a JSON body holding one read or a list of up to 50. Starts with `requireRole()`, requires `Content-Type: application/json` and an `Origin` equal to the app's own, and a body of at most 512 KB. Returns one result per read: `{ company, ok, id or reasons }`. This is how a chat session with a browser loads reads straight into the dashboard.
   - **Load a read** in the Read tab and on the Thesis tab's waiting list: a file picker that posts to the same route and shows the result per company.
   - `npx tsx --conditions=react-server scripts/read-import.mts thesis/reads`: loads every `.json` in a folder as the shared Team user and prints one line per file with the company's id, ok or the reason codes. It never prints the read.
-- **No job, no worker, no AI call.** Loading is synchronous. `FitJob` is no longer written.
+- **No job, no worker, no AI call** in loading. Loading is synchronous. `FitJob` is no longer written. The automatic read (§17.14) writes a read with AI and then loads it through the same `loadRead`.
 - **Read files are confidential** (they carry deck figures). `thesis/reads/` sits inside the git-ignored `thesis/` folder. Test fixtures use made-up companies only.
 
 ### 17.12 Security
@@ -1046,11 +1046,27 @@ Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
 
 **Not in this version**
 
-- Reads written by the dashboard itself through a paid API with web search. The read's shape and checks are the same either way, so this can be added without changing what is stored or shown.
 - Editing the thesis in the app, and an inbox of proposed changes from new sources.
 - Watching for new founder interviews or research notes.
 - A calibration view for the IC's own ranking.
 - Reads for Invested companies; the Read column in the Excel export.
+
+### 17.14 The automatic read (2026-12-03)
+
+When a deck's summary is written for a **Pipeline** company, the dashboard writes the company's read itself, so every new deck gets one without waiting for a chat session. Decided 2026-12-03: OpenRouter with web search, view only, new decks plus the deals already waiting.
+
+- **When:** after a summary generated from a deck is saved to a Pipeline company (a deck uploaded to a deal, or a company added with its deck). A new deck on a deal that already has a read gets a fresh read, which becomes the one shown; earlier reads stay under **Earlier reads**. Not for Rejected or Invested companies, and not from a hand-written summary.
+- **How** (`src/lib/ai/autoRead.ts`, pure parts in `src/lib/domain/autoRead.ts`, unit-tested):
+  1. **Web searches from public facts only** (§17.6, "nothing confidential leaves"): the company's name with the sector and sub-sector the dashboard shows, in up to four short searches (the company, its funding and news, its rivals, its market), through OpenRouter's web search (`webSearchJson`, the cheap model). Deck text, deck figures and file names never go into a search. A failed search is skipped and the read says so in `notChecked`.
+  2. **One call writes the read** from the deck summary, the numbered search results and the current thesis (principles and company themes), with no web access, on `OPENROUTER_READ_MODEL` (default: the summary model). `provider.data_collection = "deny"`, as for every call. The rules of §17.6 and §17.7 are in its instructions.
+  3. **Code settles what needs no judgement** (`settleAutoRead`): `schema`, `company`, `readAt` (Asia/Kolkata date), `thesisLabel`, `author` ("the dashboard's AI") and `deckFile` are set by code; sources can only be the search results the writer was given, with their real links, so no made-up link can appear, and a citation of anything else is dropped; em dashes become en dashes.
+  4. **Checked like any read** (`parseRead`). What fails (a verdict word, a stage without its reason) is sent back once with the reasons; a second failure is not loaded.
+  5. **Loaded through `loadRead`** as the Team user, with the company known (no name matching). History: "Automatic read: AI view High", or why it failed ("Automatic read not loaded: it failed the checks (BANNED_WORD)", "Automatic read failed: the deal stays on the waiting list for a read").
+- **It never sets a priority.** The P1 rule of §17.9 applies only to reads loaded by people.
+- **Runs in the background**, one read at a time, after the summary is saved; it never delays the upload. A restart loses what is queued; the deal then shows on the waiting list.
+- **Cost:** about US$0.35 a read (searches and writing), shown per read by the script.
+- **Deals without a read:** `npx tsx --conditions=react-server scripts/read-auto.mts` writes the read for every Pipeline deal with a deck and no read (`--company "<name>"` for one, `--dry-run` to list them). It prints the AI view, the source count and the cost, never the read.
+- A person can still load a read by hand (§17.11); the last one loaded is the one shown.
 - "Waiting on" and round deadline fields.
 - A required reason when the team and the AI view disagree, the monthly review of disagreements, the re-reading of Low deals, and the list of misses. These are the next phase.
 - An AI view that changes by itself when something happens outside (a rival raises, an event). A read changes only when a new read is loaded.

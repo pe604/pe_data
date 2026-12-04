@@ -4,6 +4,7 @@ import { norm } from "@/lib/domain/names";
 import { audit } from "@/lib/server/company";
 import { storage } from "@/lib/storage";
 import { buildMarkdown } from "@/lib/summary/markdown";
+import { queueAutoRead } from "./autoRead";
 import { prepareDeck } from "./deck";
 import { AiError, aiProvider } from "./provider";
 import type { SummaryOutput } from "./schema";
@@ -33,14 +34,17 @@ export async function cancelJob(jobId: string) {
 
 /** Links an Add-company job to the company it created; writes the summary if already done. */
 export async function attachJobToCompany(jobId: string, companyId: string, userId: string) {
-  await db.$transaction(async (tx) => {
+  const wrote = await db.$transaction(async (tx) => {
     const job = await tx.summaryJob.findUnique({ where: { id: jobId } });
-    if (!job || job.companyId) return;
+    if (!job || job.companyId) return false;
     await tx.summaryJob.update({ where: { id: jobId }, data: { companyId } });
     if (job.status === "DONE" && job.resultJson && !job.summaryId) {
       await writeSummary(tx, { ...job, companyId }, userId);
+      return true;
     }
+    return false;
   });
+  if (wrote) queueAutoRead(companyId); // SPEC §17.14
 }
 
 export function matchSector(name: string | null | undefined, sectors: { id: string; name: string }[]) {
@@ -148,9 +152,9 @@ async function processJob(jobId: string) {
     if (!markdown) throw new Error("no_text");
     if (unverified.length) console.warn("[summary-job] figures not found in deck text", jobId, unverified.length);
 
-    await db.$transaction(async (tx) => {
+    const wroteFor = await db.$transaction(async (tx) => {
       const cur = await tx.summaryJob.findUniqueOrThrow({ where: { id: jobId } });
-      if (cur.status !== "RUNNING") return; // cancelled meanwhile
+      if (cur.status !== "RUNNING") return null; // cancelled meanwhile
       const done = await tx.summaryJob.update({
         where: { id: jobId },
         data: {
@@ -161,8 +165,12 @@ async function processJob(jobId: string) {
           resultMarkdown: markdown,
         },
       });
-      if (done.companyId) await writeSummary(tx, { ...done, companyId: done.companyId }, done.createdById);
+      if (!done.companyId) return null;
+      await writeSummary(tx, { ...done, companyId: done.companyId }, done.createdById);
+      return done.companyId;
     });
+    // A new deck summary on a company: write its read (SPEC §17.14; Pipeline only, checked there).
+    if (wroteFor) queueAutoRead(wroteFor);
   } catch (e) {
     if (ctl.signal.aborted || (e instanceof AiError && e.code === "cancelled")) return;
     console.error("[summary-job] failed", jobId, (e as AiError)?.code ?? (e as Error)?.message?.slice(0, 40));

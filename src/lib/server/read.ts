@@ -48,15 +48,28 @@ export const readHash = (read: Read) => createHash("sha256").update(canonicalRea
  * 4. One transaction: the AnalystRead (stored once per company and content), activeReadId, the theme when no person has
  *    set it (null included), the sweet spot check carried over, and the audit row.
  */
-export async function loadRead(input: unknown, actorId: string, ctxIn?: Awaited<ReturnType<typeof readContext>>): Promise<LoadedRead> {
+export async function loadRead(
+  input: unknown,
+  actorId: string,
+  ctxIn?: Awaited<ReturnType<typeof readContext>>,
+  opts: {
+    /** The automatic read (SPEC §17.14) knows its company: no name matching. */
+    companyId?: string;
+    /** False for the automatic read: it never sets a priority (§17.9). */
+    setPriority?: boolean;
+  } = {},
+): Promise<LoadedRead> {
   const ctx = ctxIn ?? (await readContext());
   if (ctx.version === null) throw new UserError("Load the thesis before loading reads.");
   const p = parseRead(input, ctx);
   if (!p.ok) throw new ReadRefused(p.reasons);
   const read = p.read;
 
-  const candidates = await db.company.findMany({ where: { status: { in: ["PIPELINE", "REJECTED"] } }, select: { id: true, name: true } });
-  const matches = candidates.filter((c) => sameCompanyName(c.name, read.company));
+  const candidates = await db.company.findMany({
+    where: { status: { in: ["PIPELINE", "REJECTED"] }, ...(opts.companyId ? { id: opts.companyId } : {}) },
+    select: { id: true, name: true },
+  });
+  const matches = opts.companyId ? candidates : candidates.filter((c) => sameCompanyName(c.name, read.company));
   if (!matches.length) throw new ReadRefused([{ code: "NO_COMPANY", at: "company", message: "No pipeline or rejected company has that name. Check the name matches the dashboard exactly." }]);
   if (matches.length > 1) throw new ReadRefused([{ code: "SEVERAL_COMPANIES", at: "company", message: `${matches.length} pipeline or rejected companies have that name. Rename one so the read can find its company.` }]);
   const companyId = matches[0]?.id ?? "";
@@ -107,14 +120,15 @@ export async function loadRead(input: unknown, actorId: string, ctxIn?: Awaited<
     }
 
     const theme = !c.themeEdited && c.themeCode !== read.theme.code ? read.theme.code : undefined;
-    // Very high sets P1 only when no one has set a priority (§17.9); a person's priority is never touched.
-    const priority = autoPriority({ status: c.status, priority: c.priority, stage: read.view.stage });
+    // Very high sets P1 only when no one has set a priority (§17.9); a person's priority is never touched. An automatic
+    // read never sets one (§17.14).
+    const priority = opts.setPriority === false ? null : autoPriority({ status: c.status, priority: c.priority, stage: read.view.stage });
     await tx.company.update({
       where: { id: companyId },
       data: { activeReadId: id, ...(theme !== undefined ? { themeCode: theme } : {}), ...(priority !== null ? { priority } : {}) },
     });
     await audit(tx, companyId, actorId, [
-      { note: `Read loaded: AI view ${VIEW_STAGE_LABELS[read.view.stage]}${priority !== null ? `. ${AUTO_PRIORITY_NOTE}` : ""}` },
+      { note: `${opts.setPriority === false ? "Automatic read" : "Read loaded"}: AI view ${VIEW_STAGE_LABELS[read.view.stage]}${priority !== null ? `. ${AUTO_PRIORITY_NOTE}` : ""}` },
       ...(theme !== undefined ? [{ field: "theme", from: ctx.themeName(c.themeCode), to: ctx.themeName(theme) }] : []),
       ...(priority !== null ? [{ field: "priority", from: fmtPriority(c.priority), to: fmtPriority(priority) }] : []),
     ]);
