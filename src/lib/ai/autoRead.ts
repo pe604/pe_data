@@ -93,7 +93,11 @@ function systemPrompt(thesis: { principles: { code: string; text: string }[]; th
     "- No em dashes anywhere; use a comma, a colon or an en dash. Never write 'sweet spot'.",
     "- Sentence case. Limits: oneLine 240 characters; view.reason 140; view.why, confidence.why and each finding 600; a reason's or point's text 400; at most 12 rivals, 8 points a list, 8 deck checks, 8 thesis lines, 8 flags, 8 questions, 30 sources.",
     "- Fill schema, company, readAt, thesisLabel, author and deckFile with anything; the dashboard sets them.",
-    "Return only the JSON.",
+    "",
+    // Plain JSON mode (Sonnet refuses the schema as a grammar): the shape is given here and checked in code afterwards.
+    "Answer with one JSON object in exactly this shape (JSON schema; every property is required, null where allowed):",
+    JSON.stringify(readJsonSchema()),
+    "Return only the JSON object, with no code fence and no text before or after it.",
   ].join("\n");
 }
 
@@ -117,6 +121,18 @@ class ReadModelError extends Error {
     super("read model failed");
     const status = cause instanceof AiError ? cause.status : undefined;
     this.code = cause instanceof AiError ? `${cause.code}${status ? ` ${status}` : ""}` : cause instanceof Error && cause.name === "TimeoutError" ? "timed out" : "error";
+  }
+}
+
+/** The model's JSON. Without a schema a model may still wrap it in a code fence; anything unreadable is null, which
+ * the checks refuse (and the read is sent back once). */
+function parseAnswer(raw: string): unknown {
+  const a = raw.indexOf("{");
+  const b = raw.lastIndexOf("}");
+  try {
+    return JSON.parse(a >= 0 && b > a ? raw.slice(a, b + 1) : raw);
+  } catch {
+    return null;
   }
 }
 
@@ -180,6 +196,7 @@ export async function writeAutoRead(companyId: string): Promise<AutoReadResult> 
         system,
         prompt: prompt + extra,
         jsonSchema: readJsonSchema(),
+        jsonMode: "object",
         model: READ_MODEL,
         // Only this model: if it fails, the read fails (no other model writes a read).
         fallback: false,
@@ -190,7 +207,7 @@ export async function writeAutoRead(companyId: string): Promise<AutoReadResult> 
         .catch((e: unknown) => {
           throw new ReadModelError(e);
         });
-      return settleAutoRead(JSON.parse(raw), given);
+      return settleAutoRead(parseAnswer(raw), given);
     };
 
     let read = await write("");

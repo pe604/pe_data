@@ -25,6 +25,11 @@ export interface GenerateRequest {
   temperature?: number;
   /** False: only the asked-for model; a 404 fails the request instead of moving to FALLBACK_MODELS (the read, SPEC §17.14). */
   fallback?: boolean;
+  /**
+   * "object": plain JSON mode, no schema sent (the schema goes in the instructions; the caller checks the answer). For
+   * models that refuse a large schema: Claude Sonnet 5.5 answers "The compiled grammar is too large" to the read's.
+   */
+  jsonMode?: "schema" | "object";
 }
 
 export { rejectsTemperature };
@@ -61,7 +66,7 @@ type ContentPart =
 
 /** OpenRouter chat completions (SPEC §2, §9, §13). Never logs deck content. */
 class OpenRouterProvider implements AiProvider {
-  async generateJson({ system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2, fallback = true }: GenerateRequest): Promise<string> {
+  async generateJson({ system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2, fallback = true, jsonMode = "schema" }: GenerateRequest): Promise<string> {
     const useModel = model ?? aiModel;
     const content: ContentPart[] = [];
     if (deck?.kind === "pdf") {
@@ -97,7 +102,7 @@ class OpenRouterProvider implements AiProvider {
               { role: "system", content: system },
               { role: "user", content },
             ],
-            response_format: { type: "json_schema", json_schema: { name: "deck_summary", strict: true, schema: jsonSchema } },
+            response_format: jsonMode === "object" ? { type: "json_object" } : { type: "json_schema", json_schema: { name: "deck_summary", strict: true, schema: jsonSchema } },
             // NDA decks: only providers that don't store or train on prompts, and that support the schema.
             provider: { data_collection: "deny", require_parameters: true },
             // Token counts and cost in the answer, for aiUsage (numbers only).
