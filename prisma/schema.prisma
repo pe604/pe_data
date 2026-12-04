@@ -961,7 +961,7 @@ model LineLink {
   /// UNLINK (a person said "not a part of": never linked again by a rebuild)
   op              String
   sign            Int      @default(1)
-  /// FORMULA (the workbook's own), LAYOUT (labels), AI, MANUAL (a person; never overwritten)
+  /// FORMULA (the workbook's own), LAYOUT (labels), FIGURES (a sum the figures prove), AI, MANUAL (a person; never overwritten)
   source          String
   /// DRIVER only: VOLUME, BASE, PRICE, GROSS
   driverKind      String?

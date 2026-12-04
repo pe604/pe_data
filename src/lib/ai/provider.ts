@@ -72,7 +72,7 @@ class OpenRouterProvider implements AiProvider {
     content.push({ type: "text", text: prompt }); // includes the deck's text layer (see prompt.ts)
 
     type Body = {
-      choices?: { message?: { content?: string | null }; finish_reason?: string }[];
+      choices?: { message?: { content?: string | null }; finish_reason?: string; native_finish_reason?: string }[];
       error?: { code?: number; metadata?: { scope?: string } };
       usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
     } | null;
@@ -134,7 +134,11 @@ class OpenRouterProvider implements AiProvider {
     }
     const text = body?.choices?.[0]?.message?.content;
     if (body?.choices?.[0]?.finish_reason === "content_filter") throw new AiError("blocked", "The model declined to read this deck.");
-    if (!text) throw new AiError("empty", "The summary came back empty.");
+    if (!text) {
+      // Why it stopped (e.g. "length" when the answer ran out of room), never the content.
+      console.warn("[ai] empty answer", body?.choices?.[0]?.finish_reason, body?.choices?.[0]?.native_finish_reason, body?.usage?.completion_tokens);
+      throw new AiError("empty", "The summary came back empty.");
+    }
     return text;
   }
 }

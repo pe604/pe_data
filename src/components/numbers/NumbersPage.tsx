@@ -7,6 +7,7 @@ import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
 import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
+import { misTableRows } from "@/lib/domain/misLayout";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
@@ -34,6 +35,7 @@ import { DataIssues } from "../drawer/DataIssues";
 import { MisSection } from "../drawer/MisSection";
 import { useStore } from "../store";
 import { KeyFigures, NumbersCharts } from "./Charts";
+import { Compare } from "./Compare";
 
 /** The view's state, kept in the address (SPEC §15.17) so a link opens the same view. `tab` is the section to open at. */
 export interface NumbersState {
@@ -158,6 +160,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     const rest = kpiLines.filter((l) => !placed.has(l.id) && !inBlocks.has(l.id) && shown.some((p) => figure(l, p) !== null));
     const kpiMetrics = allKpis.filter((m) => ![m.line, m.num, m.den].some((id) => id && lines.some((l) => l.id === id && isContribution(l.label))));
     return {
+      // As in the MIS (SPEC §15.18): the latest MIS workbook's own sheets and rows, every period filled from the lines.
+      asmis: d?.misLayout && entity === "" ? misTableRows(d.misLayout, lines, shown, issues) : [],
       pnl: buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
       bs: buildTable(lines, "bs", shown, issues, false, none, [], [], links),
       cf: buildTable(lines, "cf", shown, issues, ttm, none, [], [], links),
@@ -172,7 +176,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
         ...foldAll(buildTable(rest, "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`),
       ],
     };
-  }, [lines, shown, issues, ttm, allKpis, segments, layout, placed, plan, links, units]);
+  }, [d, entity, lines, shown, issues, ttm, allKpis, segments, layout, placed, plan, links, units]);
   const onLink = async (input: Parameters<typeof linkLine>[1]) => {
     const r = await linkLine(state.companyId, input).catch(() => null);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
@@ -187,8 +191,9 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   };
   // The sections this company has (an empty table is not shown, nor its link).
   const sections = TABS.filter((t) => {
-    if (t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
+    if (t === "asmis" || t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
     if (t === "issues") return (d?.openIssues ?? 0) > 0;
+    if (t === "compare") return periods.length > 0;
     return true;
   });
 
@@ -328,7 +333,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             )}
           </section>
 
-          {(["pnl", "bs", "cf", "ratios", "ops"] as const).map((t) =>
+          {(["asmis", "pnl", "bs", "cf", "ratios", "ops"] as const).map((t) =>
             tables[t].length ? (
               <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>
                 <StatementTable
@@ -338,13 +343,17 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   {...trimColumns(tables[t], shown)}
                   grain={grain}
                   ttm={ttm && (t === "pnl" || t === "cf")}
-                  grouped={false}
+                  grouped={t === "asmis"}
                   onIssue={() => go("issues")}
                   onDrill={grain === "M" ? undefined : drill}
                   toast={toast}
                   menu={t === "ratios" ? undefined : { lines, links, onLink, onUnlink }}
                   extra={
-                    t === "ops" && entity === "" && d.canPlan ? (
+                    t === "asmis" && d.misLayout ? (
+                      <span className="muted np-src" title="Rows, order and indents as this file sets them out; older periods are filled from every file read">
+                        {d.misLayout.fileName}
+                      </span>
+                    ) : t === "ops" && entity === "" && d.canPlan ? (
                       <button className="linkbtn" type="button" onClick={() => void planKpis()} disabled={planning}>
                         {planning ? "Picking the KPIs that matter…" : d.plan ? "Pick KPIs again" : "Pick KPIs"}
                       </button>
@@ -362,6 +371,16 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 {grain !== "M" && <span className="np-h-sub">click a bar to see its months</span>}
               </h3>
               <NumbersCharts lines={lines} periods={shown} grain={grain} kpis={kpis} onDrill={drill} />
+            </section>
+          )}
+
+          {periods.length > 0 && (
+            <section id="np-compare" className="np-sec" aria-labelledby="np-compare-h">
+              <h3 id="np-compare-h" className="np-h">
+                {TAB_LABELS.compare}
+                <span className="np-h-sub">pick up to five metrics, or a ratio of two, over the periods on view</span>
+              </h3>
+              <Compare key={`${state.companyId}:${entity}`} lines={lines} links={links} periods={shown} />
             </section>
           )}
 
@@ -471,7 +490,7 @@ function StatementTable({
       <div className="np-sec-head">
         <h3 id={`np-${id}-h`} className="np-h">
           {title}
-          {id !== "ratios" && id !== "ops" && <span className="np-h-sub">₹ Cr</span>}
+          {id !== "ratios" && id !== "ops" && id !== "asmis" && <span className="np-h-sub">₹ Cr</span>}
         </h3>
         <span className="np-sec-tools">
           {periods.length > cols.length && (
@@ -553,6 +572,7 @@ function StatementTable({
                         r.label
                       )}
                       {(r.unit === "NUM" || r.unit === "INR") && r.unitLabel ? <span className="muted np-unit"> {r.unitLabel}</span> : null}
+                      {r.tag ? <span className="np-tag" title="What drives this line (business map)">{r.tag}</span> : null}
                       {menu && r.line && r.kind !== "MARGIN" && (
                         <button
                           type="button"

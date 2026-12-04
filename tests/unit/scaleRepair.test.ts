@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { otherBasis, sameValue, scaleRepairs, tenFactor, twinPairs, type RepairLine, type ScaleLine } from "@/lib/domain/scaleRepair";
+import { farPeriods, otherBasis, sameValue, type Asked, scaleRepairs, tenFactor, twinPairs, type RepairLine, type ScaleLine } from "@/lib/domain/scaleRepair";
 
 // Power-of-ten slips and lines kept twice (SPEC §15.18, review of 2026-12-03). Made-up figures, never a company's.
 const sl = (p: Partial<ScaleLine> & Pick<ScaleLine, "id" | "values">): ScaleLine => ({ label: p.id, unit: "INR_CR", unitLabel: null, kind: "STOCK", std: null, entity: "", ...p });
@@ -52,10 +52,15 @@ describe("lines kept twice", () => {
     const b = sl({ id: "Gross platform", kind: "FLOW", values: { ...months, ...series([39.5, 42.9, 54, 53]) } });
     expect(twinPairs([a, b])).toHaveLength(0);
   });
-  it("forgives one period far apart once four agree, and a file that rounds to one decimal", () => {
+  it("never joins with one period more than 25% apart (57k vs 206k subscriptions), and forgives a file that rounds", () => {
     const subs = sl({ id: "subs", values: { "FY25-Q4": 206, ...series([194.3, 187.9, 186.7, 195.8]) } });
-    expect(twinPairs([subs, sl({ id: "subs b", values: { "FY25-Q4": 57, ...series([194, 188, 187, 196]) } })])).toHaveLength(1);
-    expect(twinPairs([subs, sl({ id: "subs c", values: { "FY25-Q4": 57, ...series([194, 188, 100, 196]) } })])).toHaveLength(0);
+    const other = sl({ id: "subs b", values: { "FY25-Q4": 57, ...series([194, 188, 187, 196]) } });
+    expect(twinPairs([subs, other])).toHaveLength(0);
+    expect(twinPairs([subs, other], undefined, { oneFar: true })).toHaveLength(1); // the old rule, for the dry run's list
+    expect(farPeriods(subs, other)).toEqual(["FY25-Q4"]);
+    expect(twinPairs([subs, sl({ id: "subs c", values: { "FY25-Q4": 206, ...series([194, 188, 187, 196]) } })])).toHaveLength(1);
+    // Up to 25% apart is the same line restated (Direct Costs 0.50 and 0.46)
+    expect(farPeriods(sl({ id: "dc", kind: "FLOW", values: series([0.5, 1, 1.9]) }), sl({ id: "dc b", kind: "FLOW", values: series([0.46, 0.93, 1.85]) }))).toEqual([]);
     expect(twinPairs([sl({ id: "credit", kind: "FLOW", values: series([0.85, 1.08, 1.18, 1.27]) }), sl({ id: "credit total", kind: "FLOW", values: series([0.9, 1.1, 1.2, 1.3]) })])).toHaveLength(1);
     const months = (xs: number[]) => Object.fromEntries(xs.map((v, i) => [`2026-0${i + 7}`, v]));
     expect(twinPairs([sl({ id: "m", kind: "FLOW", values: months([0.52, 0.5629, 0.62]) }), sl({ id: "m rounded", kind: "FLOW", values: months([0.5, 0.6, 0.6]) })])).toHaveLength(1);
@@ -91,21 +96,29 @@ describe("power-of-ten slips", () => {
     ];
     const r = scaleRepairs(lines, [{ parentId: "T", children: [{ id: "F", sign: 1 }, { id: "N", sign: 1 }] }]);
     expect(Object.fromEntries(r.map((x) => [x.lineId, [x.value, x.why]]))).toEqual({ T: [33809, "LARGER"], F: [9977, "LARGER"], N: [23832, "EQUATION"] });
+    // Every company but smallcase (2026-12-03): no larger-reading rule; all three are left to a person.
+    const asked: Asked[] = [];
+    expect(scaleRepairs(lines, [{ parentId: "T", children: [{ id: "F", sign: 1 }, { id: "N", sign: 1 }] }], { larger: false, asked })).toEqual([]);
+    expect(asked.map((a) => [a.lineId, a.period, a.values])).toEqual([
+      ["T", "FY26-Q1", [3381, 33809]],
+      ["F", "FY26-Q1", [998, 9977]],
+      ["N", "FY26-Q1", [2383, 23832]],
+    ]);
   });
   it("converts a figure with no other reading when only that ties, and the rest of the same file's row", () => {
     const lines = [
       // The equation ties as the older files give it (FY26), so it can prove a conversion.
-      rl({ id: "T", values: { "FY27-Q2": 39_146, "FY26-Q3": 35_000, "FY26-Q4": 37_000 } }),
-      rl({ id: "N", values: { "FY27-Q2": 27_665, "FY26-Q3": 25_000, "FY26-Q4": 26_000 } }),
+      rl({ id: "T", values: { "FY27-Q2": 40_000, "FY26-Q3": 35_000, "FY26-Q4": 37_000 } }),
+      rl({ id: "N", values: { "FY27-Q2": 28_500, "FY26-Q3": 25_000, "FY26-Q4": 26_000 } }),
       rl({
         id: "F",
-        values: { "FY27-Q2": 1_148, "2026-09": 1_148, "2026-08": 1_141, "FY26-Q3": 10_000, "FY26-Q4": 11_000 },
+        values: { "FY27-Q2": 1_150, "2026-09": 1_150, "2026-08": 1_140, "FY26-Q3": 10_000, "FY26-Q4": 11_000 },
         fileOf: { "FY27-Q2": "new", "2026-09": "new", "2026-08": "new", "FY26-Q3": "old", "FY26-Q4": "old" },
       }),
     ];
     const r = scaleRepairs(lines, [{ parentId: "T", children: [{ id: "F", sign: 1 }, { id: "N", sign: 1 }] }]);
     const f = Object.fromEntries(r.map((x) => [x.period, [Math.round(x.value), x.why, x.reading]]));
-    expect(f).toEqual({ "FY27-Q2": [11_480, "EQUATION", false], "2026-09": [11_480, "ROW", false], "2026-08": [11_410, "ROW", false] });
+    expect(f).toEqual({ "FY27-Q2": [11_500, "EQUATION", false], "2026-09": [11_500, "ROW", false], "2026-08": [11_400, "ROW", false] });
   });
   it("leaves a count's odd reading to its own other periods", () => {
     const l = rl({

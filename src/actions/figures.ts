@@ -13,6 +13,8 @@ import type { StatementLine } from "@/lib/domain/statements";
 import type { LinkItem, UnitItem } from "@/lib/domain/lineLinks";
 import { aiConfigured } from "@/lib/env";
 import { mergeLineInto } from "@/lib/mis/store";
+import type { MisLayout } from "@/lib/domain/misLayout";
+import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
@@ -62,6 +64,8 @@ type Detail = {
 
 function titleOf(kind: string, d: Detail, line: string | null, period: string | null): string {
   const p = period ? periodLabel(period) : "";
+  // An issue worded for the company (2026-12-03: a power of ten no sum decides; a sheet that repeats a quarter).
+  if (d.text && kind !== "MAP") return d.text;
   switch (kind) {
     case "CONFLICT":
       return `${line ?? "A line"}, ${p}: ${(d.others?.length ?? 0) + 1} files give different figures.`;
@@ -93,9 +97,11 @@ export interface StatementsData {
   /** The business map (SPEC §15.18): links between lines, and the business units */
   links: LinkItem[];
   units: UnitItem[];
+  /** "As in the MIS" (SPEC §15.18): the latest Excel MIS's layout, tied to the lines; null when there is none */
+  misLayout: MisLayout | null;
 }
 
-const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()) }).passthrough());
+const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
 
 /** Everything the full-page numbers view needs (SPEC §15.17): every entity's lines with the figures shown. */
 export async function getStatements(companyId: string) {
@@ -103,11 +109,12 @@ export async function getStatements(companyId: string) {
     await requireRole();
     const cid = id.parse(companyId);
     const c = await investedCompany(cid);
-    const [lines, issues, links, unitMap] = await Promise.all([
+    const [lines, issues, links, unitMap, misLayout] = await Promise.all([
       db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true } } } }),
       loadIssues(cid, true),
       db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
       db.businessUnitMap.findUnique({ where: { companyId: cid }, select: { units: true } }),
+      loadMisLayout(cid),
     ]);
     const units = unitsZ.safeParse(unitMap?.units ?? []);
     const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
@@ -143,9 +150,10 @@ export async function getStatements(companyId: string) {
         driverKind: l.driverKind,
         verified: l.verifiedPeriods,
       })),
-      units: units.success ? units.data.map((u) => ({ name: u.name, revenue: u.revenue })) : [],
+      units: units.success ? units.data.map((u) => ({ name: u.name, revenue: u.revenue, ...(u.netOf ? { netOf: u.netOf } : {}) })) : [],
       issueKeys: issues.filter((i) => i.lineId && i.period).map((i) => `${i.lineId}|${i.period}`),
       openIssues: toItems(issues).length,
+      misLayout,
     };
   });
 }

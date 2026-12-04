@@ -21,7 +21,7 @@ import {
   type ReadValue,
 } from "@/lib/domain/misHistory";
 import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
-import { believable, decideScale, misreadSmall, oneScale, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
+import { decideScale, misreadSmall, oneScale, rescalable, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
 import { partsScale, rowFormula } from "@/lib/domain/businessMap";
 import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
@@ -64,10 +64,10 @@ const RULES = [
   "You read a portfolio company's MIS (management information report) for an Indian private equity fund and map its figures into a history of line items by period.",
   "",
   "SCOPE: only what a one-page quarterly result needs, in two parts.",
-  "1. P&L: the company's main (consolidated, or the only) P&L at summary level: revenue (and its 2-4 main splits if shown), COGS / direct costs, gross profit or margin, the main expense heads (employee, marketing, other), contribution margins if the MIS uses them, EBITDA, depreciation, finance cost, other income, exceptional items, PBT, tax, PAT, and margin rows.",
+  "1. P&L: the company's main (consolidated, or the only) P&L at summary level: revenue and EVERY row of its first-level split printed in that P&L (by product, segment, business line or channel, e.g. '1 Phase', '3 Phase', 'LT/ CT meters', 'Others', up to about 12 rows; when there are two split levels, such as products that add up to 'Revenue-Goods' plus 'Revenue-Services', keep both levels), COGS / direct costs, gross profit or margin, the main expense heads (employee, marketing, other), contribution margins if the MIS uses them, EBITDA, depreciation, finance cost, other income, exceptional items, PBT, tax, PAT, and margin rows.",
   "2. OPERATING METRICS (always read these too; they are often in their own tables or sheets, such as 'Key metrics', 'KPIs', 'Business metrics', or tables named after a product): the headline numbers that show how the business is doing. Examples: AUM / assets under management or advice, users, customers, investors, subscribers (total and active), transactions, orders, order value, GMV, inflows / net flows, loan book, disbursements, volumes produced or sold, capacity and utilisation, stores, ARPU / revenue per order / take rate, capex, cash and bank, debt / net debt. Go through EVERY table and sheet: each operating-metrics table (one per product or business line, e.g. 'smallcase Users', 'smallcase Assets', 'Orders', 'Credit', 'AMC') contributes its total and its FIRST-LEVEL breakup (e.g. 'Total assets' plus 'Fee-based assets' and 'Non-fee assets'; 'Total users' plus 'Active users'; 'Orders' plus 'Inflow orders'), but not the levels below that (e.g. 'Non-fee assets – 1P / 3P / UGC'). Don't stop at the first summary table. Up to about 40 metric rows.",
   "Usually 20-50 rows in all.",
-  "SKIP everything else, completely: P&L splits per channel, store, product, region or segment beyond the main ones, sub-ledgers and expense breakdowns below the main heads, detailed sub-splits of a metric (keep its total), balance-sheet detail, ageing, customer/vendor/order/loan lists, inventory detail, headcount detail, cohort tables, budget/plan, cap tables, shareholding and agreements (SHA). If the file has nothing in scope, return no tables.",
+  "SKIP everything else, completely: revenue splits below the first level shown in the P&L (e.g. per store, SKU or variant), sub-ledgers and expense breakdowns below the main heads, detailed sub-splits of a metric (keep its total), balance-sheet detail, ageing, customer/vendor/order/loan lists, inventory detail, headcount detail, cohort tables, budget/plan, cap tables, shareholding and agreements (SHA). If the file has nothing in scope, return no tables.",
   "ONLY ACTUALS: never budget, plan, target, forecast, variance, growth (YoY, QoQ, % change), '% complete', or '% of revenue' columns. When a % column sits next to every amount column (share of revenue), skip it; margin ROWS (e.g. 'Gross Margin %', 'EBITDA %') are fine.",
   "",
   "PERIODS (keys): month 'YYYY-MM' (e.g. 'Jan-26' → '2026-01'); Indian financial-year quarter 'FYyy-Qn' (Q1 = Apr–Jun; 'Q1FY27', 'Q1 FY2027', 'Apr–Jun 2026' → 'FY27-Q1'); half-year 'FYyy-H1'/'FYyy-H2'; full year 'FYyy' ('FY26', 'FY 2025-26', 'year ended 31.03.2026' → 'FY26'); year-to-date 'YTD-YYYY-MM' ending that month ('FY27 YTD' or 'YTD' in a report up to Sep-26 → 'YTD-2026-09'). A balance-sheet column 'as on 31.03.2026' or 'Mar-26' → '2026-03'. For a single 'reporting month' column (e.g. 'SEPT' in a Sep-26 report) use that month.",
@@ -256,10 +256,9 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
     const headerCells = headerRows.flatMap((hr) => [...(sheet?.rows.get(hr) ?? new Map<string, GridCell>())].filter(([, g]) => g.num === null && g.text));
     const colScale = new Map<string, MoneyScale>();
     for (const c of periodCols) {
+      // Always as stated (2026-12-03: no plausibility cap).
       const s = oneScale(headerCells.filter(([col]) => col === c).map(([, g]) => g.text));
-      // Only when it is believable for that column's figures ("(₹ in Lakhs)" over rupee figures is not).
-      const raws = t.rows.filter((r) => r.unit === "money").map((r) => cellNumber(sheets, t.sheet, r.row, c)).filter((n): n is number => n !== null);
-      if (s && believable(s, raws)) colScale.set(c, s);
+      if (s) colScale.set(c, s);
     }
     const tableTexts = [t.sheet, ...headerCells.filter(([col]) => !periodCols.has(col)).map(([, g]) => g.text)];
     const tableRaws = t.rows
@@ -292,7 +291,9 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
   );
   for (const p of pending) {
     const { t, r, cols, colScale, ti, ri } = p;
-    const to = fix.get(keyOf(t.sheet, r.row));
+    // Only a row whose unit the file does not state (on the row, its columns or the table) takes its parts' scale.
+    const columnStated = cols.some((c) => colScale.has(c.col.toUpperCase()));
+    const to = p.decided && rescalable(p.decided.by, columnStated) ? fix.get(keyOf(t.sheet, r.row)) : undefined;
     const decided = to ? { scale: to, by: "parts" as const } : p.decided;
     const spec: RowSpec = to ? { ...p.spec, scale: to } : p.spec;
     const values: ReadValue[] = [];
@@ -466,8 +467,7 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
   const seen = new Map<string, number>(); // label → how many rows with it so far, to pick the right text line
   // Money scale by code (SPEC §15.17, 2026-12-02): the row's label, then the document's stated unit, then the model.
   const documentScale = statedScale(text);
-  // The figures themselves, so a stated unit that makes them impossible (too large or, for the whole document, too
-  // small) is not believed, as for Excel.
+  // The figures themselves: the size rule when nothing is stated, and the misread check below.
   const rawsOf = (ref: string) => (copied.get(ref) ?? []).map((v) => parseFigure(v.raw ?? null)).filter((n): n is number => n !== null);
   const docRaws = specs.filter((sp) => sp.unit === "money").flatMap((sp) => rawsOf(sp.ref));
   const rows: DraftRow[] = specs.map((spec) => {

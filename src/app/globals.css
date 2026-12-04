@@ -1435,6 +1435,27 @@ table.grid{min-width:1240px}
 .np-toggle span{display:inline-block;width:14px;color:var(--green);font-weight:700}
 .np-toggle:focus-visible,.np-dot:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .np-unit{font-size:11.5px}
+/* Compare and the metric list (SPEC §15.18, 2026-12-04) */
+.cmp{display:flex;flex-direction:column;gap:12px}
+.cmp-pick{display:flex;flex-direction:column;gap:8px}
+.cmp-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
+.cmp-field{display:flex;flex-direction:column;gap:3px;min-width:200px;flex:1 1 220px;max-width:360px}
+.cmp-lbl{font-size:12px;color:var(--muted)}
+.cmp-ratio{border:0;margin:0;padding:0;align-items:center}
+.cmp-ratio legend{padding:0;margin-bottom:3px;width:100%}
+.cmp-ratio .sel{max-width:240px}
+.cmp-chips{list-style:none;margin:0;padding:0}
+.cmp-chips .chip{white-space:normal}
+.cmp-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;flex:none}
+.cmp-note{margin:0}
+.cmp-tools{display:flex;justify-content:flex-end}
+.cmp-list summary{cursor:pointer;font-size:13px;color:var(--ink-2)}
+.cmp-list summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.cmp-list-find{max-width:280px;margin:8px 0}
+.cmp-table td{text-align:left;white-space:nowrap}
+@media (max-width:760px){.cmp-field{max-width:none;min-width:0;flex-basis:100%}.cmp-ratio .sel{max-width:100%;flex:1 1 100%}}
+/* A line's drivers as a tag beside its name (SPEC §15.18, 2026-12-04); never part of its drill-down */
+.np-tag{display:inline-block;margin-left:6px;padding:0 6px;border:1px solid var(--rule);border-radius:999px;font-size:11px;font-weight:400;font-style:normal;color:var(--muted);white-space:nowrap;vertical-align:1px}
 .np-dot{background:none;border:0;padding:0 0 0 4px;color:var(--amber);font-weight:700;cursor:pointer;font-size:14px;line-height:1}
 @media (max-width:760px){.np{padding:12px 16px 20px}.np-table .np-label{min-width:150px}.np-scroll{max-height:none}}
 /* Company numbers, one scroll (SPEC §15.17, 2026-12-01) */

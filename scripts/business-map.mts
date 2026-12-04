@@ -4,8 +4,10 @@
 //   npx tsx --conditions=react-server scripts/business-map.mts --company smallcase             # saves
 //   npx tsx --conditions=react-server scripts/business-map.mts --all --dry-run                 # counts per company
 //   ... --no-ai          skip the AI call (formulas and labels only)
+//   ... --figures-only   save only the sums the figures prove (LineLink rows, source FIGURES): no line added or joined,
+//                        no figure changed, no issue opened, no AI call (rollout of 2026-12-04)
 // --company --dry-run prints the company's own figures for the shown periods: run it only where the team reads the
-// output. --all prints counts only. Acts as the shared Team user.
+// output. --all prints counts and the names of lines it would join (never figures). Acts as the shared Team user.
 import "dotenv/config";
 
 const args = process.argv.slice(2);
@@ -16,7 +18,8 @@ const opt = (name: string) => {
 const companyArg = opt("--company");
 const all = args.includes("--all");
 const dry = args.includes("--dry-run");
-const ai = !args.includes("--no-ai");
+const figuresOnly = args.includes("--figures-only");
+const ai = !args.includes("--no-ai") && !figuresOnly;
 const SHOW = (opt("--periods") ?? "FY27-Q1,FY27-Q2").split(",");
 if (!companyArg && !all) {
   console.log("Usage: scripts/business-map.mts --company <name> | --all  [--dry-run] [--no-ai] [--periods FY27-Q1,FY27-Q2]");
@@ -24,7 +27,7 @@ if (!companyArg && !all) {
 }
 
 const { db } = await import("../src/lib/db");
-const { buildBusinessMap, saveBusinessMap } = await import("../src/lib/numbers/businessMap");
+const { buildBusinessMap, previewSave, saveBusinessMap, saveFigureLinks } = await import("../src/lib/numbers/businessMap");
 const { expectedValue, gapOf } = await import("../src/lib/domain/businessMap");
 const { systemUser } = await import("../src/lib/auth/session");
 type Overrides = NonNullable<Parameters<typeof saveBusinessMap>[2]["overrides"]>;
@@ -97,6 +100,19 @@ async function overridesFor(companyId: string, name: string): Promise<Overrides>
     out.units = [{ lineId: amcInvestors, unitLabel: "# (000s)" }];
     out.renames.push({ lineId: amcInvestors, label: "AMC investors (index funds & ETFs)" });
   }
+  // The AI paired Tickertape's cash-flow revenue with smallcase's subscriptions: removed.
+  const smallcaseSubs = find("Active Subscriptions", "smallcases");
+  if (cash && smallcaseSubs) out.unlinks = [{ parentId: cash, childId: smallcaseSubs, origin: "review of 2026-12-03: Tickertape's cash-flow revenue is not earned on smallcase subscriptions" }];
+  // The larger of two readings a power of ten apart, where no sum decides: checked against smallcase's workbook only.
+  out.larger = true;
+  // The BU-wise sheet repeats Q3's 684 for smallcases net inflows in Q4 FY26; Summary's 1,068 ties to the group total.
+  const buInflows = find("Net Inflows", "smallcases");
+  const summaryInflows = find("Model Portfolios (smallcases)", "Net Inflows");
+  if (buInflows && summaryInflows)
+    out.tieFixes = [
+      { lineId: buInflows, period: "FY26-Q4", sameAs: summaryInflows, text: "BU-wise sheet repeats Q3's 684 for smallcases net inflows in Q4 FY26; Summary shows 1,068." },
+    ];
+  else console.log("! smallcase: Net Inflows [smallcases] or Model Portfolios (smallcases) [Net Inflows] not found; no tie fix");
   return out;
 }
 
@@ -143,7 +159,7 @@ if (all) {
   try {
     const companies = await db.company.findMany({ where: { status: "INVESTED", misLines: { some: { entity: "" } } }, select: { id: true, name: true }, orderBy: { name: "asc" } });
     console.log(`\n# Business map, all companies (${companies.length})${dry ? ", dry run: nothing saved" : ""}${ai ? "" : ", no AI"}\n`);
-    console.log("company | links kept: formula / labels / AI | failed proofs | issues | lines to add | joins (formula says equal) | unit slips to convert | AI cost");
+    if (!dry) console.log("company | links kept: formula / labels / AI | failed proofs | issues | lines to add | joins (formula says equal) | unit slips to convert | AI cost");
     const me = dry ? null : await systemUser();
     let cost = 0;
     for (const c of companies) {
@@ -152,7 +168,27 @@ if (all) {
           const m = await buildBusinessMap(c.id, { ai });
           const n = (s: string) => m.kept.filter((k) => k.source === s).length;
           cost += m.aiCostUsd;
-          console.log(`${c.name} | ${n("FORMULA")} / ${n("LAYOUT")} / ${n("AI")} | ${m.failed.length} | ${m.issues.length} | ${m.missing.length} | ${m.equalities.length} | ${m.fixes.length} | US$${m.aiCostUsd.toFixed(3)}`);
+          // AI links are only rebuilt with AI on; without it the saved ones stay, so they are counted from the table.
+          const savedAi = ai ? n("AI") : await db.lineLink.groupBy({ by: ["groupId"], where: { companyId: c.id, source: "AI", op: { not: "UNLINK" } } }).then((g) => g.length);
+          const manual = await db.lineLink.groupBy({ by: ["groupId"], where: { companyId: c.id, source: "MANUAL", op: { not: "UNLINK" } } }).then((g) => g.length);
+          const pv = await previewSave(c.id, m, await overridesFor(c.id, c.name));
+          const kinds = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ${v}`).join(", ") || "none";
+          console.log(`\n## ${c.name}`);
+          console.log(`links by source: formula ${n("FORMULA")}, labels ${n("LAYOUT")}, figures ${n("FIGURES")}, AI ${savedAi}${ai ? "" : " (saved)"}, team ${manual}; failed the proof: ${m.failed.length}; lines to add: ${m.missing.length}; unit slips the workbook proves: ${m.fixes.length}`);
+          // The sums the figures prove (2026-12-04), by name: parent ← parts, and the parents left out as ambiguous.
+          const nm = new Map(m.lines.map((l) => [l.id, `${l.label} [${l.section}]`]));
+          console.log(`sums by the figures: ${n("FIGURES")} kept, ${m.failed.filter((k) => k.source === "FIGURES").length} failed the proof, ${m.ambiguous.length} parents ambiguous (no link)`);
+          for (const k of m.kept.filter((x) => x.source === "FIGURES")) console.log(`  + ${nm.get(k.parentId) ?? k.parentId} ← ${k.children.map((c) => nm.get(c.lineId) ?? c.lineId).join(" + ")} (${k.from})`);
+          for (const id of m.ambiguous) console.log(`  ? ${nm.get(id) ?? id}: two sets of lines add up to it equally well`);
+          console.log(`merges: ${pv.formulaJoins} by a formula (if they tie), ${pv.joins.length} by the figures (${pv.joins.filter((j) => j.scaled).length} with a power of ten)`);
+          for (const j of pv.joins) console.log(`  - ${j.a} = ${j.b}${j.scaled ? " (x10^n)" : ""}`);
+          console.log(`repairs: ${kinds(pv.repairs)}; power-of-ten figures no sum decides, left to a person: ${pv.asked}`);
+          console.log(`open issues now: ${kinds(pv.issues)}; links that don't tie (MAP, after the save): ${pv.mapIssues}`);
+          console.log(`merges the 25% rule stops: ${pv.blocked.length}`);
+          for (const b of pv.blocked) console.log(`  ! ${b.a} = ${b.b}: more than 25% apart in ${b.periods.join(", ")}`);
+        } else if (me && figuresOnly) {
+          const r = await saveFigureLinks(c.id, me.id);
+          console.log(`${c.name} | figure sums saved ${r.saved}, already linked or unlinked ${r.skipped}, ambiguous ${r.ambiguous}`);
         } else if (me) {
           const { report: r } = await saveBusinessMap(c.id, me.id, { ai, overrides: await overridesFor(c.id, c.name) });
           cost += r.aiCostUsd;
@@ -173,6 +209,11 @@ if (!dry) {
   try {
     const c = await db.company.findFirstOrThrow({ where: { name: { contains: companyArg ?? "", mode: "insensitive" } }, select: { id: true, name: true } });
     const me = await systemUser();
+    if (figuresOnly) {
+      const r = await saveFigureLinks(c.id, me.id);
+      console.log(`\n# ${c.name}: sums the figures prove saved as links: ${r.saved}; already linked or unlinked: ${r.skipped}; ambiguous parents: ${r.ambiguous}`);
+      process.exit(0);
+    }
     const { report: r, map } = await saveBusinessMap(c.id, me.id, { ai, overrides: await overridesFor(c.id, c.name) });
     console.log(`\n# ${c.name}: business map saved\n`);
     console.log(`links kept: formula ${r.links.FORMULA}, labels ${r.links.LAYOUT}, AI ${r.links.AI}, team ${r.links.MANUAL}; failed the proof (not saved): ${r.failed}`);
@@ -181,10 +222,23 @@ if (!dry) {
     console.log(`lines with a "doesn't tie" issue: ${r.issues}; business units: ${map.units.length}; AI cost: US$${r.aiCostUsd.toFixed(3)}`);
     console.log(`\nlines joined (${r.merged.length}):`);
     for (const x of r.merged) console.log(`- ${x.from} → ${x.into} (${x.how === "TEAM" ? "the team's list" : x.how === "SCALED" ? "same figures, some a power of ten apart" : "same figures"})`);
+    for (const x of r.blocked) console.log(`! not joined (more than 25% apart in ${x.periods.join(", ")}): ${x.from} → ${x.into}`);
+    for (const x of r.tieFixed) console.log(`tie fix ${x.made ? "made" : "NOT made (the other line does not tie)"}: ${x.line} ${x.period}`);
+    console.log(`power-of-ten figures no sum decides, left to a person: ${r.asked}`);
     console.log(`\npower-of-ten figures decided (${r.repaired.length}), by line:`);
     const byLine = new Map<string, typeof r.repaired>();
     for (const x of r.repaired) byLine.set(x.line, [...(byLine.get(x.line) ?? []), x]);
     for (const [l, xs] of byLine) console.log(`- ${l}: ${xs.length} figures; ${[...new Set(xs.map((x) => x.why))].join(", ")}; e.g. ${xs[xs.length - 1]?.period} ${fmt(xs[xs.length - 1]?.from)} → ${fmt(xs[xs.length - 1]?.to)}${[...new Set(xs.map((x) => x.by).filter(Boolean))].map((b) => `; proved by ${b}`).join("")}`);
+    // smallcase's model portfolio revenue is net of what creators are paid: its net yield says so.
+    if (/smallcase/i.test(c.name)) {
+      const um = await db.businessUnitMap.findUnique({ where: { companyId: c.id } });
+      const units = Array.isArray(um?.units) ? (um.units as { name?: string; netOf?: string }[]) : [];
+      const mp = units.find((u) => /model portfolios/i.test(u.name ?? ""));
+      if (um && mp && mp.netOf !== "creator payouts") {
+        mp.netOf = "creator payouts";
+        await db.businessUnitMap.update({ where: { companyId: c.id }, data: { units } });
+      } else if (!mp) console.log("! smallcase: Model Portfolios unit not found; net yield not named");
+    }
     const planned = await planFor(c.id, c.name, me.id);
     if (planned) console.log(`! plan not changed: ${planned}`);
     const open = await db.misIssue.groupBy({ by: ["kind"], where: { companyId: c.id, status: "OPEN" }, _count: true });

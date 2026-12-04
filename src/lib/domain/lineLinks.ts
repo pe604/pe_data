@@ -3,7 +3,7 @@
 // then the one that ties in the most periods; a person's own (MANUAL) comes first. The rest sit under "Other
 // breakdowns". A driver shows under the line it drives, with the rate it implies. Unit-tested in
 // tests/unit/lineLinks.test.ts.
-import { impliedRate, periodMonthsCount, type Series } from "./businessMap";
+import { gapOf, impliedRate, periodMonthsCount, type Series } from "./businessMap";
 import { figure, type Cell, type StatementLine, type TableRow } from "./statements";
 
 export const LINK_KINDS = ["VOLUME", "BASE", "PRICE", "GROSS"] as const;
@@ -16,7 +16,7 @@ export interface LinkItem {
   childId: string;
   op: "SUM" | "RATIO" | "DRIVER" | "UNLINK";
   sign: number;
-  source: "FORMULA" | "LAYOUT" | "AI" | "MANUAL";
+  source: "FORMULA" | "LAYOUT" | "FIGURES" | "AI" | "MANUAL";
   driverKind: string | null;
   verified: number;
 }
@@ -29,15 +29,40 @@ export interface LinkGroup {
   driverKind: string | null;
   verified: number;
   children: { id: string; sign: number }[];
+  /** A sum re-proved on the stored figures (review of 2026-12-04, B6): false when it ties in under 75% of the periods */
+  adds?: boolean;
+  /** Periods where the parent and every part have a figure, and how many of them tie */
+  proof?: { ties: number; shared: number };
 }
+
+/** How many periods a sum ties in on the figures stored now (within 2%, as the business map's proof). */
+export function sumTies(g: Pick<LinkGroup, "parentId" | "children">, byId: ReadonlyMap<string, { values: Record<string, number> }>): { ties: number; shared: number } {
+  const parent = byId.get(g.parentId);
+  const kids = g.children.map((c) => ({ sign: c.sign, l: byId.get(c.id) }));
+  if (!parent || kids.some((k) => !k.l)) return { ties: 0, shared: 0 };
+  let ties = 0;
+  let shared = 0;
+  for (const [p, v] of Object.entries(parent.values)) {
+    const parts = kids.map((k) => k.l?.values[p]);
+    if (parts.some((x) => x === undefined)) continue;
+    shared++;
+    const expected = kids.reduce((s, k, i) => s + k.sign * (parts[i] ?? 0), 0);
+    if (gapOf(v, expected) <= SUM_TIE) ties++;
+  }
+  return { ties, shared };
+}
+const SUM_TIE = 0.02;
+const SUM_KEEP = 0.75;
 
 /** A business unit (AI): its revenue lines, and the drivers of each. */
 export interface UnitItem {
   name: string;
   revenue: string[];
+  /** What the unit's net revenue is net of ("creator payouts"), set by the team: names its net yield */
+  netOf?: string;
 }
 
-const RANK: Record<LinkItem["source"], number> = { MANUAL: 0, FORMULA: 1, LAYOUT: 2, AI: 3 };
+const RANK: Record<LinkItem["source"], number> = { MANUAL: 0, FORMULA: 1, LAYOUT: 2, FIGURES: 3, AI: 4 };
 
 /** The links as equations, one per group (UNLINK markers left out). */
 export function groupLinks(links: readonly LinkItem[]): LinkGroup[] {
@@ -59,19 +84,32 @@ export interface Breakdown {
   drivers: LinkGroup[];
 }
 
-/** Per parent: the default breakdown (MANUAL, FORMULA, LAYOUT, AI, then most tied periods), the others, the drivers. */
-export function breakdowns(links: readonly LinkItem[]): Map<string, Breakdown> {
+/**
+ * Per parent: the default breakdown (MANUAL, FORMULA, LAYOUT, AI, then most tied periods), the others, the drivers.
+ * With the lines (review of 2026-12-04, B6), every sum is re-proved on the figures stored now: one that ties in under
+ * 75% of the periods its lines share (at least 2) is never the default; it stays under Other breakdowns, marked. A
+ * person's own breakdown (MANUAL) is the default whatever the figures say.
+ */
+export function breakdowns(links: readonly LinkItem[], byId?: ReadonlyMap<string, { values: Record<string, number> }>): Map<string, Breakdown> {
   const out = new Map<string, Breakdown>();
   const groups = groupLinks(links);
   for (const g of groups) {
     const b = out.get(g.parentId) ?? { main: null, others: [], drivers: [] };
     if (g.op === "DRIVER") b.drivers.push(g);
-    else b.others.push(g);
+    else {
+      if (byId && g.op === "SUM") {
+        const pr = sumTies(g, byId);
+        g.proof = pr;
+        g.adds = !(pr.shared >= 2 && pr.ties / pr.shared < SUM_KEEP);
+      }
+      b.others.push(g);
+    }
     out.set(g.parentId, b);
   }
+  const fails = (g: LinkGroup) => (g.adds === false && g.source !== "MANUAL" ? 1 : 0);
   for (const b of out.values()) {
-    b.others.sort((x, y) => RANK[x.source] - RANK[y.source] || y.verified - x.verified);
-    b.main = b.others.shift() ?? null;
+    b.others.sort((x, y) => fails(x) - fails(y) || RANK[x.source] - RANK[y.source] || y.verified - x.verified);
+    b.main = b.others[0] && !fails(b.others[0]) ? (b.others.shift() ?? null) : null;
     const order: Record<string, number> = { GROSS: 0, VOLUME: 1, BASE: 2, PRICE: 3 };
     b.drivers.sort((x, y) => (order[x.driverKind ?? ""] ?? 9) - (order[y.driverKind ?? ""] ?? 9));
   }
@@ -200,6 +238,24 @@ export function driverRows(
   return rows;
 }
 
+/** A line's name without its unit in brackets: "Orders (# lakhs)" → "Orders". */
+const bare = (label: string) => label.replace(/\s*\([^)]*\)\s*$/, "").trim() || label;
+
+/**
+ * What drives a line, as a short tag beside it (SPEC §15.18, 2026-12-04): "= Orders × AOV" when a volume and a price
+ * both drive it, else "Driven by Orders, Active users". The drivers never open under the line's +: that shows the
+ * breakup only. Null when nothing drives it.
+ */
+export function driverTag(drivers: readonly LinkGroup[], byId: ReadonlyMap<string, Pick<StatementLine, "label">>): string | null {
+  const named = drivers.map((g) => ({ kind: g.driverKind, label: byId.get(g.children[0]?.id ?? "")?.label })).filter((x): x is { kind: string | null; label: string } => !!x.label);
+  if (!named.length) return null;
+  const vol = named.find((x) => x.kind === "VOLUME") ?? named.find((x) => x.kind === "BASE");
+  const price = named.find((x) => x.kind === "PRICE");
+  if (vol && price) return `= ${bare(vol.label)} × ${bare(price.label)}`;
+  const names = [...new Set(named.map((x) => bare(x.label)))];
+  return `Driven by ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
+}
+
 /** CM1, CM2 and other contribution margins: P&L subtotals, never a business KPI (2026-12-03). */
 export const isContribution = (label: string) => /\b(cm\s*\d|contribution\s+(margin|profit))\b/i.test(label);
 const isGross = (label: string) => /\bgross\b/i.test(label);
@@ -253,7 +309,7 @@ export function unitRows(
   issues: ReadonlySet<string> = new Set(),
 ): TableRow[] {
   const byId = new Map(lines.map((l) => [l.id, l]));
-  const bd = breakdowns(links);
+  const bd = breakdowns(links, byId);
   const has = (l: StatementLine) => cellsOf(l).some((c) => c.value !== null);
   const at = (l: StatementLine, p: string | undefined) => (p ? (figure(l, p)?.value ?? null) : null);
   const count = (l: StatementLine) => periods.filter((p) => figure(l, p) !== null).length;
@@ -299,14 +355,40 @@ export function unitRows(
     if (base && base.d.id !== volume?.d.id) pin(base.d);
     const mainId = `${head}:${main.id}`;
     pin(main, true, unitRevenueLabel(main.label, u.name));
-    // One rate on view: the revenue's yield on the base, else per unit of volume.
-    let rateKey: string | null = null;
+    // The unit's revenue as a tree (2026-12-04): its + opens to its breakup (by segment), its drivers a tag beside it.
+    const mainRow = block[block.length - 1] as TableRow;
+    const tag = driverTag(bd.get(main.id)?.drivers ?? [], byId);
+    if (tag) mainRow.tag = tag;
+    const split = bd.get(main.id)?.main;
+    const segs: TableRow[] = [];
+    if (split?.op === "SUM")
+      for (const c of split.children) {
+        const s = byId.get(c.id);
+        if (!s || s.id === main.id || !has(s) || shown.has(s.id)) continue;
+        shown.add(s.id);
+        const row = lineRow(s, `${mainId}:seg:${s.id}`, 2, mainId, cellsOf);
+        const st = driverTag(bd.get(s.id)?.drivers ?? [], byId);
+        segs.push({ ...row, label: `${c.sign < 0 ? "Less: " : ""}${s.label}`, ...(st ? { tag: st } : {}) });
+      }
+    mainRow.children = segs.map((r) => r.id);
+    block.push(...segs);
+    // One rate on view: the revenue's yield on the base, else per unit of volume. A rate shows once per revenue and
+    // driver, however many link groups reach it (the workbook's and the team's).
+    const rated = new Set<string>();
     for (const x of [base, volume]) {
       if (!x) continue;
       const cells = rateCells(main, x.d, x.g.driverKind, periods, issues);
       if (!cells.some((c) => c.value !== null)) continue;
-      block.push(rateRow(`${mainId}:rate`, main, x.g.driverKind, x.d, cells, 2, null, mainId, true));
-      rateKey = `${main.id}|${x.d.id}`;
+      const row = rateRow(`${mainId}:rate`, main, x.g.driverKind, x.d, cells, 2, null, mainId, true);
+      rated.add(`${main.id}|${x.d.id}`);
+      // A yield on the base with a gross revenue beside the (net) main one: both on view, named so (2026-12-03).
+      const gross = x === base && x.d.unit === "INR_CR" && x.d.kind === "STOCK" ? ranked.find((l) => l.id !== main.id && isGross(l.label) && !otherBasis(l.label)) : undefined;
+      const grossCells = gross ? rateCells(gross, x.d, x.g.driverKind, periods, issues) : [];
+      if (gross && grossCells.some((c) => c.value !== null)) {
+        block.push({ ...row, label: `Net yield${u.netOf ? ` (after ${u.netOf})` : ""}` });
+        block.push({ ...rateRow(`${mainId}:rate:gross`, gross, x.g.driverKind, x.d, grossCells, 2, null, mainId, true), label: "Gross yield" });
+        rated.add(`${gross.id}|${x.d.id}`);
+      } else block.push(row);
       break;
     }
     // Under the +: the other revenue lines, each after its drivers, and every other rate.
@@ -323,7 +405,8 @@ export function unitRows(
         extra.push(lineRow(r, rowId, 1, head, cellsOf));
       }
       for (const x of drivers.filter((y) => y.r.id === r.id)) {
-        if (`${r.id}|${x.d.id}` === rateKey) continue;
+        if (rated.has(`${r.id}|${x.d.id}`)) continue;
+        rated.add(`${r.id}|${x.d.id}`);
         const cells = rateCells(r, x.d, x.g.driverKind, periods, issues);
         if (cells.some((c) => c.value !== null)) extra.push(rateRow(`${rowId}:rate:${x.g.groupId}`, r, x.g.driverKind, x.d, cells, 2, head, rowId, false));
       }

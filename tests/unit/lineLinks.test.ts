@@ -31,6 +31,32 @@ describe("breakdowns", () => {
     expect(linkedIds(links).has("X")).toBe(false);
   });
 
+  it("never makes a sum that doesn't add up on the stored figures the default (B6)", () => {
+    const vals = (xs: number[]) => Object.fromEntries(xs.map((v, i) => [`FY26-Q${i + 1}`, v]));
+    const byId = new Map([
+      ["T", { values: vals([10, 12, 14, 16]) }],
+      ["a", { values: vals([3, 3, 3, 3]) }], // the formula's parts: never add up
+      ["b", { values: vals([2, 2, 2, 2]) }],
+      ["c", { values: vals([6, 7, 8, 9]) }], // the labels' parts: add up
+      ["d", { values: vals([4, 5, 6, 7]) }],
+    ]);
+    const links = [
+      link({ groupId: "f", parentId: "T", childId: "a" }),
+      link({ groupId: "f", parentId: "T", childId: "b" }),
+      link({ groupId: "l", parentId: "T", childId: "c", source: "LAYOUT" }),
+      link({ groupId: "l", parentId: "T", childId: "d", source: "LAYOUT" }),
+    ];
+    const b = breakdowns(links, byId).get("T");
+    expect(b?.main?.groupId).toBe("l");
+    expect(b?.others[0]).toMatchObject({ groupId: "f", adds: false, proof: { ties: 0, shared: 4 } });
+    // Only the formula's: no default; it stays under Other breakdowns.
+    const only = breakdowns(links.slice(0, 2), byId).get("T");
+    expect(only?.main).toBeNull();
+    expect(only?.others.map((g) => g.groupId)).toEqual(["f"]);
+    // A person's own breakdown stays the default whatever the figures say.
+    expect(breakdowns(links.slice(0, 2).map((x) => ({ ...x, source: "MANUAL" as const })), byId).get("T")?.main?.groupId).toBe("f");
+  });
+
   it("puts the team's own breakdown before the workbook's, and the most tied first within a source", () => {
     const links = [
       link({ groupId: "f1", parentId: "T", childId: "a", verified: 2 }),
@@ -144,15 +170,46 @@ describe("drill-down rows", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("shows a driver under its revenue with the rate it implies", () => {
+  it("shows a revenue's drivers as a tag beside it, never under its + (2026-12-04)", () => {
     const rev = line({ id: "R", label: "Fee revenue", section: "P&L", values: { "FY27-Q1": 3, "FY27-Q2": 4 } });
     const assets = line({ id: "S", label: "Assets", kind: "STOCK", values: { "FY27-Q1": 600, "FY27-Q2": 800 } });
     const rows = buildTable([rev, assets], "pnl", Q, new Set(), false, undefined, [], [], [link({ groupId: "g", parentId: "R", childId: "S", op: "DRIVER", source: "AI", driverKind: "BASE" })]);
     const r = rows.find((x) => x.id === "R");
-    expect(r?.children).toEqual(["R:drv:g"]);
-    const rate = rows.find((x) => x.id === "R:rate:g");
-    expect(rate?.cells.map((x) => x.value)).toEqual([2, 2]);
-    expect(rows.find((x) => x.id === "R:drv:g")?.line).toBe("S");
+    expect(r?.children).toEqual([]);
+    expect(r?.tag).toBe("Driven by Assets");
+    expect(rows.some((x) => x.id.includes(":drv:") || x.id.includes(":rate:"))).toBe(false);
+  });
+
+  it("opens revenue to its segments only, with the orders × AOV tag beside it", () => {
+    const rev = line({ id: "R", label: "Revenue", section: "P&L", values: { "FY27-Q1": 10, "FY27-Q2": 12 } });
+    const s1 = line({ id: "S1", label: "Segment one", section: "P&L", values: { "FY27-Q1": 6, "FY27-Q2": 7 } });
+    const s2 = line({ id: "S2", label: "Segment two", section: "P&L", values: { "FY27-Q1": 4, "FY27-Q2": 5 } });
+    const orders = line({ id: "O", label: "Orders (# lakhs)", section: "P&L", unit: "NUM", values: { "FY27-Q1": 2, "FY27-Q2": 2.4 } });
+    const aov = line({ id: "A", label: "AOV", section: "P&L", unit: "NUM", values: { "FY27-Q1": 500, "FY27-Q2": 500 } });
+    const ls = [
+      link({ groupId: "s", parentId: "R", childId: "S1", source: "FIGURES" }),
+      link({ groupId: "s", parentId: "R", childId: "S2", source: "FIGURES" }),
+      link({ groupId: "v", parentId: "R", childId: "O", op: "DRIVER", source: "AI", driverKind: "VOLUME" }),
+      link({ groupId: "p", parentId: "R", childId: "A", op: "DRIVER", source: "AI", driverKind: "PRICE" }),
+    ];
+    const rows = buildTable([rev, s1, s2, orders, aov], "pnl", Q, new Set(), false, undefined, [], [], ls);
+    const r = rows.find((x) => x.id === "R");
+    expect(r?.children).toEqual(["S1", "S2"]);
+    expect(r?.tag).toBe("= Orders × AOV");
+  });
+});
+
+describe("margins from the lines shown (B2)", () => {
+  it("works the margin out from the lines; the file's margin shows only where it agrees within a point", () => {
+    const rev = line({ id: "R", label: "Revenue from operations", section: "P&L", std: "REV_OPS", values: { "FY27-Q1": 100, "FY27-Q2": 100 } });
+    const e = line({ id: "E", label: "EBITDA", section: "P&L", std: "EBITDA", values: { "FY27-Q1": 10, "FY27-Q2": 20 } });
+    // The file's margin: on another base in Q1 (6%), agreeing in Q2 (20.4%).
+    const pct = line({ id: "P", label: "EBITDA %", section: "P&L", std: "EBITDA_PCT", unit: "PCT", kind: "RATIO", values: { "FY27-Q1": 6, "FY27-Q2": 20.4 } });
+    const rows = buildTable([rev, e, pct], "pnl", Q, new Set(), false, undefined, [], [], []);
+    const m = rows.find((x) => x.id === "P");
+    expect(m?.cells.map((c) => c.value)).toEqual([10, 20.4]);
+    expect(m?.cells[0]?.how).toMatch(/the file gives 6\.0%/);
+    expect(m?.cells[1]?.how).toBeNull();
   });
 });
 
@@ -197,6 +254,36 @@ describe("business unit blocks (layout of 2026-12-03)", () => {
     ];
     const r = unitRows([{ name: "Credit", revenue: ["R", "F"] }], [rev, fee, book, part], ls, Q, cellsOf);
     expect(visibleRows(r, new Set()).map((x) => x.label)).toEqual(["Credit", "Loan book", "Credit revenue", "Yield, % a year of Loan book"]);
+  });
+  it("shows a net and a gross yield side by side, and each rate once however many links reach it", () => {
+    const assets = line({ id: "A", label: "Fee-based assets", kind: "STOCK", values: { "FY27-Q1": 11_000, "FY27-Q2": 11_481 } });
+    const net = line({ id: "N", label: "Fee-based Subscription-based", values: { "FY27-Q1": 22, "FY27-Q2": 23.21 } });
+    const gross = line({ id: "G", label: "Platform Revenues (Gross) – Fee-based", values: { "FY27-Q1": 50, "FY27-Q2": 52.8 } });
+    const ls = [
+      link({ groupId: "d1", parentId: "N", childId: "A", op: "DRIVER", source: "FORMULA", driverKind: "BASE" }),
+      link({ groupId: "d2", parentId: "N", childId: "A", op: "DRIVER", source: "MANUAL", driverKind: "BASE" }),
+      link({ groupId: "d3", parentId: "G", childId: "A", op: "DRIVER", source: "AI", driverKind: "BASE" }),
+    ];
+    const r = unitRows([{ name: "smallcase Model Portfolios", revenue: ["N", "G"], netOf: "creator payouts" }], [assets, net, gross], ls, Q, cellsOf);
+    const shown = visibleRows(r, new Set());
+    expect(shown.map((x) => x.label)).toEqual(["smallcase Model Portfolios", "Fee-based assets", "Fee-based Subscription-based", "Net yield (after creator payouts)", "Gross yield"]);
+    expect(shown[3]?.cells[1]?.value).toBeCloseTo(0.81, 2);
+    expect(shown[4]?.cells[1]?.value).toBeCloseTo(1.84, 2);
+    // Under the +: the gross line, and no rate a second time
+    const all = visibleRows(r, new Set(["unit:0"]));
+    expect(all.filter((x) => x.kind === "MARGIN")).toHaveLength(2);
+  });
+  it("opens the unit's revenue to its segments, with its drivers as a tag (2026-12-04)", () => {
+    const a = line({ id: "RA", label: "Lending fees", values: { "FY27-Q1": 1.8, "FY27-Q2": 2.4 } });
+    const b = line({ id: "RB", label: "Distribution fees", values: { "FY27-Q1": 1.2, "FY27-Q2": 1.6 } });
+    const ls = [...links, link({ groupId: "s", parentId: "R", childId: "RA", source: "FIGURES" }), link({ groupId: "s", parentId: "R", childId: "RB", source: "FIGURES" })];
+    const r = unitRows([{ name: "Secured Credit (LAMF/LAS)", revenue: ["R"] }], [rev, book, disb, a, b], ls, Q, cellsOf);
+    const main = r.find((x) => x.id === "unit:0:R");
+    expect(main?.children).toEqual(["unit:0:R:seg:RA", "unit:0:R:seg:RB"]);
+    expect(main?.tag).toBe("Driven by Amount disbursed, Loan book");
+    // Closed: the segments are hidden; opened: they show under the revenue.
+    expect(visibleRows(r, new Set()).some((x) => x.label === "Lending fees")).toBe(false);
+    expect(visibleRows(r, new Set(["unit:0:R"])).map((x) => x.label)).toContain("Lending fees");
   });
   it("leaves out CM lines, rows with no figure on view and units with none", () => {
     expect(rows.some((r) => r.line === "C" || r.line === "E")).toBe(false);
