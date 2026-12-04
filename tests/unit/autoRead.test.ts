@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUTO_READ_AUTHOR, autoReadNote, DEFAULT_READ_MODEL, isAutoRead, numberSources, readJsonSchema, readModelFor, searchQueries, settleAutoRead } from "@/lib/domain/autoRead";
+import { AUTO_READ_AUTHOR, autoReadNote, DEFAULT_READ_MODEL, isAutoRead, reusableSearch, numberSources, readJsonSchema, readModelFor, searchQueries, settleAutoRead } from "@/lib/domain/autoRead";
 import { rejectsTemperature } from "@/lib/domain/aiModels";
 
 // SPEC §17.14. Made-up company and sources only: never a real deck or read.
@@ -130,5 +130,18 @@ describe("auto read label (2026-12-04)", () => {
   });
   it("puts the model in the History note", () => {
     expect(autoReadNote("anthropic/claude-sonnet-5.5", "High")).toBe("Auto read (unreviewed), anthropic/claude-sonnet-5.5: AI view High");
+  });
+});
+describe("saved searches (2026-12-04)", () => {
+  const facts = { name: "Acme Robotics", sector: "Industrials", subSector: "Robotics" };
+  const saved = { at: "2026-12-01T10:00:00Z", facts, sources: [{ id: "s1", url: "https://example.com", title: "t", content: "c" }], failed: [] };
+  it("reuses searches under 7 days old for the same facts", () => {
+    expect(reusableSearch(saved, facts, new Date("2026-12-04T10:00:00Z"))?.sources).toHaveLength(1);
+  });
+  it("searches again after 7 days, or when the name or sector changed", () => {
+    expect(reusableSearch(saved, facts, new Date("2026-12-08T10:00:01Z"))).toBeNull();
+    expect(reusableSearch(saved, { ...facts, sector: "Energy" }, new Date("2026-12-02T10:00:00Z"))).toBeNull();
+    expect(reusableSearch({ at: "nope" }, facts, new Date())).toBeNull();
+    expect(reusableSearch(null, facts, new Date())).toBeNull();
   });
 });

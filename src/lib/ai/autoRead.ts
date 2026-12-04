@@ -1,7 +1,7 @@
 import "server-only";
 import { systemUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { AUTO_READ_AUTHOR, numberSources, readJsonSchema, readModelFor, searchQueries, settleAutoRead, type FoundSource, type PublicFacts } from "@/lib/domain/autoRead";
+import { AUTO_READ_AUTHOR, numberSources, readJsonSchema, readModelFor, reusableSearch, type SavedSearch, searchQueries, settleAutoRead, type FoundSource, type PublicFacts } from "@/lib/domain/autoRead";
 import { todayISO } from "@/lib/domain/dates";
 import { BUSINESS_TYPES, FACTOR_KEYS, FACTOR_QUESTIONS, parseRead, type Reason } from "@/lib/domain/read";
 import { companyThemes, themeOptions } from "@/lib/domain/thesis";
@@ -153,7 +153,24 @@ export async function writeAutoRead(companyId: string): Promise<AutoReadResult> 
       themes: companyThemes(themeOptions(rows)).map((t) => ({ code: t.code, name: t.name, priority: t.priority })),
     };
 
-    const { sources, failed } = await research({ name: c.name, sector: c.sector?.name ?? null, subSector: c.subSector });
+    // Searches saved under 7 days ago for the same public facts are reused; new ones are saved before the writing step,
+    // so a writing failure never buys them again.
+    const facts = { name: c.name, sector: c.sector?.name ?? null, subSector: c.subSector };
+    const key = `auto-read:search:${companyId}`;
+    const stored = await db.appSetting.findUnique({ where: { key } });
+    let saved: SavedSearch | null = null;
+    try {
+      saved = stored ? reusableSearch(JSON.parse(stored.value), facts, new Date()) : null;
+    } catch {
+      saved = null;
+    }
+    if (!saved) {
+      const fresh = await research(facts);
+      saved = { at: new Date().toISOString(), facts, ...fresh };
+      const value = JSON.stringify(saved);
+      await db.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+    } else console.log("[auto-read] searches reused", companyId, saved.sources.length);
+    const { sources, failed } = saved;
     const given = { company: c.name, readAt: todayISO(), thesisLabel: version?.label ?? "", deckFile: c.activeSummary.sourceFileName, sources };
     const system = systemPrompt(thesis);
     const prompt = userPrompt(c.name, c.activeSummary.markdown, sources, failed);

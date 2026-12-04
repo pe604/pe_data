@@ -71,6 +71,29 @@ export function numberSources(results: { url: string; title: string; content: st
   return out;
 }
 
+// ─── Saved searches ─────────────────────────────────────────────────────────
+
+/** A company's searches, saved before the writing step so a writing failure never buys them again (the team, 2026-12-04). */
+export interface SavedSearch {
+  /** ISO time the searches ran */
+  at: string;
+  facts: PublicFacts;
+  sources: FoundSource[];
+  failed: string[];
+}
+export const SEARCH_KEEP_DAYS = 7;
+
+/** The saved searches, if they are under 7 days old and were run for the same public facts; else null. */
+export function reusableSearch(saved: unknown, facts: PublicFacts, now: Date): SavedSearch | null {
+  if (!saved || typeof saved !== "object") return null;
+  const s = saved as Partial<SavedSearch>;
+  if (typeof s.at !== "string" || !Array.isArray(s.sources) || !Array.isArray(s.failed) || !s.facts) return null;
+  const age = now.getTime() - new Date(s.at).getTime();
+  if (!(age >= 0 && age < SEARCH_KEEP_DAYS * 86_400_000)) return null;
+  const same = clean(s.facts.name) === clean(facts.name) && clean(s.facts.sector) === clean(facts.sector) && clean(s.facts.subSector) === clean(facts.subSector);
+  return same ? (s as SavedSearch) : null;
+}
+
 // ─── The schema the model answers in ────────────────────────────────────────
 
 /** Keywords structured output reliably accepts; length and count limits are checked in code afterwards. */
