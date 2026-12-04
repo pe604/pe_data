@@ -1,28 +1,30 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { getFunding, updateFundingDeal, type FundingView as Data } from "@/actions/funding";
-import { fmtDate } from "@/lib/domain/dates";
 import {
-  change,
-  DEAL_KINDS,
-  FUNDING_SECTOR_NAMES,
-  INR_PER_USD,
-  linkPieces,
-  money,
-  periodStats,
-  sectorInfo,
-  shortDate,
-  type FundingDealItem,
-  type PeriodStats,
-  type SectorStat,
-} from "@/lib/domain/funding";
+  applyFundingProposal,
+  dismissFundingProposal,
+  getFunding,
+  lockFundingItem,
+  mergeFundingSubSectors,
+  renameFundingSubSector,
+  settleFundingSuggestion,
+  updateFundingDeal,
+  type FundingView as Data,
+} from "@/actions/funding";
+import { fmtDate } from "@/lib/domain/dates";
+import { FILED_ROUND } from "@/lib/domain/formD";
+import { change, DEAL_KINDS, INR_PER_USD, linkPieces, money, periodRange, periodStats, sectorInfo, shortDate, type FundingDealItem, type PeriodStats, type SectorStat } from "@/lib/domain/funding";
+import { echoLine, largestThemes, radarTiles, SIGNAL_LABEL, themeMomentum, type ThemeRow } from "@/lib/domain/fundingRadar";
+import { BUSINESS_MODELS, INDIA_PULL_LABEL, isOtherSub, LEGACY_SECTORS, SORT_LABELS, sortRounds, subKey, type IndiaPull, type Region, type SortMode } from "@/lib/domain/fundingTaxonomy";
 import { useToast } from "../ui/toast";
 
 /** A share of the money: "<1%" rather than "0%" for a small one. */
 const pct = (share: number) => (share > 0 && share < 1 ? "<1%" : `${Math.round(share)}%`);
 
 const KIND_LABEL = { EQUITY: "Equity round", DEBT: "Debt", ACQUISITION: "Acquisition" } as const;
+type Patch = Parameters<typeof updateFundingDeal>[1];
+type Looks = Data["sectors"];
 
 /** Text with [[Company]] links to the deal's first source. */
 function Linked({ text, urlFor }: { text: string; urlFor: (n: string) => string | null }) {
@@ -50,11 +52,59 @@ function Delta({ pct, label }: { pct: number | null; label: string }) {
   );
 }
 
-function Kpis({ s, data }: { s: PeriodStats; data: Data }) {
+// ─── Region toggle (SPEC §15.16.1): a waving flag of the other region. Flag colours are a fixed-brand exception. ───
+
+function UsFlag() {
+  return (
+    <svg viewBox="0 0 38 20" aria-hidden="true">
+      {Array.from({ length: 13 }, (_, i) => (
+        <rect key={i} x="0" y={(i * 20) / 13} width="38" height={20 / 13 + 0.05} fill={i % 2 ? "#FFFFFF" : "#B22234"} />
+      ))}
+      <rect x="0" y="0" width="15.2" height={(20 / 13) * 7} fill="#3C3B6E" />
+      {Array.from({ length: 12 }, (_, i) => (
+        <circle key={i} cx={1.9 + (i % 4) * 3.8} cy={1.8 + Math.floor(i / 4) * 3.4} r="0.6" fill="#FFFFFF" />
+      ))}
+    </svg>
+  );
+}
+function IndiaFlag() {
+  return (
+    <svg viewBox="0 0 30 20" aria-hidden="true">
+      <rect x="0" y="0" width="30" height="6.67" fill="#FF9933" />
+      <rect x="0" y="6.67" width="30" height="6.67" fill="#FFFFFF" />
+      <rect x="0" y="13.33" width="30" height="6.67" fill="#138808" />
+      <circle cx="15" cy="10" r="2.6" fill="none" stroke="#000080" strokeWidth="0.6" />
+      <circle cx="15" cy="10" r="0.5" fill="#000080" />
+    </svg>
+  );
+}
+function RegionToggle({ region, onToggle }: { region: Region; onToggle: () => void }) {
+  // The wave pauses while the tab is hidden.
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    const on = () => setHidden(document.visibilityState === "hidden");
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+  const us = region === "US";
+  return (
+    <button type="button" className={`fd-flag${hidden ? " fd-paused" : ""}`} aria-label={us ? "Show India rounds" : "Show US rounds"} title={us ? "Show India rounds" : "Show US rounds"} onClick={onToggle}>
+      {us ? <IndiaFlag /> : <UsFlag />}
+    </button>
+  );
+}
+
+function PullBadge({ p }: { p: string | null }) {
+  if (!p || !(p in INDIA_PULL_LABEL)) return null;
+  return <span className={`fd-pull fd-pull-${p.toLowerCase()}`}>{INDIA_PULL_LABEL[p as IndiaPull]}</span>;
+}
+
+function Kpis({ s, data, filed }: { s: PeriodStats; data: Data; filed: FundingDealItem[] }) {
   const prev = data.prev;
   // "on Sep": short enough for a phone's two-column cards.
   const vs = prev ? (data.period.kind === "MONTH" ? `on ${prev.label.slice(0, 3)}` : "on prior week") : "";
   const top = s.sectors.find((x) => x.amount > 0);
+  const filedVisible = filed.filter((d) => !d.hidden && d.kind === "EQUITY");
   return (
     <section className="fd-kpis" aria-label="Key figures">
       <div className="fd-card fd-kpi fd-kpi-hero">
@@ -86,7 +136,13 @@ function Kpis({ s, data }: { s: PeriodStats; data: Data }) {
           {s.growth.count} rounds · {pct(s.growth.share)}
         </span>
       </div>
-      {data.bench ? (
+      {data.region === "US" ? (
+        <div className="fd-card fd-kpi">
+          <div className="fd-kl">Filed, not announced</div>
+          <div className="fd-kv">{filedVisible.length}</div>
+          <span className="fd-kd">{filedVisible.length ? `${money(filedVisible.reduce((t, d) => t + (d.amountUsdM ?? 0), 0))} sold, SEC Form D` : "No Form D filings yet"}</span>
+        </div>
+      ) : data.bench ? (
         <div className="fd-card fd-kpi">
           <div className="fd-kl">
             <a href={data.bench.url} target="_blank" rel="noopener noreferrer">
@@ -206,6 +262,183 @@ function Column({ data, count, urlFor }: { data: Data; count: number; urlFor: (n
           : "Weekly notes are written on Monday mornings for the week before."}
       </p>
     </section>
+  );
+}
+
+// ─── Theme radar (SPEC §15.16.1) ───
+
+function Radar({ rows, data, looks, onPick }: { rows: ThemeRow[]; data: Data; looks: Looks; onPick: (sector: string, sub: string) => void }) {
+  const tiles = data.historyEnough ? radarTiles(rows) : largestThemes(rows);
+  const unit = data.period.kind === "MONTH" ? "months" : "weeks";
+  const change = (c: number | null) => (c == null ? "new this period" : `${c >= 0 ? "+" : "−"}${Math.abs(Math.round(c))}% on the ${unit} before`);
+  return (
+    <section className="fd-radar" aria-label="Theme radar">
+      <div className="fd-sec">
+        <h2>Theme radar</h2>
+        <span className="fd-mm">{data.historyEnough ? `Sub-sectors heating up, new or cooling against the 3 ${unit} before.` : `Building history: momentum starts after 3 ${unit}. The largest sub-sectors for now.`}</span>
+      </div>
+      {tiles.length ? (
+        <div className="fd-rt-grid">
+          {tiles.map((r) => (
+            <button key={`${r.sector}|${r.subSector}`} type="button" className={`fd-card fd-rt fd-c-${sectorInfo(r.sector, looks).slug}`} onClick={() => onPick(r.sector, r.subSector)}>
+              <div className="fd-rt-top">
+                <span className={`fd-sig fd-sig-${r.signal.toLowerCase()}`}>{data.historyEnough || r.signal === "NEW" ? SIGNAL_LABEL[r.signal] : "Largest"}</span>
+                <span className="fd-chipc">{r.sector}</span>
+              </div>
+              <div className="fd-rt-name">{r.subSector}</div>
+              <div className="fd-rt-fig">
+                <b>{r.rounds}</b> {r.rounds === 1 ? "round" : "rounds"} · <b>{money(r.money)}</b>
+              </div>
+              {data.historyEnough && <div className="fd-rt-ch">{change(r.roundsChange)}</div>}
+              {r.newLeads.length > 0 && <div className="fd-rt-leads">New leads: {r.newLeads.join(", ")}</div>}
+              <div className="fd-rt-echo">{echoLine(data.echo[subKey(r.subSector)] ?? 0, data.region)}</div>
+              {data.region === "US" && r.indiaPull && (
+                <div className="fd-rt-pull">
+                  <PullBadge p={r.indiaPull} />
+                  {r.indiaNote && <span className="fd-rt-note">{r.indiaNote}</span>}
+                </div>
+              )}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="fd-mm">No tagged rounds in this period yet.</p>
+      )}
+    </section>
+  );
+}
+
+// ─── Changed this month (SPEC §15.16.1) ───
+
+function Changes({ data, act }: { data: Data; act: (f: () => Promise<{ ok: true; data: Data } | { ok: false; error: string }>) => void }) {
+  const [sector, setSector] = useState<string>("");
+  const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
+  const [mergeFrom, setMergeFrom] = useState<string>("");
+  const [mergeInto, setMergeInto] = useState<string>("");
+  if (data.readOnly) return null;
+  const p = data.period.key;
+  const r = data.region;
+  const open = data.changes.filter((c) => c.status === "OPEN");
+  const KIND = { SPLIT: "Split", ADD: "Added", MERGE: "Merged", RETIRE: "Retired", SECTOR_PROPOSAL: "Sector proposal" } as Record<string, string>;
+  const sec = data.sectors.find((s) => s.name === sector);
+  const subs = sec?.subs.filter((s) => !isOtherSub(s.name)) ?? [];
+  return (
+    <details className="fd-card fd-changes" open={open.length > 0}>
+      <summary>
+        Changed this month
+        <span className="fd-mm"> {data.changes.length ? `${data.changes.length} ${data.changes.length === 1 ? "change" : "changes"}${open.length ? `, ${open.length} waiting for an admin` : ""}` : "nothing yet"}</span>
+      </summary>
+      {data.changes.map((c) => (
+        <div key={c.id} className="fd-chg">
+          <span className="fd-chg-k">{KIND[c.kind] ?? c.kind}</span>
+          <span className="fd-chg-t">
+            {c.kind === "SECTOR_PROPOSAL" ? c.from[1] : c.from.join(", ")}
+            {c.to.length > 0 && ` → ${c.to.join(", ")}`}
+            <span className="fd-w">
+              {c.reason}
+              {c.roundsMoved ? ` ${c.roundsMoved} rounds moved.` : ""}
+              {c.status === "DISMISSED" ? " Dismissed." : ""}
+            </span>
+          </span>
+          {c.status === "OPEN" && data.isAdmin && (
+            <span className="fd-chg-a">
+              <button className="btn sm" type="button" onClick={() => act(() => applyFundingProposal(c.id, p, r))}>
+                Apply
+              </button>
+              <button className="btn-ghost sm" type="button" onClick={() => act(() => dismissFundingProposal(c.id, p, r))}>
+                Dismiss
+              </button>
+            </span>
+          )}
+        </div>
+      ))}
+      {data.isAdmin && (
+        <div className="fd-manage">
+          <label className="field">
+            <span>Manage sub-sectors in</span>
+            <select className="sel" value={sector} onChange={(e) => setSector(e.target.value)}>
+              <option value="">Pick a sector…</option>
+              {data.sectors.map((s) => (
+                <option key={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </label>
+          {sec && (
+            <>
+              <button className="btn-ghost sm" type="button" onClick={() => act(() => lockFundingItem("sector", sec.id, !sec.locked, p, r))}>
+                {sec.locked ? "Unlock sector" : "Lock sector"}
+              </button>
+              <ul className="fd-manage-list">
+                {subs.map((s) => (
+                  <li key={s.id}>
+                    {rename?.id === s.id ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          act(() => renameFundingSubSector(s.id, rename.name, p, r));
+                          setRename(null);
+                        }}
+                      >
+                        <input className="inp" aria-label={`New name for ${s.name}`} value={rename.name} onChange={(e) => setRename({ id: s.id, name: e.target.value })} />
+                        <button className="btn sm" type="submit">
+                          Save
+                        </button>
+                        <button className="btn-ghost sm" type="button" onClick={() => setRename(null)}>
+                          Cancel
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <span>
+                          {s.name}
+                          {s.status === "NEW" && <span className="fd-pill">New</span>}
+                          {s.locked && <span className="fd-ours muted">Locked</span>}
+                        </span>
+                        <button className="btn-ghost sm" type="button" onClick={() => setRename({ id: s.id, name: s.name })}>
+                          Rename
+                        </button>
+                        <button className="btn-ghost sm" type="button" onClick={() => act(() => lockFundingItem("sub", s.id, !s.locked, p, r))}>
+                          {s.locked ? "Unlock" : "Lock"}
+                        </button>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <form
+                className="fd-merge"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (mergeFrom && mergeInto) act(() => mergeFundingSubSectors(mergeFrom, mergeInto, p, r));
+                }}
+              >
+                <select className="sel" aria-label="Merge this sub-sector" value={mergeFrom} onChange={(e) => setMergeFrom(e.target.value)}>
+                  <option value="">Merge…</option>
+                  {subs.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <select className="sel" aria-label="Into this sub-sector" value={mergeInto} onChange={(e) => setMergeInto(e.target.value)}>
+                  <option value="">into…</option>
+                  {subs
+                    .filter((s) => s.id !== mergeFrom)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
+                <button className="btn-ghost sm" type="submit" disabled={!mergeFrom || !mergeInto}>
+                  Merge
+                </button>
+              </form>
+            </>
+          )}
+        </div>
+      )}
+    </details>
   );
 }
 
@@ -336,17 +569,20 @@ function ActiveLeads({ deals }: { deals: FundingDealItem[] }) {
   );
 }
 
-function DealEdit({ d, onSave, onCancel }: { d: FundingDealItem; onSave: (p: Parameters<typeof updateFundingDeal>[1]) => void; onCancel: () => void }) {
-  const [f, setF] = useState({ company: d.company, sector: d.sector, kind: d.kind, amount: d.amountUsdM == null ? "" : String(d.amountUsdM), round: d.round, lead: d.lead ?? "" });
+function DealEdit({ d, sectors, onSave, onCancel }: { d: FundingDealItem; sectors: Looks; onSave: (p: Patch) => void; onCancel: () => void }) {
+  const [f, setF] = useState({ company: d.company, sector: d.sector, subSector: d.subSector ?? "", businessModel: d.businessModel ?? "", kind: d.kind, amount: d.amountUsdM == null ? "" : String(d.amountUsdM), round: d.round, lead: d.lead ?? "" });
   const amount = f.amount.trim() === "" ? null : Number(f.amount);
   const valid = f.company.trim() && f.round.trim() && (amount === null || (Number.isFinite(amount) && amount > 0));
+  const subs = sectors.find((s) => s.name === f.sector)?.subs ?? [];
   return (
     <form
       className="fd-edit"
       aria-label={`Edit ${d.company}`}
       onSubmit={(e) => {
         e.preventDefault();
-        if (valid) onSave({ company: f.company, sector: f.sector, kind: f.kind, amountUsdM: amount, round: f.round, lead: f.lead.trim() || null });
+        if (!valid) return;
+        const bm = (BUSINESS_MODELS as readonly string[]).includes(f.businessModel) ? (f.businessModel as (typeof BUSINESS_MODELS)[number]) : null;
+        onSave({ company: f.company, sector: f.sector, subSector: f.subSector || null, businessModel: bm, kind: f.kind, amountUsdM: amount, round: f.round, lead: f.lead.trim() || null });
       }}
     >
       <label className="field">
@@ -355,9 +591,27 @@ function DealEdit({ d, onSave, onCancel }: { d: FundingDealItem; onSave: (p: Par
       </label>
       <label className="field">
         <span>Sector</span>
-        <select className="sel" value={f.sector} onChange={(e) => setF({ ...f, sector: e.target.value as typeof f.sector })}>
-          {FUNDING_SECTOR_NAMES.map((s) => (
-            <option key={s}>{s}</option>
+        <select className="sel" value={f.sector} onChange={(e) => setF({ ...f, sector: e.target.value, subSector: "" })}>
+          {sectors.map((s) => (
+            <option key={s.id}>{s.name}</option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>Sub-sector</span>
+        <select className="sel" value={f.subSector} onChange={(e) => setF({ ...f, subSector: e.target.value })}>
+          <option value="">None fits</option>
+          {subs.map((s) => (
+            <option key={s.id}>{s.name}</option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>Business model</span>
+        <select className="sel" value={f.businessModel} onChange={(e) => setF({ ...f, businessModel: e.target.value })}>
+          <option value="">Not set</option>
+          {BUSINESS_MODELS.map((b) => (
+            <option key={b}>{b}</option>
           ))}
         </select>
       </label>
@@ -396,14 +650,30 @@ function DealEdit({ d, onSave, onCancel }: { d: FundingDealItem; onSave: (p: Par
   );
 }
 
-function DealTable({ rows, onPatch, readOnly }: { rows: FundingDealItem[]; onPatch: (id: string, p: Parameters<typeof updateFundingDeal>[1]) => Promise<boolean>; readOnly: boolean }) {
+function DealTable({
+  rows,
+  data,
+  onPatch,
+  onSettle,
+  showSector,
+}: {
+  rows: FundingDealItem[];
+  data: Data;
+  onPatch: (id: string, p: Patch) => Promise<boolean>;
+  onSettle: (id: string, accept: boolean) => void;
+  showSector: boolean;
+}) {
   const [editing, setEditing] = useState<string | null>(null);
+  const readOnly = data.readOnly;
+  const us = data.region === "US";
+  const cols = 6 + Number(showSector) + Number(!readOnly);
   return (
     <div className="fd-box">
       <table className="fd-table">
         <thead>
           <tr>
             <th scope="col">Company</th>
+            {showSector && <th scope="col">Sector</th>}
             <th scope="col">Round</th>
             <th scope="col" className="fd-r">
               Amount
@@ -426,8 +696,37 @@ function DealTable({ rows, onPatch, readOnly }: { rows: FundingDealItem[]; onPat
                   <span className="fd-co">{d.company}</span>
                   {d.ours && <span className="fd-ours">{d.ours}</span>}
                   {d.hidden && <span className="fd-ours muted">Left out</span>}
-                  {d.what && <span className="fd-w">{d.what}</span>}
+                  {us && d.hq && <span className="fd-hq">{d.hq}</span>}
+                  {(d.what || d.businessModel) && (
+                    <span className="fd-w">
+                      {d.businessModel && <span className="fd-bm">{d.businessModel}</span>}
+                      {d.what}
+                    </span>
+                  )}
+                  {us && d.indiaPull && (
+                    <span className="fd-w">
+                      <PullBadge p={d.indiaPull} /> {d.indiaNote}
+                    </span>
+                  )}
+                  {!readOnly && d.suggestion && (
+                    <span className="fd-sugg">
+                      Suggested: {d.suggestion.sector}
+                      {d.suggestion.subSector ? `, ${d.suggestion.subSector}` : ""}
+                      <button className="btn-ghost sm" type="button" onClick={() => onSettle(d.id, true)}>
+                        Accept
+                      </button>
+                      <button className="btn-ghost sm" type="button" onClick={() => onSettle(d.id, false)}>
+                        Reject
+                      </button>
+                    </span>
+                  )}
                 </td>
+                {showSector && (
+                  <td>
+                    <span className={`fd-secn fd-c-${sectorInfo(d.sector, data.sectors).slug}`}>{d.sector}</span>
+                    {d.subSector && <span className="fd-w">{d.subSector}</span>}
+                  </td>
+                )}
                 <td>
                   <span className={`fd-rd fd-st-${d.stage}-soft`}>{d.round}</span>
                 </td>
@@ -442,21 +741,22 @@ function DealTable({ rows, onPatch, readOnly }: { rows: FundingDealItem[]; onPat
                   ))}
                 </td>
                 {!readOnly && (
-                <td className="fd-acts">
-                  <button className="btn-ghost sm" type="button" onClick={() => setEditing(editing === d.id ? null : d.id)}>
-                    Edit
-                  </button>
-                  <button className="btn-ghost sm" type="button" onClick={() => void onPatch(d.id, { hidden: !d.hidden })} title={d.hidden ? "Count it again" : "Not a real round: leave it out of the figures"}>
-                    {d.hidden ? "Count it" : "Leave out"}
-                  </button>
-                </td>
+                  <td className="fd-acts">
+                    <button className="btn-ghost sm" type="button" onClick={() => setEditing(editing === d.id ? null : d.id)}>
+                      Edit
+                    </button>
+                    <button className="btn-ghost sm" type="button" onClick={() => void onPatch(d.id, { hidden: !d.hidden })} title={d.hidden ? "Count it again" : "Not a real round: leave it out of the figures"}>
+                      {d.hidden ? "Count it" : "Leave out"}
+                    </button>
+                  </td>
                 )}
               </tr>
               {editing === d.id && (
                 <tr className="fd-edit-row">
-                  <td colSpan={7}>
+                  <td colSpan={cols}>
                     <DealEdit
                       d={d}
+                      sectors={data.sectors}
                       onCancel={() => setEditing(null)}
                       onSave={async (p) => {
                         if (await onPatch(d.id, p)) setEditing(null);
@@ -473,47 +773,140 @@ function DealTable({ rows, onPatch, readOnly }: { rows: FundingDealItem[]; onPat
   );
 }
 
-function Tiles({ s, open, onPick }: { s: PeriodStats; open: string | null; onPick: (name: string) => void }) {
+function Tiles({ s, looks, open, onPick }: { s: PeriodStats; looks: Looks; open: string | null; onPick: (name: string) => void }) {
   return (
     <div className="fd-tiles">
-      {s.sectors.map((x, i) => (
-        <button key={x.name} type="button" className={`fd-tile fd-c-${x.slug}${open === x.name ? " on" : ""}`} aria-pressed={open === x.name} aria-label={`${x.name}: ${x.amount ? money(x.amount) : "undisclosed"}, ${x.count} ${x.count === 1 ? "round" : "rounds"}`} onClick={() => onPick(x.name)}>
-          <div className="fd-trow">
-            <span className="fd-ic">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d={sectorInfo(x.name).icon} />
-              </svg>
-            </span>
-            <span className="fd-rank">#{i + 1}</span>
-          </div>
-          <div className="fd-tn">{x.name}</div>
-          <div className="fd-tv">{x.amount ? money(x.amount) : "Undisclosed"}</div>
-          <div className="fd-td">
-            {x.count} {x.count === 1 ? "round" : "rounds"} · {pct(x.share)} of money
-          </div>
-          <div className="fd-share">
-            <i style={{ width: `${Math.max(x.amount ? 2 : 0, x.share)}%` }} />
-          </div>
-        </button>
-      ))}
+      {s.sectors.map((x, i) => {
+        const subs = x.subs.filter((y) => y.count > 0);
+        return (
+          <button key={x.name} type="button" className={`fd-tile fd-c-${x.slug}${open === x.name ? " on" : ""}`} aria-pressed={open === x.name} aria-label={`${x.name}: ${x.amount ? money(x.amount) : "undisclosed"}, ${x.count} ${x.count === 1 ? "round" : "rounds"}`} onClick={() => onPick(x.name)}>
+            <div className="fd-trow">
+              <span className="fd-ic">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d={sectorInfo(x.name, looks).icon} />
+                </svg>
+              </span>
+              <span className="fd-rank">#{i + 1}</span>
+            </div>
+            <div className="fd-tn">{x.name}</div>
+            <div className="fd-tv">{x.amount ? money(x.amount) : "Undisclosed"}</div>
+            <div className="fd-td">
+              {x.count} {x.count === 1 ? "round" : "rounds"} · {pct(x.share)} of money
+            </div>
+            <div className="fd-share">
+              <i style={{ width: `${Math.max(x.amount ? 2 : 0, x.share)}%` }} />
+            </div>
+            {subs.length > 0 && (
+              <ul className="fd-tsubs">
+                {subs.slice(0, 4).map((y) => (
+                  <li key={y.name}>
+                    <span>{y.name}</span>
+                    <b>{y.count}</b>
+                  </li>
+                ))}
+                {subs.length > 4 && <li className="fd-mm">and {subs.length - 4} more</li>}
+              </ul>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-function SectorPanel({ x, data, rows, urlFor, onClose, onPatch }: { x: SectorStat; data: Data; rows: FundingDealItem[]; urlFor: (n: string) => string | null; onClose: () => void; onPatch: (id: string, p: Parameters<typeof updateFundingDeal>[1]) => Promise<boolean> }) {
+const SIGNAL_ORDER = { HEATING: 0, NEW: 1, COOLING: 2, STEADY: 3 } as const;
+
+/** The ranked sub-sector table (By sub-sector). */
+function SubTable({ rows, data, looks, total, onPick }: { rows: ThemeRow[]; data: Data; looks: Looks; total: number; onPick: (sector: string, sub: string) => void }) {
+  const ranked = [...rows].sort((a, b) => b.money - a.money || b.rounds - a.rounds || SIGNAL_ORDER[a.signal] - SIGNAL_ORDER[b.signal]);
+  const max = Math.max(1, ...ranked.map((r) => r.money));
+  const us = data.region === "US";
+  return (
+    <div className="fd-card fd-box fd-subt">
+      <table className="fd-table">
+        <thead>
+          <tr>
+            <th scope="col">Sub-sector</th>
+            <th scope="col">Sector</th>
+            <th scope="col">Share of money</th>
+            <th scope="col" className="fd-r">
+              Money
+            </th>
+            <th scope="col" className="fd-r">
+              Rounds
+            </th>
+            <th scope="col">Signal</th>
+            <th scope="col">{us ? "India pull" : "US echo"}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ranked.map((r) => (
+            <tr key={`${r.sector}|${r.subSector}`} className={`fd-c-${sectorInfo(r.sector, looks).slug}`}>
+              <td>
+                <button type="button" className="fd-link" onClick={() => onPick(r.sector, r.subSector)}>
+                  {r.subSector}
+                </button>
+              </td>
+              <td>
+                <span className="fd-secn">{r.sector}</span>
+              </td>
+              <td>
+                <div className="fd-track thin">
+                  <i style={{ width: `${(r.money / max) * 100}%` }} />
+                </div>
+                <span className="fd-w">{total ? pct((r.money / total) * 100) : "–"}</span>
+              </td>
+              <td className="fd-r fd-co">{money(r.money)}</td>
+              <td className="fd-r">{r.rounds}</td>
+              <td>
+                <span className={`fd-sig fd-sig-${r.signal.toLowerCase()}`}>{data.historyEnough || r.signal === "NEW" ? SIGNAL_LABEL[r.signal] : "Building history"}</span>
+              </td>
+              <td>{us ? <PullBadge p={r.indiaPull} /> : <span className="fd-w">{echoLine(data.echo[subKey(r.subSector)] ?? 0, data.region).replace(/^In the US: /, "")}</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!ranked.length && <p className="fd-mm">No tagged rounds in this period yet.</p>}
+    </div>
+  );
+}
+
+function SectorPanel({
+  x,
+  sub,
+  data,
+  urlFor,
+  onClose,
+  onPatch,
+  onSettle,
+}: {
+  x: SectorStat;
+  sub: string | null;
+  data: Data;
+  urlFor: (n: string) => string | null;
+  onClose: () => void;
+  onPatch: (id: string, p: Patch) => Promise<boolean>;
+  onSettle: (id: string, accept: boolean) => void;
+}) {
   // (read-only in the funding-only deployment: no Edit or Leave out)
-  const take = data.column?.sectors.find((t) => t.name === x.name);
+  // A month's column written before SPEC §15.16.1 names its sectors the old way.
+  const take = data.column?.sectors.find((t) => t.name === x.name || LEGACY_SECTORS[t.name] === x.name);
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     ref.current?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
-  }, [x.name]);
+  }, [x.name, sub]);
+  const rows = data.deals.filter((d) => d.kind === "EQUITY" && d.sector === x.name && (!sub || d.subSector === sub)).sort((a, b) => Number(a.hidden) - Number(b.hidden) || (b.amountUsdM ?? -1) - (a.amountUsdM ?? -1));
+  const groups = [...new Set(rows.map((d) => d.subSector ?? "Not tagged yet"))];
   return (
-    <section ref={ref} className={`fd-card fd-panel fd-c-${x.slug}`} aria-label={x.name}>
+    <section ref={ref} className={`fd-card fd-panel fd-c-${x.slug}`} aria-label={sub ? `${x.name}: ${sub}` : x.name}>
       <div className="fd-pband">
         <div>
-          <div className="fd-eyebrow">{x.name}</div>
-          {take ? (
+          <div className="fd-eyebrow">
+            {x.name}
+            {sub ? ` · ${sub}` : ""}
+          </div>
+          {take && !sub ? (
             <>
               <h2>
                 <Linked text={take.headline} urlFor={urlFor} />
@@ -523,58 +916,76 @@ function SectorPanel({ x, data, rows, urlFor, onClose, onPatch }: { x: SectorSta
               </p>
             </>
           ) : (
-            <h2>{x.count === 1 ? "One round" : `${x.count} rounds`} so far</h2>
+            <h2>{rows.length === 1 ? "One round" : `${rows.length} rounds`} so far</h2>
           )}
-          <div className="fd-pstats">
-            <span>
-              <b>{x.amount ? money(x.amount) : "Undisclosed"}</b>raised
-            </span>
-            <span>
-              <b>{x.count}</b>rounds
-            </span>
-            <span>
-              <b>{money(x.median)}</b>median round
-            </span>
-            <span>
-              <b>{pct(x.share)}</b>of the money
-            </span>
-          </div>
+          {!sub && (
+            <div className="fd-pstats">
+              <span>
+                <b>{x.amount ? money(x.amount) : "Undisclosed"}</b>raised
+              </span>
+              <span>
+                <b>{x.count}</b>rounds
+              </span>
+              <span>
+                <b>{money(x.median)}</b>median round
+              </span>
+              <span>
+                <b>{pct(x.share)}</b>of the money
+              </span>
+            </div>
+          )}
         </div>
         <button type="button" className="fd-close" onClick={onClose}>
           Close
         </button>
       </div>
-      <DealTable rows={rows} onPatch={onPatch} readOnly={data.readOnly} />
+      {groups.map((g) => (
+        <div key={g} className="fd-group">
+          {groups.length > 1 && <h3 className="fd-group-h">{g}</h3>}
+          <DealTable rows={rows.filter((d) => (d.subSector ?? "Not tagged yet") === g)} data={data} onPatch={onPatch} onSettle={onSettle} showSector={false} />
+        </div>
+      ))}
     </section>
   );
 }
 
-/** Funding tab (SPEC §15.16): the month or week in figures, the editor's column, charts and sector tiles. */
-export function FundingView() {
+/** Funding tab (SPEC §15.16, §15.16.1): India or the US for a month or a week, the radar, the column, sectors and rounds. */
+export function FundingView({ region, setRegion }: { region: Region; setRegion: (r: Region) => void }) {
   const toast = useToast();
   const [data, setData] = useState<Data | null>(null);
   const [period, setPeriod] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  // The period the data on screen was loaded for ("" for the default); different = loading.
-  const [loadedFor, setLoadedFor] = useState<string | null | undefined>(undefined);
-  const loading = loadedFor !== period;
+  const [openSub, setOpenSub] = useState<string | null>(null);
+  const [mode, setMode] = useState<"sector" | "sub">("sector");
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<SortMode>(region === "US" ? "india" : "largest");
+  // What the data on screen was loaded for; different = loading.
+  const want = `${period ?? ""}|${region}`;
+  const [loadedFor, setLoadedFor] = useState<string | undefined>(undefined);
+  const loading = loadedFor !== want;
 
   useEffect(() => {
     let live = true;
-    void getFunding(period)
+    void getFunding(period, region)
       .then((r) => {
         if (!live) return;
         if (r.ok) setData(r.data);
         else toast(r.error);
       })
       .catch(() => live && toast("Could not load funding. Check your connection and try again."))
-      .finally(() => live && setLoadedFor(period));
+      .finally(() => live && setLoadedFor(`${period ?? ""}|${region}`));
     return () => {
       live = false;
     };
-  }, [period, toast]);
+  }, [period, region, toast]);
 
-  const stats = useMemo(() => (data ? periodStats(data.deals) : null), [data]);
+  const looks = useMemo(() => data?.sectors ?? [], [data]);
+  const stats = useMemo(() => (data ? periodStats(data.deals, looks) : null), [data, looks]);
+  const themes = useMemo(() => {
+    if (!data) return [];
+    const end = new Date(Date.parse(periodRange(data.period.key)[1] + "T00:00:00Z") - 86_400_000).toISOString().slice(0, 10);
+    return themeMomentum(data.deals, data.history, data.firstSeen, end);
+  }, [data]);
   const urlFor = useMemo(() => {
     const deals = data?.deals ?? [];
     return (name: string) => {
@@ -584,37 +995,86 @@ export function FundingView() {
     };
   }, [data]);
 
-  const patch = async (id: string, p: Parameters<typeof updateFundingDeal>[1]): Promise<boolean> => {
-    if (!data) return false;
-    const before = data;
-    // Optimistic: the figures recompute at once.
-    setData({ ...before, deals: before.deals.map((d) => (d.id === id ? { ...d, ...p, lead: p.lead === undefined ? d.lead : p.lead, amountUsdM: p.amountUsdM === undefined ? d.amountUsdM : p.amountUsdM } : d)) });
-    const r = await updateFundingDeal(id, p, before.period.key).catch(() => null);
+  const apply = (r: { ok: true; data: Data } | { ok: false; error: string } | null, fallback: string): boolean => {
     if (r?.ok) {
       setData(r.data);
       return true;
     }
-    setData(before);
-    toast(r && !r.ok ? r.error : "Could not save that change. Check your connection and try again.");
+    toast(r && !r.ok ? r.error : fallback);
     return false;
+  };
+  const patch = async (id: string, p: Patch): Promise<boolean> => {
+    if (!data) return false;
+    const before = data;
+    // Optimistic: the figures recompute at once.
+    setData({
+      ...before,
+      deals: before.deals.map((d) =>
+        d.id === id
+          ? {
+              ...d,
+              ...(p.company !== undefined ? { company: p.company } : {}),
+              ...(p.sector !== undefined ? { sector: p.sector } : {}),
+              ...(p.subSector !== undefined ? { subSector: p.subSector } : {}),
+              ...(p.businessModel !== undefined ? { businessModel: p.businessModel } : {}),
+              ...(p.kind !== undefined ? { kind: p.kind } : {}),
+              ...(p.round !== undefined ? { round: p.round } : {}),
+              ...(p.hidden !== undefined ? { hidden: p.hidden } : {}),
+              lead: p.lead === undefined ? d.lead : p.lead,
+              amountUsdM: p.amountUsdM === undefined ? d.amountUsdM : p.amountUsdM,
+            }
+          : d,
+      ),
+    });
+    const r = await updateFundingDeal(id, p, before.period.key, before.region).catch(() => null);
+    if (apply(r, "Could not save that change. Check your connection and try again.")) return true;
+    setData(before);
+    return false;
+  };
+  const act = (f: () => Promise<{ ok: true; data: Data } | { ok: false; error: string }>) => {
+    void f()
+      .catch(() => null)
+      .then((r) => apply(r, "Could not save that change. Check your connection and try again."));
+  };
+  const settle = (id: string, accept: boolean) => {
+    if (data) act(() => settleFundingSuggestion(id, accept, data.period.key, data.region));
+  };
+  const pickTheme = (sector: string, sub: string) => {
+    setMode("sector");
+    setOpen(sector);
+    setOpenSub(sub);
+  };
+  const toggleRegion = () => {
+    const next: Region = region === "US" ? "IN" : "US";
+    setOpen(null);
+    setOpenSub(null);
+    setSort(next === "US" ? "india" : "largest");
+    setRegion(next);
   };
 
   if (!data || !stats) return <div className="fd">{loading ? <p className="muted">Loading…</p> : null}</div>;
 
+  const us = data.region === "US";
   const months = data.periods.filter((p) => p.kind === "MONTH");
   const weeks = data.periods.filter((p) => p.kind === "WEEK");
   const openStat = stats.sectors.find((x) => x.name === open) ?? null;
   const ours = data.deals.filter((d) => d.ours && d.kind === "EQUITY" && !d.hidden);
+  const filed = data.deals.filter((d) => d.origin === "FORM_D");
+  const needle = q.trim().toLowerCase();
+  const matches = (d: FundingDealItem) => !needle || [d.company, d.lead ?? "", ...d.investors, d.subSector ?? ""].some((s) => s.toLowerCase().includes(needle));
+  const announced = sortRounds(data.deals.filter((d) => d.kind === "EQUITY" && d.origin !== "FORM_D" && matches(d)), sort);
+  const filedShown = sortRounds(filed.filter(matches), sort);
+  const subRows = themes.filter((r) => r.rounds > 0);
 
   return (
     <div className={`fd${loading ? " fd-loading" : ""}`}>
       <div className="fd-head">
         <div>
-          <h1>Funding</h1>
-          <p className="fd-sub">Indian startup and growth equity rounds, read from the news twice a day.</p>
+          <h1>Funding{us ? ": United States" : ""}</h1>
+          <p className="fd-sub">{us ? "US startup and growth equity rounds, read from the news twice a day and from SEC Form D filings." : "Indian startup and growth equity rounds, read from the news twice a day."}</p>
         </div>
         <div className="fd-chips" role="group" aria-label="Period">
-          {((data.period.kind === "MONTH" && data.column) || (data.period.kind === "WEEK" && data.week)) && (
+          {!us && ((data.period.kind === "MONTH" && data.column) || (data.period.kind === "WEEK" && data.week)) && (
             <a className="btn fd-pdf" href={`/api/funding/letter/${data.period.key}`} target="_blank" rel="noopener">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
@@ -630,6 +1090,7 @@ export function FundingView() {
               aria-pressed={data.period.key === p.key}
               onClick={() => {
                 setOpen(null);
+                setOpenSub(null);
                 setPeriod(p.key);
               }}
             >
@@ -643,6 +1104,7 @@ export function FundingView() {
             value={data.period.kind === "WEEK" ? data.period.key : ""}
             onChange={(e) => {
               setOpen(null);
+              setOpenSub(null);
               setPeriod(e.target.value || months[1]?.key || months[0].key);
             }}
           >
@@ -653,18 +1115,21 @@ export function FundingView() {
               </option>
             ))}
           </select>
+          <input className="inp fd-search" type="search" placeholder="Company, investor or sub-sector" aria-label="Search rounds by company, investor or sub-sector" value={q} onChange={(e) => setQ(e.target.value)} />
+          <RegionToggle region={region} onToggle={toggleRegion} />
         </div>
       </div>
 
       {stats.count === 0 && !data.column ? (
         <div className="fd-card fd-column-empty">
           <h2 className="fd-empty-h">No rounds read yet for {data.period.kind === "MONTH" ? data.period.label : `the week of ${data.period.label}`}</h2>
-          <p>{data.since ? "Rounds appear here as the news reports them. The news is read twice a day." : "The first read of the news is under way. Rounds for the last two months appear within the hour."}</p>
+          <p>{data.since ? "Rounds appear here as the news reports them. The news is read twice a day." : us ? "The first read of US news and filings is under way. Rounds for the last 8 weeks appear over the next few hours." : "The first read of the news is under way. Rounds for the last two months appear within the hour."}</p>
         </div>
       ) : (
         <>
-          <Kpis s={stats} data={data} />
-          <Column data={data} count={stats.count} urlFor={urlFor} />
+          <Kpis s={stats} data={data} filed={filed} />
+          <Radar rows={themes} data={data} looks={looks} onPick={pickTheme} />
+          {!us && <Column data={data} count={stats.count} urlFor={urlFor} />}
 
           {ours.length > 0 && (
             <section className="fd-card fd-seen" aria-label="Companies we have seen">
@@ -680,6 +1145,49 @@ export function FundingView() {
             </section>
           )}
 
+          <div className="fd-sec">
+            <h2>Sectors</h2>
+            <div className="seg-toggle" role="group" aria-label="Show sectors">
+              <button type="button" aria-pressed={mode === "sector"} onClick={() => setMode("sector")}>
+                By sector
+              </button>
+              <button type="button" aria-pressed={mode === "sub"} onClick={() => setMode("sub")}>
+                By sub-sector
+              </button>
+            </div>
+          </div>
+          <Changes data={data} act={act} />
+          {mode === "sector" ? (
+            <>
+              <span className="fd-mm">Ranked by money raised. Select a sector for {data.column ? "the editor's take and " : ""}every round, grouped by sub-sector.</span>
+              <Tiles
+                s={stats}
+                looks={looks}
+                open={open}
+                onPick={(n) => {
+                  setOpenSub(null);
+                  setOpen((o) => (o === n ? null : n));
+                }}
+              />
+            </>
+          ) : (
+            <SubTable rows={subRows} data={data} looks={looks} total={stats.total} onPick={pickTheme} />
+          )}
+          {openStat && (
+            <SectorPanel
+              x={openStat}
+              sub={openSub}
+              data={data}
+              urlFor={urlFor}
+              onClose={() => {
+                setOpen(null);
+                setOpenSub(null);
+              }}
+              onPatch={patch}
+              onSettle={settle}
+            />
+          )}
+
           <div className="fd-charts">
             <SectorBars s={stats} />
             <StageDonut s={stats} />
@@ -689,25 +1197,37 @@ export function FundingView() {
           </div>
 
           <div className="fd-sec">
-            <h2>Sectors</h2>
-            <span className="fd-mm">Ranked by money raised. Select a sector for {data.column ? "the editor's take and " : ""}every round.</span>
+            <h2>All rounds</h2>
+            <label className="fd-sort">
+              <span className="fd-mm">Sort</span>
+              <select className="sel" value={sort} onChange={(e) => setSort(e.target.value as SortMode)}>
+                {(us ? (["india", "largest", "newest"] as const) : (["largest", "newest"] as const)).map((k) => (
+                  <option key={k} value={k}>
+                    {SORT_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-          <Tiles s={stats} open={open} onPick={(n) => setOpen((o) => (o === n ? null : n))} />
-          {openStat && (
-            <SectorPanel
-              x={openStat}
-              data={data}
-              rows={data.deals.filter((d) => d.kind === "EQUITY" && d.sector === openStat.name).sort((a, b) => Number(a.hidden) - Number(b.hidden) || (b.amountUsdM ?? -1) - (a.amountUsdM ?? -1))}
-              urlFor={urlFor}
-              onClose={() => setOpen(null)}
-              onPatch={patch}
-            />
+          <div className="fd-card">
+            {announced.length ? <DealTable rows={announced} data={data} onPatch={patch} onSettle={settle} showSector /> : <p className="fd-mm fd-pad">{needle ? "No round matches that search." : "No rounds yet."}</p>}
+          </div>
+          {us && filedShown.length > 0 && (
+            <details className="fd-card fd-filed">
+              <summary>
+                {FILED_ROUND} <span className="fd-mm">{filedShown.length} SEC Form D filings with no news round yet</span>
+              </summary>
+              <DealTable rows={filedShown} data={data} onPatch={patch} onSettle={settle} showSector />
+            </details>
           )}
         </>
       )}
 
       <p className="fd-foot">
-        Equity rounds reported by Entrackr, Inc42, VCCircle, Mint, YourStory and Economic Times, read from Google News and checked against our rules: talks, plans, IPOs and listed-share trades are left out. Acquisitions and debt are kept out of every figure and chart. Amounts in US$ at ₹{INR_PER_USD} to the dollar; investor totals credit each round in full to its lead, because reports rarely give each investor&apos;s share.{data.readOnly ? "" : " Use Edit or Leave out to correct a round; figures update at once."}
+        {us
+          ? "US equity rounds reported by Axios, Crunchbase News, TechCrunch, Fortune, FinSMEs, Business Wire, PR Newswire and GeekWire, read from Google News, and SEC Form D filings (pooled funds, real estate, banks and insurers and filings under $1M left out). A filing that matches a news round within 45 days is merged into it. India pull is the model's view of how well the business could be built or served from India."
+          : `Equity rounds reported by Entrackr, Inc42, VCCircle, Mint, YourStory and Economic Times, read from Google News and checked against our rules: talks, plans, IPOs and listed-share trades are left out. Amounts in US$ at ₹${INR_PER_USD} to the dollar.`}{" "}
+        Acquisitions and debt are kept out of every figure and chart; investor totals credit each round in full to its lead, because reports rarely give each investor&apos;s share.{data.readOnly ? "" : " Use Edit or Leave out to correct a round; figures update at once."}
       </p>
     </div>
   );

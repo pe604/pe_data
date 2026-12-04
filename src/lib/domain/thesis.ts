@@ -2,6 +2,7 @@
 // Unit-tested in tests/unit/thesis.test.ts.
 import { z } from "zod";
 import { sectorRegex } from "./eventSectors";
+import { LEGACY_SECTORS } from "./fundingTaxonomy";
 
 export const THESIS_KINDS = ["PRINCIPLE", "THEME", "PARAMETER", "ANCHOR", "FLAG", "HIGHLIGHT"] as const;
 export type ThesisKind = (typeof THESIS_KINDS)[number];
@@ -138,7 +139,8 @@ export const themeByCode = (rows: ThesisRow[], code: string | null | undefined):
 
 /** A funding round belongs to a theme when its sector is mapped and, if the theme has keywords, the company or what it does matches one. */
 export function dealsForTheme<D extends { sector: string; company: string; what: string | null }>(theme: Pick<ThemeData, "fundingSectors" | "keywords">, deals: D[]): D[] {
-  const sectors = new Set(theme.fundingSectors);
+  // Themes may name funding sectors from before SPEC §15.16.1; rounds now carry the new names.
+  const sectors = new Set(theme.fundingSectors.flatMap((s) => (LEGACY_SECTORS[s] ? [s, LEGACY_SECTORS[s]] : [s])));
   const re = theme.keywords.length ? sectorRegex([{ keywords: theme.keywords }]) : null;
   return deals.filter((d) => sectors.has(d.sector) && (!re || re.test(d.company) || re.test(d.what ?? "")));
 }

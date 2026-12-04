@@ -499,7 +499,8 @@ test("funding: figures, column, sector tile with its rounds, leave a round out",
   await page.getByRole("button", { name: /^Consumer/ }).click();
   const panel = page.getByRole("region", { name: "Consumer" });
   await expect(panel.getByRole("heading", { name: "Food leads consumer" })).toBeVisible();
-  await expect(panel.getByRole("row")).toHaveCount(3); // header and two rounds
+  // Two rounds, grouped by sub-sector (SPEC §15.16.1), so count the rounds rather than every row.
+  await expect(panel.getByRole("row", { name: /Kiran Foods|Hush Labs/ })).toHaveCount(2);
   await panel.getByRole("row", { name: /Kiran Foods/ }).getByRole("button", { name: "Leave out" }).click();
   await expect(kpis).toContainText("$48M");
   await page.reload();

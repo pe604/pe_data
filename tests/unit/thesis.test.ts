@@ -102,6 +102,10 @@ describe("joins", () => {
     // Short keywords match whole words only: "ev" is not "every"
     expect(dealsForTheme({ fundingSectors: ["Consumer", "Mobility and EV"], keywords: ["ev"] }, deals).map((d) => d.company)).toEqual(["Zap"]);
     expect(dealsForTheme({ fundingSectors: [], keywords: ["meter"] }, deals)).toEqual([]);
+    // A theme naming an old sector still finds rounds shown under the new name (SPEC §15.16.1).
+    const renamed = [{ company: "Grid Co", sector: "Energy and power", what: "transformers" }];
+    expect(dealsForTheme({ fundingSectors: ["Energy transition"], keywords: [] }, renamed).map((d) => d.company)).toEqual(["Grid Co"]);
+    expect(dealsForTheme({ fundingSectors: ["Consumer"], keywords: [] }, renamed)).toEqual([]);
   });
   it("matches events by event sector", () => {
     const events = [{ name: "A", sector: "Space" }, { name: "B", sector: "Water" }, { name: "C", sector: null }];

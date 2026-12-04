@@ -88,6 +88,7 @@ Env vars:
 - **AuditLog**: id, companyId (nullable), actorId, field (nullable), fromValue, toValue, note, at
 - **Sector**: id, name, sortOrder. Seed list (section 8).
 - **DeletionLog**: id, companyName, reason, byId, at
+- **Funding** (§15.16–15.16.1): `FundingDeal` (company, key, amountUsdM, round, stage, kind, sector, subSector, businessModel, legacySector, region `IN`/`US`, indiaPull, indiaNote, hq, origin `NEWS`/`FORM_D`/`BOTH`, secAccession (unique when set), suggestion, what, lead, investors, date, sources, hidden, edited), `FundingSeen`, `FundingNote`, `FundingSector` (name, slug (colour token), icon, status `ACTIVE`/`MERGED`, mergedInto, locked, order), `FundingSubSector` (name, sector, status `ACTIVE`/`NEW`/`RETIRED`/`MERGED`, mergedInto, parent, locked, firstSeen, createdBy `SEED`/`REVIEW`/user id; unique per sector and name), `FundingTaxonomyChange` (month, kind `SPLIT`/`ADD`/`MERGE`/`RETIRE`/`SECTOR_PROPOSAL`, from, to, roundsMoved, reason, appliedAt, appliedBy)
 - **Thesis and analyst read** (§17): `ThesisRow`, `ThesisVersion`, `AnalystRead`, `FitInput` (team scores, withdrawn 2026-11-28); on **Company**: `themeCode`, `themeEdited`, `activeReadId`. `FitRating`, `FitJob` and `activeFitId` are left from version 1 and unused (§17.13).
 
 Stages enum, in order:
@@ -612,6 +613,63 @@ The goal (phases B–D): generate each portfolio company's quarterly result (ima
 - **Funding-only deployment (2026-11-03):** the same code with APP_MODE=funding, on its own address, for people outside the PE team. It shows only the Funding tab and its PDFs, read-only (no Edit or Leave out). 
 equireRole() refuses every other page, action and file route (403), so nothing else can be reached even directly; "Companies we have seen" and every mark of our own pipeline are removed on the server; no background jobs run there (the main app runs them). Each note has two versions: the team version (sent to WhatsApp, shown in the main app) is written with our portfolio, deck counts and which companies are in our deal list; a separate shareable version (`publicData`) is written without any of that, for growth investors in general, and is the only one the funding-only deployment shows, on screen and in the PDF. The job writes the shareable version after each note (one try a day per note). About $0.20 a month more.
 - Never log headlines or AI output; counts, ids and costs only.
+
+#### 15.16.1 US view, sub-sectors and theme radar (2026-12-03)
+**Why.** One flat list of 15 sectors hid where the money moved inside a sector, and US rounds (which often lead India by a year or two) were not read at all. Where this section and §15.16 disagree, this section wins. The India letter, the weekly note, the WhatsApp posts and the shareable version stay India-only and unchanged; there is no US letter.
+
+**Regions.** Every round has `region` (`IN` default, `US`). The tab opens on India; a round button at the right of the head switches to the US view and back (URL `?view=funding&region=us`, kept on reload). The funding-only deployment (APP_MODE=funding) has the toggle and the US view too, read-only.
+
+**Sectors and sub-sectors live in the database** (`FundingSector`, `FundingSubSector`), seeded with the 14 sectors below plus "Other". No code assumes a sector count or name except "Other". Each sector has an "Other in <sector>" sub-sector (locked) where a round goes when no sub-sector fits: the model never invents a name when tagging. Sector colours come from the `--fs-*` tokens; a new sector takes the next free token.
+
+| Sector | Sub-sectors |
+|---|---|
+| Consumer brands | Food, beverage and nutrition; Beauty and personal care; Fashion and accessories; Home, lifestyle and pet; Restaurants and retail chains |
+| Consumer tech and commerce | Quick commerce and e-pharmacy; Marketplaces and e-commerce; Consumer apps and media; Travel and local services |
+| Fintech | Lending; Payments; Wealth and broking; Insurtech; Crypto and digital assets |
+| AI and enterprise software | AI agents and copilots; Vertical SaaS and AI apps; AI models and infrastructure; Developer tools and data; Cybersecurity |
+| Healthcare and life sciences | Biotech and therapeutics; Pharma and CDMO; Medical devices; Care delivery and diagnostics; Healthtech and telehealth |
+| Manufacturing and industrials | Precision engineering and components; Specialty chemicals and materials; Electronics manufacturing; Industrial automation; Packaging and plastics |
+| Energy and power | Solar and renewables; Batteries and storage; Grid and T&D equipment; Data-centre power and cooling; Recycling and circularity |
+| Defence and aerospace | Drones and counter-drone; Munitions and guided weapons; Defence electronics; Aerospace components; Space and satellites |
+| Mobility and EV | EV makers; EV components; Charging and swapping; Fleets and mobility services |
+| Deep tech and semiconductors | Semiconductors and chip design; Robotics and physical AI; Photonics and quantum; Advanced materials |
+| Logistics and B2B commerce | Freight and trucking; Warehousing and fulfilment; B2B marketplaces and distribution; Supply chain software |
+| Agri and food systems | Farm inputs and marketplaces; Food ingredients and processing; Aquaculture and animal health; Alt protein and food tech |
+| Education and skilling | Test prep and K-12; Higher education and upskilling; Vocational skilling |
+| Real estate and construction | Proptech; Construction tech and materials; Co-living and hospitality |
+
+Rounds stored under the old sector names (AI and software, Consumer, Healthcare, Energy transition, Deep tech and space, Defence, Logistics, Agritech, Edtech, Real estate and proptech, Media and gaming) are shown under the new sector they map to until the retag script (below) rewrites them; a merged sector or sub-sector shows under the one it merged into, a retired sub-sector under its sector's "Other in" sub-sector.
+
+**Business model.** Each round also gets one of: D2C brand, Consumer app or platform, Marketplace, Software (SaaS), AI model or infrastructure, Hardware product, Manufacturing and materials, Biotech and therapeutics, Medical device, Financial services and lending, Services and projects, Asset-heavy infrastructure, Other.
+
+**Tagging.** The same one call per batch of headlines (§15.16) now also returns the sub-sector (picked from the list for its sector, sent in the prompt; merged and retired names are not sent) and the business model; for the US run also whether the company is US-headquartered, its HQ, India pull and an India note. Any value outside its list is refused and the field dropped (a sub-sector then goes to "Other in <sector>"), never guessed. Sub-sector names are normalised (`normSubSector`: trimmed, sentence case, singular and plural and "&" and "and" treated as the same, at most 5 words).
+
+**India pull (US rounds only).** HIGH: a physical product or supply chain India can serve; MEDIUM: the model travels to India with changes; LOW: US-specific. India note: at most 14 words, never a figure. US rounds sort by India pull (HIGH, MEDIUM, LOW, none), then amount (undisclosed last), then date.
+
+**US collection** (`src/lib/funding/us.ts`). Free sources only.
+- News: Google News (`hl=en-US&gl=US&ceid=US:en`) for axios.com, news.crunchbase.com, techcrunch.com, fortune.com, finsmes.com, businesswire.com, prnewswire.com and geekwire.com, with the words raises, funding round, "Series A" OR "Series B" OR "seed round", growth equity. Twice a day in the same tick, after the India read; US-headquartered companies only. On first start, 8 weeks back, one week per tick.
+- SEC Form D: after 09:00 IST, the EDGAR daily form index for each unread US business day (last 8 weeks; one day per tick), form D only (D/A skipped); each filing's `primary_doc.xml` gives issuer name, state, industry group, total offering, total sold and date of first sale. Pooled funds, REITs and real estate, banking and insurance issuers, non-US issuers and filings with under US$1M sold are dropped. Each filing is marked seen (`FundingSeen` `sec:<accession>`). No AI. Every sec.gov request sends `SEC_USER_AGENT` (unset = the Form D reader doesn't run) and stays under 2 requests a second.
+- Merging: a Form D filing and a news round are the same deal when `sameCompany` matches and the dates are at most 45 days apart; the news round gains `secAccession` and becomes origin BOTH. A filing with no news round is stored as origin FORM_D: round "Filed, not announced", stage OTHER, sector from the industry group, no sub-sector or business model, amount = total sold. These count in sector totals and in their own count, never in the theme radar.
+
+**Monthly sub-sector review** (`src/lib/funding/taxonomy.ts`). On the 1st after 10:00 IST, once. Over both regions:
+- split a sub-sector with at least 12 rounds in 3 months and more than 35% of its sector's rounds;
+- add a sub-sector when at least 5 rounds in 60 days sit in "Other in <sector>" and share a theme;
+- merge two sub-sectors of one sector that each had under 3 rounds in 6 months;
+- retire a sub-sector with no round in 6 months;
+- propose, never apply, a sector change: a sector with over 30% of rounds in each of the last 3 months (split), under 2% in each of the last 6 (merge), or rounds in "Other" outgrowing every sector over 3 months (new sector).
+- Guardrails: 10 to 16 sectors; 3 to 6 sub-sectors per sector, not counting "Other in" (a merge before a split that would pass 6); at most 5 changes a month; nothing younger than 2 months is split or merged; locked sectors and sub-sectors are never touched.
+- One cheap model call per sector involved names new sub-sectors and assigns rounds; its answer is checked (zod, the name rules, the guardrails) and applied in one transaction: new sub-sectors start as NEW (NEW for 60 days, then ACTIVE), rounds are re-tagged except those the team edited, which get a suggestion a person accepts or rejects, and one `FundingTaxonomyChange` row per change with a reason line built by code from the numbers.
+- Sector proposals wait for an Admin to apply (a new sector takes the next free colour token; one model call re-tags its rounds) or dismiss them. Admins can also lock, rename and merge sub-sectors. Every apply, dismiss, rename, merge and lock is audit-logged. Logs tokens and cost per run.
+- `scripts/funding-retag.mts`: India rounds from the last 6 months with no sub-sector, one call per 40 rounds. Copies the sector into `legacySector`, then writes sector, sub-sector and business model; never changes the amount; edited rounds get a suggestion instead. Dry run by default (`--write` saves); prints counts and the cost estimate first and stops above US$2.
+
+**The tab, top to bottom.** Head: period chips, the region toggle, and a search box over company, investor and sub-sector. Key figures. Theme radar. The India letter column (India only). Sectors. Charts. All rounds.
+- Region toggle: a round button (40px on phones). In the India view it shows a waving US flag (stripes and canton, about a 3-second loop, paused while the tab is hidden, still under reduced motion), labelled "Show US rounds"; in the US view the Indian tricolour, "Show India rounds". `aria-pressed`, visible focus. Flag colours are a fixed-brand exception to the token rule.
+- Theme radar: up to 8 sub-sector tiles, Heating up first, then New, then Cooling. Heating up: at least 3 rounds and at least 1.5 times the average of the 3 periods before. New: first seen within 60 days. Cooling: at most half the trailing average, with at least 3 rounds in those trailing periods. Each tile: sub-sector, its sector chip and label, rounds and money with the change on the trailing average, up to 3 new lead investors (none in that sub-sector in the trailing periods), the echo line ("In India: none in 6 months", "In India: 4 rounds", "In the US: 12 rounds"), and in the US view India pull and one India note. Selecting a tile opens the sector panel filtered to that sub-sector. With under 3 periods of history: "Building history: momentum starts after 3 weeks", and the largest sub-sectors instead.
+- Sectors: "By sector" (tiles list their sub-sectors with counts; the panel groups rounds by sub-sector with a business-model chip) or "By sub-sector" (a ranked table: sub-sector, sector colour, money bar and share, money, rounds, signal Heating up / New / Cooling / Steady, and India pull in the US view or the US echo in the India view; a row opens its rounds).
+- "Changed this month": what the last review changed (collapsed when empty), with Apply and Dismiss on sector proposals and Lock, Rename and Merge for Admins; suggestions on edited rounds show Accept and Reject.
+- All rounds: sector then sub-sector, a business-model chip beside what the company does, and in the US view HQ, the India pull badge and note. One sort control: "India relevance first" (US default), "Largest first" (India default), "Newest first". Search is the only other narrowing control. US "Filed, not announced" rows sit in a collapsed group under the table.
+
+**Cost.** US headlines with the same cheap model, the monthly review and the one-off retag stay well under US$5 a month together; stop and look if a month goes higher.
 
 ### 15.17 Company numbers, version 2 (2026-11-30)
 **Why.** With version 1 (§15.11, §15.13) only 5 of 28 portfolio companies had figures: of 196 uploaded MIS and result files most were read but never saved, because every read waited for a review. And each file's own row names became separate lines ("Revenue from operations", "Total revenue", "Revenue"; "WC Debt", "Working capital debt"), so one company had 177 lines with the same figure split across several of them, and the dashboard showed a gap where the figure sat in another line. Version 2 keeps the figures history, periods and period calculator of §15.11–15.12 and changes how figures get in, how they are kept and how they are shown.

@@ -49,6 +49,9 @@ const schema = z.object({
   EVENTS_WHATSAPP_GROUP: z.string().optional().default(""),
   // The WhatsApp group for the weekly and monthly funding notes (SPEC §15.16). Unset = no funding messages
   FUNDING_WHATSAPP_GROUP: z.string().optional().default(""),
+  // SEC EDGAR asks every automated client to name itself (SPEC §15.16.1): "Firm name contact@example.com".
+  // Unset = the Form D reader doesn't run.
+  SEC_USER_AGENT: z.string().optional().default(""),
   // The dashboard's public address (e.g. https://pe.example.com), for short news links in WhatsApp (APP_URL/n/<code>)
   APP_URL: z.string().url().optional(),
   // "funding" = a separate, read-only deployment showing only the Funding tab (SPEC §15.16): every other page, action
@@ -96,6 +99,8 @@ export const newsWhatsappTo = env.NEWS_WHATSAPP_GROUP;
 export const eventsWhatsappTo = env.EVENTS_WHATSAPP_GROUP;
 /** The WhatsApp group for funding notes: the portfolio updates group unless FUNDING_WHATSAPP_GROUP names another. */
 export const fundingWhatsappTo = env.FUNDING_WHATSAPP_GROUP || env.NEWS_WHATSAPP_GROUP;
+/** The User-Agent for sec.gov requests; empty = no Form D reading. */
+export const secUserAgent = env.SEC_USER_AGENT.trim();
 /** True in the funding-only deployment (APP_MODE=funding). */
 export const fundingOnly = env.APP_MODE === "funding";
 /** False when JOBS=off: no background jobs in this process. */
