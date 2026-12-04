@@ -27,7 +27,7 @@ const has = async (key: string) => !!(await db.appSetting.findUnique({ where: { 
 export async function collectUsRecent(now: Date, t: Taxonomy): Promise<void> {
   const today = todayISO(now);
   const r = await readAndStore(await headlines([{ days: 3 }], addDaysISO(today, -4), addDaysISO(today, 1), "US"), "US", t);
-  console.log(`[funding] us recent: ${r.read} read, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
+  console.log(`[funding] us recent: ${r.read} read, ${r.filtered} filtered out, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
 }
 
 /** One unread week of the last 13, newest first. True when a week was read (so the tick does nothing else heavy). */
@@ -38,7 +38,7 @@ export async function backfillUsWeek(today: string, t: Taxonomy): Promise<boolea
     if (await has(key)) continue;
     const [from, to] = weekRange(w);
     const r = await readAndStore(await headlines([{ after: addDaysISO(from, -1), before: to }], from, to, "US"), "US", t);
-    console.log(`[funding] us backfill ${w}: ${r.read} read, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
+    console.log(`[funding] us backfill ${w}: ${r.read} read, ${r.filtered} filtered out, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
     await claim(key);
     return true;
   }

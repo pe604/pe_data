@@ -4,14 +4,15 @@ import { aiUsage } from "@/lib/ai/provider";
 import { db } from "@/lib/db";
 import { todayISO } from "@/lib/domain/dates";
 import { formDMatch } from "@/lib/domain/formD";
-import { FUNDING_SITES, FUNDING_TERMS, fundingNewsUrl, mergeDeal, rejectReason, sameRound, toDealRow, US_FUNDING_SITES, US_FUNDING_TERMS, type DealRowData } from "@/lib/domain/funding";
+import { FUNDING_SITES, FUNDING_TERMS, fundingNewsUrl, looksLikeRound, mergeDeal, rejectReason, sameRound, toDealRow, US_FUNDING_SITES, US_FUNDING_TERMS, type DealRowData } from "@/lib/domain/funding";
 import type { Region, Taxonomy } from "@/lib/domain/fundingTaxonomy";
 import { parseGoogleNewsRss } from "@/lib/domain/news";
 
 // Reading headlines and storing rounds, for both regions (SPEC §15.16, §15.16.1). Logs counts, tokens and cost only:
 // never headlines or AI output.
 
-const BATCH = 60;
+/** Headlines per model call: India 60; US 150 (fewer calls, so the sector list in the prompt is sent fewer times). */
+const BATCH: Record<Region, number> = { IN: 60, US: 150 };
 export const errCode = (e: unknown) => (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40);
 export const day = (iso: string) => new Date(iso + "T00:00:00Z");
 export const addDaysISO = (iso: string, n: number) => new Date(day(iso).getTime() + n * 86_400_000).toISOString().slice(0, 10);
@@ -57,13 +58,21 @@ export async function headlines(windows: Window[], from: string, to: string, reg
 type Known = { id: string; edited: boolean; origin: string; data: DealRowData };
 
 /** Reads the headlines, keeps real rounds, and folds them into the region's deal list. */
-export async function readAndStore(list: Headline[], region: Region, t: Taxonomy): Promise<{ read: number; added: number; merged: number; dropped: number; tokens: number; cost: number }> {
+export async function readAndStore(list: Headline[], region: Region, t: Taxonomy): Promise<{ read: number; filtered: number; added: number; merged: number; dropped: number; tokens: number; cost: number }> {
   const before = { tokens: aiUsage.tokensIn + aiUsage.tokensOut, cost: aiUsage.costUsd };
   let read = 0;
+  let filtered = 0;
   let added = 0;
   let merged = 0;
   let dropped = 0;
-  const done = () => ({ read, added, merged, dropped, tokens: aiUsage.tokensIn + aiUsage.tokensOut - before.tokens, cost: aiUsage.costUsd - before.cost });
+  const done = () => ({ read, filtered, added, merged, dropped, tokens: aiUsage.tokensIn + aiUsage.tokensOut - before.tokens, cost: aiUsage.costUsd - before.cost });
+  // US: headlines with no word of a round never reach the model (looksLikeRound); marked seen so they aren't read again.
+  if (region === "US") {
+    const skip = list.filter((h) => !looksLikeRound(h.title));
+    if (skip.length) await db.fundingSeen.createMany({ data: skip.map((h) => ({ url: h.url })), skipDuplicates: true });
+    filtered = skip.length;
+    list = list.filter((h) => looksLikeRound(h.title));
+  }
   if (!list.length) return done();
   const dates = list.map((h) => h.date).sort();
   const near = await db.fundingDeal.findMany({ where: { region, date: { gte: day(addDaysISO(dates[0], -45)), lte: day(addDaysISO(dates[dates.length - 1], 45)) } } });
@@ -92,8 +101,8 @@ export async function readAndStore(list: Headline[], region: Region, t: Taxonomy
       sources: r.sources as unknown as DealRowData["sources"],
     } as DealRowData, // stage and kind were written from the same lists
   }));
-  for (let i = 0; i < list.length; i += BATCH) {
-    const batch = list.slice(i, i + BATCH);
+  for (let i = 0; i < list.length; i += BATCH[region]) {
+    const batch = list.slice(i, i + BATCH[region]);
     let found;
     try {
       found = await extractDeals(

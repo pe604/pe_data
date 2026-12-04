@@ -5,6 +5,7 @@ import {
   dollarFigures,
   fillPatch,
   gapsOf,
+  looksLikeRound,
   namesCompany,
   outletFromUrl,
   unnamedCompany,
@@ -152,6 +153,24 @@ describe("funding: reading the news", () => {
     expect(parseBenchmark("Indian startup funding nosedives 47.5% to $678 Mn in October", "2026-10")).toEqual({ totalUsdM: 678, changePct: -47.5 });
     expect(parseBenchmark("Startup funding jumps 12% to $1.2 Bn in September", "2026-09")).toEqual({ totalUsdM: 1200, changePct: 12 });
     expect(parseBenchmark("Startup funding nosedives to $678 Mn in October", "2026-11")).toBeNull();
+  });
+});
+
+describe("funding: US headline filter", () => {
+  it("keeps headlines that could report a round", () => {
+    for (const t of [
+      "Acme Robotics raises $40M Series B",
+      "Widgetco lands $12 million to scale its platform",
+      "Seed round for a Denver soil-sensor startup",
+      "Fooly secures funding led by Example Ventures",
+      "Bar Labs closes $8M",
+      "Exampleco valued at $2B after new investment",
+    ])
+      expect(looksLikeRound(t)).toBe(true);
+  });
+  it("drops headlines with no word of a round", () => {
+    for (const t of ["The 10 best gadgets of the year", "Exampleco names a new chief executive", "Why AI agents need better memory"])
+      expect(looksLikeRound(t)).toBe(false);
   });
 });
 
