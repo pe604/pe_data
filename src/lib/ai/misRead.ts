@@ -21,9 +21,11 @@ import {
   type ReadValue,
 } from "@/lib/domain/misHistory";
 import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
-import { decideScale, misreadSmall, oneScale, rescalable, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
+import { decideScale, misreadSmall, oneScale, rescalable, stated, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
 import { partsScale, rowFormula } from "@/lib/domain/businessMap";
 import { completeSheet, sheetEntities } from "@/lib/domain/excelBlocks";
+import { columnHeaders, copyRepeats, keptRows, listMonthSums, pickColumns, profileEntity, profileUnit, rowDrop, sheetUse, type ReadingProfile } from "@/lib/domain/readRules";
+import { todayISO } from "@/lib/domain/dates";
 import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
 import { execFile } from "node:child_process";
@@ -59,6 +61,8 @@ export interface MisReadDraft {
   format: "excel" | "pdf" | "image";
   periods: string[];
   rows: DraftRow[];
+  /** Excel: rows and columns left out by the reading rules, by reason (SPEC §15.19); counts only */
+  dropped?: { rows: Record<string, number>; columns: Record<string, number>; sheets: string[] };
 }
 
 // ─── Shared rules ────────────────────────────────────────────────────────────
@@ -118,13 +122,20 @@ export interface ReadOptions {
   pdfModel?: string;
   /** Labels of the lines the company's result uses; empty = the summary scope in RULES */
   want?: string[];
+  /** The company's reading profile (SPEC §15.19): only where a rule can't decide */
+  profile?: ReadingProfile | null;
+  /** The current month (YYYY-MM, Asia/Kolkata): a period not ended by then is never an actual */
+  asOf?: string;
 }
 
-/** Prompt lines limiting the read to a saved result's lines. */
-const wantText = (o: ReadOptions) =>
-  o.want?.length
+/** Prompt lines limiting the read to a saved result's lines, and the profile's segments and KPIs. */
+const wantText = (o: ReadOptions) => [
+  ...(o.want?.length
     ? [`THIS COMPANY'S RESULT uses only these lines; read only them (match by meaning; give the MIS's own label), and nothing else: ${o.want.join("; ")}.`]
-    : [];
+    : []),
+  ...(o.profile?.segments?.length ? [`REVENUE SPLIT for this company: ${o.profile.segments.join("; ")}.`] : []),
+  ...(o.profile?.kpis?.length ? [`OPERATING METRICS to keep for this company (their totals only): ${o.profile.kpis.join("; ")}.`] : []),
+];
 
 async function ask<T>(schema: z.ZodType<T>, jsonSchema: unknown, prompt: string, deck: DeckInput | ImageInput | null, model: string): Promise<T> {
   const provider = aiProvider();
@@ -229,8 +240,18 @@ const excelZ = z.object({
 });
 
 async function readExcel(data: Buffer, fileName: string, companyName: string, o: ReadOptions): Promise<MisReadDraft> {
-  const sheets = await readWorkbook(data);
-  if (!sheets.length) throw new AiError("failed", "That Excel file has no visible sheets with data.");
+  const all = await readWorkbook(data);
+  if (!all.length) throw new AiError("failed", "That Excel file has no visible sheets with data.");
+  // Reading rules (SPEC §15.19): projection, assumption and plan sheets are never read (nor sent); a company's profile
+  // may name the only sheets to read.
+  const profile = o.profile ?? null;
+  const asOf = o.asOf ?? todayISO().slice(0, 7);
+  // A profile's "only these sheets" is for its own workbook format: a workbook with none of them is read by the rules.
+  const only = profile?.only?.length && !all.some((s) => sheetUse(s.name, profile) === "read") ? { ...profile, only: undefined } : profile;
+  const sheets = all.filter((s) => sheetUse(s.name, only) !== "skip");
+  const dropped = { rows: {} as Record<string, number>, columns: {} as Record<string, number>, sheets: all.filter((s) => !sheets.includes(s)).map((s) => s.name) };
+  const count = (m: Record<string, number>, k: string, n = 1) => (m[k] = (m[k] ?? 0) + n);
+  if (!sheets.length) throw new AiError("failed", "That Excel file has no sheets of actual figures to read.");
   const prompt = [
     `Company: ${companyName}`,
     `File: ${fileName}`,
@@ -240,7 +261,24 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
     "---",
     gridText(sheets),
   ].join("\n");
-  const map = await ask(excelZ, excelJson, prompt, null, o.model ?? misModel);
+  const asked = await ask(excelZ, excelJson, prompt, null, o.model ?? misModel);
+  // Columns by rule, not by the model (SPEC §15.19): budget, plan, projection, YTD, growth, "%" and total columns, prior-
+  // year comparatives and periods not ended are left out; a dated month header gives the month.
+  const map = {
+    tables: asked.tables
+      .filter((t) => sheets.some((s) => s.name === t.sheet))
+      .map((t) => {
+        const sheet = sheets.find((s) => s.name === t.sheet);
+        const cols = t.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.col) && isPeriodKey(c.period)).map((c) => ({ col: c.col.toUpperCase(), period: c.period }));
+        const first = t.rows.length ? Math.min(...t.rows.map((r) => r.row)) : 1;
+        const headerRows = Array.from({ length: 12 }, (_, i) => first - 12 + i).filter((r) => r > 0);
+        const heads = sheet ? columnHeaders(sheet.rows, headerRows, cols.map((c) => c.col)) : new Map();
+        const { keep, skipped } = pickColumns(cols, heads, asOf, profile);
+        for (const s of skipped) count(dropped.columns, s.why);
+        return { ...t, columns: keep };
+      })
+      .filter((t) => t.columns.length),
+  };
   const rows: DraftRow[] = [];
   // Pass 1: each money row's scale from the file's words and sizes. Pass 2 (partsScale): a row whose parts add up to it
   // in this file takes the scale the parts agree on (2026-12-03: smallcase rows a power of ten off their own parts).
@@ -260,12 +298,26 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       mine.map((t) => ({ cols: t.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.col) && isPeriodKey(c.period)).map((c) => c.col), section: t.section, rows: t.rows })),
       (tpl, row, label, pct): MapRow => (pct ? { ...tpl, row, label, unit: "percent", scale: null, unitLabel: null, kind: "RATIO" } : { ...tpl, row, label }),
     );
+    // Rows the company's profile always keeps (SPEC §15.19: XYXX's revenue by channel), under their own section.
+    const keep = (profile?.keep ?? []).filter((k) => new RegExp(k.sheet, "i").test(name));
+    const tabs = mine.map((t, i) => ({ cols: t.columns.map((c) => c.col), rows: done[i] ?? [] }));
+    for (const k of keptRows(sheet.rows, tabs, keep)) {
+      const tpl = done[k.table]?.[0] ?? mine[k.table]?.rows[0];
+      if (tpl) done[k.table]?.push({ ...tpl, row: k.row, label: k.label, unit: "money", scale: tpl.unit === "money" ? tpl.scale : null, unitLabel: null, kind: "FLOW", block: k.section });
+    }
     mine.forEach((t, i) => completed.set(t, done[i] ?? []));
   }
   const ents = sheetEntities(map.tables, fileName, companyName);
   const tables = map.tables.map((t, i) => {
     const e = ents[i] ?? { entity: t.entity, block: null };
-    return { ...t, entity: e.entity, rows: (completed.get(t) ?? []).map((r) => ({ ...r, block: r.block ?? e.block })) };
+    const own = profileEntity(t.sheet, profile);
+    // Derived rows ("as % of revenue", check rows) and the company's drop list are never kept.
+    const kept = (completed.get(t) ?? []).filter((r) => {
+      const why = rowDrop(t.sheet, r.label, profile);
+      if (why) count(dropped.rows, why);
+      return !why;
+    });
+    return { ...t, entity: own ?? e.entity, rows: kept.map((r) => ({ ...r, block: r.block ?? (own !== null ? null : e.block) })) };
   });
   type Pending = { ti: number; ri: number; t: (typeof tables)[number]; r: (typeof tables)[number]["rows"][number]; cols: { col: string; period: string }[]; colScale: Map<string, MoneyScale>; decided: { scale: MoneyScale; by: ScaleSource } | null; spec: RowSpec };
   const pending: Pending[] = [];
@@ -280,19 +332,28 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
     const headerRows = Array.from({ length: 12 }, (_, i) => first - 12 + i).filter((r) => r > 0);
     const periodCols = new Set(cols.map((c) => c.col.toUpperCase()));
     const headerCells = headerRows.flatMap((hr) => [...(sheet?.rows.get(hr) ?? new Map<string, GridCell>())].filter(([, g]) => g.num === null && g.text));
+    // Units once, from the sheet (SPEC §15.19): when every unit word in the header states the same scale ("(₹ in Lakhs)"
+    // printed at the right end of the title), it is the whole table's; only differing words are kept to their column.
+    // A company's profile may give a sheet's unit where its words don't.
+    const sheetWide = oneScale(headerCells.map(([, g]) => g.text));
     const colScale = new Map<string, MoneyScale>();
-    for (const c of periodCols) {
-      // Always as stated (2026-12-03: no plausibility cap).
-      const s = oneScale(headerCells.filter(([col]) => col === c).map(([, g]) => g.text));
-      if (s) colScale.set(c, s);
-    }
-    const tableTexts = [t.sheet, ...headerCells.filter(([col]) => !periodCols.has(col)).map(([, g]) => g.text)];
+    if (!sheetWide)
+      for (const c of periodCols) {
+        // Always as stated (2026-12-03: no plausibility cap).
+        const s = oneScale(headerCells.filter(([col]) => col === c).map(([, g]) => g.text));
+        if (s) colScale.set(c, s);
+      }
+    const given = profileUnit(t.sheet, profile);
+    const tableTexts = [t.sheet, ...headerCells.filter(([col]) => !periodCols.has(col) || sheetWide).map(([, g]) => g.text)];
     const tableRaws = t.rows
       .filter((r) => r.unit === "money")
       .flatMap((r) => cols.filter((c) => !colScale.has(c.col.toUpperCase())).map((c) => cellNumber(sheets, t.sheet, r.row, c.col)).filter((n): n is number => n !== null));
     t.rows.forEach((r, ri) => {
       const rowRaws = cols.filter((c) => !colScale.has(c.col.toUpperCase())).map((c) => cellNumber(sheets, t.sheet, r.row, c.col)).filter((n): n is number => n !== null);
-      const decided = r.unit === "money" ? decideScale({ rowTexts: words(r.row), tableTexts, tableRaws, rowRaws, model: r.scale }) : null;
+      // The sheet's own words win; a profile's unit fills in where they say nothing, and makes a stated unit it agrees
+      // with final (never converted to match other files).
+      const found = r.unit === "money" ? decideScale({ rowTexts: words(r.row), tableTexts, tableRaws, rowRaws, model: r.scale }) : null;
+      const decided = found && given && (!stated(found.by) || found.scale === given) ? { scale: given, by: "profile" as const } : found;
       const spec: RowSpec = { ...r, scale: decided ? decided.scale : r.scale, section: (r.block ?? t.section).trim(), label: r.label.trim() };
       pending.push({ ti, ri, t, r, cols, colScale, decided, spec });
     });
@@ -345,7 +406,24 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       ...(r.block ? { block: r.block } : {}),
     });
   }
-  return finish("excel", rows);
+  // Rows that are always zero, and rows of a dashboard or summary that repeat a source sheet's (SPEC §15.19).
+  const sheetOf = (ref: string) => tables[Number(/^T(\d+)/.exec(ref)?.[1] ?? -1)]?.sheet ?? "";
+  const nonZero = rows.filter((r) => {
+    const zero = r.values.length > 0 && r.values.every((v) => v.value === 0);
+    if (zero) count(dropped.rows, "always zero");
+    return !zero;
+  });
+  const repeats = copyRepeats(nonZero.map((r) => ({ copy: sheetUse(sheetOf(r.ref), profile) === "copy", label: r.label, unit: `${r.entity}|${r.unit}`, values: Object.fromEntries(r.values.map((v) => [v.period, v.value])) })));
+  if (repeats.size) count(dropped.rows, "repeats another sheet", repeats.size);
+  // List sheets summed by month (SPEC §15.19: Kimbal's order wins), from every sheet of the workbook.
+  const through = nonZero.flatMap((r) => r.values.map((v) => v.period)).filter((p) => /^\d{4}-\d{2}$/.test(p)).sort().at(-1) ?? null;
+  (profile?.listSums ?? []).forEach((ls, i) => {
+    const sheet = all.find((s) => new RegExp(ls.sheet, "i").test(s.name));
+    const sums = sheet ? listMonthSums(sheet.rows, ls, through, asOf) : {};
+    const values = Object.entries(sums).map(([period, value]) => ({ period, value, raw: String(value) }));
+    if (values.length) nonZero.push({ ref: `L${i}`, entity: "", section: ls.section, label: ls.label, unit: "INR_CR", unitLabel: null, kind: "FLOW", values, flags: [], scaleBy: "profile" });
+  });
+  return { ...finish("excel", nonZero.filter((_, i) => !repeats.has(i))), dropped };
 }
 
 // ─── PDF ─────────────────────────────────────────────────────────────────────

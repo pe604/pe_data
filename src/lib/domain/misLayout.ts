@@ -6,6 +6,8 @@
 
 import { headerToPeriod, lineKey } from "./misHistory";
 import { figure, type StatementLine, type TableRow } from "./statements";
+import { columnHeaders, pickColumns, rowDrop, sheetUse, type ReadingProfile } from "./readRules";
+import { rowFormula } from "./businessMap";
 
 export type Values = Readonly<Record<string, number>>;
 
@@ -16,6 +18,8 @@ export interface LayoutCell {
   pct: boolean;
   indent?: number;
   bold?: boolean;
+  /** The cell's formula without "=" */
+  formula?: string;
 }
 export interface LayoutSheetIn {
   name: string;
@@ -41,6 +45,10 @@ export interface MisLayoutRow {
   lineId: string | null;
   /** The file's own figures by period, scaled to the page's units (₹ Cr, percent) when the unit says how; else null. Shown where the line has no figure, and for a row no line ties to */
   own: Record<string, number> | null;
+  /** The sheet row (layouts saved before 2026-12-05 lack it) */
+  row?: number;
+  /** The same-sheet rows its formulas add up (SPEC §15.19: parts from the sheet's formulas), with signs; null when none */
+  parts?: { row: number; sign: 1 | -1 }[] | null;
 }
 export interface MisLayoutSheet {
   name: string;
@@ -95,30 +103,52 @@ const MONEY_FACTOR: [RegExp, number][] = [
 const isMoneyUnit = (u: string) => /\b(inr|rs\.?|₹)/i.test(u) || MONEY_FACTOR.some(([re]) => re.test(u) && /inr|rs|₹/i.test(u));
 
 /** The layout of one workbook. Rows tie to candidates by figures; a sheet without a period header is left out. */
-export function buildMisLayout(file: { id: string; name: string }, sheets: readonly LayoutSheetIn[], candidates: readonly LayoutCandidate[]): MisLayout {
+export function buildMisLayout(
+  file: { id: string; name: string },
+  sheets: readonly LayoutSheetIn[],
+  candidates: readonly LayoutCandidate[],
+  opts: { profile?: ReadingProfile | null; asOf?: string } = {},
+): MisLayout {
   const out: MisLayoutSheet[] = [];
   let matched = 0;
   let unmatched = 0;
+  // A profile's "only these sheets" is for its own workbook format: a workbook with none of them is laid out by the rules.
+  const profile = opts.profile?.only?.length && !sheets.some((s) => sheetUse(s.name, opts.profile) === "read") ? { ...opts.profile, only: undefined } : opts.profile;
   for (const sheet of sheets) {
+    // The reading rules (SPEC §15.19): projection sheets, and dashboards or summaries that repeat the sources, are not
+    // laid out.
+    if (sheetUse(sheet.name, profile) !== "read") continue;
     const nums = [...sheet.rows.keys()].sort((a, b) => a - b);
-    // The header: the first row with at least 3 period cells.
+    // The header: the first row with at least 3 period cells; else (a quarterly sheet: "Q1 FY26-27 | FY25-26") the
+    // first with 2.
     let headerRow = 0;
     let colPeriod = new Map<string, string>();
-    for (const r of nums) {
-      const m = new Map<string, string>();
-      for (const [c, g] of sheet.rows.get(r) ?? []) {
-        const p = g.num === null ? cellPeriod(g.text) : null;
-        if (p) m.set(c, p);
+    for (const need of [3, 2]) {
+      for (const r of nums) {
+        const m = new Map<string, string>();
+        for (const [c, g] of sheet.rows.get(r) ?? []) {
+          const p = g.num === null ? cellPeriod(g.text) : null;
+          if (p) m.set(c, p);
+        }
+        if (m.size >= need) {
+          headerRow = r;
+          colPeriod = m;
+          break;
+        }
       }
-      if (m.size >= 3) {
-        headerRow = r;
-        colPeriod = m;
-        break;
-      }
+      if (headerRow) break;
     }
     if (!headerRow) continue;
+    // Budget, plan, YTD, "%", total and prior-year columns are not the sheet's periods; a dated month header gives the
+    // month (the same rules as the read).
+    {
+      const heads = columnHeaders(sheet.rows, [headerRow - 3, headerRow - 2, headerRow - 1, headerRow, headerRow + 1].filter((r) => r > 0), [...colPeriod.keys()]);
+      const { keep } = pickColumns([...colPeriod].map(([col, period]) => ({ col, period })), heads, opts.asOf ?? "9999-12", opts.profile);
+      colPeriod = new Map(keep.map((c) => [c.col, c.period]));
+      if (!colPeriod.size) continue;
+    }
     const firstPeriodCol = Math.min(...[...colPeriod.keys()].map(colNo));
-    type Raw = { label: string; unitText: string; indent: number; bold: boolean; labelCol: number; values: Record<string, number> };
+    type Raw = { label: string; unitText: string; indent: number; bold: boolean; labelCol: number; values: Record<string, number>; row: number; parts: { row: number; sign: 1 | -1 }[] | null };
     const raws: (Raw | null)[] = [];
     let prev = headerRow;
     for (const r of nums) {
@@ -135,7 +165,12 @@ export function buildMisLayout(file: { id: string; name: string }, sheets: reado
         if (p && g.num !== null) values[p] = g.pct ? g.num * 100 : g.num;
       }
       const label = first[1].text.replace(/^\s*-{1,2}\s*/, "").trim();
-      raws.push({ label, unitText: texts[1]?.[1].text.trim() ?? "", indent: first[1].indent ?? 0, bold: !!first[1].bold, labelCol: colNo(first[0]), values });
+      if (rowDrop(sheet.name, label, opts.profile)) continue;
+      // The same-sheet rows its formulas add up: its parts (SPEC §15.19).
+      const fs = new Map(cells.filter(([c, g]) => colPeriod.has(c) && g.formula).map(([c, g]) => [c, g.formula ?? ""] as const));
+      const rf = fs.size ? rowFormula(sheet.name, r, fs) : null;
+      const parts = rf?.op === "SUM" && rf.terms.every((x) => x.ref.sheet === sheet.name) ? rf.terms.map((x) => ({ row: x.ref.row, sign: x.sign })) : null;
+      raws.push({ label, unitText: texts[1]?.[1].text.trim() ?? "", indent: first[1].indent ?? 0, bold: !!first[1].bold, labelCol: colNo(first[0]), values, row: r, parts });
     }
     const minCol = Math.min(...raws.flatMap((x) => (x ? [x.labelCol] : [])));
     const styled = raws.some((x) => x && x.indent > 0);
@@ -160,7 +195,7 @@ export function buildMisLayout(file: { id: string; name: string }, sheets: reado
           lastBoldLine = true;
         } else if (blockHasBold && lastBoldLine) depth += 1;
       }
-      const row: MisLayoutRow = { kind: isHead ? "head" : "line", label: x.label, depth: isHead ? 0 : depth, bold: x.bold, unitText: x.unitText, lineId: null, own: null };
+      const row: MisLayoutRow = { kind: isHead ? "head" : "line", label: x.label, depth: isHead ? 0 : depth, bold: x.bold, unitText: x.unitText, lineId: null, own: null, row: x.row, parts: x.parts };
       if (!isHead) {
         const pctRow = /%/.test(x.unitText);
         let best: { id: string; tied: number; factor: number; named: boolean } | null = null;

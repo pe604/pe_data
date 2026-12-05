@@ -45,7 +45,7 @@ export function statedScale(text: string): MoneyScale | null {
 }
 
 /** parts: the row's parts in the same file add up to it and agree on a scale (business map, 2026-12-03) */
-export type ScaleSource = "row" | "table" | "document" | "size" | "model" | "parts";
+export type ScaleSource = "row" | "table" | "document" | "size" | "model" | "parts" | "profile";
 
 /**
  * A money row whose figures are 10,000x smaller than the document's typical money figure: a misread (a fragment copied
@@ -67,7 +67,7 @@ const median = (xs: number[]) => {
 };
 
 /** A scale the file states (row, column, table header or document), as opposed to one taken from size or the model. */
-export const stated = (by: ScaleSource) => by === "row" || by === "table" || by === "document";
+export const stated = (by: ScaleSource) => by === "row" || by === "table" || by === "document" || by === "profile";
 
 /**
  * May a row's figures be rescaled to the scale its parts agree on (they add up to it only at that scale)? Only when the
