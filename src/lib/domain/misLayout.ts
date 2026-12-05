@@ -7,6 +7,7 @@
 import { headerToPeriod, lineKey } from "./misHistory";
 import { figure, type StatementLine, type TableRow } from "./statements";
 import { columnHeaders, pickColumns, rowDrop, sheetUse, type ReadingProfile } from "./readRules";
+import { rowFormula } from "./businessMap";
 
 export type Values = Readonly<Record<string, number>>;
 
@@ -17,6 +18,8 @@ export interface LayoutCell {
   pct: boolean;
   indent?: number;
   bold?: boolean;
+  /** The cell's formula without "=" */
+  formula?: string;
 }
 export interface LayoutSheetIn {
   name: string;
@@ -42,6 +45,10 @@ export interface MisLayoutRow {
   lineId: string | null;
   /** The file's own figures by period, scaled to the page's units (₹ Cr, percent) when the unit says how; else null. Shown where the line has no figure, and for a row no line ties to */
   own: Record<string, number> | null;
+  /** The sheet row (layouts saved before 2026-12-05 lack it) */
+  row?: number;
+  /** The same-sheet rows its formulas add up (SPEC §15.19: parts from the sheet's formulas), with signs; null when none */
+  parts?: { row: number; sign: 1 | -1 }[] | null;
 }
 export interface MisLayoutSheet {
   name: string;
@@ -141,7 +148,7 @@ export function buildMisLayout(
       if (!colPeriod.size) continue;
     }
     const firstPeriodCol = Math.min(...[...colPeriod.keys()].map(colNo));
-    type Raw = { label: string; unitText: string; indent: number; bold: boolean; labelCol: number; values: Record<string, number> };
+    type Raw = { label: string; unitText: string; indent: number; bold: boolean; labelCol: number; values: Record<string, number>; row: number; parts: { row: number; sign: 1 | -1 }[] | null };
     const raws: (Raw | null)[] = [];
     let prev = headerRow;
     for (const r of nums) {
@@ -159,7 +166,11 @@ export function buildMisLayout(
       }
       const label = first[1].text.replace(/^\s*-{1,2}\s*/, "").trim();
       if (rowDrop(sheet.name, label, opts.profile)) continue;
-      raws.push({ label, unitText: texts[1]?.[1].text.trim() ?? "", indent: first[1].indent ?? 0, bold: !!first[1].bold, labelCol: colNo(first[0]), values });
+      // The same-sheet rows its formulas add up: its parts (SPEC §15.19).
+      const fs = new Map(cells.filter(([c, g]) => colPeriod.has(c) && g.formula).map(([c, g]) => [c, g.formula ?? ""] as const));
+      const rf = fs.size ? rowFormula(sheet.name, r, fs) : null;
+      const parts = rf?.op === "SUM" && rf.terms.every((x) => x.ref.sheet === sheet.name) ? rf.terms.map((x) => ({ row: x.ref.row, sign: x.sign })) : null;
+      raws.push({ label, unitText: texts[1]?.[1].text.trim() ?? "", indent: first[1].indent ?? 0, bold: !!first[1].bold, labelCol: colNo(first[0]), values, row: r, parts });
     }
     const minCol = Math.min(...raws.flatMap((x) => (x ? [x.labelCol] : [])));
     const styled = raws.some((x) => x && x.indent > 0);
@@ -184,7 +195,7 @@ export function buildMisLayout(
           lastBoldLine = true;
         } else if (blockHasBold && lastBoldLine) depth += 1;
       }
-      const row: MisLayoutRow = { kind: isHead ? "head" : "line", label: x.label, depth: isHead ? 0 : depth, bold: x.bold, unitText: x.unitText, lineId: null, own: null };
+      const row: MisLayoutRow = { kind: isHead ? "head" : "line", label: x.label, depth: isHead ? 0 : depth, bold: x.bold, unitText: x.unitText, lineId: null, own: null, row: x.row, parts: x.parts };
       if (!isHead) {
         const pctRow = /%/.test(x.unitText);
         let best: { id: string; tied: number; factor: number; named: boolean } | null = null;

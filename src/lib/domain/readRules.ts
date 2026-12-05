@@ -6,7 +6,8 @@
 // year comparatives); the period from the header, not the cell's date; "as % of revenue" and check rows dropped.
 
 import { z } from "zod";
-import { lineKey, MONEY_SCALES, periodMonths, periodType } from "./misHistory";
+import { lineKey, MONEY_SCALES, periodMonths, periodType, type MoneyScale } from "./misHistory";
+import { rowLabel, type BlockCell } from "./excelBlocks";
 
 // ─── Reading profile (per company, kept in the database, never in the code) ──────────────────────────────────────
 
@@ -47,6 +48,15 @@ export const readingProfileZ = z.object({
   /** Where the revenue split comes from, and the KPIs to keep: told to the reader */
   segments: z.array(z.string().min(1).max(400)).max(20).optional(),
   kpis: z.array(z.string().min(1).max(120)).max(30).optional(),
+  /** Rows every read keeps (the model may leave them out): label pattern on a sheet, kept under `section` */
+  keep: z.array(z.object({ sheet: reZ, label: reZ, section: z.string().min(1).max(60) })).max(20).optional(),
+  /** A list sheet summed by month into one line (Kimbal's order wins): the date and amount columns by header */
+  listSums: z
+    .array(z.object({ sheet: reZ, date: reZ, value: reZ, label: z.string().min(1).max(80), section: z.string().min(1).max(60), scale: z.enum(MONEY_SCALES) }))
+    .max(5)
+    .optional(),
+  /** Rows the sheet puts above EBITDA that belong below it (Insolare's indirect income): the subtotals above EBITDA are shown without them */
+  belowEbitda: z.array(reZ).max(5).optional(),
 });
 export type ReadingProfile = z.infer<typeof readingProfileZ>;
 
@@ -267,3 +277,71 @@ export const profileUnit = (sheet: string, profile?: ReadingProfile | null) => p
 export const profileEntity = (sheet: string, profile?: ReadingProfile | null) => profile?.entities?.find((u) => rx(u.sheet).test(sheet))?.entity ?? null;
 /** Matches a profile pattern. */
 export const matches = (pattern: string | undefined, s: string) => !!pattern && rx(pattern).test(s);
+
+// ─── Rows a profile keeps, and list sheets summed by month ──────────────────────────────────────────────────────
+
+/**
+ * Rows of a sheet a profile always keeps (SPEC §15.19), that no table already reads: each goes to the table above it
+ * (else the sheet's first), read in that table's period columns. Returns the table index, row and label.
+ */
+export function keptRows(
+  rows: ReadonlyMap<number, ReadonlyMap<string, BlockCell>>,
+  tables: readonly { cols: readonly string[]; rows: readonly { row: number }[] }[],
+  keep: readonly { label: string; section: string }[],
+): { table: number; row: number; label: string; section: string }[] {
+  if (!tables.length || !keep.length) return [];
+  const taken = new Set(tables.flatMap((t) => t.rows.map((r) => r.row)));
+  const starts = tables.map((t) => (t.rows.length ? Math.min(...t.rows.map((r) => r.row)) : Infinity));
+  const out: { table: number; row: number; label: string; section: string }[] = [];
+  for (const [r, cells] of [...rows].sort((a, b) => a[0] - b[0])) {
+    if (taken.has(r)) continue;
+    const above = starts.map((s, i) => ({ s, i })).filter((x) => x.s <= r).sort((a, b) => b.s - a.s)[0]?.i ?? 0;
+    const t = tables[above];
+    if (!t) continue;
+    const label = rowLabel(cells, new Set(t.cols.map((c) => c.toUpperCase())));
+    const k = label ? keep.find((x) => rx(x.label).test(label)) : undefined;
+    if (!k || !t.cols.some((c) => cells.get(c.toUpperCase())?.num !== null && cells.get(c.toUpperCase()) !== undefined)) continue;
+    // A label kept once, where it first comes: the same names again below are other measures (XYXX: Qty, Average rate).
+    if (out.some((x) => x.label.toLowerCase() === label.toLowerCase())) continue;
+    out.push({ table: above, row: r, label, section: k.section });
+  }
+  return out;
+}
+
+/**
+ * A list (one row per order) summed by the month of its date column, in ₹ Cr: the header row names both columns (a
+ * list may repeat its header for each quarter). Months between the first and `through` with no entry are zero, so a
+ * quarter adds up only when all its months are in. Months not ended by `asOf` are left out.
+ */
+export function listMonthSums(
+  rows: ReadonlyMap<number, ReadonlyMap<string, { text: string; num: number | null }>>,
+  spec: { date: string; value: string; scale: MoneyScale },
+  through: string | null,
+  asOf: string,
+): Record<string, number> {
+  const toCr: Record<MoneyScale, number> = { Rupees: 1e-7, Thousand: 1e-4, Lakh: 0.01, Mn: 0.1, Cr: 1, Bn: 100 };
+  let cols: { date: string; value: string } | null = null;
+  const sums: Record<string, number> = {};
+  for (const [, cells] of [...rows].sort((a, b) => a[0] - b[0])) {
+    const texts = [...cells].filter(([, g]) => g.num === null);
+    const d = texts.find(([, g]) => rx(spec.date).test(g.text));
+    const v = texts.find(([, g]) => rx(spec.value).test(g.text));
+    if (d && v) {
+      cols = { date: d[0], value: v[0] };
+      continue;
+    }
+    if (!cols) continue;
+    const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(cells.get(cols.date)?.text ?? "");
+    const n = cells.get(cols.value)?.num;
+    if (!m || n === null || n === undefined) continue;
+    const k = `${m[1]}-${m[2]}`;
+    sums[k] = (sums[k] ?? 0) + n * toCr[spec.scale];
+  }
+  const keys = Object.keys(sums).sort();
+  const first = keys[0];
+  if (!first) return {};
+  const last = [keys.at(-1) ?? first, through ?? first].sort().at(-1) ?? first;
+  const out: Record<string, number> = {};
+  for (let k = first; k <= last; k = shiftMonth(k, 1)) if (k < asOf) out[k] = +(sums[k] ?? 0).toFixed(6);
+  return out;
+}

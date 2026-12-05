@@ -24,7 +24,7 @@ import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
 import { decideScale, misreadSmall, oneScale, rescalable, stated, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
 import { partsScale, rowFormula } from "@/lib/domain/businessMap";
 import { completeSheet, sheetEntities } from "@/lib/domain/excelBlocks";
-import { columnHeaders, copyRepeats, pickColumns, profileEntity, profileUnit, rowDrop, sheetUse, type ReadingProfile } from "@/lib/domain/readRules";
+import { columnHeaders, copyRepeats, keptRows, listMonthSums, pickColumns, profileEntity, profileUnit, rowDrop, sheetUse, type ReadingProfile } from "@/lib/domain/readRules";
 import { todayISO } from "@/lib/domain/dates";
 import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
@@ -298,6 +298,13 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       mine.map((t) => ({ cols: t.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.col) && isPeriodKey(c.period)).map((c) => c.col), section: t.section, rows: t.rows })),
       (tpl, row, label, pct): MapRow => (pct ? { ...tpl, row, label, unit: "percent", scale: null, unitLabel: null, kind: "RATIO" } : { ...tpl, row, label }),
     );
+    // Rows the company's profile always keeps (SPEC §15.19: XYXX's revenue by channel), under their own section.
+    const keep = (profile?.keep ?? []).filter((k) => new RegExp(k.sheet, "i").test(name));
+    const tabs = mine.map((t, i) => ({ cols: t.columns.map((c) => c.col), rows: done[i] ?? [] }));
+    for (const k of keptRows(sheet.rows, tabs, keep)) {
+      const tpl = done[k.table]?.[0] ?? mine[k.table]?.rows[0];
+      if (tpl) done[k.table]?.push({ ...tpl, row: k.row, label: k.label, unit: "money", scale: tpl.unit === "money" ? tpl.scale : null, unitLabel: null, kind: "FLOW", block: k.section });
+    }
     mine.forEach((t, i) => completed.set(t, done[i] ?? []));
   }
   const ents = sheetEntities(map.tables, fileName, companyName);
@@ -408,6 +415,14 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
   });
   const repeats = copyRepeats(nonZero.map((r) => ({ copy: sheetUse(sheetOf(r.ref), profile) === "copy", label: r.label, unit: `${r.entity}|${r.unit}`, values: Object.fromEntries(r.values.map((v) => [v.period, v.value])) })));
   if (repeats.size) count(dropped.rows, "repeats another sheet", repeats.size);
+  // List sheets summed by month (SPEC §15.19: Kimbal's order wins), from every sheet of the workbook.
+  const through = nonZero.flatMap((r) => r.values.map((v) => v.period)).filter((p) => /^\d{4}-\d{2}$/.test(p)).sort().at(-1) ?? null;
+  (profile?.listSums ?? []).forEach((ls, i) => {
+    const sheet = all.find((s) => new RegExp(ls.sheet, "i").test(s.name));
+    const sums = sheet ? listMonthSums(sheet.rows, ls, through, asOf) : {};
+    const values = Object.entries(sums).map(([period, value]) => ({ period, value, raw: String(value) }));
+    if (values.length) nonZero.push({ ref: `L${i}`, entity: "", section: ls.section, label: ls.label, unit: "INR_CR", unitLabel: null, kind: "FLOW", values, flags: [], scaleBy: "profile" });
+  });
   return { ...finish("excel", nonZero.filter((_, i) => !repeats.has(i))), dropped };
 }
 

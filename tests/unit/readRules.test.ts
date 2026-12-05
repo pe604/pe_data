@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { columnHeaders, columnSkip, copyRepeats, pickColumns, readingProfileZ, rowDrop, sheetUse, type HeaderCell } from "@/lib/domain/readRules";
-import { adjustedHeadline, partsProblems, type PnlSpecRow } from "@/lib/domain/pnlSpec";
+import { columnHeaders, columnSkip, copyRepeats, keptRows, listMonthSums, pickColumns, readingProfileZ, rowDrop, sheetUse, type HeaderCell } from "@/lib/domain/readRules";
+import { adjustedHeadline, autoPnl, moveBelowEbitda, partsProblems, specTableRows, type PnlSpec, type PnlSpecRow } from "@/lib/domain/pnlSpec";
 import { buildMisLayout, type LayoutCell } from "@/lib/domain/misLayout";
 import type { StatementLine } from "@/lib/domain/statements";
 
@@ -161,5 +161,96 @@ describe("the P&L: adjusted EBITDA headline, and totals checked", () => {
     const byId = new Map([l("t", { "FY27-Q1": 10, "FY27-Q2": 12 }), l("a", { "FY27-Q1": 6, "FY27-Q2": 6 }), l("b", { "FY27-Q1": 4, "FY27-Q2": 4 })].map((x) => [x.id, x]));
     const rows: PnlSpecRow[] = [{ id: "t", label: "Revenue", line: "t", children: [row("a", "A", "a"), row("b", "B", "b")] }];
     expect(partsProblems(rows, byId)).toEqual(["Revenue ≠ the sum of its parts in FY27-Q2"]);
+  });
+});
+
+describe("rows a profile keeps, and list sheets summed by month", () => {
+  it("keeps a profile's rows the map left out, in the table above them", () => {
+    const rows = grid({ 3: { B: "Particulars", C: "2026-07-31" }, 4: { B: "Net revenue", C: 70 }, 9: { B: "Website", C: 30 }, 10: { B: "Quick commerce", C: 12 }, 11: { B: "Notes" }, 13: { B: "Net revenue (Qty)" }, 14: { B: "Website", C: 900 } });
+    const out = keptRows(rows, [{ cols: ["C"], rows: [{ row: 4 }] }], [{ label: "^(website|quick commerce)$", section: "Revenue by channel" }]);
+    expect(out.map((x) => `${x.row}:${x.label}:${x.section}`)).toEqual(["9:Website:Revenue by channel", "10:Quick commerce:Revenue by channel"]);
+  });
+
+  it("sums a list's amounts by the month of its date, zero for a month with none, months not ended left out", () => {
+    const rows = grid({
+      1: { A: "Order wins Q1" },
+      2: { B: "Customer", E: "PO/LOI Date", H: "Value in Crs" },
+      3: { B: "A", E: "2026-04-03", H: 5 },
+      4: { B: "B", E: "2026-04-20", H: 2.5 },
+      5: { B: "C", E: "2026-06-11", H: 4 },
+      7: { B: "Customer", E: "PO/LOI Date", H: "Value in Crs" },
+      8: { B: "D", E: "2026-12-02", H: 9 },
+    });
+    expect(listMonthSums(rows, { date: "date", value: "value", scale: "Cr" }, "2026-09", "2026-12")).toEqual({ "2026-04": 7.5, "2026-05": 0, "2026-06": 4, "2026-07": 0, "2026-08": 0, "2026-09": 0, "2026-10": 0, "2026-11": 0 });
+  });
+});
+
+describe("the P&L's parts come from the sheet's formulas", () => {
+  const l = (id: string, values: Record<string, number>, unit: StatementLine["unit"] = "INR_CR", std: string | null = null): StatementLine => ({ id, section: "", label: id, unit, unitLabel: null, kind: unit === "PCT" ? "RATIO" : "FLOW", std, entity: "", sortOrder: 0, values });
+  const q = (a: number, b: number, c: number) => ({ "FY26-Q4": a, "FY27-Q1": b, "FY27-Q2": c });
+  const lines = [l("rev", q(100, 110, 120), "INR_CR", "REV_OPS"), l("a", q(60, 70, 80)), l("b", q(40, 40, 40)), l("cogs", q(50, 55, 60)), l("c1", q(30, 35, 40)), l("c2", q(20, 20, 20)), l("ebitda", q(10, 11, 12), "INR_CR", "EBITDA")];
+  const row = (label: string, lineId: string, sheetRow: number, depth = 0, parts: { row: number; sign: 1 | -1 }[] | null = null) => ({ kind: "line" as const, label, depth, bold: false, unitText: "", lineId, own: null, row: sheetRow, parts });
+  const layout = (rows: ReturnType<typeof row>[]) => ({ fileId: "f", fileName: "Made up.xlsx", sheets: [{ name: "P&L", rows }], matched: 0, unmatched: 0 });
+
+  it("nests a row's formula parts under it, and an indented row under a total only when the formula counts it", () => {
+    const a = autoPnl(
+      layout([
+        row("A", "a", 3),
+        row("B", "b", 4),
+        row("Revenue", "rev", 5, 0, [{ row: 3, sign: 1 }, { row: 4, sign: 1 }]),
+        row("C1", "c1", 6, 1),
+        row("C2", "c2", 7, 1),
+        row("COGS", "cogs", 8, 1, [{ row: 6, sign: 1 }, { row: 7, sign: 1 }]),
+        row("EBITDA", "ebitda", 9),
+      ]),
+      lines,
+    );
+    expect(a.spec?.rows.map((r) => `${r.label}[${(r.children ?? []).map((k) => k.label).join(",")}]`)).toEqual(["Revenue[A,B]", "COGS[C1,C2]", "EBITDA[]"]);
+    expect(a.problems).toEqual([]);
+  });
+
+  it("moves a row the sheet puts above EBITDA below it, and shows the subtotals without it", () => {
+    const rows: PnlSpecRow[] = [
+      { id: "s", label: "Sales", line: "rev" },
+      { id: "oi", label: "Indirect income", line: "b" },
+      { id: "gp", label: "Gross profit", line: "a", key: true, children: [{ id: "gpp", label: "GP %", line: "pct" }] },
+      { id: "e", label: "EBITDA", line: "ebitda", key: true },
+      { id: "pbt", label: "PBT", line: "c2", key: true },
+    ];
+    const byId = new Map([...lines, l("pct", q(1, 1, 1), "PCT")].map((x) => [x.id, x]));
+    const out = moveBelowEbitda(rows, ["indirect income"], byId);
+    expect(out.map((r) => r.id)).toEqual(["s", "gp", "e", "oi", "pbt"]);
+    const spec: PnlSpec = { fileName: "x", setAt: "", rows: out };
+    const t = specTableRows(spec, [...byId.values()], ["FY27-Q2"], new Set());
+    const v = (id: string) => t.find((r) => r.id === id)?.cells[0]?.value;
+    expect(v("gp")).toBe(40); // 80 − 40
+    expect(v("e")).toBe(-28); // 12 − 40
+    expect(v("gpp")).toBeCloseTo(33.33, 2); // 40 ÷ 120
+    expect(v("pbt")).toBe(20);
+  });
+
+  it("leaves a moved row's indented rows where they were", () => {
+    const rows: PnlSpecRow[] = [
+      { id: "s", label: "Sales", line: "rev" },
+      { id: "oi", label: "Indirect income", line: "b", children: [{ id: "cg", label: "COGS", line: "cogs" }] },
+      { id: "e", label: "EBITDA", line: "ebitda", key: true },
+    ];
+    const out = moveBelowEbitda(rows, ["indirect income"], new Map(lines.map((x) => [x.id, x])));
+    expect(out.map((r) => `${r.id}[${(r.children ?? []).map((k) => k.id).join(",")}]`)).toEqual(["s[]", "cg[]", "e[]", "oi[]"]);
+  });
+
+  it("on a sheet of typed values, finds a total's parts by their sum, not by indent", () => {
+    const a = autoPnl(
+      layout([
+        row("Revenue", "rev", 3),
+        row("COGS", "cogs", 4, 1),
+        row("C1", "c1", 5, 2),
+        row("C2", "c2", 6, 2),
+        row("EBITDA", "ebitda", 7),
+      ]),
+      lines,
+    );
+    expect(a.spec?.rows.map((r) => `${r.label}[${(r.children ?? []).map((k) => k.label).join(",")}]`)).toEqual(["Revenue[]", "COGS[C1,C2]", "EBITDA[]"]);
+    expect(a.problems).toEqual([]);
   });
 });

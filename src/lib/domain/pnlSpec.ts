@@ -219,16 +219,17 @@ export function adjustedHeadline(rows: PnlSpecRow[], pattern?: string): PnlSpecR
 }
 
 /**
- * Check every total (SPEC §15.19): a row whose parts are all money flows must equal their sum, within 2% (or a rounding
+ * Check every total (SPEC §15.19): a row whose parts are all money flows (the rows its formula adds up, where `totals`
+ * names the formula totals) must equal their sum, within 2% (or a rounding
  * speck), in each period the file gave all of them. Worded for the company: "Revenue ≠ its parts in FY27-Q2".
  */
-export function partsProblems(rows: readonly PnlSpecRow[], byId: ReadonlyMap<string, StatementLine>): string[] {
+export function partsProblems(rows: readonly PnlSpecRow[], byId: ReadonlyMap<string, StatementLine>, totals?: ReadonlySet<string>): string[] {
   const out: string[] = [];
   const walk = (r: PnlSpecRow) => {
     const kids = r.children ?? [];
     const line = r.line ? byId.get(r.line) : undefined;
     const parts = kids.map((k) => (k.line ? byId.get(k.line) : undefined));
-    if (line && line.unit === "INR_CR" && line.kind === "FLOW" && parts.length >= 2 && parts.every((p) => p && p.unit === "INR_CR" && p.kind === "FLOW")) {
+    if ((!totals || totals.has(r.id)) && line && line.unit === "INR_CR" && line.kind === "FLOW" && parts.length >= 2 && parts.every((p) => p && p.unit === "INR_CR" && p.kind === "FLOW")) {
       const off = Object.keys(line.values).filter((p) => {
         if (!parts.every((x) => x?.values[p] !== undefined)) return false;
         const s = parts.reduce((t, x) => t + (x?.values[p] ?? 0), 0);
@@ -244,6 +245,36 @@ export function partsProblems(rows: readonly PnlSpecRow[], byId: ReadonlyMap<str
   return out;
 }
 
+/**
+ * A row the sheet puts above EBITDA that belongs below it (SPEC §15.19, a profile's belowEbitda: Insolare's indirect
+ * income is other income): moved to just after EBITDA, and each money subtotal from where it was down to EBITDA is shown
+ * without it (that subtotal less the row), the MIS's own figure kept under Other breakdowns; percent rows under those
+ * subtotals become the subtotal over the first money row (revenue).
+ */
+export function moveBelowEbitda(rows: PnlSpecRow[], patterns: readonly string[], byId: ReadonlyMap<string, StatementLine>): PnlSpecRow[] {
+  let out = rows;
+  const unitOf = (r: PnlSpecRow) => (r.line ? byId.get(r.line)?.unit : undefined);
+  for (const pat of patterns) {
+    const i = out.findIndex((r) => !!r.line && matches(pat, r.label));
+    const moved = out[i];
+    if (i < 0 || !moved) continue;
+    // Only the row moves: rows nested under it (by indent) stay where they were.
+    const rest = [...out.slice(0, i), ...(moved.children ?? []), ...out.slice(i + 1)];
+    const at = i;
+    const movedRow: PnlSpecRow = { ...moved, children: undefined };
+    const e = rest.findIndex((r, k) => k >= at && (isEbitdaLabel(r.label) || (r.line ? byId.get(r.line)?.std === "EBITDA" : false)));
+    if (e < 0) continue;
+    const rev = rest.find((r) => unitOf(r) === "INR_CR");
+    const without = (r: PnlSpecRow): PnlSpecRow => {
+      if (!r.key || !r.line || unitOf(r) !== "INR_CR") return r;
+      const raw = `${r.id}:mis`;
+      const children = (r.children ?? []).map((k): PnlSpecRow => (unitOf(k) === "PCT" && rev ? { id: k.id, label: k.label, ratio: { num: r.id, den: rev.id } } : k));
+      return { id: r.id, label: r.label, key: true, sum: [{ id: raw, sign: 1 }, { id: moved.id, sign: -1 }], children, other: [...(r.other ?? []), { id: raw, label: `${r.label}, as in the MIS (with ${moved.label})`.slice(0, 120), line: r.line }] };
+    };
+    out = [...rest.slice(0, at), ...rest.slice(at, e + 1).map(without), movedRow, ...rest.slice(e + 1)];
+  }
+  return out;
+}
 /** Why a company's latest MIS can't give its P&L, or what is off in the one it gives (for the audit). */
 export interface AutoPnl {
   spec: PnlSpec | null;
@@ -305,28 +336,92 @@ export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[
   const blocks = withRows.filter((x) => x.head && revenueOf(x));
   const blockMode = blocks.length >= 2 && blocks.length === withRows.length;
 
-  // Nesting by indent within a run: a row sits under the nearest row above it with a smaller depth.
+  // Nesting within a run (SPEC §15.19): a row's parts are the rows its formula adds up (only +); else it sits under the
+  // nearest row above it with a smaller indent, unless that row is a formula total that doesn't count it (Mokobara's
+  // COGS is indented under Revenue but isn't part of it). A percent row may sit under a total by indent.
   const used = new Set<string>();
+  const formulaTotals = new Set<string>();
   const nest = (rows: { r: MisLayoutRow; i: number }[], prefix: string): PnlSpecRow[] => {
-    const top: PnlSpecRow[] = [];
-    const stack: { depth: number; row: PnlSpecRow }[] = [];
+    const made: { r: MisLayoutRow; row: PnlSpecRow }[] = [];
     for (const { r, i } of rows) {
       const line = r.lineId ?? "";
       if (used.has(line)) continue; // a line once: the first row that ties to it
       used.add(line);
-      const row: PnlSpecRow = { id: `m${i}`, label: stack.length ? r.label : `${prefix}${r.label}`, line, ...(r.bold ? { key: true } : {}) };
-      while (stack.length && (stack[stack.length - 1]?.depth ?? 0) >= r.depth) stack.pop();
-      const parent = stack[stack.length - 1]?.row;
-      if (parent) parent.children = [...(parent.children ?? []), row];
-      else top.push(row);
-      stack.push({ depth: r.depth, row });
+      made.push({ r, row: { id: `m${i}`, label: r.label, line, ...(r.bold ? { key: true } : {}) } });
     }
+    const bySheetRow = new Map(made.flatMap((x) => (x.r.row !== undefined ? [[x.r.row, x] as const] : [])));
+    const parent = new Map<PnlSpecRow, PnlSpecRow>();
+    const under = (a: PnlSpecRow, b: PnlSpecRow): boolean => {
+      for (let p: PnlSpecRow | undefined = b; p; p = parent.get(p)) if (p === a) return true;
+      return false;
+    };
+    for (const x of made) {
+      const ps = x.r.parts;
+      if (!ps || ps.length < 2 || ps.some((p) => p.sign !== 1)) continue;
+      const kids = ps.map((p) => bySheetRow.get(p.row)).filter((k): k is (typeof made)[number] => !!k && k !== x);
+      for (const k of kids) if (!parent.has(k.row) && !under(k.row, x.row)) parent.set(k.row, x.row);
+      if (kids.length === ps.length) formulaTotals.add(x.row.id);
+    }
+    // A sheet of typed values (no formulas, Mokobara): a money row's parts are the rows right below it, else right
+    // above it (rows not yet a part), that add up to it in every period both have (at least 3).
+    const totalsHere = new Set<string>();
+    if (!made.some((x) => x.r.parts?.length)) {
+      const vals = (x: (typeof made)[number]) => byId.get(x.row.line ?? "")?.values ?? {};
+      const money = (x: (typeof made)[number]) => byId.get(x.row.line ?? "")?.unit === "INR_CR";
+      made.forEach((x, i) => {
+        if (!money(x)) return;
+        for (let k = 2; k <= 15 && i + k < made.length; k++) {
+          const run = made.slice(i + 1, i + 1 + k);
+          if (run.some((y) => !money(y) || parent.has(y.row))) break;
+          // Not when one of them is itself the rest's total (that would count it twice).
+          if (run.some((y, j) => j < run.length - 2 && tiesSum(vals(y), run.slice(j + 1).map(vals)))) continue;
+          if (tiesSum(vals(x), run.map(vals))) {
+            for (const y of run) parent.set(y.row, x.row);
+            totalsHere.add(x.row.id);
+            break;
+          }
+        }
+      });
+      const roots: (typeof made)[number][] = [];
+      for (const x of made) {
+        if (parent.has(x.row)) continue;
+        if (money(x) && !totalsHere.has(x.row.id))
+          for (let k = 2; k <= Math.min(12, roots.length); k++) {
+            const run = roots.slice(-k);
+            if (run.some((y) => !money(y))) break;
+            if (tiesSum(vals(x), run.map(vals))) {
+              for (const y of run) parent.set(y.row, x.row);
+              roots.splice(roots.length - k, k);
+              totalsHere.add(x.row.id);
+              break;
+            }
+          }
+        roots.push(x);
+      }
+      for (const id of totalsHere) formulaTotals.add(id);
+    }
+    // Indent nests a row only where the sheet shows no totals of its own; a percent row always may.
+    const known = made.some((x) => x.r.parts?.length) || totalsHere.size > 0;
+    const stack: { depth: number; x: (typeof made)[number] }[] = [];
+    for (const x of made) {
+      while (stack.length && (stack[stack.length - 1]?.depth ?? 0) >= x.r.depth) stack.pop();
+      const ip = stack[stack.length - 1]?.x;
+      const pct = byId.get(x.row.line ?? "")?.unit === "PCT";
+      if (ip && !parent.has(x.row) && (pct || (!known && !ip.r.parts?.length)) && !under(x.row, ip.row)) parent.set(x.row, ip.row);
+      stack.push({ depth: x.r.depth, x });
+    }
+    for (const x of made) {
+      const p = parent.get(x.row);
+      if (p) p.children = [...(p.children ?? []), x.row];
+    }
+    const top = made.filter((x) => !parent.has(x.row)).map((x) => x.row);
+    for (const t of top) t.label = `${prefix}${t.label}`;
     return top;
   };
 
   let rows: PnlSpecRow[];
   if (!blockMode) {
-    rows = adjustedHeadline(nest(withRows.flatMap((x) => x.rows), ""), profile?.headline);
+    rows = moveBelowEbitda(adjustedHeadline(nest(withRows.flatMap((x) => x.rows), ""), profile?.headline), profile?.belowEbitda ?? [], byId);
   } else {
     const names = blocks.map((b) => b.head ?? "");
     const parts = blocks.map((b) => ({ b, rev: revenueOf(b), nested: nest(b.rows, `${b.head} `) }));
@@ -368,7 +463,8 @@ export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[
       return { ...r, label, ...(r.children ? { children: withBasis(r.children) } : {}) };
     });
   rows = withBasis(rows);
-  problems.push(...partsProblems(rows, byId));
+  // Totals are known from the sheet's formulas; a layout saved before rows carried them is checked by its nesting.
+  problems.push(...partsProblems(rows, byId, sheet.rows.some((r) => r.row !== undefined) ? formulaTotals : undefined));
   const spec: PnlSpec = { fileName: layout.fileName, setAt: "", rows };
   const parsed = pnlSpecZ.safeParse(spec);
   if (!parsed.success) return { spec: null, sheet: sheet.name, blocks: blockMode ? blocks.map((b) => b.head ?? "") : [], problems: [...problems, "the layout is too large to show as a P&L"] };
