@@ -111,10 +111,60 @@ export function specValue(id: string, period: string, byRow: ReadonlyMap<string,
   return null;
 }
 
+/**
+ * A margin the files give for some periods only (XYXX's GM % has months but no FY27-Q2: a percent can't be added up):
+ * worked out for the rest from the money row it sits under, or right after, over a money row above that (revenue),
+ * the pair being the one that gives the file's own figure in at least 80% of the periods the file has it (at least
+ * three). SPEC §15.18.
+ */
+export function marginFallbacks(spec: PnlSpec, byRow: ReadonlyMap<string, PnlSpecRow>, byLine: ReadonlyMap<string, StatementLine>): Map<string, { num: string; den: string }> {
+  const out = new Map<string, { num: string; den: string }>();
+  const money = (r: PnlSpecRow | undefined) => !!r && !r.ratio && (r.sum ? true : r.line ? byLine.get(r.line)?.unit === "INR_CR" : false);
+  const top = spec.rows;
+  const visit = (rows: readonly PnlSpecRow[], parent: PnlSpecRow | null) => {
+    rows.forEach((r, i) => {
+      const line = r.line ? byLine.get(r.line) : undefined;
+      if (line && line.unit === "PCT") {
+        const anchor = money(parent ?? undefined) ? parent : [...rows.slice(0, i)].reverse().find((x) => money(x)) ?? null;
+        const at = anchor ? top.findIndex((x) => x.id === anchor.id || specRows(x.children ?? []).some((y) => y.id === anchor.id)) : -1;
+        const dens = top.slice(0, Math.max(at + 1, 0)).filter((x) => money(x) && x.id !== anchor?.id);
+        const own = Object.entries(line.values);
+        if (anchor)
+          for (const d of dens) {
+            const checked = own.filter(([p]) => specValue(anchor.id, p, byRow, byLine) && specValue(d.id, p, byRow, byLine));
+            const hits = checked.filter(([p, v]) => {
+              const n = specValue(anchor.id, p, byRow, byLine)?.value ?? 0;
+              const dd = specValue(d.id, p, byRow, byLine)?.value ?? 0;
+              return dd !== 0 && Math.abs((n / dd) * 100 - v) <= 0.6;
+            }).length;
+            // Nearly every period: one bad year in the files (a total read twice) shouldn't hide the margin.
+            const ok = checked.length >= 3 && hits >= 0.8 * checked.length;
+            if (ok) {
+              out.set(r.id, { num: anchor.id, den: d.id });
+              break;
+            }
+          }
+      }
+      visit(r.children ?? [], r);
+      visit(r.other ?? [], r);
+    });
+  };
+  visit(top, null);
+  return out;
+}
+
 /** The spec as table rows for the periods on view: main rows on view, the rest under their row's +. */
 export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], periods: readonly string[], issues: ReadonlySet<string>, ttm = false): TableRow[] {
   const byRow = new Map(specRows(spec.rows).map((r) => [r.id, r]));
   const byLine = new Map(lines.map((l) => [l.id, l]));
+  const margins = marginFallbacks(spec, byRow, byLine);
+  const worked = (id: string, p: string) => {
+    const m = margins.get(id);
+    if (!m) return null;
+    const n = specValue(m.num, p, byRow, byLine);
+    const d = specValue(m.den, p, byRow, byLine);
+    return n && d && d.value !== 0 ? { value: (n.value / d.value) * 100, how: `${byRow.get(m.num)?.label ?? ""} ÷ ${byRow.get(m.den)?.label ?? ""} (worked out)` } : null;
+  };
   const out: TableRow[] = [];
   const empty = () => periods.map(() => ({ value: null, how: null, issue: false }));
   const add = (r: PnlSpecRow, depth: number, parent: string | null) => {
@@ -134,8 +184,8 @@ export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], pe
       parent,
       group: "",
       cells: periods.map((p) => {
-        const f = specValue(r.id, p, byRow, byLine);
-        return f ? { value: f.value, how: f.how, issue: !!line && issues.has(`${line.id}|${p}`) } : { value: null, how: null, issue: false };
+        const f = specValue(r.id, p, byRow, byLine) ?? worked(r.id, p);
+        return f ?{ value: f.value, how: f.how, issue: !!line && issues.has(`${line.id}|${p}`) } : { value: null, how: null, issue: false };
       }),
       ttm: ttm ? specTtm(r.id, periods, byRow, byLine) : null,
       ...(line ? { line: line.id } : {}),
@@ -196,6 +246,17 @@ const tiesSum = (a: Readonly<Record<string, number>>, parts: readonly Readonly<R
     const v = a[p] ?? 0;
     return Math.abs(v - s) <= Math.max(0.005 * Math.max(Math.abs(v), Math.abs(s)), 0.011);
   });
+};
+
+/** As tiesSum, in at least 80% of the periods (at least 3): one bad figure in the files doesn't break a split. */
+const tiesMostly = (a: Readonly<Record<string, number>>, parts: readonly Readonly<Record<string, number>>[]): boolean => {
+  const ps = Object.keys(a).filter((p) => parts.every((x) => x[p] !== undefined));
+  const hits = ps.filter((p) => {
+    const s = parts.reduce((t, x) => t + (x[p] ?? 0), 0);
+    const v = a[p] ?? 0;
+    return Math.abs(v - s) <= Math.max(0.005 * Math.max(Math.abs(v), Math.abs(s)), 0.011);
+  }).length;
+  return hits >= 3 && hits >= 0.8 * ps.length;
 };
 
 /**
@@ -275,6 +336,41 @@ export function moveBelowEbitda(rows: PnlSpecRow[], patterns: readonly string[],
   }
   return out;
 }
+/**
+ * A split set out below the P&L (XYXX's revenue by channel under Net Profit): a run of money rows after the last
+ * profit row that adds up to a row above (in at least three periods) opens under that row instead (SPEC §15.19).
+ */
+export function tailSplits(rows: PnlSpecRow[], byId: ReadonlyMap<string, StatementLine>): PnlSpecRow[] {
+  const lineOf = (r: PnlSpecRow) => (r.line ? byId.get(r.line) : undefined);
+  const money = (r: PnlSpecRow) => lineOf(r)?.unit === "INR_CR";
+  let last = -1;
+  rows.forEach((r, i) => {
+    if (isProfitLabel(r.label) || PROFIT.has(lineOf(r)?.std ?? "")) last = i;
+  });
+  if (last < 0) return rows;
+  const out = rows.slice(0, last + 1).map((r) => ({ ...r }));
+  let i = last + 1;
+  const rest: PnlSpecRow[] = [];
+  while (i < rows.length) {
+    let took = 0;
+    for (let k = Math.min(15, rows.length - i); k >= 2 && !took; k--) {
+      const run = rows.slice(i, i + k);
+      if (!run.every(money)) continue;
+      const vals = run.map((r) => lineOf(r)?.values ?? {});
+      const host = out.find((r) => money(r) && tiesMostly(lineOf(r)?.values ?? {}, vals));
+      if (host) {
+        // Its own parts stay its parts; a second split of it opens under Other breakdowns.
+        if (host.children?.length) host.other = [...(host.other ?? []), ...run].slice(0, 10);
+        else host.children = run;
+        took = k;
+      }
+    }
+    if (took) i += took;
+    else rest.push(rows[i++] as PnlSpecRow); // i < rows.length
+  }
+  return [...out, ...rest];
+}
+
 /** Why a company's latest MIS can't give its P&L, or what is off in the one it gives (for the audit). */
 export interface AutoPnl {
   spec: PnlSpec | null;
@@ -421,7 +517,10 @@ export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[
 
   let rows: PnlSpecRow[];
   if (!blockMode) {
-    rows = moveBelowEbitda(adjustedHeadline(nest(withRows.flatMap((x) => x.rows), ""), profile?.headline), profile?.belowEbitda ?? [], byId);
+    // Counts (orders, customers, AOV) are business KPIs, not P&L rows: left out here, shown under Business KPIs.
+    const noCounts = (rs: PnlSpecRow[]): PnlSpecRow[] =>
+      rs.filter((r) => !r.line || byId.get(r.line)?.unit !== "NUM").map((r) => (r.children ? { ...r, children: noCounts(r.children) } : r));
+    rows = noCounts(tailSplits(moveBelowEbitda(adjustedHeadline(nest(withRows.flatMap((x) => x.rows), ""), profile?.headline), profile?.belowEbitda ?? [], byId), byId));
   } else {
     const names = blocks.map((b) => b.head ?? "");
     const parts = blocks.map((b) => ({ b, rev: revenueOf(b), nested: nest(b.rows, `${b.head} `) }));

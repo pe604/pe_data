@@ -9,7 +9,7 @@ import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
 import { SOURCE_LABELS } from "@/lib/domain/figures";
 import { AiError } from "@/lib/ai/provider";
 import { defaultPlan, type DashPlan } from "@/lib/domain/dashPlan";
-import type { StatementLine } from "@/lib/domain/statements";
+import { workedEbitda, type StatementLine } from "@/lib/domain/statements";
 import type { LinkItem, UnitItem } from "@/lib/domain/lineLinks";
 import { aiConfigured } from "@/lib/env";
 import { mergeLineInto } from "@/lib/mis/store";
@@ -130,7 +130,7 @@ export async function getStatements(companyId: string) {
     }
     const units = unitsZ.safeParse(unitMap?.units ?? []);
     const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-    const all: StatementLine[] = lines.map((l) => ({
+    const read: StatementLine[] = lines.map((l) => ({
         id: l.id,
         section: l.section,
         label: l.label,
@@ -142,7 +142,9 @@ export async function getStatements(companyId: string) {
         sortOrder: l.sortOrder,
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
       }));
-    const main = all.filter((l) => l.entity === "" && Object.keys(l.values).length);
+    // EBITDA worked out where the files give none (audited statements only); not a stored line, so not in the plan's lines.
+    const all = [...read, ...entities.map((e) => workedEbitda(read, e)).filter((l): l is StatementLine => l !== null)];
+    const main = read.filter((l) => l.entity === "" && Object.keys(l.values).length);
     // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's where set, else read from the layout.
     if (!pnlSpec) pnlSpec = autoPnl(misLayout, all, await loadReadingProfile(cid)).spec;
     const plan = await storedPlan(cid, main);
