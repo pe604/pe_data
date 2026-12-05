@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { buildRatios, buildTable, defaultRange, endMonth, inRange, periodsFor, quarterOfMonth, tabOf, visibleRows, yearOfMonth, type StatementLine } from "@/lib/domain/statements";
+import { buildRatios, buildTable, defaultRange, endMonth, inRange, periodsFor, quarterOfMonth, tabOf, visibleRows, workedEbitda, yearOfMonth, type StatementLine } from "@/lib/domain/statements";
+
+describe("EBITDA worked out from statements (SPEC §15.17)", () => {
+  const l = (id: string, std: string | null, values: Record<string, number>): StatementLine => ({ id, section: "P&L", label: id, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values });
+  it("is PBT + finance cost + depreciation − other income where the files give no EBITDA", () => {
+    const e = workedEbitda([l("p", "PBT", { FY25: 10, FY26: 12 }), l("f", "FIN_COST", { FY25: 3, FY26: 4 }), l("d", "DEP", { FY25: 2, FY26: 2 }), l("o", "OTHER_INC", { FY26: 1 })]);
+    expect(e?.values).toEqual({ FY25: 15, FY26: 17 });
+  });
+  it("is not worked out when the files give an EBITDA, or a part is missing", () => {
+    expect(workedEbitda([l("e", "EBITDA", { FY26: 5 }), l("p", "PBT", { FY26: 1 }), l("f", "FIN_COST", { FY26: 1 }), l("d", "DEP", { FY26: 1 })])).toBeNull();
+    expect(workedEbitda([l("p", "PBT", { FY26: 1 }), l("f", "FIN_COST", { FY26: 1 })])).toBeNull();
+  });
+});
 
 // A made-up company: six months of P&L, a revenue split, a debt balance and one operating metric.
 let order = 0;

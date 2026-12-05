@@ -25,6 +25,7 @@ import {
   trimColumns,
   visibleRows,
   windowOf,
+  WORKED_EBITDA_ID,
   type Grain,
   type StatementLine,
   type Tab,
@@ -436,7 +437,8 @@ function StatementTable({
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menuAt, setMenuAt] = useState<{ lineId: string; top: number; left: number } | null>(null);
-  const menuLine = menuAt && menu ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
+  // A line worked out on the page (EBITDA from the statements) has nothing stored to link.
+  const menuLine = menuAt && menu && !menuAt.lineId.startsWith(WORKED_EBITDA_ID) ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
   const closeMenu = useCallback(() => setMenuAt(null), []);
   const rows = visibleRows(all, open);
   const toggle = (rid: string) => {

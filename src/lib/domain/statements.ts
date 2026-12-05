@@ -321,6 +321,34 @@ export function reconcileMargin(cells: Cell[], periods: string[], amount: LineDa
   });
 }
 
+/** The id of an EBITDA worked out from the statements (no line in the database: nothing to edit on it). */
+export const WORKED_EBITDA_ID = "worked-ebitda";
+
+/**
+ * EBITDA for a company whose files give none (audited statements don't: WESS, Ekkaa), as Screener works out
+ * operating profit: profit before tax + finance cost + depreciation − other income, in each period the files give
+ * PBT, finance cost and depreciation (other income counted as nil where the files give none). Null when the files
+ * give an EBITDA or nothing to work it from. SPEC §15.17.
+ */
+export function workedEbitda(lines: readonly StatementLine[], entity = ""): StatementLine | null {
+  const mine = lines.filter((l) => l.entity === entity);
+  if (mine.some((l) => l.std === "EBITDA")) return null;
+  const by = (code: string) => mine.find((l) => l.std === code)?.values;
+  const pbt = by("PBT");
+  const fin = by("FIN_COST");
+  const dep = by("DEP");
+  const oi = by("OTHER_INC") ?? {};
+  if (!pbt || !fin || !dep) return null;
+  const values: Record<string, number> = {};
+  for (const [p, v] of Object.entries(pbt)) {
+    const f = fin[p];
+    const d = dep[p];
+    if (f !== undefined && d !== undefined) values[p] = +(v + f + d - (oi[p] ?? 0)).toFixed(6);
+  }
+  if (!Object.keys(values).length) return null;
+  return { id: entity ? `${WORKED_EBITDA_ID}:${entity}` : WORKED_EBITDA_ID, section: "P&L", label: "EBITDA (worked out)", unit: "INR_CR", unitLabel: null, kind: "FLOW", std: "EBITDA", entity, sortOrder: 0, values };
+}
+
 /**
  * The rows of one tab for the chosen periods (SPEC §15.17): standard lines first in statement order, then the
  * company's own lines in figures-history order; parts under their totals (collapsed until opened); a margin row under

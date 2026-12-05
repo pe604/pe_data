@@ -239,6 +239,22 @@ describe("the P&L's parts come from the sheet's formulas", () => {
     expect(out.map((r) => `${r.id}[${(r.children ?? []).map((k) => k.id).join(",")}]`)).toEqual(["s[]", "cg[]", "e[]", "oi[]"]);
   });
 
+  it("works out a margin the files give only for some periods, from the pair that gives the file's own figures", () => {
+    const m = (id: string, values: Record<string, number>, unit: StatementLine["unit"] = "INR_CR"): StatementLine => ({ id, section: "", label: id, unit, unitLabel: null, kind: unit === "PCT" ? "RATIO" : "FLOW", std: null, entity: "", sortOrder: 0, values });
+    const months = (a: number, b: number, c: number) => ({ "2026-07": a, "2026-08": b, "2026-09": c });
+    const ls = [m("gross", months(150, 150, 150)), m("net", months(100, 120, 110)), m("gm", months(40, 48, 44)), m("gmp", { ...months(40, 40, 40), FY26: 99 }, "PCT")];
+    const spec: PnlSpec = { fileName: "x", setAt: "", rows: [{ id: "g", label: "Gross sales", line: "gross" }, { id: "n", label: "Net revenue", line: "net" }, { id: "m", label: "Gross margin", line: "gm" }, { id: "p", label: "GM %", line: "gmp" }] };
+    const t = specTableRows(spec, ls, ["FY27-Q2"], new Set());
+    expect(t.find((r) => r.id === "p")?.cells[0]?.value).toBeCloseTo(40, 5); // 132 ÷ 330, not over gross sales
+  });
+
+  it("opens a split set out below the P&L under the row it adds up to, and leaves counts out of the P&L", () => {
+    const m = (id: string, values: Record<string, number>, unit: StatementLine["unit"] = "INR_CR", std: string | null = null): StatementLine => ({ id, section: "", label: id, unit, unitLabel: null, kind: unit === "INR_CR" ? "FLOW" : "RATIO", std, entity: "", sortOrder: 0, values });
+    const ls = [m("rev", q(100, 110, 120), "INR_CR", "REV_OPS"), m("ord", q(5000, 5100, 5200), "NUM"), m("ebitda", q(10, 11, 12), "INR_CR", "EBITDA"), m("web", q(60, 70, 80)), m("qc", q(40, 40, 40))];
+    const a = autoPnl(layout([row("Revenue", "rev", 3), row("Orders", "ord", 4), row("EBITDA", "ebitda", 5), row("Website", "web", 7), row("Quick commerce", "qc", 8)]), ls);
+    expect(a.spec?.rows.map((r) => `${r.label}[${(r.children ?? []).map((k) => k.label).join(",")}]`)).toEqual(["Revenue[Website,Quick commerce]", "EBITDA[]"]);
+  });
+
   it("on a sheet of typed values, finds a total's parts by their sum, not by indent", () => {
     const a = autoPnl(
       layout([
