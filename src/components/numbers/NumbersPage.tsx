@@ -7,7 +7,7 @@ import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
 import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
-import { specTableRows } from "@/lib/domain/pnlSpec";
+import { collapseSpecRows, specHeadlines, specRowLine, specTableRows } from "@/lib/domain/pnlSpec";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
@@ -25,6 +25,7 @@ import {
   trimColumns,
   visibleRows,
   windowOf,
+  WORKED_EBITDA_ID,
   type Grain,
   type StatementLine,
   type Tab,
@@ -143,6 +144,15 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const placed = useMemo(() => new Set([...segments, ...layout.flatMap((i) => [i.line, i.pct]).filter((x): x is string => !!x)]), [segments, layout]);
   const links = useMemo(() => d?.links ?? [], [d]);
   const units = useMemo(() => (d && entity === "" ? d.units : []), [d, entity]);
+  // The P&L's own headline rows (net revenue, headline EBITDA) as lines, for the key figures (2026-12-06).
+  const headlines = useMemo(() => {
+    if (!d?.pnlSpec || entity !== "") return null;
+    const h = specHeadlines(d.pnlSpec, lines);
+    return {
+      revenue: h.revenue ? specRowLine(d.pnlSpec, h.revenue, lines, "REV_OPS") : undefined,
+      ebitda: h.ebitda ? specRowLine(d.pnlSpec, h.ebitda, lines, "EBITDA") : undefined,
+    };
+  }, [d, entity, lines]);
   const tables = useMemo(() => {
     // As Screener: standard lines on view, the company's own folded under one row, revenue opening to its segments.
     // Business KPIs (SPEC §15.18, layout of 2026-12-03): the plan's KPIs (North Star first), one block per business
@@ -162,7 +172,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     return {
       // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's, else the one read from the latest
       // Excel MIS; the standard P&L where neither can be used. "As in the MIS" is no longer a section of its own.
-      pnl: d?.pnlSpec && entity === "" ? specTableRows(d.pnlSpec, lines, shown, issues, ttm) : buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
+      pnl: d?.pnlSpec && entity === "" ? collapseSpecRows(specTableRows(d.pnlSpec, lines, shown, issues, ttm), headlines?.revenue?.id.replace(/^spec:/, "") ?? null) : buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
       bs: buildTable(lines, "bs", shown, issues, false, none, [], [], links),
       cf: buildTable(lines, "cf", shown, issues, ttm, none, [], [], links),
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
@@ -176,7 +186,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
         ...foldAll(buildTable(rest, "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`),
       ],
     };
-  }, [d, entity, lines, shown, issues, ttm, allKpis, segments, layout, placed, plan, links, units]);
+  }, [d, entity, lines, shown, issues, ttm, allKpis, segments, layout, placed, plan, links, units, headlines]);
   const onLink = async (input: Parameters<typeof linkLine>[1]) => {
     const r = await linkLine(state.companyId, input).catch(() => null);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
@@ -329,7 +339,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 <p>Upload an MIS, statements or a result note under Files. They are read and saved automatically.</p>
               </div>
             ) : (
-              <KeyFigures lines={lines} periods={shown} grain={grain} kpis={kpis} />
+              <KeyFigures lines={lines} periods={shown} grain={grain} kpis={kpis} headline={headlines ?? undefined} />
             )}
           </section>
 
@@ -436,7 +446,8 @@ function StatementTable({
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menuAt, setMenuAt] = useState<{ lineId: string; top: number; left: number } | null>(null);
-  const menuLine = menuAt && menu ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
+  // A line worked out on the page (EBITDA from the statements) has nothing stored to link.
+  const menuLine = menuAt && menu && !menuAt.lineId.startsWith(WORKED_EBITDA_ID) ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
   const closeMenu = useCallback(() => setMenuAt(null), []);
   const rows = visibleRows(all, open);
   const toggle = (rid: string) => {

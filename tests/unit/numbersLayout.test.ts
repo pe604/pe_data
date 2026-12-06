@@ -52,6 +52,14 @@ describe("KPIs: a few, by their analyst names", () => {
     const extra = many.map((l) => m({ id: l.id, label: l.label, line: l.id }));
     expect(keyFigures([rev, ...many], qs, "Q", extra).length).toBe(MAX_KEY_FIGURES);
   });
+  it("every card shows the same quarter; one with no figure for it shows the last it has", () => {
+    const last = qs[qs.length - 1] ?? "";
+    const cash = line({ id: "c", section: "Balance sheet", label: "Cash", std: "CASH", kind: "STOCK", values: Object.fromEntries(qs.slice(0, -1).map((q, i) => [q, 1 + i])) });
+    const f = keyFigures([rev, cash], qs, "Q");
+    expect(f.map((x) => x.period)).toEqual([last, last]);
+    expect(f[1]?.value).toBeNull();
+    expect(f[1]?.last?.period).toBe(qs[qs.length - 2]);
+  });
   it("every other line folds under one closed row", () => {
     const rows = foldAll(buildTable([aum, users], "ops", qs), "ops:all", (n) => `All lines (${n})`);
     expect(rows[0]?.label).toBe("All lines (2)");

@@ -18,7 +18,10 @@ export interface PnlSpecRow {
   label: string;
   /** A line's figures */
   line?: string | null;
-  /** Or the sum of other rows of the spec, by id, with a sign (subtracted with -1) */
+  /**
+   * Or the sum of other rows of the spec, by id, with a sign (subtracted with -1). With a line too: the line's figure
+   * where it has one, else the sum (smallcase's Group EBITDA: the MIS's own group line, else CASE + AMC).
+   */
   sum?: { id: string; sign: 1 | -1 }[] | null;
   /** Or one row over another, in percent (a margin, a take rate) */
   ratio?: { num: string; den: string } | null;
@@ -65,8 +68,7 @@ export function specProblems(spec: PnlSpec, lines: readonly StatementLine[]): st
   const out: string[] = [];
   if (ids.size !== all.length) out.push("two rows share an id");
   for (const r of all) {
-    const kinds = [r.line ? 1 : 0, r.sum ? 1 : 0, r.ratio ? 1 : 0].reduce((a, b) => a + b, 0);
-    if (kinds > 1) out.push(`${r.id}: more than one of line, sum and ratio`);
+    if (r.ratio && (r.line || r.sum)) out.push(`${r.id}: a ratio and a line or sum`);
     if (r.line && !lineIds.has(r.line)) out.push(`${r.id}: no such line`);
     for (const x of r.sum ?? []) if (!ids.has(x.id)) out.push(`${r.id}: sums an unknown row ${x.id}`);
     if (r.ratio && (!ids.has(r.ratio.num) || !ids.has(r.ratio.den))) out.push(`${r.id}: ratio of an unknown row`);
@@ -91,7 +93,8 @@ export function specValue(id: string, period: string, byRow: ReadonlyMap<string,
   if (!r) return null;
   if (r.line) {
     const l = byLine.get(r.line);
-    return l ? figure(l, period) : null;
+    const f = l ? figure(l, period) : null;
+    if (f || !r.sum) return f;
   }
   if (r.sum) {
     let v = 0;
@@ -111,10 +114,60 @@ export function specValue(id: string, period: string, byRow: ReadonlyMap<string,
   return null;
 }
 
+/**
+ * A margin the files give for some periods only (XYXX's GM % has months but no FY27-Q2: a percent can't be added up):
+ * worked out for the rest from the money row it sits under, or right after, over a money row above that (revenue),
+ * the pair being the one that gives the file's own figure in at least 80% of the periods the file has it (at least
+ * three). SPEC §15.18.
+ */
+export function marginFallbacks(spec: PnlSpec, byRow: ReadonlyMap<string, PnlSpecRow>, byLine: ReadonlyMap<string, StatementLine>): Map<string, { num: string; den: string }> {
+  const out = new Map<string, { num: string; den: string }>();
+  const money = (r: PnlSpecRow | undefined) => !!r && !r.ratio && (r.sum ? true : r.line ? byLine.get(r.line)?.unit === "INR_CR" : false);
+  const top = spec.rows;
+  const visit = (rows: readonly PnlSpecRow[], parent: PnlSpecRow | null) => {
+    rows.forEach((r, i) => {
+      const line = r.line ? byLine.get(r.line) : undefined;
+      if (line && line.unit === "PCT") {
+        const anchor = money(parent ?? undefined) ? parent : [...rows.slice(0, i)].reverse().find((x) => money(x)) ?? null;
+        const at = anchor ? top.findIndex((x) => x.id === anchor.id || specRows(x.children ?? []).some((y) => y.id === anchor.id)) : -1;
+        const dens = top.slice(0, Math.max(at + 1, 0)).filter((x) => money(x) && x.id !== anchor?.id);
+        const own = Object.entries(line.values);
+        if (anchor)
+          for (const d of dens) {
+            const checked = own.filter(([p]) => specValue(anchor.id, p, byRow, byLine) && specValue(d.id, p, byRow, byLine));
+            const hits = checked.filter(([p, v]) => {
+              const n = specValue(anchor.id, p, byRow, byLine)?.value ?? 0;
+              const dd = specValue(d.id, p, byRow, byLine)?.value ?? 0;
+              return dd !== 0 && Math.abs((n / dd) * 100 - v) <= 0.6;
+            }).length;
+            // Nearly every period: one bad year in the files (a total read twice) shouldn't hide the margin.
+            const ok = checked.length >= 3 && hits >= 0.8 * checked.length;
+            if (ok) {
+              out.set(r.id, { num: anchor.id, den: d.id });
+              break;
+            }
+          }
+      }
+      visit(r.children ?? [], r);
+      visit(r.other ?? [], r);
+    });
+  };
+  visit(top, null);
+  return out;
+}
+
 /** The spec as table rows for the periods on view: main rows on view, the rest under their row's +. */
 export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], periods: readonly string[], issues: ReadonlySet<string>, ttm = false): TableRow[] {
   const byRow = new Map(specRows(spec.rows).map((r) => [r.id, r]));
   const byLine = new Map(lines.map((l) => [l.id, l]));
+  const margins = marginFallbacks(spec, byRow, byLine);
+  const worked = (id: string, p: string) => {
+    const m = margins.get(id);
+    if (!m) return null;
+    const n = specValue(m.num, p, byRow, byLine);
+    const d = specValue(m.den, p, byRow, byLine);
+    return n && d && d.value !== 0 ? { value: (n.value / d.value) * 100, how: `${byRow.get(m.num)?.label ?? ""} ÷ ${byRow.get(m.den)?.label ?? ""} (worked out)` } : null;
+  };
   const out: TableRow[] = [];
   const empty = () => periods.map(() => ({ value: null, how: null, issue: false }));
   const add = (r: PnlSpecRow, depth: number, parent: string | null) => {
@@ -134,8 +187,8 @@ export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], pe
       parent,
       group: "",
       cells: periods.map((p) => {
-        const f = specValue(r.id, p, byRow, byLine);
-        return f ? { value: f.value, how: f.how, issue: !!line && issues.has(`${line.id}|${p}`) } : { value: null, how: null, issue: false };
+        const f = specValue(r.id, p, byRow, byLine) ?? worked(r.id, p);
+        return f ?{ value: f.value, how: f.how, issue: !!line && issues.has(`${line.id}|${p}`) } : { value: null, how: null, issue: false };
       }),
       ttm: ttm ? specTtm(r.id, periods, byRow, byLine) : null,
       ...(line ? { line: line.id } : {}),
@@ -196,6 +249,17 @@ const tiesSum = (a: Readonly<Record<string, number>>, parts: readonly Readonly<R
     const v = a[p] ?? 0;
     return Math.abs(v - s) <= Math.max(0.005 * Math.max(Math.abs(v), Math.abs(s)), 0.011);
   });
+};
+
+/** As tiesSum, in at least 80% of the periods (at least 3): one bad figure in the files doesn't break a split. */
+const tiesMostly = (a: Readonly<Record<string, number>>, parts: readonly Readonly<Record<string, number>>[]): boolean => {
+  const ps = Object.keys(a).filter((p) => parts.every((x) => x[p] !== undefined));
+  const hits = ps.filter((p) => {
+    const s = parts.reduce((t, x) => t + (x[p] ?? 0), 0);
+    const v = a[p] ?? 0;
+    return Math.abs(v - s) <= Math.max(0.005 * Math.max(Math.abs(v), Math.abs(s)), 0.011);
+  }).length;
+  return hits >= 3 && hits >= 0.8 * ps.length;
 };
 
 /**
@@ -275,6 +339,109 @@ export function moveBelowEbitda(rows: PnlSpecRow[], patterns: readonly string[],
   }
   return out;
 }
+/**
+ * A split set out below the P&L (XYXX's revenue by channel under Net Profit): a run of money rows after the last
+ * profit row that adds up to a row above (in at least three periods) opens under that row instead (SPEC §15.19).
+ */
+export function tailSplits(rows: PnlSpecRow[], byId: ReadonlyMap<string, StatementLine>): PnlSpecRow[] {
+  const lineOf = (r: PnlSpecRow) => (r.line ? byId.get(r.line) : undefined);
+  const money = (r: PnlSpecRow) => lineOf(r)?.unit === "INR_CR";
+  let last = -1;
+  rows.forEach((r, i) => {
+    if (isProfitLabel(r.label) || PROFIT.has(lineOf(r)?.std ?? "")) last = i;
+  });
+  if (last < 0) return rows;
+  const out = rows.slice(0, last + 1).map((r) => ({ ...r }));
+  let i = last + 1;
+  const rest: PnlSpecRow[] = [];
+  while (i < rows.length) {
+    let took = 0;
+    for (let k = Math.min(15, rows.length - i); k >= 2 && !took; k--) {
+      const run = rows.slice(i, i + k);
+      if (!run.every(money)) continue;
+      const vals = run.map((r) => lineOf(r)?.values ?? {});
+      const host = out.find((r) => money(r) && tiesMostly(lineOf(r)?.values ?? {}, vals));
+      if (host) {
+        // Its own parts stay its parts; a second split of it opens under Other breakdowns.
+        if (host.children?.length) host.other = [...(host.other ?? []), ...run].slice(0, 10);
+        else host.children = run;
+        took = k;
+      }
+    }
+    if (took) i += took;
+    else rest.push(rows[i++] as PnlSpecRow); // i < rows.length
+  }
+  return [...out, ...rest];
+}
+
+/**
+ * The P&L's own headline rows (2026-12-06), for the key figures: revenue is the net revenue row (smallcase: Net revenue,
+ * CASE + AMC; Theater: Net revenue net of GST and returns), else the row on standard revenue, else the first revenue
+ * row; EBITDA is the headline EBITDA: adjusted (Mokobara), else group or consolidated (smallcase, Kimbal), else the row
+ * on standard EBITDA, else the first EBITDA row.
+ */
+export function specHeadlines(spec: PnlSpec, lines: readonly StatementLine[]): { revenue: PnlSpecRow | null; ebitda: PnlSpecRow | null } {
+  const byLine = new Map(lines.map((l) => [l.id, l]));
+  const top = spec.rows.filter((r) => !r.ratio && (!r.line || byLine.get(r.line)?.unit === "INR_CR"));
+  const std = (r: PnlSpecRow) => (r.line ? byLine.get(r.line)?.std : null);
+  const revenue =
+    top.find((r) => /^\s*(total\s+)?net\s+revenues?\b/i.test(r.label) && !/%|growth/i.test(r.label)) ?? top.find((r) => std(r) === "REV_OPS") ?? top.find((r) => isRevenueLabel(r.label)) ?? null;
+  const eb = top.filter((r) => isEbitdaLabel(r.label) || std(r) === "EBITDA");
+  const ebitda = eb.find((r) => /\badj(usted)?\b/i.test(r.label)) ?? eb.find((r) => /\b(group|consolidated|total)\b/i.test(r.label)) ?? eb.find((r) => std(r) === "EBITDA") ?? eb[0] ?? null;
+  return { revenue, ebitda };
+}
+
+/** A spec row as a line (its figure in every period the lines have), for the key figures and charts. */
+export function specRowLine(spec: PnlSpec, row: PnlSpecRow, lines: readonly StatementLine[], std: string): StatementLine {
+  const byRow = new Map(specRows(spec.rows).map((r) => [r.id, r]));
+  const byLine = new Map(lines.map((l) => [l.id, l]));
+  const periods = new Set(lines.filter((l) => l.entity === "").flatMap((l) => Object.keys(l.values)));
+  const values: Record<string, number> = {};
+  for (const p of periods) {
+    const f = specValue(row.id, p, byRow, byLine);
+    if (f) values[p] = f.value;
+  }
+  return { id: `spec:${row.id}`, section: "P&L", label: row.label, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values };
+}
+
+const SUBTOTAL_RE = /\b(gross (profit|margin)s?|material margin|contribution( (profit|margin))?|cm ?[1-4]|ebitda|ebidta|operating profit|profit before|profit after|net profit|pbt|pat|ebt)\b/i;
+/**
+ * The MIS P&L as a partner reads it (2026-12-06, as the standard P&L's subtotals view): on view, the net revenue row,
+ * each subtotal (gross margin, CM1–CM3, EBITDA, PBT, PAT) and its margin; the build-up above net revenue (GMV, discount,
+ * returns, GST) opens under its +, and each cost under the subtotal it leads to. Rows after the last subtotal stay.
+ */
+export function collapseSpecRows(rows: TableRow[], revenueId: string | null): TableRow[] {
+  const blocks: TableRow[][] = [];
+  for (const r of rows) {
+    if (r.depth === 0) blocks.push([r]);
+    else if (blocks.length) blocks[blocks.length - 1]?.push(r);
+    else blocks.push([r]);
+  }
+  const isPct = (r: TableRow) => r.unit === "PCT";
+  const isHead = (r: TableRow) => r.id === revenueId || (!isPct(r) && SUBTOTAL_RE.test(r.label) && !/%/.test(r.label));
+  const out: TableRow[] = [];
+  let pending: TableRow[][] = [];
+  let lastHead = -1;
+  for (const b of blocks) {
+    const head = b[0] as TableRow;
+    // A margin row stays on view under the subtotal just shown.
+    if (isPct(head) && !pending.length && lastHead >= 0) {
+      out.push(...b);
+      continue;
+    }
+    if (!isHead(head)) {
+      pending.push(b);
+      continue;
+    }
+    const nested = pending.flatMap((p) => p.map((r, i) => ({ ...r, depth: r.depth + 1, parent: i === 0 ? head.id : r.parent })));
+    out.push({ ...head, children: [...pending.map((p) => (p[0] as TableRow).id), ...head.children] }, ...b.slice(1), ...nested);
+    lastHead = out.length;
+    pending = [];
+  }
+  out.push(...pending.flat());
+  return lastHead < 0 ? rows : out;
+}
+
 /** Why a company's latest MIS can't give its P&L, or what is off in the one it gives (for the audit). */
 export interface AutoPnl {
   spec: PnlSpec | null;
@@ -421,7 +588,10 @@ export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[
 
   let rows: PnlSpecRow[];
   if (!blockMode) {
-    rows = moveBelowEbitda(adjustedHeadline(nest(withRows.flatMap((x) => x.rows), ""), profile?.headline), profile?.belowEbitda ?? [], byId);
+    // Counts (orders, customers, AOV) are business KPIs, not P&L rows: left out here, shown under Business KPIs.
+    const noCounts = (rs: PnlSpecRow[]): PnlSpecRow[] =>
+      rs.filter((r) => !r.line || byId.get(r.line)?.unit !== "NUM").map((r) => (r.children ? { ...r, children: noCounts(r.children) } : r));
+    rows = noCounts(tailSplits(moveBelowEbitda(adjustedHeadline(nest(withRows.flatMap((x) => x.rows), ""), profile?.headline), profile?.belowEbitda ?? [], byId), byId));
   } else {
     const names = blocks.map((b) => b.head ?? "");
     const parts = blocks.map((b) => ({ b, rev: revenueOf(b), nested: nest(b.rows, `${b.head} `) }));
@@ -463,8 +633,8 @@ export function autoPnl(layout: MisLayout | null, lines: readonly StatementLine[
       return { ...r, label, ...(r.children ? { children: withBasis(r.children) } : {}) };
     });
   rows = withBasis(rows);
-  // Totals are known from the sheet's formulas; a layout saved before rows carried them is checked by its nesting.
-  problems.push(...partsProblems(rows, byId, sheet.rows.some((r) => r.row !== undefined) ? formulaTotals : undefined));
+  // A total that isn't the sum of its parts in the company's own sheet is the company's figure, never a problem
+  // (2026-12-06); partsProblems stays for checking our own nesting by hand.
   const spec: PnlSpec = { fileName: layout.fileName, setAt: "", rows };
   const parsed = pnlSpecZ.safeParse(spec);
   if (!parsed.success) return { spec: null, sheet: sheet.name, blocks: blockMode ? blocks.map((b) => b.head ?? "") : [], problems: [...problems, "the layout is too large to show as a P&L"] };

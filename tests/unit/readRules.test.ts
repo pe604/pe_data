@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { columnHeaders, columnSkip, copyRepeats, keptRows, listMonthSums, pickColumns, readingProfileZ, rowDrop, sheetUse, type HeaderCell } from "@/lib/domain/readRules";
-import { adjustedHeadline, autoPnl, moveBelowEbitda, partsProblems, specTableRows, type PnlSpec, type PnlSpecRow } from "@/lib/domain/pnlSpec";
+import { adjustedHeadline, autoPnl, collapseSpecRows, moveBelowEbitda, partsProblems, specHeadlines, specTableRows, type PnlSpec, type PnlSpecRow } from "@/lib/domain/pnlSpec";
 import { buildMisLayout, type LayoutCell } from "@/lib/domain/misLayout";
 import type { StatementLine } from "@/lib/domain/statements";
 
@@ -237,6 +237,48 @@ describe("the P&L's parts come from the sheet's formulas", () => {
     ];
     const out = moveBelowEbitda(rows, ["indirect income"], new Map(lines.map((x) => [x.id, x])));
     expect(out.map((r) => `${r.id}[${(r.children ?? []).map((k) => k.id).join(",")}]`)).toEqual(["s[]", "cg[]", "e[]", "oi[]"]);
+  });
+
+  it("works out a margin the files give only for some periods, from the pair that gives the file's own figures", () => {
+    const m = (id: string, values: Record<string, number>, unit: StatementLine["unit"] = "INR_CR"): StatementLine => ({ id, section: "", label: id, unit, unitLabel: null, kind: unit === "PCT" ? "RATIO" : "FLOW", std: null, entity: "", sortOrder: 0, values });
+    const months = (a: number, b: number, c: number) => ({ "2026-07": a, "2026-08": b, "2026-09": c });
+    const ls = [m("gross", months(150, 150, 150)), m("net", months(100, 120, 110)), m("gm", months(40, 48, 44)), m("gmp", { ...months(40, 40, 40), FY26: 99 }, "PCT")];
+    const spec: PnlSpec = { fileName: "x", setAt: "", rows: [{ id: "g", label: "Gross sales", line: "gross" }, { id: "n", label: "Net revenue", line: "net" }, { id: "m", label: "Gross margin", line: "gm" }, { id: "p", label: "GM %", line: "gmp" }] };
+    const t = specTableRows(spec, ls, ["FY27-Q2"], new Set());
+    expect(t.find((r) => r.id === "p")?.cells[0]?.value).toBeCloseTo(40, 5); // 132 ÷ 330, not over gross sales
+  });
+
+  it("opens a split set out below the P&L under the row it adds up to, and leaves counts out of the P&L", () => {
+    const m = (id: string, values: Record<string, number>, unit: StatementLine["unit"] = "INR_CR", std: string | null = null): StatementLine => ({ id, section: "", label: id, unit, unitLabel: null, kind: unit === "INR_CR" ? "FLOW" : "RATIO", std, entity: "", sortOrder: 0, values });
+    const ls = [m("rev", q(100, 110, 120), "INR_CR", "REV_OPS"), m("ord", q(5000, 5100, 5200), "NUM"), m("ebitda", q(10, 11, 12), "INR_CR", "EBITDA"), m("web", q(60, 70, 80)), m("qc", q(40, 40, 40))];
+    const a = autoPnl(layout([row("Revenue", "rev", 3), row("Orders", "ord", 4), row("EBITDA", "ebitda", 5), row("Website", "web", 7), row("Quick commerce", "qc", 8)]), ls);
+    expect(a.spec?.rows.map((r) => `${r.label}[${(r.children ?? []).map((k) => k.label).join(",")}]`)).toEqual(["Revenue[Website,Quick commerce]", "EBITDA[]"]);
+  });
+
+  it("shows a row's own line where it has a figure, else its sum; picks the headline rows; folds to subtotals", () => {
+    const m = (id: string, values: Record<string, number>, std: string | null = null): StatementLine => ({ id, section: "", label: id, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values });
+    const ls = [m("gmv", { "FY27-Q1": 50, "FY27-Q2": 55 }), m("nr", { "FY27-Q1": 30, "FY27-Q2": 33 }, "REV_OPS"), m("cogs", { "FY27-Q1": 10, "FY27-Q2": 11 }), m("gm", { "FY27-Q1": 20, "FY27-Q2": 22 }), m("ce", { "FY27-Q1": -5, "FY27-Q2": -6 }), m("ae", { "FY27-Q1": -1, "FY27-Q2": -1 }), m("ge", { "FY27-Q2": -6.5 }, "EBITDA")];
+    const spec: PnlSpec = {
+      fileName: "x",
+      setAt: "",
+      rows: [
+        { id: "gmv", label: "Total GMV", line: "gmv" },
+        { id: "nr", label: "Net revenue", line: "nr" },
+        { id: "cogs", label: "Cost of goods sold", line: "cogs" },
+        { id: "gm", label: "Gross margin", line: "gm" },
+        { id: "ce", label: "CASE EBITDA", line: "ce" },
+        { id: "ae", label: "AMC EBITDA", line: "ae" },
+        { id: "g", label: "Group EBITDA", line: "ge", sum: [{ id: "ce", sign: 1 }, { id: "ae", sign: 1 }] },
+      ],
+    };
+    const t = specTableRows(spec, ls, ["FY27-Q1", "FY27-Q2"], new Set());
+    expect(t.find((r) => r.id === "g")?.cells.map((c) => c.value)).toEqual([-6, -6.5]); // the sum, then the MIS's own line
+    const h = specHeadlines(spec, ls);
+    expect([h.revenue?.id, h.ebitda?.id]).toEqual(["nr", "g"]);
+    const c = collapseSpecRows(t, "nr");
+    expect(c.filter((r) => r.depth === 0).map((r) => r.id)).toEqual(["nr", "gm", "ce", "ae", "g"]);
+    expect(c.find((r) => r.id === "nr")?.children).toContain("gmv");
+    expect(c.find((r) => r.id === "gm")?.children).toContain("cogs");
   });
 
   it("on a sheet of typed values, finds a total's parts by their sum, not by indent", () => {

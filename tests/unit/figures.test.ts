@@ -68,16 +68,19 @@ describe("placing a row on a line", () => {
 });
 
 describe("which figure shows", () => {
-  const r = (source: "STATEMENT" | "RESULT" | "MIS", value: number, uploadedAt: string, fileId = source + uploadedAt) => ({ source, value, uploadedAt, fileId, fileName: fileId });
-  it("statements win, then result notes, then the latest MIS", () => {
+  const r = (source: "STATEMENT" | "RESULT" | "MIS", value: number, uploadedAt: string, fileId = source + uploadedAt, asOf?: string) => ({ source, value, uploadedAt, fileId, fileName: fileId, ...(asOf ? { asOf } : {}) });
+  it("statements win, then the MIS or result note that runs latest (an MIS on a tie)", () => {
     expect(pickReading([r("MIS", 48.2, "2026-10-05"), r("STATEMENT", 47.9, "2026-06-01"), r("RESULT", 48.0, "2026-11-01")])?.value).toBe(47.9);
-    expect(pickReading([r("MIS", 48.2, "2026-10-05"), r("RESULT", 48.0, "2026-09-01")])?.value).toBe(48.0);
+    // The latest MIS restates a quarter an older result note gave: the MIS wins.
+    expect(pickReading([r("MIS", 7.25, "2026-11-05", "m", "2026-10"), r("RESULT", 7.1, "2025-10-20", "n", "2025-09")])?.value).toBe(7.25);
+    // A result note running later than the MIS (a quarter the MIS doesn't reach yet) still wins.
+    expect(pickReading([r("MIS", 48.2, "2026-10-05", "m", "2026-09"), r("RESULT", 48.0, "2026-11-01", "n", "2026-12")])?.value).toBe(48.0);
     expect(pickReading([r("MIS", 48.2, "2026-10-05"), r("MIS", 48.4, "2026-11-05")])?.value).toBe(48.4);
     expect(pickReading([])).toBeUndefined();
     // Counts: a rounded result note gives way to the same figure given more exactly; never a statement, never money.
-    expect(pickReading([r("MIS", 2186, "2026-10-05"), r("RESULT", 2190, "2026-11-01")], { exact: true })?.value).toBe(2186);
-    expect(pickReading([r("MIS", 2186, "2026-10-05"), r("RESULT", 2190, "2026-11-01")])?.value).toBe(2190);
-    expect(pickReading([r("MIS", 2150, "2026-10-05"), r("RESULT", 2190, "2026-11-01")], { exact: true })?.value).toBe(2190);
+    expect(pickReading([r("MIS", 2186, "2026-10-05", "m", "2026-09"), r("RESULT", 2190, "2026-11-01", "n", "2026-12")], { exact: true })?.value).toBe(2186);
+    expect(pickReading([r("MIS", 2186, "2026-10-05", "m", "2026-09"), r("RESULT", 2190, "2026-11-01", "n", "2026-12")])?.value).toBe(2190);
+    expect(pickReading([r("MIS", 2150, "2026-10-05", "m", "2026-09"), r("RESULT", 2190, "2026-11-01", "n", "2026-12")], { exact: true })?.value).toBe(2190);
     expect(pickReading([r("MIS", 2186, "2026-10-05"), r("STATEMENT", 2190, "2026-11-01")], { exact: true })?.value).toBe(2190);
   });
   it("counts a difference over 0.5% (and over rounding) as a disagreement", () => {
@@ -142,7 +145,7 @@ describe("data issue rules: only what needs a person (SPEC 15.17, 2026-12-01)", 
     expect(quietFlag("Converted: the file's figures were 100x the other files', in another unit.")).toBe(true);
     expect(quietFlag("H1 FY26: months add up to 10.02, file shows 10.05")).toBe(true);
     expect(quietFlag("H1 FY26: months add up to 10.0, file shows 12.5")).toBe(true); // the printed figure is used
-    expect(quietFlag("H1 FY26: months add up to 10.0, file shows 25")).toBe(false);
+    expect(quietFlag("H1 FY26: months add up to 10.0, file shows 25")).toBe(true); // the company's own sheet: never questioned
     expect(quietFlag("A balance unlike its last month")).toBe(false);
   });
 });

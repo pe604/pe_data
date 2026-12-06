@@ -33,8 +33,21 @@ function Change({ c, vs }: { c: { text: string; up: boolean } | null; vs: string
 const PREV: Record<Grain, string> = { M: "MoM", Q: "QoQ", Y: "YoY" };
 
 /** Key figures: the same for every company, then its business KPIs; only what it has. */
-export function KeyFigures({ lines, periods, grain, kpis }: { lines: StatementLine[]; periods: string[]; grain: Grain; kpis: Metric[] }) {
-  const figs: KeyFigure[] = useMemo(() => keyFigures(lines, periods, grain, kpis), [lines, periods, grain, kpis]);
+export function KeyFigures({
+  lines,
+  periods,
+  grain,
+  kpis,
+  headline,
+}: {
+  lines: StatementLine[];
+  periods: string[];
+  grain: Grain;
+  kpis: Metric[];
+  /** The P&L's own net revenue and headline EBITDA rows, as lines */
+  headline?: { revenue?: StatementLine; ebitda?: StatementLine };
+}) {
+  const figs: KeyFigure[] = useMemo(() => keyFigures(lines, periods, grain, kpis, headline), [lines, periods, grain, kpis, headline]);
   if (!figs.length) return <p className="muted">No figures in this range.</p>;
   return (
     <div className="kf" role="group" aria-label="Key figures">
@@ -42,10 +55,22 @@ export function KeyFigures({ lines, periods, grain, kpis }: { lines: StatementLi
         <div key={f.id} className="kf-tile">
           <span className="kf-lab">{f.label}</span>
           <strong className="kf-v">
-            {fmtMetric(f.value, f.unit)}
-            {f.unit === "INR_CR" && <span className="kf-unit"> Cr</span>}
-            {f.unitLabel && <span className="kf-unit"> {f.unitLabel}</span>}
+            {f.value === null ? (
+              "–"
+            ) : (
+              <>
+                {fmtMetric(f.value, f.unit)}
+                {f.unit === "INR_CR" && <span className="kf-unit"> Cr</span>}
+                {f.unitLabel && <span className="kf-unit"> {f.unitLabel}</span>}
+              </>
+            )}
           </strong>
+          {f.last && (
+            <span className="kf-p">
+              {periodLabel(f.last.period)}: {fmtMetric(f.last.value, f.unit)}
+              {f.unit === "INR_CR" ? " Cr" : f.unitLabel ? ` ${f.unitLabel}` : ""}
+            </span>
+          )}
           <span className="kf-foot">
             <span className="nb-chgs">
               {f.prev && <Change c={f.prev} vs={PREV[grain]} />}
