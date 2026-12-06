@@ -371,8 +371,11 @@ export interface KeyFigure {
   unit: MetricUnit;
   /** A count's unit as the files name it ("orders", "lakh"), when known */
   unitLabel: string | null;
-  value: number;
+  /** At the period every card shows; null where this figure has none for it */
+  value: number | null;
   period: string;
+  /** Where value is null: the last figure in range, and its period (shown small) */
+  last: { value: number; period: string } | null;
   /** Change on the same period a year earlier, and on the period before */
   yoy: { text: string; up: boolean } | null;
   prev: { text: string; up: boolean } | null;
@@ -382,11 +385,22 @@ export interface KeyFigure {
 
 /**
  * The key figures at the top of the page (SPEC §15.17, funds' "Tier 1"): revenue, EBITDA, PAT and net debt (or
- * borrowings, or cash), then the company's own business KPIs from the plan, eight cards at most. Each at the latest
- * period in range that has it; a figure the company doesn't have, or that is zero, is left out.
+ * borrowings, or cash), then the company's own business KPIs from the plan, eight cards at most. Every card shows the
+ * same period (2026-12-06): the latest in range with revenue (else with any of them); a card with no figure for it shows
+ * "–" and its last figure in range, small. Revenue and EBITDA are the P&L's own headline rows where the page has a P&L
+ * from the MIS (`headline`: smallcase's Net revenue CASE + AMC and Group EBITDA, Mokobara's Adjusted EBITDA). A figure
+ * the company doesn't have in range is left out.
  */
-export function keyFigures(lines: StatementLine[], periods: string[], grain: Grain, extra: Metric[] = []): KeyFigure[] {
-  const std = (code: string) => lines.find((l) => l.std === code && l.kind !== "RATIO");
+export function keyFigures(
+  lines: StatementLine[],
+  periods: string[],
+  grain: Grain,
+  extra: Metric[] = [],
+  headline: { revenue?: StatementLine; ebitda?: StatementLine } = {},
+): KeyFigure[] {
+  const heads = [headline.revenue, headline.ebitda].filter((l): l is StatementLine => !!l);
+  lines = [...heads, ...lines];
+  const std = (code: string) => heads.find((l) => l.std === code) ?? lines.find((l) => l.std === code && l.kind !== "RATIO");
   const value = (code: string, label: string): Metric | null => {
     const l = std(code);
     return l ? { id: code.toLowerCase(), label, as: "VALUE", line: l.id, num: null, den: null, why: "" } : null;
@@ -402,6 +416,10 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
   ].filter((m): m is Metric => !!m);
   const metrics: Metric[] = [...money, ...extra];
   const byId = new Map(lines.map((l) => [l.id, l]));
+  const atOf = (m: Metric) => (p: string | null) => (p ? metricValue(m, byId, p) : null);
+  // The one period every card shows.
+  const common = (money[0] && lastWith(periods, atOf(money[0]))) ?? metrics.map((m) => lastWith(periods, atOf(m))).filter((p): p is string => !!p).sort((a, b) => periods.indexOf(b) - periods.indexOf(a))[0];
+  if (!common) return [];
   const seen = new Set<string>();
   const out: KeyFigure[] = [];
   for (const m of metrics) {
@@ -410,12 +428,11 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
     const sig = `${m.as}:${m.line ?? ""}:${m.num ?? ""}:${m.den ?? ""}`;
     if (seen.has(sig)) continue;
     seen.add(sig);
-    const at = (p: string | null) => (p ? metricValue(m, byId, p) : null);
-    const p = lastWith(periods, at);
-    const v = at(p);
-    if (!p || v === null || v === 0) continue;
-    // Current only: a figure last reported more than a period before the range ends is not a key figure.
-    if (periods.indexOf(p) < periods.length - 2) continue;
+    const at = atOf(m);
+    const v = at(common);
+    const lp = v === null ? lastWith(periods, at) : common;
+    const lv = at(lp);
+    if (!lp || lv === null) continue;
     const unit = metricUnit(m, byId);
     out.push({
       id: m.id,
@@ -423,9 +440,10 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
       unit,
       unitLabel: m.as === "VALUE" && unit === "NUM" ? (byId.get(m.line ?? "")?.unitLabel ?? null) : null,
       value: v,
-      period: p,
-      yoy: change(v, at(periodBefore(p, YEAR_BACK[grain])), unit),
-      prev: grain === "Y" ? null : change(v, at(periodBefore(p, 1)), unit),
+      period: common,
+      last: v === null ? { value: lv, period: lp } : null,
+      yoy: v === null ? null : change(v, at(periodBefore(common, YEAR_BACK[grain])), unit),
+      prev: v === null || grain === "Y" ? null : change(v, at(periodBefore(common, 1)), unit),
       trend: dropSpikes(periods.map((q) => at(q))),
     });
   }

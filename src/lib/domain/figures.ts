@@ -138,29 +138,16 @@ export function needsPerson(shown: { value: number; source: string }, other: { v
 
 /**
  * A reader's note that only says how sure the reading was ("read once only", "found in only one of two readings",
- * "taken from the file's text line", "not found in the file's text"): kept on the reading, never a data issue. A sum
- * that is off by less than rounding is quiet too.
+ * "taken from the file's text line", "not found in the file's text"): kept on the reading, never a data issue. Nor is
+ * the company's own sheet not adding up (its months against its quarter, a balance against its last month): the
+ * figures it printed are used and never questioned (2026-12-06: the files are the truth; only our own reading errors
+ * are issues).
  */
 export function quietFlag(flag: string): boolean {
   if (/^(read once only|found in only one of two readings|two readings of the image differ|taken from the file's text|not found in the file's text|converted:)/i.test(flag.trim())) return true;
   // The same row twice in one file: the first is kept, as a later file would settle it.
   if (/both look like this line/i.test(flag)) return true;
-  // Months that don't add up to the file's quarter, or a quarter's balance unlike its last month: only more than 10%
-  // out is worth a person's time.
-  const num = (s: string | undefined) => {
-    const t = (s ?? "").replace(/[,\s]/g, "");
-    const neg = /^\(.*\)$/.test(t);
-    const n = Number(t.replace(/[()]/g, ""));
-    return neg ? -n : n;
-  };
-  const m = /add up to\s*(\(?-?[\d.,]+\)?).*?shows\s*(\(?-?[\d.,]+\)?)/i.exec(flag) ?? /:\s*(\(?-?[\d.,]+\)?)\s+but\s+\w+\s+\d*\s*shows\s*(\(?-?[\d.,]+\)?)/i.exec(flag);
-  if (m) {
-    const a = num(m[1]);
-    const b = num(m[2]);
-    // The company's own sheet not adding up: the figure it printed is used; only a gross mismatch is worth asking.
-    if (Number.isFinite(a) && Number.isFinite(b)) return Math.abs(a - b) <= Math.max(0.5 * Math.max(Math.abs(a), Math.abs(b)), 0.05);
-  }
-  return false;
+  return /add up to\s*\(?-?[\d.,]+\)?.*?shows/i.test(flag) || /:\s*\(?-?[\d.,]+\)?\s+but\s+\w+\s+\d*\s*shows/i.test(flag);
 }
 
 /**
@@ -201,13 +188,22 @@ export function oddFiles(byLine: { fileId: string; value: number }[][], unit: (l
 }
 
 /**
- * The reading shown for a line and period: the best source, then the latest file. "Latest" is the file whose figures
- * run latest (its last month), then the last uploaded (2026-12-03): smallcase's files were uploaded together, and the
- * MIS till Sep 2025 and till Dec 2025, uploaded seconds after the MIS till Sep 2026, had won by upload time.
+ * The reading shown for a line and period: a financial statement first; then, between MIS and result notes, the file
+ * that runs latest (its last month), an MIS before a result note of the same month (2026-12-06: the latest MIS wins on
+ * every period it covers, not only its newest: smallcase's MIS till Oct 2026 restates FY26-Q1 CASE EBITDA against the
+ * Q2 FY26 results note); then the last uploaded (2026-12-03: smallcase's files were uploaded
+ * together, and the MIS till Sep 2025 and till Dec 2025, uploaded seconds after the MIS till Sep 2026, had won by upload
+ * time).
  */
 export function pickReading<R extends Reading>(rs: R[], opts: { exact?: boolean } = {}): R | undefined {
+  const stmt = (r: R) => (r.source === "STATEMENT" ? 1 : 0);
   const sorted = [...rs].sort(
-    (a, b) => SOURCE_RANK[b.source] - SOURCE_RANK[a.source] || (b.asOf ?? "").localeCompare(a.asOf ?? "") || b.uploadedAt.localeCompare(a.uploadedAt) || a.fileId.localeCompare(b.fileId),
+    (a, b) =>
+      stmt(b) - stmt(a) ||
+      (b.asOf ?? "").localeCompare(a.asOf ?? "") ||
+      (a.source === "MIS" ? 0 : 1) - (b.source === "MIS" ? 0 : 1) ||
+      b.uploadedAt.localeCompare(a.uploadedAt) ||
+      a.fileId.localeCompare(b.fileId),
   );
   const top = sorted[0];
   // An audited statement's figure is never swapped.

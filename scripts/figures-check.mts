@@ -3,8 +3,9 @@
 //   npx tsx --conditions=react-server scripts/figures-check.mts [--company "Kimbal"]
 // Per company (consolidated): lines and figures; which key standard lines are missing; a standard line held by two
 // lines (a duplicate); lines whose names match after tidying (possible duplicates); months missing inside the
-// revenue run; impossible figures (EBITDA or PAT above revenue, negative revenue); a 10x jump in revenue between
-// neighbouring quarters (a unit read wrongly?); open data issues by kind; whether the dashboard is planned.
+// revenue run; a 10x jump in revenue between neighbouring quarters (a unit read wrongly); open data issues by kind;
+// whether the dashboard is planned. A figure that only looks high, low or inconsistent is the company's own and is never
+// flagged (2026-12-06).
 import "dotenv/config";
 import { db } from "../src/lib/db";
 import { linesKey } from "../src/lib/domain/dashPlan";
@@ -48,8 +49,6 @@ try {
         const span = (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5)) - Number(a.slice(5)) + 1;
         if (span > revMonths.length) flags.push(`revenue: ${span - revMonths.length} months missing between its first and last month`);
       }
-      let over = 0;
-      let neg = 0;
       let jumps = 0;
       let prev: number | null = null;
       for (const q of quarters) {
@@ -58,17 +57,10 @@ try {
           prev = null;
           continue;
         }
-        if (r < 0) neg++;
-        for (const code of ["EBITDA", "PAT"]) {
-          const l = lines.find((x) => x.std === code && x.kind !== "RATIO");
-          const v = l ? (figure(l, q)?.value ?? null) : null;
-          if (v !== null && r > 0 && v > r * 1.001) over++;
-        }
+        // A 10x jump is our own unit misread; a figure that only looks high or low is the company's and is not flagged.
         if (prev !== null && prev > 0 && r > 0 && (r / prev > 10 || prev / r > 10)) jumps++;
         prev = r;
       }
-      if (over) flags.push(`${over} quarters with EBITDA or PAT above revenue`);
-      if (neg) flags.push(`${neg} quarters with negative revenue`);
       if (jumps) flags.push(`${jumps} 10x revenue jumps between quarters`);
     }
     // The store agrees with its own rule: each figure shown (not held by hand or pinned) is the one pickReading gives
