@@ -61,11 +61,18 @@ export function notTaxAudit<R extends { fileName: string }>(rs: R[]): R[] {
   return rest.length ? rest : rs;
 }
 
-/** The readings of one line and period that the block's file gives, or all of them when it gives none. */
+/**
+ * The readings of one line and period that the block's file gives, or all of them when it gives none. The latest MIS
+ * wins on every period it covers (the team, 2026-12-06): where an MIS that runs later than the block's file gives the
+ * line, its figure shows (all readings go to the rule), unless the block's file is the audited statements.
+ */
 export function fromBlock<R extends Reading>(rs: R[], fileId: string | null): R[] {
   if (!fileId) return rs;
   const own = rs.filter((r) => r.fileId === fileId);
-  return own.length ? own : rs;
+  const mine = own[0];
+  if (!mine) return rs;
+  const later = rs.some((r) => r.source === "MIS" && (r.asOf ?? "") > (mine.asOf ?? ""));
+  return later && mine.source !== "STATEMENT" ? rs : own;
 }
 
 /**

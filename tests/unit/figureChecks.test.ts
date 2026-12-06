@@ -48,6 +48,16 @@ describe("one file per statement block (B1)", () => {
     ]);
     expect(blockFile(close, (k) => k === "PAT").fileId).toBe("full");
   });
+  it("lets a later MIS keep its own figure on a line the block's file also gives (2026-12-06)", () => {
+    // A result note gives the whole block; the latest MIS gives revenue and EBITDA only, restated.
+    const note = (v: number) => r("note", v, "RESULT", "2025-09");
+    const mis = (v: number) => r("mis", v, "MIS", "2026-10");
+    expect(fromBlock([note(-10.9), mis(-11.2)], "note").map((x) => x.fileId)).toEqual(["note", "mis"]);
+    // Older MISes than the block's file don't.
+    expect(fromBlock([note(-10.9), r("old", -11, "MIS", "2025-06")], "note").map((x) => x.fileId)).toEqual(["note"]);
+    // Audited statements keep the block.
+    expect(fromBlock([r("stmt", 6.9, "STATEMENT", "2026-03"), mis(7)], "stmt").map((x) => x.fileId)).toEqual(["stmt"]);
+  });
   it("knows the blocks: money lines only", () => {
     expect(blockOf("PAT")).toBe("P&L");
     expect(blockOf("CASH")).toBe("Balance sheet");
