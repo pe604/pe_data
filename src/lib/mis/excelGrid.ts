@@ -24,7 +24,9 @@ export interface GridSheet {
   rows: Map<number, Map<string, GridCell>>;
 }
 
-const MAX_ROWS = 400;
+// Every row a sheet has, to a guard against runaway sheets (2026-12-09: at 400 the read cut Theater's channel sheets,
+// whose Myntra, Nykaa, Blinkit and other blocks sit at rows 397–1,500). What the model sees is bounded by gridText.
+export const MAX_ROWS = 5_000;
 // Every column a monthly MIS can have (2026-12-09: StayVista's FY22 to Jul-26 sheet, with an FY total and a spacer
 // column after each year, reached column CS; at 60 the read stopped at Feb-25). The figures come from these cells.
 const MAX_COLS = 250;
@@ -111,24 +113,42 @@ export async function readWorkbook(data: Buffer): Promise<GridSheet[]> {
   return out;
 }
 
-/** The grids as text for the model: "[Sheet: P&L]" then "R12: A=Revenue | C=123456789 | D=100%". */
+/**
+ * The grids as text for the model: "[Sheet: P&L]" then "R12: A=Revenue | C=123456789 | D=100%". Within maxChars, the
+ * budget is shared between sheets (2026-12-09): each sheet gets what it needs up to an even share of what is left, so
+ * a long sheet early in the workbook can't push a later P&L out of the text. A sheet cut short ends "[…truncated]".
+ */
 export function gridText(sheets: GridSheet[], maxChars = 220_000, maxCols = MODEL_COLS): string {
-  const out: string[] = [];
-  let size = 0;
-  for (const s of sheets) {
-    out.push(`[Sheet: ${s.name}]`);
+  const texts = sheets.map((s) => {
+    const lines: string[] = [];
     for (const [r, cells] of s.rows) {
       const seen = [...cells].filter(([c]) => colNumber(c) <= maxCols);
-      if (!seen.length) continue;
-      const line = `R${r}: ` + seen.map(([c, g]) => `${c}=${g.text.slice(0, 80)}`).join(" | ");
+      if (seen.length) lines.push(`R${r}: ` + seen.map(([c, g]) => `${c}=${g.text.slice(0, 80)}`).join(" | "));
+    }
+    return { head: `[Sheet: ${s.name}]`, lines, size: lines.reduce((n, l) => n + l.length + 1, 0) };
+  });
+  // Water-filling: smallest sheets first take all they need; the rest share what remains evenly.
+  const share = new Map<number, number>();
+  let left = maxChars - texts.reduce((n, t) => n + t.head.length + 1, 0);
+  const order = texts.map((t, i) => i).sort((a, b) => (texts[a]?.size ?? 0) - (texts[b]?.size ?? 0));
+  order.forEach((i, k) => {
+    const give = Math.max(0, Math.min(texts[i]?.size ?? 0, Math.floor(left / (order.length - k))));
+    share.set(i, give);
+    left -= give;
+  });
+  const out: string[] = [];
+  texts.forEach((t, i) => {
+    out.push(t.head);
+    let size = 0;
+    for (const line of t.lines) {
       size += line.length + 1;
-      if (size > maxChars) {
+      if (size > (share.get(i) ?? 0)) {
         out.push("[…truncated]");
-        return out.join("\n");
+        return;
       }
       out.push(line);
     }
-  }
+  });
   return out.join("\n");
 }
 

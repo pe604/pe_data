@@ -55,6 +55,24 @@ describe("Excel grid (SPEC §15.11)", () => {
   });
 });
 
+describe("long sheets (2026-12-09)", () => {
+  it("reads rows past 400", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Channels");
+    for (let r = 1; r <= 1200; r++) ws.getCell(`A${r}`).value = r;
+    const sheets = await readWorkbook(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(cellNumber(sheets, "Channels", 1200, "A")).toBe(1200);
+  });
+  it("shares the model's text between sheets, so a long sheet first doesn't push a later one out", () => {
+    const long = new Map(Array.from({ length: 2000 }, (_, i) => [i + 1, new Map([["A", { text: `row ${i + 1} filler`, num: null, pct: false }]])] as const));
+    const pl = new Map([[1, new Map([["A", { text: "Revenue", num: null, pct: false }], ["B", { text: "42", num: 42, pct: false }]])]]);
+    const text = gridText([{ name: "Long", rows: long }, { name: "P&L", rows: pl }], 5_000);
+    expect(text).toContain("R1: A=Revenue | B=42");
+    expect(text).toContain("[…truncated]");
+    expect(text.length).toBeLessThanOrEqual(5_000 + 200);
+  });
+});
+
 describe("columns past the model's view (2026-12-09)", () => {
   it("keeps every column in the grid but shows the model only the first ones", () => {
     const rows = new Map([[1, new Map([["A", { text: "Revenue", num: null, pct: false }], ["BH", { text: "5", num: 5, pct: false }], ["CS", { text: "7", num: 7, pct: false }]])]]);
