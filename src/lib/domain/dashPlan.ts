@@ -381,6 +381,8 @@ export interface KeyFigure {
   prev: { text: string; up: boolean } | null;
   /** For a sparkline: the figure over the periods in range */
   trend: (number | null)[];
+  /** A balance KPI shown at a later month than the other cards (closing villas as of Jul 2026): that month */
+  asOf?: string;
 }
 
 /**
@@ -397,6 +399,7 @@ export function keyFigures(
   grain: Grain,
   extra: Metric[] = [],
   headline: { revenue?: StatementLine; ebitda?: StatementLine } = {},
+  upTo?: string,
 ): KeyFigure[] {
   const heads = [headline.revenue, headline.ebitda].filter((l): l is StatementLine => !!l);
   lines = [...heads, ...lines];
@@ -434,6 +437,16 @@ export function keyFigures(
     const lv = at(lp);
     if (!lp || lv === null) continue;
     const unit = metricUnit(m, byId);
+    // A business KPI that is a balance (closing villas) shows its latest month after that period, said so (2026-12-09):
+    // a count of villas at the end of Jul-26 is the latest fact, where a flow's month would be a part of a quarter.
+    const bal = extra.includes(m) && m.as === "VALUE" ? byId.get(m.line ?? "") : undefined;
+    const end = endMonth(common) ?? "";
+    const later = bal?.kind === "STOCK" ? Object.keys(bal.values).filter((k) => /^\d{4}-\d{2}$/.test(k) && k > end && (!upTo || k <= upTo)).sort().at(-1) : undefined;
+    if (later && bal) {
+      const lv2 = bal.values[later] ?? null;
+      out.push({ id: m.id, label: m.label, unit, unitLabel: unit === "NUM" ? bal.unitLabel : null, value: lv2, period: common, last: null, asOf: later, yoy: change(lv2, at(periodBefore(later, 12)), unit), prev: null, trend: dropSpikes(periods.map((q) => at(q))) });
+      continue;
+    }
     out.push({
       id: m.id,
       label: m.label,

@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { cellNumber, colLetter, gridText, readWorkbook } from "@/lib/mis/excelGrid";
+import { cellNumber, colLetter, colNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
 
 async function sample(): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
@@ -52,5 +52,16 @@ describe("Excel grid (SPEC §15.11)", () => {
     expect(text).toContain("R1: A=Particulars | B=2026-07-01 | C=%");
     expect(text).toContain("R3: A=EBITDA | B=1481481.47 | C=1.2%");
     expect(text).not.toContain("secret");
+  });
+});
+
+describe("columns past the model's view (2026-12-09)", () => {
+  it("keeps every column in the grid but shows the model only the first ones", () => {
+    const rows = new Map([[1, new Map([["A", { text: "Revenue", num: null, pct: false }], ["BH", { text: "5", num: 5, pct: false }], ["CS", { text: "7", num: 7, pct: false }]])]]);
+    const text = gridText([{ name: "S", rows }]);
+    expect(text).toContain("BH=5");
+    expect(text).not.toContain("CS=7");
+    expect(colNumber("CS")).toBe(97);
+    expect(gridText([{ name: "S", rows }], 220_000, 120)).toContain("CS=7");
   });
 });

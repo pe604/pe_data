@@ -4,7 +4,7 @@
 // shown only when all its parts have the period (never a part passed off as the whole). Pure: no Prisma, no React.
 
 import { z } from "zod";
-import { figure, type StatementLine, type TableRow } from "./statements";
+import { figure, lastQuarter, type StatementLine, type TableRow } from "./statements";
 import type { MisLayout, MisLayoutRow } from "./misLayout";
 import { quarterKey } from "./resultCalc";
 import { matches, type ReadingProfile } from "./readRules";
@@ -209,7 +209,8 @@ export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], pe
  * missing or the row is a balance.
  */
 export function specTtm(id: string, periods: readonly string[], byRow: ReadonlyMap<string, PnlSpecRow>, byLine: ReadonlyMap<string, StatementLine>): number | null {
-  const last = periods[periods.length - 1] ?? "";
+  // The latest whole quarter: a partial quarter's months after it are never in TTM.
+  const last = lastQuarter(periods);
   const q = /^FY(\d{2})-Q([1-4])$/.exec(last);
   if (!q) return null;
   const fy = Number(q[1]);

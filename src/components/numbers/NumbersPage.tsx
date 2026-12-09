@@ -19,6 +19,7 @@ import {
   foldAll,
   GRAIN_LABELS,
   inRange,
+  partialQuarter,
   periodsFor,
   TAB_LABELS,
   TABS,
@@ -127,6 +128,14 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const grain: Grain = useMemo(() => (state.picked ? state.grain : defaultGrain(lines, todayISO().slice(0, 7))), [state.picked, state.grain, lines]);
   const periods = useMemo(() => periodsFor(grain, lines, todayISO().slice(0, 7)), [grain, lines]);
   const shown = useMemo(() => inRange(periods, state.from, state.to, grain), [periods, state.from, state.to, grain]);
+  // The months after the last whole quarter: one column of their own after the quarters in the tables, never a quarter,
+  // and never in the key figures, charts or TTM (2026-12-09, StayVista's Jul-26).
+  const partial = useMemo(
+    () => (grain === "Q" && shown.length > 0 && shown[shown.length - 1] === periods[periods.length - 1] ? partialQuarter(lines, todayISO().slice(0, 7)) : null),
+    [grain, shown, periods, lines],
+  );
+  const cols = useMemo(() => (partial ? [...shown, partial.key] : shown), [shown, partial]);
+  const colLabel = useCallback((p: string) => (partial && p === partial.key ? partial.label : periodLabel(p)), [partial]);
   const issues = useMemo(() => new Set(d?.issueKeys ?? []), [d]);
   const allKpis = useMemo(() => (d?.plan && entity === "" ? businessKpis(d.plan.plan, lines) : []), [d, entity, lines]);
   // On top and in the charts only the KPIs whose figures hold up; all stay in the Business KPIs table.
@@ -160,33 +169,33 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     // P&L subtotals and never show here.
     const none = { keep: new Set<string>() };
     const cellsOf = (l: StatementLine) =>
-      shown.map((p) => {
+      cols.map((p) => {
         const f = figure(l, p);
         return { value: f?.value ?? null, how: f?.how ?? null, issue: issues.has(`${l.id}|${p}`) };
       });
     const kpiLines = lines.filter((l) => !isContribution(l.label));
     const blocks = unitRows(units, kpiLines, links, shown, cellsOf, issues);
     const inBlocks = new Set(blocks.flatMap((r) => (r.line ? [r.line] : [])));
-    const rest = kpiLines.filter((l) => !placed.has(l.id) && !inBlocks.has(l.id) && shown.some((p) => figure(l, p) !== null));
+    const rest = kpiLines.filter((l) => !placed.has(l.id) && !inBlocks.has(l.id) && cols.some((p) => figure(l, p) !== null));
     const kpiMetrics = allKpis.filter((m) => ![m.line, m.num, m.den].some((id) => id && lines.some((l) => l.id === id && isContribution(l.label))));
     return {
       // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's, else the one read from the latest
       // Excel MIS; the standard P&L where neither can be used. "As in the MIS" is no longer a section of its own.
-      pnl: d?.pnlSpec && entity === "" ? collapseSpecRows(specTableRows(d.pnlSpec, lines, shown, issues, ttm), headlines?.revenue?.id.replace(/^spec:/, "") ?? null) : buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
-      bs: buildTable(lines, "bs", shown, issues, false, none, [], [], links),
-      cf: buildTable(lines, "cf", shown, issues, ttm, none, [], [], links),
+      pnl: d?.pnlSpec && entity === "" ? collapseSpecRows(specTableRows(d.pnlSpec, lines, cols, issues, ttm), headlines?.revenue?.id.replace(/^spec:/, "") ?? null) : buildTable(lines, "pnl", cols, issues, ttm, none, segments, layout, links),
+      bs: buildTable(lines, "bs", cols, issues, false, none, [], [], links),
+      cf: buildTable(lines, "cf", cols, issues, ttm, none, [], [], links),
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
       ratios: plan
         ? [...buildRatios(lines, shown, plan.stdRatios), ...kpiRows(plan.ratios, lines, shown, issues, false)]
         : buildRatios(lines, shown),
       // Lines the P&L already shows (its rows and segments) are not repeated among the files' other lines.
       ops: [
-        ...kpiRows(kpiMetrics, lines, shown, issues),
+        ...kpiRows(kpiMetrics, lines, cols, issues),
         ...blocks,
-        ...foldAll(buildTable(rest, "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`),
+        ...foldAll(buildTable(rest, "ops", cols, issues, false), "ops:all", (n) => `All lines from the files (${n})`),
       ],
     };
-  }, [d, entity, lines, shown, issues, ttm, allKpis, segments, layout, placed, plan, links, units, headlines]);
+  }, [d, entity, lines, shown, cols, issues, ttm, allKpis, segments, layout, placed, plan, links, units, headlines]);
   const onLink = async (input: Parameters<typeof linkLine>[1]) => {
     const r = await linkLine(state.companyId, input).catch(() => null);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
@@ -350,7 +359,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   key={`${t}:${grain}:${shown[0] ?? ""}:${shown.length}`}
                   id={t}
                   title={TAB_LABELS[t]}
-                  {...trimColumns(tables[t], shown)}
+                  {...trimColumns(tables[t], t === "ratios" ? shown : cols)}
+                  colLabel={colLabel}
                   grain={grain}
                   ttm={ttm && (t === "pnl" || t === "cf")}
                   grouped={false}
@@ -429,6 +439,7 @@ function StatementTable({
   toast,
   extra,
   menu,
+  colLabel = periodLabel,
 }: {
   id: string;
   title: string;
@@ -443,6 +454,8 @@ function StatementTable({
   extra?: ReactNode;
   /** The line menu (Part of…, Driver of…, Unlink), SPEC §15.18 */
   menu?: MenuProps;
+  /** A column's heading (a partial quarter's months say so) */
+  colLabel?: (p: string) => string;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menuAt, setMenuAt] = useState<{ lineId: string; top: number; left: number } | null>(null);
@@ -485,7 +498,7 @@ function StatementTable({
   }
   const copy = async () => {
     // The whole range goes to Excel, not just the columns on screen.
-    const head = ["", ...periods.map(periodLabel), ...(hasTtm ? ["TTM"] : [])].join("\t");
+    const head = ["", ...periods.map(colLabel), ...(hasTtm ? ["TTM"] : [])].join("\t");
     const body = rows.map((r) =>
       [`${"  ".repeat(r.depth)}${r.label}`, ...r.cells.map((c) => (c.value === null ? "" : String(Math.round(c.value * 100) / 100))), ...(hasTtm ? [r.ttm === null ? "" : String(Math.round(r.ttm * 100) / 100)] : [])].join("\t"),
     );
@@ -550,10 +563,10 @@ function StatementTable({
                   <th key={p} scope="col">
                     {m && onDrill ? (
                       <button type="button" className="np-colbtn" title="See its months" onClick={() => onDrill(m)}>
-                        {periodLabel(p)}
+                        {colLabel(p)}
                       </button>
                     ) : (
-                      periodLabel(p)
+                      colLabel(p)
                     )}
                   </th>
                 );

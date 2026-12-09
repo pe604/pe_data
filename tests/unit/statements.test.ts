@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRatios, buildTable, defaultRange, endMonth, inRange, periodsFor, quarterOfMonth, tabOf, visibleRows, workedEbitda, yearOfMonth, type StatementLine } from "@/lib/domain/statements";
+import { buildRatios, buildTable, defaultRange, endMonth, figure, inRange, lastQuarter, partialQuarter, periodsFor, quarterOfMonth, tabOf, visibleRows, workedEbitda, yearOfMonth, type StatementLine } from "@/lib/domain/statements";
 
 describe("EBITDA worked out from statements (SPEC §15.17)", () => {
   const l = (id: string, std: string | null, values: Record<string, number>): StatementLine => ({ id, section: "P&L", label: id, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values });
@@ -111,5 +111,29 @@ describe("tables", () => {
   it("gives TTM only with four quarters in", () => {
     const rows = buildTable(lines, "pnl", ["FY27-Q1", "FY27-Q2"], new Set(), true);
     expect(rows.find((r) => r.id === "rev")?.ttm).toBeNull();
+  });
+});
+
+describe("a partial quarter (2026-12-09)", () => {
+  const mk = (id: string, kind: StatementLine["kind"], values: Record<string, number>): StatementLine => ({ id, section: "P&L", label: id, unit: "INR_CR", unitLabel: null, kind, std: null, entity: "", sortOrder: 0, values });
+  const q1 = { "2026-04": 1, "2026-05": 2, "2026-06": 3 };
+  it("is the months after the last whole quarter, as one column, never a quarter", () => {
+    const rev = mk("rev", "FLOW", { ...q1, "2026-07": 4 });
+    expect(partialQuarter([rev])).toEqual({ key: "2026-07", label: "Jul-26 (1 of 3 months)" });
+    expect(periodsFor("Q", [rev])).toEqual(["FY27-Q1"]);
+    const two = mk("rev", "FLOW", { ...q1, "2026-07": 4, "2026-08": 5 });
+    expect(partialQuarter([two])).toEqual({ key: "QTD-2026-08", label: "Jul–Aug-26 (2 of 3 months)" });
+    expect(figure(two, "QTD-2026-08")?.value).toBe(9);
+    expect(figure(mk("villas", "STOCK", { "2026-07": 10, "2026-08": 12 }), "QTD-2026-08")?.value).toBe(12);
+    expect(endMonth("QTD-2026-08")).toBe("2026-08");
+  });
+  it("is none when the latest month ends a quarter, the quarter has its own figure, or after the cut-off", () => {
+    expect(partialQuarter([mk("rev", "FLOW", q1)])).toBeNull();
+    expect(partialQuarter([mk("rev", "FLOW", { ...q1, "2026-07": 4, "FY27-Q2": 15 })])).toBeNull();
+    expect(partialQuarter([mk("rev", "FLOW", { ...q1, "2026-07": 4 })], "2026-06")).toBeNull();
+  });
+  it("leaves TTM on the last whole quarter", () => {
+    expect(lastQuarter(["FY26-Q4", "FY27-Q1", "2026-07"])).toBe("FY27-Q1");
+    expect(lastQuarter(["2026-07"])).toBe("");
   });
 });
