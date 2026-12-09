@@ -6,7 +6,7 @@
 //   node scripts/public-snapshot.mjs <pe_data clone> <public clone> [ref, default origin/main]
 //   node scripts/public-snapshot.mjs --check <public clone>          (the check only)
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -68,20 +68,25 @@ if (!src || !pub) throw new Error("usage: node scripts/public-snapshot.mjs <pe_d
 if (git(pub, "status", "--porcelain").trim()) throw new Error("the public clone has uncommitted changes");
 git(pub, "pull", "--ff-only");
 const sha = git(src, "rev-parse", "--short", ref).trim();
-const keep = list(git(src, "ls-tree", "-r", "--name-only", ref)).filter((p) => !excluded(p));
+const inPeData = new Set(list(git(src, "ls-tree", "-r", "--name-only", ref)));
+if (inPeData.size < 50) throw new Error(`${ref} lists only ${inPeData.size} files: refusing to snapshot it`);
+const keep = [...inPeData].filter((p) => !excluded(p));
 const tmp = mkdtempSync(join(tmpdir(), "snap-"));
+const tar = join(tmp, "snap.tar");
 try {
-  const tar = join(tmp, "snap.tar");
   git(src, "-c", "core.autocrlf=false", "archive", "-o", tar, ref);
   const ex = [...EXCLUDED.map((x) => x.replace(/\/$/, "")), "*.tmp.mts", ".env"].flatMap((x) => ["--exclude", x]);
   execFileSync("tar", ["-xf", tar, "-C", pub, ...ex]);
 } finally {
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tar, { force: true }); // the one file this script made, then its empty folder: never a recursive delete
+  rmdirSync(tmp);
 }
-// Files the public repo has that this commit doesn't (or that are excluded now): removed from the snapshot.
-const keepSet = new Set(keep);
-const stale = list(git(pub, "ls-files")).filter((p) => !keepSet.has(p));
-for (let i = 0; i < stale.length; i += 100) git(pub, "rm", "-q", "--", ...stale.slice(i, i + 100));
+// The only deletes in the deploy copy: tracked files on the exclusion list or absent from pe_data, one file per call,
+// matched literally (a "[id]" in a path is not a pattern), never a folder (no -r), at most 50 per run.
+const doomed = list(git(pub, "ls-files")).filter((p) => excluded(p) || !inPeData.has(p));
+if (doomed.length > 50) throw new Error(`refusing to delete ${doomed.length} files in one run:\n  ${doomed.join("\n  ")}`);
+for (const p of doomed) git(pub, "--literal-pathspecs", "rm", "-q", "--", p);
+const stale = doomed;
 const r = check(pub);
 if (r.problems.length) fail(r.problems);
 console.log(`Snapshot of ${ref} (${sha}) copied: ${keep.length} files, ${stale.length} removed${stale.length ? ` (${stale.join(", ")})` : ""}.`);
