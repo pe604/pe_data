@@ -6,6 +6,7 @@ import {
   defaultPlan,
   fmtMetric,
   growthTable,
+  keyFigures,
   latestMonth,
   linesKey,
   metricValue,
@@ -169,5 +170,21 @@ describe("bridge from revenue to PAT", () => {
   });
   it("needs revenue and PAT", () => {
     expect(bridgeSteps(lines.filter((l) => l.std !== "PAT"), "FY27-Q2")).toBeNull();
+  });
+});
+
+describe("a balance KPI after the cards' period (2026-12-09)", () => {
+  const ln = (id: string, std: string | null, kind: StatementLine["kind"], unit: StatementLine["unit"], values: Record<string, number>): StatementLine => ({ id, section: "P&L", label: id, unit, unitLabel: null, kind, std, entity: "", sortOrder: 0, values });
+  it("shows its latest month, said so, while the money cards stay on the quarter", () => {
+    const rev = ln("rev", "REV_OPS", "FLOW", "INR_CR", { "2026-04": 1, "2026-05": 1, "2026-06": 1, "2026-07": 2 });
+    const villas = ln("villas", null, "STOCK", "NUM", { "2025-07": 1000, "2026-06": 1200, "2026-07": 1212 });
+    const m = { id: "k", label: "Closing villas", as: "VALUE" as const, line: "villas", num: null, den: null, why: "" };
+    const figs = keyFigures([rev, villas], ["FY27-Q1"], "Q", [m], {}, "2026-12");
+    expect(figs.find((f) => f.id === "rev_ops")?.value).toBe(3);
+    const v = figs.find((f) => f.id === "k");
+    expect(v?.value).toBe(1212);
+    expect(v?.asOf).toBe("2026-07");
+    expect(v?.yoy?.text).toBe("+21.2%");
+    expect(keyFigures([rev, villas], ["FY27-Q1"], "Q", [m], {}, "2026-06").find((f) => f.id === "k")?.asOf).toBeUndefined();
   });
 });

@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { chartSet, fmtMetric, keyFigures, monthsOf, type ChartDef, type KeyFigure, type Metric, type MetricUnit } from "@/lib/domain/dashPlan";
+import { todayISO } from "@/lib/domain/dates";
 import { periodLabel } from "@/lib/domain/misHistory";
 import { startOf, type Grain, type StatementLine } from "@/lib/domain/statements";
 import { Sparkline, SPLIT_COLOURS } from "../charts/charts";
@@ -47,7 +48,7 @@ export function KeyFigures({
   /** The P&L's own net revenue and headline EBITDA rows, as lines */
   headline?: { revenue?: StatementLine; ebitda?: StatementLine };
 }) {
-  const figs: KeyFigure[] = useMemo(() => keyFigures(lines, periods, grain, kpis, headline), [lines, periods, grain, kpis, headline]);
+  const figs: KeyFigure[] = useMemo(() => keyFigures(lines, periods, grain, kpis, headline, todayISO().slice(0, 7)), [lines, periods, grain, kpis, headline]);
   if (!figs.length) return <p className="muted">No figures in this range.</p>;
   return (
     <div className="kf" role="group" aria-label="Key figures">
@@ -78,7 +79,7 @@ export function KeyFigures({
             </span>
             <Sparkline values={f.trend.slice(-12)} />
           </span>
-          <span className="kf-p">{periodLabel(f.period)}</span>
+          <span className="kf-p">{f.asOf ? `as of ${periodLabel(f.asOf)}` : periodLabel(f.period)}</span>
         </div>
       ))}
     </div>

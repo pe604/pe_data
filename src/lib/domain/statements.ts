@@ -53,6 +53,8 @@ export function quarterOfMonth(m: string): string {
   const fy = (mo ?? 1) >= 4 ? (y ?? 0) - 1999 : (y ?? 0) - 2000;
   return quarterKey(fy, Math.floor((((mo ?? 1) + 8) % 12) / 3) + 1);
 }
+/** The latest quarter among the periods (a partial quarter's month column after it is skipped), or "". */
+export const lastQuarter = (periods: readonly string[]) => [...periods].reverse().find((p) => /^FY\d{2}-Q[1-4]$/.test(p)) ?? "";
 /** The FY a month falls in: 2026-07 → FY27. */
 export const yearOfMonth = (m: string) => yearKey(quarterKeyFy(quarterOfMonth(m)));
 const quarterKeyFy = (q: string) => Number(q.slice(2, 4));
@@ -61,7 +63,7 @@ const quarterKeyFy = (q: string) => Number(q.slice(2, 4));
 export function endMonth(p: string): string | null {
   let m = /^(\d{4})-(\d{2})$/.exec(p);
   if (m) return p;
-  m = /^YTD-(\d{4}-\d{2})$/.exec(p);
+  m = /^(?:YTD|QTD)-(\d{4}-\d{2})$/.exec(p);
   if (m) return m[1] ?? null;
   const q = /^FY(\d{2})-Q([1-4])$/.exec(p);
   if (q) return monthOf((2000 + Number(q[1]) - 1) * 12 + 3 + Number(q[2]) * 3 - 1);
@@ -76,7 +78,46 @@ const valueMap = (l: LineData) => new Map(Object.entries(l.values));
 
 /** A line's figure for a period, saved or worked out, with how ("Q1 FY27 + Q2 FY27") when worked out. */
 export function figure(l: LineData, period: string): { value: number; how: string | null } | null {
+  const qtd = /^QTD-(\d{4}-\d{2})$/.exec(period);
+  if (qtd) return quarterToDate(l, qtd[1] ?? "");
   return periodValue(l.kind, valueMap(l), period);
+}
+
+/** A quarter's months so far ("QTD-2026-08": Jul and Aug 2026): flows add up, a balance is the last month's. */
+function quarterToDate(l: LineData, end: string): { value: number; how: string | null } | null {
+  const qEnd = endMonth(quarterOfMonth(end)) ?? end;
+  const months: string[] = [];
+  for (let i = monthIndex(qEnd) - 2; i <= monthIndex(end); i++) months.push(monthOf(i));
+  if (l.kind === "STOCK") return periodValue(l.kind, valueMap(l), end);
+  if (l.kind !== "FLOW") return null;
+  let sum = 0;
+  for (const m of months) {
+    const f = periodValue(l.kind, valueMap(l), m);
+    if (!f) return null;
+    sum += f.value;
+  }
+  return { value: sum, how: months.map(periodLabel).join(" + ") };
+}
+
+/**
+ * The months after the last whole quarter (2026-12-09, StayVista's MIS to Jul-26): one column of their own after the
+ * quarters, "Jul-26 (1 of 3 months)", never a quarter, and never in TTM or a change on a quarter. Null when the latest
+ * month ends a quarter, or the quarter has a figure of its own (a result note).
+ */
+export function partialQuarter(lines: LineData[], upTo?: string): { key: string; label: string } | null {
+  const money = lines.filter((l) => l.kind !== "RATIO");
+  const months = money.flatMap((l) => Object.keys(l.values).filter((k) => /^\d{4}-\d{2}$/.test(k) && (!upTo || k <= upTo)));
+  if (!months.length) return null;
+  const last = months.reduce((a, b) => (b > a ? b : a));
+  const q = quarterOfMonth(last);
+  const qEnd = endMonth(q) ?? last;
+  if (qEnd === last || money.some((l) => figure(l, q) !== null)) return null;
+  const first = monthOf(monthIndex(qEnd) - 2);
+  const n = monthIndex(last) - monthIndex(first) + 1;
+  const short = (m: string) => periodLabel(m).split(" ")[0] ?? m;
+  const yy = last.slice(2, 4);
+  const label = `${n > 1 ? `${short(first)}–${short(last)}` : short(last)}-${yy} (${n} of 3 months)`;
+  return { key: n === 1 ? last : `QTD-${last}`, label };
 }
 
 /**
@@ -463,7 +504,8 @@ export function buildTable(
   const fillMargin = (cells: Cell[], amount: LineData, base: LineData | undefined): Cell[] => reconcileMargin(cells, periods, amount, base);
   const ttmOf = (l: LineData): number | null => {
     if (!ttm || l.kind !== "FLOW" || !periods.length) return null;
-    const last = periods[periods.length - 1] ?? "";
+    // The latest whole quarter: a partial quarter's months after it are never in TTM.
+    const last = lastQuarter(periods);
     const q = /^FY(\d{2})-Q([1-4])$/.exec(last);
     if (!q) return null;
     const fy = Number(q[1]);

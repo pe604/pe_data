@@ -25,7 +25,18 @@ export interface GridSheet {
 }
 
 const MAX_ROWS = 400;
-const MAX_COLS = 60;
+// Every column a monthly MIS can have (2026-12-09: StayVista's FY22 to Jul-26 sheet, with an FY total and a spacer
+// column after each year, reached column CS; at 60 the read stopped at Feb-25). The figures come from these cells.
+const MAX_COLS = 250;
+/** Columns the model sees per row: it maps the structure; the rules add the dated months beyond (missedDatedColumns). */
+export const MODEL_COLS = 60;
+
+/** Column letters → number: A → 1, AA → 27. */
+export function colNumber(letters: string): number {
+  let n = 0;
+  for (const ch of letters.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
 
 /** Column number (1-based) → letters: 1 → A, 27 → AA. */
 export function colLetter(n: number): string {
@@ -46,6 +57,8 @@ function cellOf(cell: ExcelJS.Cell): GridCell | null {
     else if ("error" in v) raw = null;
   }
   if (raw === null || raw === undefined || raw === "") return null;
+  // A formula whose result is an error (#DIV/0!) gives an object: an empty cell, not "[object Object]" text.
+  if (typeof raw === "object" && !(raw instanceof Date)) return null;
   if (raw instanceof Date) {
     // A huge number in a date-formatted cell loads as an invalid Date; one such cell mustn't stop the whole read.
     if (Number.isNaN(raw.getTime())) return null;
@@ -99,13 +112,15 @@ export async function readWorkbook(data: Buffer): Promise<GridSheet[]> {
 }
 
 /** The grids as text for the model: "[Sheet: P&L]" then "R12: A=Revenue | C=123456789 | D=100%". */
-export function gridText(sheets: GridSheet[], maxChars = 220_000): string {
+export function gridText(sheets: GridSheet[], maxChars = 220_000, maxCols = MODEL_COLS): string {
   const out: string[] = [];
   let size = 0;
   for (const s of sheets) {
     out.push(`[Sheet: ${s.name}]`);
     for (const [r, cells] of s.rows) {
-      const line = `R${r}: ` + [...cells].map(([c, g]) => `${c}=${g.text.slice(0, 80)}`).join(" | ");
+      const seen = [...cells].filter(([c]) => colNumber(c) <= maxCols);
+      if (!seen.length) continue;
+      const line = `R${r}: ` + seen.map(([c, g]) => `${c}=${g.text.slice(0, 80)}`).join(" | ");
       size += line.length + 1;
       if (size > maxChars) {
         out.push("[…truncated]");
