@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanEntity, differs, entityFromFileName, isAuditedStatement, isRename, isStatementSection, isYearToDate, mostlyAgree, nameLikeness, oddFiles, joinProblem, needsPerson, pickReading, placeRow, quietFlag, sameDetail, sameFigure, sourceOfFile, stdFor, unitFactor, type LineRef, type RowRef } from "@/lib/domain/figures";
+import { cleanEntity, differs, entityFromFileName, isAuditedStatement, isRename, isStatementSection, isYearToDate, mostlyAgree, nameLikeness, oddFiles, joinProblem, needsPerson, pickReading, placeRow, quietFlag, sameDetail, sameFigure, sourceOfFile, stdFor, unconfirmedAudits, unitFactor, type LineRef, type RowRef } from "@/lib/domain/figures";
 
 // Made-up lines and figures only.
 const line = (p: Partial<LineRef>): LineRef => ({ id: p.label ?? "x", entity: "", section: "P&L", label: "x", aliases: [], std: null, unit: "INR_CR", kind: "FLOW", values: {}, ...p });
@@ -225,6 +225,18 @@ describe("only an audited statement beats the latest MIS (the team, 2026-12-09)"
     for (const n of ["NWPL CFS FY 25-26.pdf", "Signed Audit Report.pdf", "ACME_Audited Financials 25-26.pdf", "Annual Report-NWL 2026.pdf", "01. Standalone Financial Statement 31.03.2026 (1).xlsx", "Northwind Financials FY26.pdf"]) expect(st(n), n).toBe(true);
     for (const n of ["Ind AS Financial Statements_Q3FY26.xlsx", "Provisional Financial Statements_Feb 2026.xlsx", "Unaudited Financial Results_Q2 & H1FY26.pdf", "Standalone FS - 30.06.2026.xlsx", "Financial Statements_H1FY26 (v2).xlsx", "Ind AS Financial Statements (Draft)_FY26.xlsx", "Quarterly Financials_Q3FY26.xlsx", "MIS Balance Sheet_H1FY26.xlsx", "Provisional Balance Sheet_9MFY25.pdf"]) expect(st(n), n).toBe(false);
     expect(isAuditedStatement({ source: "MIS", fileName: "Audited Financials FY26.pdf" })).toBe(false);
+  });
+  it("a plainly named statement is audited only if it matches a file that says it is audited; a tax audit never is", () => {
+    const s = (fileId: string, fileName: string, key: string, value: number) => ({ fileId, fileName, source: "STATEMENT", key, period: "FY26", value });
+    const rs = [
+      s("ar", "Annual Report-NWL 2026.pdf", "REV_OPS", 500.5), s("ar", "Annual Report-NWL 2026.pdf", "PAT", 40),
+      s("pre", "NWL FY26 Consolidated Financials.xlsx", "REV_OPS", 500.3), s("pre", "NWL FY26 Consolidated Financials.xlsx", "PAT", 40),
+      s("same", "NWL FY26 Financials.pdf", "REV_OPS", 500.5),
+      s("alone", "NWL FY26 Statements.pdf", "TOTAL_ASSETS", 900),
+    ];
+    expect([...unconfirmedAudits(rs)]).toEqual(["pre"]);
+    expect(isAuditedStatement({ source: "STATEMENT", fileName: "NWL FY26 Consolidated Financials.xlsx", period: "FY26", unconfirmed: true })).toBe(false);
+    expect(isAuditedStatement({ source: "STATEMENT", fileName: "Tax Audit Report_NWL_2025-26.pdf", period: "FY26" })).toBe(false);
   });
   it("counts as audited only for a full year to March: a year, or a balance at March", () => {
     const at = (period: string, fileName = "Northwind Financials FY26.pdf") => isAuditedStatement({ source: "STATEMENT", fileName, period });

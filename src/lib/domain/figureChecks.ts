@@ -62,10 +62,10 @@ export function blockFile<R extends Reading>(byLine: ReadonlyMap<string, R[]>, p
  * A tax audit report (2026-12-04, the team: use the MIS and P&L figures instead): one entity's filing for tax, so it
  * never gives a figure another file gives. Its readings are kept, and show only where no other file has the figure.
  */
-export const isTaxAudit = (fileName: string) => /tax[\s_-]*audit/i.test(fileName);
+export const isTaxAudit = (fileName: string) => /tax[\s_-]*audit|(?<![a-z0-9])3cd(?![a-z0-9])/i.test(fileName);
+/** A tax audit report (Form 3CD) is never a source of figures (the team, 2026-12-09: Navitas). */
 export function notTaxAudit<R extends { fileName: string }>(rs: R[]): R[] {
-  const rest = rs.filter((r) => !isTaxAudit(r.fileName));
-  return rest.length ? rest : rs;
+  return rs.filter((r) => !isTaxAudit(r.fileName));
 }
 
 /**

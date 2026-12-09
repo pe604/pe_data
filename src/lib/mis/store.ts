@@ -26,6 +26,7 @@ import {
   sourceOfFile,
   stdByCode,
   STD_LINES,
+  unconfirmedAudits,
   unitFactor,
   type LineRef,
   type ReadSource,
@@ -302,7 +303,15 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
         if (fac) slipOf.set(`${f}|${p}`, fac);
       }
   }
-  // A tax audit report gives a figure only where no other file does (notTaxAudit).
+  // A statement audited by its name alone counts as audited only if its revenue, PAT and total assets match a file that
+  // says it is audited (unconfirmedAudits, the team 2026-12-09).
+  const unconfirmed = unconfirmedAudits(
+    (await tx.misReading.findMany({
+      where: { source: "STATEMENT", line: { companyId, std: { in: ["REV_OPS", "PAT", "TOTAL_ASSETS"] } } },
+      select: { fileId: true, period: true, value: true, source: true, file: { select: { originalName: true } }, line: { select: { std: true, entity: true } } },
+    })).map((r) => ({ fileId: r.fileId, fileName: r.file.originalName, source: r.source, key: `${r.line.entity}|${r.line.std}`, period: r.period, value: Number(r.value) })),
+  );
+  // A tax audit report (Form 3CD) is never a source (notTaxAudit).
   const toRs = (k: string) =>
     notTaxAudit((readingsAt.get(k) ?? []).map((r) => ({
       value: Number(r.value) * (unitOf.get(r.lineId) === "INR_CR" ? (slipOf.get(`${r.fileId}|${r.period}`) ?? 1) : 1),
@@ -312,6 +321,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
       uploadedAt: r.file.uploadedAt.toISOString(),
       asOf: asOf.get(r.fileId),
       period: r.period,
+      ...(unconfirmed.has(r.fileId) ? { unconfirmed: true } : {}),
     })));
   const suspect =(k: string, period: string) => {
     const q = /^FY(\d{2})-Q([2-4])$/.exec(period);
