@@ -208,22 +208,22 @@ export function pickReading<R extends Reading>(rs: R[], opts: { exact?: boolean 
   const top = sorted[0];
   // An audited statement's figure is never swapped.
   if (!opts.exact || !top || top.source === "STATEMENT") return top;
-  // Counts (opts.exact): the same figure given more exactly wins (review of 2026-12-03): a results snapshot's 21.9 lakh
-  // investors (2,190 thousand) is the MIS's 2,186 thousand rounded, so the MIS's figure shows. Within half a step of the
+  // Counts (opts.exact): the same figure given more exactly wins (review of 2026-12-03): a results snapshot's 17.4 lakh
+  // investors (1,740 thousand) is an MIS's 1,742 thousand rounded (made-up figures), so the MIS's figure shows. Within half a step of the
   // rounded figure's last digit, and within 2%.
   const close = (r: R) => Math.abs(r.value - top.value) <= Math.min(halfStep(top.value), 0.02 * Math.abs(top.value));
   const exact = sorted.filter((r) => significant(r.value) > significant(top.value) && close(r));
   return exact.sort((a, b) => significant(b.value) - significant(a.value))[0] ?? top;
 }
 
-/** Significant digits a figure is given to (2,190 → 3; 2,186 → 4; 0.5629 → 4). */
+/** Significant digits a figure is given to (1,740 → 3; 1,742 → 4; 0.5629 → 4). */
 export function significant(x: number): number {
   if (!x || !Number.isFinite(x)) return 0;
   const s = Math.abs(x).toPrecision(12).replace(/e.*$/, "").replace(".", "").replace(/^0+/, "").replace(/0+$/, "");
   return s.length;
 }
 
-/** Half a unit of a figure's last significant digit (2,190 → 5; 21.9 → 0.05). */
+/** Half a unit of a figure's last significant digit (1,740 → 5; 17.4 → 0.05). */
 function halfStep(x: number): number {
   if (!x) return 0;
   return 0.5 * 10 ** (Math.floor(Math.log10(Math.abs(x))) - significant(x) + 1);

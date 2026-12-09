@@ -15,7 +15,7 @@ const series = (xs: number[]) => Object.fromEntries(xs.map((v, i) => [Q[i] as st
 describe("power-of-ten factors", () => {
   it("finds 10, 100 and 1000 either way, within 2%", () => {
     expect(tenFactor(9977, 998)).toBe(10);
-    expect(tenFactor(32.3, 3275)).toBe(0.01);
+    expect(tenFactor(26.2, 2615)).toBe(0.01);
     expect(tenFactor(100, 50)).toBeNull();
     expect(tenFactor(-10, 1)).toBeNull();
   });
@@ -125,12 +125,12 @@ describe("power-of-ten slips", () => {
       id: "investors",
       unit: "NUM",
       unitLabel: "# (000s)",
-      values: { ...series([2722, 2863, 3072, 3275]), "FY27-Q1": 3426 },
-      readings: { "FY26-Q4": [{ value: 3275, fileId: "new" }, { value: 32.3, fileId: "old" }] },
+      values: { ...series([2210, 2335, 2480, 2615]), "FY27-Q1": 2750 },
+      readings: { "FY26-Q4": [{ value: 2615, fileId: "new" }, { value: 26.2, fileId: "old" }] },
     });
-    expect(scaleRepairs([l], [])).toEqual([]); // 3,275 fits; 32.3 is the slip, kept in the history only
-    const odd = rl({ ...l, values: { ...l.values, "FY26-Q4": 32.3 }, fileOf: { "FY26-Q4": "old" } });
-    expect(scaleRepairs([odd], []).map((x) => [x.value, x.why])).toEqual([[3275, "SERIES"]]);
+    expect(scaleRepairs([l], [])).toEqual([]); // 2,615 fits; 26.2 is the slip, kept in the history only (made-up figures)
+    const odd = rl({ ...l, values: { ...l.values, "FY26-Q4": 26.2 }, fileOf: { "FY26-Q4": "old" } });
+    expect(scaleRepairs([odd], []).map((x) => [x.value, x.why])).toEqual([[2615, "SERIES"]]);
   });
   it("trusts other files' figures over an equation, never the converted file's own", () => {
     const months = (xs: number[]) => Object.fromEntries(xs.map((v, i) => [`2025-0${i + 1}`, v]));

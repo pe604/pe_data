@@ -105,12 +105,13 @@ async function overridesFor(companyId: string, name: string): Promise<Overrides>
   if (cash && smallcaseSubs) out.unlinks = [{ parentId: cash, childId: smallcaseSubs, origin: "review of 2026-12-03: Tickertape's cash-flow revenue is not earned on smallcase subscriptions" }];
   // The larger of two readings a power of ten apart, where no sum decides: checked against smallcase's workbook only.
   out.larger = true;
-  // The BU-wise sheet repeats Q3's 684 for smallcases net inflows in Q4 FY26; Summary's 1,068 ties to the group total.
+  // The BU-wise sheet repeats Q3's figure for smallcases net inflows in Q4 FY26; Summary's ties to the group total
+  // (e.g. 512 repeated where Summary gives 803: made-up figures). No real figures here: this file is public.
   const buInflows = find("Net Inflows", "smallcases");
   const summaryInflows = find("Model Portfolios (smallcases)", "Net Inflows");
   if (buInflows && summaryInflows)
     out.tieFixes = [
-      { lineId: buInflows, period: "FY26-Q4", sameAs: summaryInflows, text: "BU-wise sheet repeats Q3's 684 for smallcases net inflows in Q4 FY26; Summary shows 1,068." },
+      { lineId: buInflows, period: "FY26-Q4", sameAs: summaryInflows, text: "BU-wise sheet repeats Q3's figure for smallcases net inflows in Q4 FY26; Summary's figure ties to the group total." },
     ];
   else console.log("! smallcase: Net Inflows [smallcases] or Model Portfolios (smallcases) [Net Inflows] not found; no tie fix");
   return out;
