@@ -18,6 +18,16 @@ describe("one file per statement block (B1)", () => {
     expect(b).toEqual({ fileId: "mis", mixed: false });
     expect(fromBlock(byLine.get("PAT") ?? [], b.fileId).map((x) => x.fileId)).toEqual(["mis"]);
   });
+  it("takes an audited statement that gives 2 or more of the block's lines over a fuller unaudited file (2026-12-09)", () => {
+    const st = (fileId: string, value: number, fileName: string): Reading => ({ ...r(fileId, value, "STATEMENT", "2026-03"), fileName, period: "FY25" });
+    const byLine = new Map([
+      ["REV", [st("aud", 100, "Northwind Financials FY25.pdf"), st("prov", 100, "Provisional Financial Statements_FY26.xlsx")]],
+      ["PBT", [st("aud", 10, "Northwind Financials FY25.pdf"), st("prov", 10, "Provisional Financial Statements_FY26.xlsx")]],
+      ["TOTAL_EXP", [st("prov", 90, "Provisional Financial Statements_FY26.xlsx")]],
+      ["EXCEPTIONAL", [st("prov", 0, "Provisional Financial Statements_FY26.xlsx")]],
+    ]);
+    expect(blockFile(byLine)).toEqual({ fileId: "aud", mixed: true });
+  });
   it("prefers a statement that gives the whole block, and says when no one file does", () => {
     const whole = new Map([
       ["PBT", [r("mis", 10), r("stmt", 9.8, "STATEMENT")]],

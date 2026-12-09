@@ -311,6 +311,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
       fileName: r.file.originalName,
       uploadedAt: r.file.uploadedAt.toISOString(),
       asOf: asOf.get(r.fileId),
+      period: r.period,
     })));
   const suspect =(k: string, period: string) => {
     const q = /^FY(\d{2})-Q([2-4])$/.exec(period);

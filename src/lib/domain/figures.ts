@@ -99,6 +99,8 @@ export interface Reading {
   uploadedAt: string;
   /** The last month the file has figures for ("2026-09"): among equals, the file that runs latest wins first */
   asOf?: string;
+  /** The period read ("FY26", "2026-03", "FY27-Q1"): an audited statement's figure is a full year to March */
+  period?: string;
 }
 
 /** Figures that differ by more than 0.5% of the larger (and by more than 0.005 absolute, for rounding). */
@@ -199,14 +201,16 @@ export function oddFiles(byLine: { fileId: string; value: number }[][], unit: (l
 }
 
 /**
- * An audited financial statement (the team, 2026-12-09): a statement file whose name doesn't call it provisional,
- * unaudited, draft, reviewed or an MIS, and doesn't name an interim period (a quarter, half year, nine months, quarterly
- * or monthly figures, or a date other than 31 March). Annual statements, audit reports, annual reports and signed
- * financials are; Kimbal's "Ind AS Financial Statements_Q3FY26" and Theater's "Provisional Financial Statements_Feb
- * 2026" are not.
+ * An audited financial statement's reading (the team, 2026-12-09): a statement whose period is a full year to March (a
+ * year "FY26", or a balance at March "2026-03"), from a file whose name doesn't call it provisional, unaudited, draft,
+ * reviewed or an MIS, and doesn't name an interim period (a quarter, half year, nine months, a month, or a date other
+ * than 31 March). Any quarter or half year is interim. Annual statements, audit reports, annual reports and signed
+ * financials are audited; Kimbal's "Ind AS Financial Statements_Q3FY26" and Theater's "Provisional Financial Statements_Feb
+ * 2026" are not. Without a period (a file judged as a whole), the name decides.
  */
-export function isAuditedStatement(r: { source: string; fileName: string }): boolean {
+export function isAuditedStatement(r: { source: string; fileName: string; period?: string }): boolean {
   if (r.source !== "STATEMENT") return false;
+  if (r.period !== undefined && !/^FY\d{2}$|^\d{4}-03$/.test(r.period)) return false;
   const n = r.fileName.replace(/\.[a-z0-9]+$/i, "");
   if (/provisional|un-?audited|draft|limited[\s_-]*review|reviewed|(?<![a-z])mis(?![a-z])/i.test(n)) return false;
   if (/(?<![a-z0-9])(q[1-4]|h[12]|9m)(?![0-9])|quarter|half[\s_-]*year|interim|month/i.test(n)) return false;
