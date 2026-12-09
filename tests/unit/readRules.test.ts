@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balanceRows, columnHeaders, columnSkip, copyRepeats, fileMonth, keptRows, listMonthSums, missedDatedColumns, pickColumns, profileUnit, profileUnitOver, readingProfileZ, rowDrop, sheetUse, yearToDate, type HeaderCell } from "@/lib/domain/readRules";
+import { balanceRows, columnHeaders, columnSkip, copyRepeats, fileMonth, keptRows, listMonthSums, missedDatedColumns, pickColumns, prefixedLabel, profileEntityRule, profileUnit, profileUnitOver, readingProfileZ, rowDrop, sheetUse, yearToDate, type HeaderCell } from "@/lib/domain/readRules";
 import { adjustedHeadline, autoPnl, collapseSpecRows, moveBelowEbitda, partsProblems, specHeadlines, specTableRows, type PnlSpec, type PnlSpecRow } from "@/lib/domain/pnlSpec";
 import { buildMisLayout, type LayoutCell } from "@/lib/domain/misLayout";
 import type { StatementLine } from "@/lib/domain/statements";
@@ -364,5 +364,20 @@ describe("profileUnitOver", () => {
     expect(profileUnitOver("Balance Sheet", p)).toBe(true);
     expect(profileUnitOver("P&L", p)).toBe(false);
     expect(profileUnitOver("Cash Flow", p)).toBe(false);
+  });
+});
+
+describe("profile entity rules by file (SPEC §15.19)", () => {
+  const p = readingProfileZ.parse({ entities: [{ sheet: "^overall pnl inr$", file: "\\(northland\\)", entity: "", prefix: "Northland" }, { sheet: "^balance sheet$", file: "\\(northland\\)", entity: "Northland" }] });
+  it("applies a rule only to files whose name matches", () => {
+    expect(profileEntityRule("Overall PnL INR", "MIS (Northland)_Oct 2026.xlsx", p)).toEqual({ entity: "", prefix: "Northland" });
+    expect(profileEntityRule("Balance sheet", "MIS (Northland)_Oct 2026.xlsx", p)).toEqual({ entity: "Northland", prefix: null });
+    expect(profileEntityRule("Balance sheet", "MIS (Home)_Oct 2026.xlsx", p)).toBeNull();
+    expect(profileEntityRule("Overall PnL INR", "", p)).toBeNull();
+  });
+  it("prefixes a label once", () => {
+    expect(prefixedLabel("Total Revenue", "Northland")).toBe("Northland Total Revenue");
+    expect(prefixedLabel("Northland Total Revenue", "Northland")).toBe("Northland Total Revenue");
+    expect(prefixedLabel("Total Revenue", null)).toBe("Total Revenue");
   });
 });

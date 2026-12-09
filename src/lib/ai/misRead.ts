@@ -24,7 +24,7 @@ import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
 import { decideScale, misreadSmall, oneScale, rescalable, stated, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
 import { partsScale, rowFormula } from "@/lib/domain/businessMap";
 import { completeSheet, sheetEntities } from "@/lib/domain/excelBlocks";
-import { balanceRows, columnHeaders, copyRepeats, datedHeaderRow, fileMonth, keptRows, listMonthSums, missedDatedColumns, pickColumns, profileEntity, profileUnit, profileUnitOver, rowDrop, sheetUse, yearToDate, type ReadingProfile } from "@/lib/domain/readRules";
+import { balanceRows, columnHeaders, copyRepeats, datedHeaderRow, fileMonth, keptRows, listMonthSums, missedDatedColumns, pickColumns, prefixedLabel, profileEntityRule, profileUnit, profileUnitOver, rowDrop, sheetUse, yearToDate, type ReadingProfile } from "@/lib/domain/readRules";
 import { todayISO } from "@/lib/domain/dates";
 import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
@@ -55,6 +55,8 @@ export interface DraftRow {
   scaleBy?: ScaleSource;
   /** Excel: the block heading of a row in a later block where names repeat (CASE, then AMC): keyed by block + name */
   block?: string;
+  /** A profile's label prefix for a part of the company read into the main view ("UAE", SPEC §15.19) */
+  own?: string;
 }
 
 export interface MisReadDraft {
@@ -355,14 +357,17 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
   const ents = sheetEntities(map.tables, fileName, companyName);
   const tables = map.tables.map((t, i) => {
     const e = ents[i] ?? { entity: t.entity, block: null };
-    const own = profileEntity(t.sheet, profile);
+    // The profile's entity for this sheet of this file; a prefix keeps a part of the company read into the main view on
+    // lines of its own ("UAE Total Revenue", SPEC §15.19).
+    const rule = profileEntityRule(t.sheet, fileName, profile);
+    const own = rule?.entity ?? null;
     // Derived rows ("as % of revenue", check rows) and the company's drop list are never kept.
     const kept = (completed.get(t) ?? []).filter((r) => {
       const why = rowDrop(t.sheet, r.label, profile);
       if (why) count(dropped.rows, why);
       return !why;
     });
-    return { ...t, entity: own ?? e.entity, rows: kept.map((r) => ({ ...r, block: r.block ?? (own !== null ? null : e.block) })) };
+    return { ...t, entity: own ?? e.entity, prefix: rule?.prefix ?? null, rows: kept.map((r) => ({ ...r, label: prefixedLabel(r.label, rule?.prefix ?? null), block: r.block ?? (own !== null ? null : e.block) })) };
   });
   type Pending = { ti: number; ri: number; t: (typeof tables)[number]; r: (typeof tables)[number]["rows"][number]; cols: { col: string; period: string }[]; colScale: Map<string, MoneyScale>; decided: { scale: MoneyScale; by: ScaleSource } | null; spec: RowSpec };
   const pending: Pending[] = [];
@@ -451,6 +456,7 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       flags: monthsVsTotals(spec.kind, values, fmtFor(spec)),
       ...(decided ? { scaleBy: decided.by } : {}),
       ...(r.block ? { block: r.block } : {}),
+      ...(t.prefix ? { own: t.prefix } : {}),
     });
   }
   // Rows that are always zero, and rows of a dashboard or summary that repeat a source sheet's (SPEC §15.19).
