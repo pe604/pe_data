@@ -34,7 +34,8 @@ export const readingProfileZ = z.object({
   /** Columns never read (patterns on the column's header) */
   skipColumns: z.array(reZ).max(20).optional(),
   /** A sheet's money unit when its words don't say */
-  units: z.array(z.object({ sheet: reZ, scale: z.enum(MONEY_SCALES) })).max(20).optional(),
+  /** `over`: the sheet's printed unit is wrong for its cells (a "₹ in Lakhs" title over rupee cells), so this one wins */
+  units: z.array(z.object({ sheet: reZ, scale: z.enum(MONEY_SCALES), over: z.boolean().optional() })).max(20).optional(),
   /** A sheet that is another entity's ("Standalone") */
   entities: z.array(z.object({ sheet: reZ, entity: z.string().max(40) })).max(20).optional(),
   /** Rows never kept: label pattern, on a sheet (pattern) or every sheet, unless the label also matches `unless` */
@@ -231,6 +232,133 @@ export function pickColumns(
   return { keep, skipped };
 }
 
+/**
+ * The dated month headers over a table (YYYY-MM by column): the nearest row above the table's first row that dates at
+ * least two columns ("2026-09-01"), searched up to the top of the sheet (XYXX's channel table sits far below the
+ * header row it shares with the P&L).
+ */
+export function datedHeaderRow(rows: ReadonlyMap<number, ReadonlyMap<string, HeaderCell>>, firstRow: number): { row: number; months: Map<string, string> } | null {
+  for (let r = firstRow - 1; r > 0; r--) {
+    const months = new Map<string, string>();
+    for (const [c, g] of rows.get(r) ?? []) {
+      const m = g.num === null ? ISO_DATE.exec(g.text.trim()) : null;
+      if (m) months.set(c.toUpperCase(), `${m[1]}-${m[2]}`);
+    }
+    if (months.size >= 2) return { row: r, months };
+  }
+  return null;
+}
+
+/**
+ * Dated month columns the model's map left out (2026-12-06: Theater's Sep 2026 MIS lost its balance sheet's last
+ * month, Sep, while Apr–Aug were read): in a dated header row over the table that dates at least two of the mapped
+ * month columns, each other dated column holding a figure in the table's rows is added, with the header's month as the
+ * model's guess. pickColumns then applies every column rule to it (plans, prior years, periods not ended).
+ */
+export function missedDatedColumns(
+  rows: ReadonlyMap<number, ReadonlyMap<string, HeaderCell>>,
+  tableRows: readonly number[],
+  cols: readonly MappedColumn[],
+  upTo: string | null = null,
+): MappedColumn[] {
+  if (!tableRows.length) return [];
+  const head = datedHeaderRow(rows, Math.min(...tableRows));
+  if (!head) return [];
+  const mapped = new Set(cols.map((c) => c.col.toUpperCase()));
+  const datedMapped = cols.filter((c) => periodType(c.period) === "month" && head.months.has(c.col.toUpperCase()));
+  if (datedMapped.length < 2) return [];
+  const out: MappedColumn[] = [];
+  for (const [col, month] of head.months) {
+    // Never past the month the file is for; a column of zeros is a month still to come.
+    if (mapped.has(col) || (upTo && month > upTo)) continue;
+    if (tableRows.some((r) => { const n = rows.get(r)?.get(col)?.num; return n != null && n !== 0; })) out.push({ col, period: month });
+  }
+  return out;
+}
+
+const KEY_BALANCE = /^\s*(cash\s*(and|&)\s*(bank|cash\s+equivalents)|cash\s+and\s+bank\s+balances?|bank\s+balances?|(short|long)[\s-]*term\s+borrowings?|borrowings?|(secured|unsecured)\s+loans?|loans?\s+from\b|inventor(y|ies)|stock[\s-]*in[\s-]*trade|trade\s+receivables?|sundry\s+debtors|trade\s+payables?|sundry\s+creditors|(equity\s+)?share\s+capital|reserves?\s*(and|&)\s*surplus|total\s+equity|net\s*worth)\b/i;
+
+/**
+ * A balance sheet's key balances by rule (2026-12-06), for a balance-sheet sheet the model's map leaves out: the first
+ * dated header row's month columns, and the rows below it labelled cash and bank, borrowings, inventories,
+ * receivables, payables, share capital, reserves or equity. Null when the sheet has no dated header or no such row.
+ */
+export function balanceRows(rows: ReadonlyMap<number, ReadonlyMap<string, HeaderCell>>): { columns: MappedColumn[]; rows: { row: number; label: string }[] } | null {
+  const order = [...rows.keys()].sort((a, b) => a - b);
+  const top = order.find((r) => [...(rows.get(r) ?? [])].filter(([, g]) => g.num === null && ISO_DATE.test(g.text.trim())).length >= 2);
+  if (top === undefined) return null;
+  const head = datedHeaderRow(rows, top + 1);
+  if (!head) return null;
+  const columns = [...head.months].map(([col, period]) => ({ col, period }));
+  const out: { row: number; label: string }[] = [];
+  for (const r of order) {
+    if (r <= top) continue;
+    const cells = [...(rows.get(r) ?? [])];
+    const label = cells.find(([, g]) => g.num === null && g.text.trim())?.[1].text.trim() ?? "";
+    if (label && KEY_BALANCE.test(label) && cells.some(([c, g]) => head.months.has(c) && g.num !== null)) out.push({ row: r, label });
+  }
+  return out.length ? { columns, rows: out } : null;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/**
+ * The month a file is for, from its name ("MIS_Sep 2026.xlsx", "MIS Sep26", "Kimbal MIS Data_October'26"), as YYYY-MM;
+ * null when the name gives none or more than one ("Apr-Oct 2024").
+ */
+export function fileMonth(name: string): string | null {
+  const re = /(?:^|[^a-z])(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s_'’.-]*((?:20)?\d{2})(?!\d)/gi;
+  const found = [...name.matchAll(re)];
+  if (found.length !== 1 || /(?:^|[^a-z])(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*[-–to]+\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(name)) return null;
+  const [, mon = "", yy = ""] = found[0] ?? [];
+  const m = MONTHS.indexOf(mon.toLowerCase().slice(0, 3)) + 1;
+  const y = yy.length === 2 ? 2000 + Number(yy) : Number(yy);
+  return m && y ? `${y}-${String(m).padStart(2, "0")}` : null;
+}
+
+/**
+ * A column read as a year (or half) whose figures are the sum of only that period's first k months (2026-12-06, the
+ * team: whatever its header says; XYXX's "FY 25-26_Actual" held Apr–Sep 2025, and in its channel table April alone).
+ * Input: the column's figure per money row, and the row's figures by month (YYYY-MM) from the sheet's dated columns.
+ * The period it really is: the month (k = 1), the first quarter (3), the first half (6), else year to date
+ * ("YTD-2025-11"); null when it is the whole period, or no k fits at least 2 rows and 80% of the rows that can be checked.
+ */
+export function yearToDate(period: string, rows: readonly { value: number | null; months: Readonly<Record<string, number>> }[]): string | null {
+  const t = periodType(period);
+  if (t !== "year" && t !== "half") return null;
+  const months = periodMonths(period);
+  const hits: number[] = [];
+  let checked = 0;
+  for (const r of rows) {
+    if (r.value === null || !r.value) continue;
+    let sum = 0;
+    let k = 0;
+    let found = 0;
+    for (const m of months) {
+      const x = r.months[m];
+      if (x === undefined) break;
+      sum += x;
+      k++;
+      if (close(sum, r.value)) found = k;
+    }
+    if (!k) continue;
+    checked++;
+    if (found) hits.push(found);
+  }
+  if (!checked) return null;
+  const count = new Map<number, number>();
+  for (const k of hits) count.set(k, (count.get(k) ?? 0) + 1);
+  const [k, n] = [...count].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
+  if (!k || k >= months.length || n < 2 || n < 0.8 * checked) return null;
+  const fy = /^FY(\d{2})/.exec(period)?.[1] ?? "";
+  const last = months[k - 1] ?? "";
+  if (k === 1) return last;
+  if (t === "year" && k === 3) return `FY${fy}-Q1`;
+  if (t === "year" && k === 6) return `FY${fy}-H1`;
+  if (t === "half" && k === 3) return /-H2$/.test(period) ? `FY${fy}-Q3` : `FY${fy}-Q1`;
+  // Year to date runs from April: a second half's first months are not.
+  return /-H2$/.test(period) ? null : `YTD-${last}`;
+}
+
 // ─── Rows ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const DERIVED_ROW = /\bas\s*(a\s*)?%\s*(of|to)\b|%\s*(of|to)\s*(net\s+|gross\s+|total\s+)?(revenues?|sales|income|gmv)\b|\bsum\s*-?\s*check\b|\bcheck\s*-?\s*sum\b|^check$|\bgrowth\b|\b(yoy|qoq|mom)\b/i;
@@ -273,6 +401,8 @@ export function copyRepeats(rows: readonly { copy: boolean; label: string; unit:
 
 /** The profile's money unit for a sheet, or null. */
 export const profileUnit = (sheet: string, profile?: ReadingProfile | null) => profile?.units?.find((u) => rx(u.sheet).test(sheet))?.scale ?? null;
+/** Whether the profile's unit for a sheet wins over the sheet's printed one. */
+export const profileUnitOver = (sheet: string, profile?: ReadingProfile | null) => profile?.units?.find((u) => rx(u.sheet).test(sheet))?.over === true;
 /** The profile's entity for a sheet, or null. */
 export const profileEntity = (sheet: string, profile?: ReadingProfile | null) => profile?.entities?.find((u) => rx(u.sheet).test(sheet))?.entity ?? null;
 /** Matches a profile pattern. */
