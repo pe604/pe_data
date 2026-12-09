@@ -39,6 +39,13 @@ export function blockFile<R extends Reading>(byLine: ReadonlyMap<string, R[]>, p
       if (!mine || !best || best.fileId === f || profit(k)) return true;
       return Math.abs(mine.value - best.value) <= 0.1 * Math.max(Math.abs(mine.value), Math.abs(best.value)) || sameFigure(mine.value, best.value, "INR_CR");
     });
+  // An audited statement that gives at least 2 of the block's lines is the block's file (2026-12-09: Anadrone's audited
+  // FY25 statement gave 10 of 15 lines and lost the block to the provisional FY26 file's 12).
+  const audited = [...cover.values()].filter((c) => c.n >= 2 && isAuditedStatement(c.r)).map((c) => c.r);
+  if (audited.length) {
+    const a = pickReading(audited);
+    if (a) return { fileId: a.fileId, mixed: (cover.get(a.fileId)?.n ?? 0) < lines.length };
+  }
   let full = [...cover.values()].filter((c) => c.n >= need).map((c) => c.r);
   let top = pickReading(full);
   while (top && !agrees(top.fileId)) {

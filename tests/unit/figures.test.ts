@@ -226,6 +226,13 @@ describe("only an audited statement beats the latest MIS (the team, 2026-12-09)"
     for (const n of ["Ind AS Financial Statements_Q3FY26.xlsx", "Provisional Financial Statements_Feb 2026.xlsx", "Unaudited Financial Results_Q2 & H1FY26.pdf", "Standalone FS - 30.06.2026.xlsx", "Financial Statements_H1FY26 (v2).xlsx", "Ind AS Financial Statements (Draft)_FY26.xlsx", "Quarterly Financials_Q3FY26.xlsx", "MIS Balance Sheet_H1FY26.xlsx", "Provisional Balance Sheet_9MFY25.pdf"]) expect(st(n), n).toBe(false);
     expect(isAuditedStatement({ source: "MIS", fileName: "Audited Financials FY26.pdf" })).toBe(false);
   });
+  it("counts as audited only for a full year to March: a year, or a balance at March", () => {
+    const at = (period: string, fileName = "Northwind Financials FY26.pdf") => isAuditedStatement({ source: "STATEMENT", fileName, period });
+    expect(["FY26", "2026-03"].map((p) => at(p))).toEqual([true, true]);
+    expect(["FY26-Q4", "FY26-H1", "2025-09", "YTD-2025-12"].map((p) => at(p))).toEqual([false, false, false, false]);
+    expect(at("FY26", "Provisional Financial Statements_FY26.xlsx")).toBe(false);
+    expect(at("FY25", "Ind AS Financial Statements_Q3FY26.xlsx")).toBe(false);
+  });
   const r = (fileId: string, source: "STATEMENT" | "MIS" | "RESULT", asOf: string, fileName = fileId) => ({ value: 1, source, fileId, fileName, uploadedAt: "2026-12-01T00:00:00Z", asOf });
   it("an interim statement loses to any MIS; an audited one always wins", () => {
     expect(pickReading([r("q3", "STATEMENT", "2025-12", "Ind AS Financial Statements_Q3FY26.xlsx"), r("feb", "MIS", "2026-02")])?.fileId).toBe("feb");
