@@ -334,9 +334,14 @@ export interface RowRef {
   unit: LineUnit;
   kind: LineKind;
   values: { period: string; value: number }[];
+  /** A part of the company read into the main view under a label prefix ("UAE", SPEC §15.19): only its own lines */
+  own?: string;
 }
 
-const names = (l: Pick<LineRef, "label" | "aliases">) => [l.label, ...l.aliases].map(lineKey);
+/** Whether a line is a part's own (one of its names starts with the part's prefix). */
+const ownLine = (own: string, l: Pick<LineRef, "label" | "aliases">) => [l.label, ...l.aliases].some((n) => n.toLowerCase().startsWith(`${own.toLowerCase()} `));
+
+const names =(l: Pick<LineRef, "label" | "aliases">) => [l.label, ...l.aliases].map(lineKey);
 
 /**
  * Where a row goes without asking a model (SPEC §15.17), or null to ask:
@@ -347,7 +352,12 @@ const names = (l: Pick<LineRef, "label" | "aliases">) => [l.label, ...l.aliases]
  */
 export function placeRow(row: RowRef, lines: LineRef[]): { lineId: string } | { std: StdLine; adopt?: string } | null {
   const k = lineKey(row.label);
-  const mine = lines.filter((l) => l.entity === row.entity);
+  // A part's rows (SPEC §15.19) go to its own lines by name, else a new line: never a standard line of the company.
+  const mine = lines.filter((l) => l.entity === row.entity && (!row.own || ownLine(row.own, l)));
+  if (row.own) {
+    const own = mine.filter((l) => names(l).includes(k) && l.unit === row.unit);
+    return own.length === 1 ? { lineId: own[0].id } : null;
+  }
   // Never a money row onto a percent line of the same name, or the other way (SPEC §15.19: Mokobara's "CM 1").
   const same = mine.find((l) => lineKey(l.section) === lineKey(row.section) && names(l).includes(k) && l.unit === row.unit);
   if (same) return { lineId: same.id };
@@ -369,6 +379,7 @@ export function placeRow(row: RowRef, lines: LineRef[]): { lineId: string } | { 
  */
 export function joinProblem(row: RowRef, line: LineRef): string | null {
   if (row.entity !== line.entity) return "a different entity";
+  if (row.own && !ownLine(row.own, line)) return `not a ${row.own} line`;
   if (row.unit !== line.unit) return "a different unit";
   if (row.kind !== line.kind) return "a different kind of figure";
   // The same name (once a money tag such as "(Rs. Cr)" is set aside: money is kept in ₹ Cr anyway): the same line,
