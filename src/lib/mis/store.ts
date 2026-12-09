@@ -764,7 +764,8 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
                 : undefined;
           const why = proposed ? joinProblem(r, proposed) : null;
           if (proposed && !why) line = proposed;
-          else if (std && !proposed && std.unit === r.unit && (std.kind === r.kind || r.unit === "PCT")) line = await newLine(r, std);
+          // A part's row (SPEC §15.19: "UAE …") never becomes a standard line of the company.
+          else if (std && !proposed && !r.own && std.unit === r.unit && (std.kind === r.kind || r.unit === "PCT")) line = await newLine(r, std);
           else {
             line = await newLine(r);
             // Another entity's line is kept apart by design (consolidated main, the rest separate): not a question.

@@ -258,3 +258,19 @@ describe("only an audited statement beats the latest MIS (the team, 2026-12-09)"
     expect(pickReading([r("note", "RESULT", "2026-06"), r("q3", "STATEMENT", "2025-12", "Quarterly Financials_Q3FY26.xlsx"), r("mis", "MIS", "2026-02")])?.fileId).toBe("note");
   });
 });
+describe("a part of the company read into the main view (SPEC §15.19)", () => {
+  const lines = [
+    line({ id: "rev", label: "Revenue", std: "REV_OPS", values: { "2026-01": 10 } }),
+    line({ id: "xrev", label: "Northland revenue", aliases: ["Northland Total Revenue"] }),
+    line({ id: "cm", label: "CM 1" }),
+  ];
+  it("goes to its own line by name, never the company's standard or same-named line", () => {
+    expect(placeRow(row({ label: "Northland Total Revenue", own: "Northland" }), lines)).toEqual({ lineId: "xrev" });
+    expect(placeRow(row({ label: "Northland CM 1", own: "Northland" }), lines)).toBeNull();
+    expect(placeRow(row({ label: "Northland Profit after tax", own: "Northland" }), lines)).toBeNull();
+  });
+  it("can't be joined to a line that isn't its own, even with no figures in common", () => {
+    expect(joinProblem(row({ label: "Northland Net sales", own: "Northland", values: [{ period: "2026-02", value: 1 }] }), lines[0] as LineRef)).toBe("not a Northland line");
+    expect(joinProblem(row({ label: "Northland Net sales", own: "Northland" }), lines[1] as LineRef)).toBeNull();
+  });
+});

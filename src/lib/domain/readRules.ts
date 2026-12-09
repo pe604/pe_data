@@ -36,8 +36,11 @@ export const readingProfileZ = z.object({
   /** A sheet's money unit when its words don't say */
   /** `over`: the sheet's printed unit is wrong for its cells (a "₹ in Lakhs" title over rupee cells), so this one wins */
   units: z.array(z.object({ sheet: reZ, scale: z.enum(MONEY_SCALES), over: z.boolean().optional() })).max(20).optional(),
-  /** A sheet that is another entity's ("Standalone") */
-  entities: z.array(z.object({ sheet: reZ, entity: z.string().max(40) })).max(20).optional(),
+  /**
+   * A sheet that is another entity's ("Standalone"). `file`: only in files whose name matches. `prefix`: put before each
+   * row's label ("UAE"), so a part of the company read into the main view ("") keeps lines of its own (SPEC §15.19).
+   */
+  entities: z.array(z.object({ sheet: reZ, entity: z.string().max(40), file: reZ.optional(), prefix: z.string().min(1).max(20).optional() })).max(20).optional(),
   /** Rows never kept: label pattern, on a sheet (pattern) or every sheet, unless the label also matches `unless` */
   drop: z.array(z.object({ sheet: reZ.optional(), label: reZ, unless: reZ.optional() })).max(40).optional(),
   /** The P&L's sheet, when the figures can't tell */
@@ -403,8 +406,14 @@ export function copyRepeats(rows: readonly { copy: boolean; label: string; unit:
 export const profileUnit = (sheet: string, profile?: ReadingProfile | null) => profile?.units?.find((u) => rx(u.sheet).test(sheet))?.scale ?? null;
 /** Whether the profile's unit for a sheet wins over the sheet's printed one. */
 export const profileUnitOver = (sheet: string, profile?: ReadingProfile | null) => profile?.units?.find((u) => rx(u.sheet).test(sheet))?.over === true;
-/** The profile's entity for a sheet, or null. */
-export const profileEntity = (sheet: string, profile?: ReadingProfile | null) => profile?.entities?.find((u) => rx(u.sheet).test(sheet))?.entity ?? null;
+/** The profile's entity rule for a sheet of a file (the first that matches both), or null. */
+export const profileEntityRule = (sheet: string, fileName: string, profile?: ReadingProfile | null): { entity: string; prefix: string | null } | null => {
+  const u = profile?.entities?.find((e) => rx(e.sheet).test(sheet) && (!e.file || rx(e.file).test(fileName)));
+  return u ? { entity: u.entity, prefix: u.prefix?.trim() || null } : null;
+};
+/** A row's label under an entity rule's prefix ("UAE Total Revenue"); never doubled. */
+export const prefixedLabel = (label: string, prefix: string | null) =>
+  !prefix || label.toLowerCase().startsWith(`${prefix.toLowerCase()} `) ? label : `${prefix} ${label}`;
 /** Matches a profile pattern. */
 export const matches = (pattern: string | undefined, s: string) => !!pattern && rx(pattern).test(s);
 
