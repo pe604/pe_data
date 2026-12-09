@@ -35,14 +35,24 @@ const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct
 /** Indian financial year of a month: Apr 2026 → 27. */
 const fyOfMonth = (y: number, m: number) => (m >= 4 ? y + 1 : y) % 100;
 
-/** "Jul 2026", "Q2 FY27", "H1 FY27", "FY27", "YTD Sep 2026". */
+/**
+ * "Jul 2026", "Q2 FY27", "H1 FY27", "FY27", "Apr–Sep 26 (6 months, YTD)". A year to date says its months and how many
+ * (the team, 2026-12-09: SriChakra's Apr–Aug MIS must never read as a quarter).
+ */
 export function periodLabel(p: string): string {
   let m: RegExpExecArray | null;
   if ((m = MONTH.exec(p))) return `${MON[Number(m[2]) - 1]} ${m[1]}`;
   if (QUARTER.test(p)) return quarterLabel(p);
   if ((m = HALF.exec(p))) return `H${m[2]} FY${m[1]}`;
   if ((m = YEAR.exec(p))) return `FY${m[1]}`;
-  if ((m = YTD.exec(p))) return `YTD ${MON[Number(m[2]) - 1]} ${m[1]}`;
+  if ((m = YTD.exec(p))) {
+    const y = Number(m[1]), mo = Number(m[2]);
+    const startY = mo >= 4 ? y : y - 1;
+    const n = (y - startY) * 12 + mo - 3;
+    const yy = (x: number) => String(x % 100).padStart(2, "0");
+    const span = n === 1 ? `Apr ${yy(y)}` : startY === y ? `Apr–${MON[mo - 1]} ${yy(y)}` : `Apr ${yy(startY)}–${MON[mo - 1]} ${yy(y)}`;
+    return `${span} (${n} month${n === 1 ? "" : "s"}, YTD)`;
+  }
   return p;
 }
 

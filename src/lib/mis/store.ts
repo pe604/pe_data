@@ -14,6 +14,7 @@ import {
   needsPerson,
   oddFiles,
   pickReading,
+  sameDetail,
   SOURCE_RANK,
   quietFlag,
   sameFigure,
@@ -68,7 +69,7 @@ const toRef = (l: LineRow): LineRef => ({
 export async function upsertIssue(tx: Tx, companyId: string, key: string, data: { kind: string; lineId?: string | null; period?: string | null; detail: object }) {
   const existing = await tx.misIssue.findUnique({ where: { companyId_key: { companyId, key } }, select: { status: true, detail: true } });
   // A dismissed issue stays dismissed unless what it is about changed; an open or resolved one is refreshed.
-  if (existing?.status === "DISMISSED" && JSON.stringify(existing.detail) === JSON.stringify(data.detail)) return;
+  if (existing?.status === "DISMISSED" && sameDetail(existing.detail, data.detail)) return;
   await tx.misIssue.upsert({
     where: { companyId_key: { companyId, key } },
     create: { companyId, key, kind: data.kind, lineId: data.lineId ?? null, period: data.period ?? null, detail: data.detail as Prisma.InputJsonValue },
@@ -244,6 +245,14 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   if (blockPeriods.length)
     for (const r of await tx.misReading.findMany({ where: { lineId: { in: [...blockLineOf.keys()] }, period: { in: blockPeriods } }, select: { lineId: true, period: true }, distinct: ["lineId", "period"] }))
       if (!want.has(`${r.lineId}|${r.period}`)) want.set(`${r.lineId}|${r.period}`, { lineId: r.lineId, period: r.period });
+  // The figures written. The checks that leave a file out of a period (year to date, odd one out, half year read as a
+  // quarter, misdated column) judge the file on every line it gives for that period, so settling two figures gives
+  // what settling the whole period gives (2026-12-09: Kimbal's Sep 2025 v2 MIS, a half year read as Q2 FY26, was
+  // caught on 6 lines when the period was settled and missed on 2 when only Total income and expenses were).
+  const settle = new Set(want.keys());
+  const settlePeriods = [...new Set([...want.values()].map((p) => p.period))];
+  for (const r of await tx.misReading.findMany({ where: { line: { companyId }, period: { in: settlePeriods } }, select: { lineId: true, period: true }, distinct: ["lineId", "period"] }))
+    if (!want.has(`${r.lineId}|${r.period}`)) want.set(`${r.lineId}|${r.period}`, { lineId: r.lineId, period: r.period });
   const lineIds = [...new Set([...want.values()].map((p) => p.lineId))];
   const periods = [...new Set([...want.values()].map((p) => p.period))];
   const readings = await tx.misReading.findMany({
@@ -348,9 +357,11 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   for (const [, ks] of byPeriod) {
     if (ks.length < 3) continue;
     const lists = ks.map((k) => toRs(k).filter((r) => !ytdOut.get(k)?.has(r.fileId)));
-    // Only a result note or statements can be the odd one out: an MIS restating earlier ones is the company's own
-    // correction and wins by the rule (the older MISes agreeing with each other doesn't make it wrong).
-    const notMis = new Set(lists.flat().filter((r) => r.source !== "MIS").map((r) => r.fileId));
+    // Only a result note can be the odd one out: an MIS restating earlier ones is the company's own correction and wins
+    // by the rule (the older MISes agreeing with each other doesn't make it wrong), and a financial statement comes
+    // first (2026-12-09: Kimbal's Q3 FY26 Ind AS statement was outvoted for Q2 FY26 by five monthly MISes repeating one
+    // management figure). A statement column read for the wrong period is caught by the misdated checks below.
+    const notMis = new Set(lists.flat().filter((r) => r.source === "RESULT").map((r) => r.fileId));
     const odd = new Set([...oddFiles(lists, (i) => unitOf.get(want.get(ks[i] ?? "")?.lineId ?? "") ?? "INR_CR")].filter((f) => notMis.has(f)));
     if (!odd.size) continue;
     ks.forEach((k, i) => {
@@ -457,6 +468,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   const resolve: string[] = [];
   let open = 0;
   for (const [k, { lineId, period }] of want) {
+    if (!settle.has(k)) continue;
     const left = ytdOut.get(k);
     const rs = toRs(k).filter((r) => !left?.has(r.fileId));
     const current = valueAt.get(k);
@@ -488,7 +500,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
     if (shown && others.length) {
       open++;
       const detail = { shown, others: others.map((o) => ({ value: o.value, source: o.source, fileName: o.fileName, fileId: o.fileId })) };
-      const same = existing && JSON.stringify(existing.detail) === JSON.stringify(detail);
+      const same = existing && sameDetail(existing.detail, detail);
       // As upsertIssue: a dismissed issue stays dismissed unless what it is about changed; an open one is refreshed.
       if (!existing) createIssues.push({ companyId, key, kind: "CONFLICT", lineId, period, detail: detail as Prisma.InputJsonValue });
       else if (!(existing.status === "DISMISSED" && same) && !(existing.status === "OPEN" && same)) {
@@ -505,7 +517,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   if (resolve.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: resolve }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
   open += await blockIssues(tx, companyId, groups);
   open += await misdatedIssues(tx, companyId, periods, misdated, readings);
-  open += await stepIssues(tx, companyId, [...new Set([...want.values()].map((p) => p.lineId))]);
+  open += await stepIssues(tx, companyId, [...new Set([...settle].map((k) => want.get(k)?.lineId ?? ""))].filter(Boolean));
   return open;
 }
 

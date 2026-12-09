@@ -26,7 +26,8 @@ describe("periods (SPEC §15.11)", () => {
   });
 
   it("labels them", () => {
-    expect(["2026-07", "FY27-Q2", "FY27-H1", "FY27", "YTD-2026-09"].map(periodLabel)).toEqual(["Jul 2026", "Q2 FY27", "H1 FY27", "FY27", "YTD Sep 2026"]);
+    expect(["2026-07", "FY27-Q2", "FY27-H1", "FY27", "YTD-2026-09"].map(periodLabel)).toEqual(["Jul 2026", "Q2 FY27", "H1 FY27", "FY27", "Apr–Sep 26 (6 months, YTD)"]);
+    expect(["YTD-2026-08", "YTD-2026-04", "YTD-2027-02", "YTD-2027-03"].map(periodLabel)).toEqual(["Apr–Aug 26 (5 months, YTD)", "Apr 26 (1 month, YTD)", "Apr 26–Feb 27 (11 months, YTD)", "Apr 26–Mar 27 (12 months, YTD)"]);
   });
 
   it("knows the months each covers (Indian financial year)", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanEntity, differs, entityFromFileName, isRename, isStatementSection, isYearToDate, mostlyAgree, nameLikeness, oddFiles, joinProblem, needsPerson, pickReading, placeRow, quietFlag, sameFigure, sourceOfFile, stdFor, unitFactor, type LineRef, type RowRef } from "@/lib/domain/figures";
+import { cleanEntity, differs, entityFromFileName, isAuditedStatement, isRename, isStatementSection, isYearToDate, mostlyAgree, nameLikeness, oddFiles, joinProblem, needsPerson, pickReading, placeRow, quietFlag, sameDetail, sameFigure, sourceOfFile, stdFor, unitFactor, type LineRef, type RowRef } from "@/lib/domain/figures";
 
 // Made-up lines and figures only.
 const line = (p: Partial<LineRef>): LineRef => ({ id: p.label ?? "x", entity: "", section: "P&L", label: "x", aliases: [], std: null, unit: "INR_CR", kind: "FLOW", values: {}, ...p });
@@ -205,5 +205,37 @@ describe("a file that is the odd one out for a period", () => {
   it("is not, when it disagrees on only a few lines or nobody agrees", () => {
     expect(oddFiles([[{ fileId: "a", value: 1 }, { fileId: "b", value: 1 }, { fileId: "c", value: 2 }], [{ fileId: "a", value: 5 }, { fileId: "b", value: 5 }, { fileId: "c", value: 5 }], [{ fileId: "a", value: 9 }, { fileId: "b", value: 9 }, { fileId: "c", value: 9 }]], () => "INR_CR").size).toBe(0);
     expect(oddFiles([[{ fileId: "a", value: 1 }, { fileId: "b", value: 2 }, { fileId: "c", value: 3 }]], () => "INR_CR").size).toBe(0);
+  });
+});
+describe("an issue's detail compared whatever its key order (2026-12-09)", () => {
+  it("is the same detail when Postgres jsonb has reordered the keys", () => {
+    const fresh = { row: "Meters", periods: ["2026-09"], text: "steps 10x" };
+    const stored = { row: "Meters", text: "steps 10x", periods: ["2026-09"] };
+    expect(sameDetail(stored, fresh)).toBe(true);
+    expect(sameDetail({ shown: { value: 1, source: "MIS" }, others: [{ value: 2, source: "MIS", fileId: "a" }] }, { others: [{ fileId: "a", value: 2, source: "MIS" }], shown: { source: "MIS", value: 1 } })).toBe(true);
+  });
+  it("differs when a figure or the order of a list differs", () => {
+    expect(sameDetail({ periods: ["2026-08", "2026-09"] }, { periods: ["2026-09", "2026-08"] })).toBe(false);
+    expect(sameDetail({ shown: { value: 1 } }, { shown: { value: 2 } })).toBe(false);
+  });
+});
+describe("only an audited statement beats the latest MIS (the team, 2026-12-09)", () => {
+  const st = (fileName: string) => isAuditedStatement({ source: "STATEMENT", fileName });
+  it("tells audited statements from provisional, unaudited and interim ones by the file name", () => {
+    for (const n of ["NWPL CFS FY 25-26.pdf", "Signed Audit Report.pdf", "ACME_Audited Financials 25-26.pdf", "Annual Report-NWL 2026.pdf", "01. Standalone Financial Statement 31.03.2026 (1).xlsx", "Northwind Financials FY26.pdf"]) expect(st(n), n).toBe(true);
+    for (const n of ["Ind AS Financial Statements_Q3FY26.xlsx", "Provisional Financial Statements_Feb 2026.xlsx", "Unaudited Financial Results_Q2 & H1FY26.pdf", "Standalone FS - 30.06.2026.xlsx", "Financial Statements_H1FY26 (v2).xlsx", "Ind AS Financial Statements (Draft)_FY26.xlsx", "Quarterly Financials_Q3FY26.xlsx", "MIS Balance Sheet_H1FY26.xlsx", "Provisional Balance Sheet_9MFY25.pdf"]) expect(st(n), n).toBe(false);
+    expect(isAuditedStatement({ source: "MIS", fileName: "Audited Financials FY26.pdf" })).toBe(false);
+  });
+  const r = (fileId: string, source: "STATEMENT" | "MIS" | "RESULT", asOf: string, fileName = fileId) => ({ value: 1, source, fileId, fileName, uploadedAt: "2026-12-01T00:00:00Z", asOf });
+  it("an interim statement loses to any MIS; an audited one always wins", () => {
+    expect(pickReading([r("q3", "STATEMENT", "2025-12", "Ind AS Financial Statements_Q3FY26.xlsx"), r("feb", "MIS", "2026-02")])?.fileId).toBe("feb");
+    expect(pickReading([r("q3", "STATEMENT", "2025-12", "Ind AS Financial Statements_Q3FY26.xlsx"), r("sep", "MIS", "2025-09")])?.fileId).toBe("sep");
+    expect(pickReading([r("fy", "STATEMENT", "2026-03", "Northwind Financials FY26.pdf"), r("oct", "MIS", "2026-10")])?.fileId).toBe("fy");
+  });
+  it("an unaudited statement ranks below any MIS and above result notes", () => {
+    expect(pickReading([r("note", "RESULT", "2025-12"), r("q3", "STATEMENT", "2025-12", "Quarterly Financials_Q3FY26.xlsx"), r("mis", "MIS", "2025-12")])?.fileId).toBe("mis");
+    expect(pickReading([r("note", "RESULT", "2026-06"), r("q3", "STATEMENT", "2025-12", "Quarterly Financials_Q3FY26.xlsx")])?.fileId).toBe("q3");
+    // With an MIS, MIS and result notes go by date as before; the unaudited statement comes after both.
+    expect(pickReading([r("note", "RESULT", "2026-06"), r("q3", "STATEMENT", "2025-12", "Quarterly Financials_Q3FY26.xlsx"), r("mis", "MIS", "2026-02")])?.fileId).toBe("note");
   });
 });

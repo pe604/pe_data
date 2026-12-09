@@ -3,7 +3,7 @@
 // quarter add up, a file's quarter column read off its own months, and a column dated to the wrong period. A quarter is
 // judged by its own figures, never by the quarters around it (the team, 2026-12-04: profit swings). Pure and
 // client-safe; applied when figures are settled (src/lib/mis/store.ts). Unit-tested in tests/unit/figureChecks.test.ts.
-import { pickReading, sameFigure, stdByCode, unitFactor, type Reading } from "./figures";
+import { isAuditedStatement, pickReading, sameFigure, stdByCode, unitFactor, type Reading } from "./figures";
 import { periodMonths } from "./misHistory";
 import { periodBefore } from "./statements";
 
@@ -72,7 +72,7 @@ export function fromBlock<R extends Reading>(rs: R[], fileId: string | null): R[
   const mine = own[0];
   if (!mine) return rs;
   const later = rs.some((r) => r.source === "MIS" && (r.asOf ?? "") > (mine.asOf ?? ""));
-  return later && mine.source !== "STATEMENT" ? rs : own;
+  return later && !isAuditedStatement(mine) ? rs : own;
 }
 
 /**
