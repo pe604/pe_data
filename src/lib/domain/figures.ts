@@ -101,6 +101,8 @@ export interface Reading {
   asOf?: string;
   /** The period read ("FY26", "2026-03", "FY27-Q1"): an audited statement's figure is a full year to March */
   period?: string;
+  /** A statement audited by its name whose figures don't match the company's audited files (unconfirmedAudits) */
+  unconfirmed?: boolean;
 }
 
 /** Figures that differ by more than 0.5% of the larger (and by more than 0.005 absolute, for rounding). */
@@ -208,8 +210,9 @@ export function oddFiles(byLine: { fileId: string; value: number }[][], unit: (l
  * financials are audited; Kimbal's "Ind AS Financial Statements_Q3FY26" and Theater's "Provisional Financial Statements_Feb
  * 2026" are not. Without a period (a file judged as a whole), the name decides.
  */
-export function isAuditedStatement(r: { source: string; fileName: string; period?: string }): boolean {
-  if (r.source !== "STATEMENT") return false;
+export function isAuditedStatement(r: { source: string; fileName: string; period?: string; unconfirmed?: boolean }): boolean {
+  if (r.source !== "STATEMENT" || r.unconfirmed) return false;
+  if (/tax[\s_-]*audit|(?<![a-z0-9])3cd(?![a-z0-9])/i.test(r.fileName)) return false;
   if (r.period !== undefined && !/^FY\d{2}$|^\d{4}-03$/.test(r.period)) return false;
   const n = r.fileName.replace(/\.[a-z0-9]+$/i, "");
   if (/provisional|un-?audited|draft|limited[\s_-]*review|reviewed|(?<![a-z])mis(?![a-z])/i.test(n)) return false;
@@ -218,6 +221,29 @@ export function isAuditedStatement(r: { source: string; fileName: string; period
   const date = /\b(\d{1,2})[./-](\d{1,2})[./-]\d{2,4}\b/.exec(n);
   if (date && !(Number(date[1]) === 31 && Number(date[2]) === 3)) return false;
   return true;
+}
+
+/** A file whose name says it is audited: an audit report, an annual report, or signed financials. */
+export const saysAudited = (fileName: string) => /audit|annual[\s_-]*report|signed/i.test(fileName) && !/tax[\s_-]*audit/i.test(fileName);
+
+/**
+ * Plainly named statements that don't match the audited ones (the team, 2026-12-09): a statement audited by its name
+ * alone ("KPL FY26 Consolidated Financials") counts as audited only if its revenue, PAT and total assets match, to the
+ * rupee as rounded (0.005 Cr), those of a file that says it is audited (an annual report, audit report or signed
+ * financials) for the same entity and period; one that differs is a pre-audit version. A plain file with no such file
+ * to compare stays audited by its name.
+ */
+export function unconfirmedAudits(rs: { fileId: string; fileName: string; source: string; key: string; period: string; value: number }[]): Set<string> {
+  const year = rs.filter((r) => isAuditedStatement(r));
+  const sure = new Map<string, number[]>();
+  for (const r of year) if (saysAudited(r.fileName)) sure.set(`${r.key}|${r.period}`, [...(sure.get(`${r.key}|${r.period}`) ?? []), r.value]);
+  const out = new Set<string>();
+  for (const r of year) {
+    if (saysAudited(r.fileName)) continue;
+    const ref = sure.get(`${r.key}|${r.period}`);
+    if (ref && !ref.some((v) => Math.abs(v - r.value) <= 0.005)) out.add(r.fileId);
+  }
+  return out;
 }
 
 /**

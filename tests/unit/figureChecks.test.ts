@@ -90,13 +90,14 @@ describe("power-of-ten steps within a line (B3, B4)", () => {
   });
 });
 
-describe("tax audit reports only where nothing else gives the figure (2026-12-04)", () => {
-  it("drops a tax audit's reading when an MIS, result or statement has one, and keeps it when alone", () => {
+describe("tax audit reports are never a source (2026-12-09)", () => {
+  it("drops a tax audit's (Form 3CD) reading, even when it is the only one", () => {
     const audit = { ...r("ta", 23.6, "STATEMENT"), fileName: "Tax Audit Report_ABC_2024-25.pdf" };
     expect(isTaxAudit("Tax_Audit report FY25.pdf")).toBe(true);
+    expect(isTaxAudit("Form 3CD FY25.pdf")).toBe(true);
     expect(isTaxAudit("Consolidated Audit report FY 24-25.pdf")).toBe(false);
     expect(notTaxAudit([audit, r("cons", 15.7, "STATEMENT"), r("mis", 15.7)]).map((x) => x.fileId)).toEqual(["cons", "mis"]);
-    expect(notTaxAudit([audit]).map((x) => x.fileId)).toEqual(["ta"]);
+    expect(notTaxAudit([audit])).toEqual([]);
   });
 });
 
