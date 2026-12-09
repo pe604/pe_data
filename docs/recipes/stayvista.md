@@ -41,9 +41,12 @@ North Star: **Nights sold** (r22).
 | Nights sold | r22 | = OTA nights (r67) + direct nights (r73), 64/64 |
 | ADR (₹ per night) | r28 | Stay Revenue = Nights × ADR, 64/64 |
 | Closing villas | r14 | = Opening (r8) + Additions (r10) − Churn (r12), 64/64 |
-| Occupancy % | r26 | as given |
+| Occupancy % | r26 (months, as given) | quarter = Σ nights (r22) ÷ Σ villa-nights available (villas billed r17 × days in the month); ties r26 61/64, the other 3 are the file's (below) |
 | Direct booking % | r75 | = r73 / r22 |
-| Cluster EBITDA per night | r118 | as given |
+| Cluster EBITDA per night | r118 (months, as given) | quarter = Σ Cluster EBITDA (r116) ÷ Σ nights (r22); ties r118 64/64 |
+
+**Ratio KPIs: a quarter is the ratio of its sums, never an average of the months' %** (team, 9 Dec 2026). Q1 FY27 occupancy = 27,552 ÷ 87,407 = 31.52% (the months' average would be 31.39%); cluster EBITDA per night = ₹14.34 Cr ÷ 27,552 = ₹5,204. "Villa-nights available" is a line of its own (r17 × calendar days, monthly). The file's r26 is `r25 / DAY(header date)`: Feb-24's header is 28 Feb in a leap year (19.43% where 29 days give 18.76%), and Jan-25 (20%) and Feb-25 (22%) are typed round figures. The dashboard uses calendar days: Q4 FY24 20.31% (20.51% on the file's months), Q4 FY25 21.22% (21.32%).
+
 Unit blocks (full breakup): villa build-up (r8–r18), room-level (r9, r11, r13, r15, r23, r24, r27 ARR), channel mix (r67–r75), headcount (r96, r121).
 
 ## Check figures (₹ Cr, from the file)

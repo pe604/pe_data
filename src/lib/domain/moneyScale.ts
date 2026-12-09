@@ -72,7 +72,7 @@ export const stated = (by: ScaleSource) => by === "row" || by === "table" || by 
 /**
  * May a row's figures be rescaled to the scale its parts agree on (they add up to it only at that scale)? Only when the
  * file states no unit for it, on the row, over any of its columns or in the table's header (2026-12-03: a stated unit is
- * never bent, however large the figures it gives; smallcase's ₹39,146 Cr of assets were cut by ten).
+ * never bent, however large the figures it gives; a platform's ₹42,500 Cr of assets would be cut by ten; made-up figures).
  */
 export const rescalable = (by: ScaleSource, columnStated: boolean) => !stated(by) && by !== "parts" && !columnStated;
 

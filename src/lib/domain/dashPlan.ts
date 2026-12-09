@@ -348,7 +348,7 @@ export function metricValue(m: Metric, byId: ReadonlyMap<string, StatementLine>,
   const a = m.as === "PCT" && n.kind === "FLOW" && d.kind === "STOCK" && months > 0 ? (raw * 12) / months : raw;
   if (m.as === "PCT") return (a / b) * 100;
   // ₹ Cr per unit → ₹ per unit; a count kept in thousands, lakhs or millions is scaled back first (2026-12-02:
-  // 3,521 "(000s)" active investors had made revenue per investor ₹95,696 instead of ₹96).
+  // made-up figures: 2,400 "(000s)" active investors would make revenue per investor ₹62,500 instead of ₹63).
   if (m.as === "PER_UNIT") return (a * 1e7) / (b * lineCountScale(d));
   return a / b;
 }
@@ -381,8 +381,6 @@ export interface KeyFigure {
   prev: { text: string; up: boolean } | null;
   /** For a sparkline: the figure over the periods in range */
   trend: (number | null)[];
-  /** A balance KPI shown at a later month than the other cards (closing villas as of Jul 2026): that month */
-  asOf?: string;
 }
 
 /**
@@ -399,7 +397,6 @@ export function keyFigures(
   grain: Grain,
   extra: Metric[] = [],
   headline: { revenue?: StatementLine; ebitda?: StatementLine } = {},
-  upTo?: string,
 ): KeyFigure[] {
   const heads = [headline.revenue, headline.ebitda].filter((l): l is StatementLine => !!l);
   lines = [...heads, ...lines];
@@ -437,16 +434,6 @@ export function keyFigures(
     const lv = at(lp);
     if (!lp || lv === null) continue;
     const unit = metricUnit(m, byId);
-    // A business KPI that is a balance (closing villas) shows its latest month after that period, said so (2026-12-09):
-    // a count of villas at the end of Jul-26 is the latest fact, where a flow's month would be a part of a quarter.
-    const bal = extra.includes(m) && m.as === "VALUE" ? byId.get(m.line ?? "") : undefined;
-    const end = endMonth(common) ?? "";
-    const later = bal?.kind === "STOCK" ? Object.keys(bal.values).filter((k) => /^\d{4}-\d{2}$/.test(k) && k > end && (!upTo || k <= upTo)).sort().at(-1) : undefined;
-    if (later && bal) {
-      const lv2 = bal.values[later] ?? null;
-      out.push({ id: m.id, label: m.label, unit, unitLabel: unit === "NUM" ? bal.unitLabel : null, value: lv2, period: common, last: null, asOf: later, yoy: change(lv2, at(periodBefore(later, 12)), unit), prev: null, trend: dropSpikes(periods.map((q) => at(q))) });
-      continue;
-    }
     out.push({
       id: m.id,
       label: m.label,
@@ -611,8 +598,8 @@ export function kpiUsable(m: Metric, byId: ReadonlyMap<string, StatementLine>, p
 }
 
 /**
- * A lone figure ten times off both its neighbours (a unit read wrongly in one file: 2,086 thousand, then 32.3, then
- * 2,150) is blanked for cards and charts, so one bad reading doesn't throw out a KPI. The tables still show it.
+ * A lone figure ten times off both its neighbours (a unit read wrongly in one file: 1,640 thousand, then 25.1, then
+ * 1,705; made-up figures) is blanked for cards and charts, so one bad reading doesn't throw out a KPI. The tables still show it.
  */
 export function dropSpikes(vs: (number | null)[]): (number | null)[] {
   const known = vs.map((v, i) => (v === null || v === 0 ? -1 : i)).filter((i) => i >= 0);

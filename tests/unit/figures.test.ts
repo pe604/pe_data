@@ -78,10 +78,10 @@ describe("which figure shows", () => {
     expect(pickReading([r("MIS", 48.2, "2026-10-05"), r("MIS", 48.4, "2026-11-05")])?.value).toBe(48.4);
     expect(pickReading([])).toBeUndefined();
     // Counts: a rounded result note gives way to the same figure given more exactly; never a statement, never money.
-    expect(pickReading([r("MIS", 2186, "2026-10-05", "m", "2026-09"), r("RESULT", 2190, "2026-11-01", "n", "2026-12")], { exact: true })?.value).toBe(2186);
-    expect(pickReading([r("MIS", 2186, "2026-10-05", "m", "2026-09"), r("RESULT", 2190, "2026-11-01", "n", "2026-12")])?.value).toBe(2190);
-    expect(pickReading([r("MIS", 2150, "2026-10-05", "m", "2026-09"), r("RESULT", 2190, "2026-11-01", "n", "2026-12")], { exact: true })?.value).toBe(2190);
-    expect(pickReading([r("MIS", 2186, "2026-10-05"), r("STATEMENT", 2190, "2026-11-01")], { exact: true })?.value).toBe(2190);
+    expect(pickReading([r("MIS", 1742, "2026-10-05", "m", "2026-09"), r("RESULT", 1740, "2026-11-01", "n", "2026-12")], { exact: true })?.value).toBe(1742);
+    expect(pickReading([r("MIS", 1742, "2026-10-05", "m", "2026-09"), r("RESULT", 1740, "2026-11-01", "n", "2026-12")])?.value).toBe(1740);
+    expect(pickReading([r("MIS", 1705, "2026-10-05", "m", "2026-09"), r("RESULT", 1740, "2026-11-01", "n", "2026-12")], { exact: true })?.value).toBe(1740);
+    expect(pickReading([r("MIS", 1742, "2026-10-05"), r("STATEMENT", 1740, "2026-11-01")], { exact: true })?.value).toBe(1740);
   });
   it("counts a difference over 0.5% (and over rounding) as a disagreement", () => {
     expect(differs(100, 100.4)).toBe(false);

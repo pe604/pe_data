@@ -33,11 +33,11 @@ describe("revenue segments (Screener's Sales +)", () => {
 });
 
 describe("KPIs: a few, by their analyst names", () => {
-  const users = line({ id: "u", section: "Key metrics", label: "Active Investors", unit: "NUM", kind: "STOCK", unitLabel: "000s", values: vals([1860, 1917, 32.3, 2013]) });
+  const users = line({ id: "u", section: "Key metrics", label: "Active Investors", unit: "NUM", kind: "STOCK", unitLabel: "000s", values: vals([1510, 1566, 25.1, 1622]) });
   const aum = line({ id: "aum", section: "Key metrics", label: "Assets in smallcases", kind: "STOCK", values: vals([20000, 22000, 24000, 26000]) });
   const m = (p: Partial<Metric>): Metric => ({ id: "m", label: "M", as: "VALUE", line: null, num: null, den: null, why: "", ...p });
   it("one bad reading is blanked for cards and charts, not the whole KPI", () => {
-    expect(dropSpikes([1860, 1917, 32.3, 2013])).toEqual([1860, 1917, null, 2013]);
+    expect(dropSpikes([1510, 1566, 25.1, 1622])).toEqual([1510, 1566, null, 1622]);
     expect(dropSpikes([10, 100, 1000])).toEqual([10, 100, 1000]); // real tenfold growth stays
   });
   it("rows carry the plan's label, the North Star in bold, and where each figure came from", () => {
@@ -204,10 +204,10 @@ describe("per-unit figures over counts kept in thousands or lakhs", () => {
     expect(countScale(null)).toBe(1);
   });
   it("revenue per investor uses the real count", () => {
-    const rv = line({ id: "rvx", label: "Revenue from operations", std: "REV_OPS", values: vals([33.69, 33.69, 33.69, 33.69]) });
-    const inv = line({ id: "inv", section: "Key metrics", label: "Active investors", unit: "NUM", kind: "STOCK", unitLabel: "# (000s)", values: vals([3521, 3521, 3521, 3521]) });
+    const rv = line({ id: "rvx", label: "Revenue from operations", std: "REV_OPS", values: vals([15, 15, 15, 15]) });
+    const inv = line({ id: "inv", section: "Key metrics", label: "Active investors", unit: "NUM", kind: "STOCK", unitLabel: "# (000s)", values: vals([2400, 2400, 2400, 2400]) });
     const v = metricValue({ id: "rpi", label: "Revenue per active investor", as: "PER_UNIT", line: null, num: "rvx", den: "inv", why: "" }, new Map([rv, inv].map((l) => [l.id, l])), "FY26-Q2");
-    expect(v).toBeCloseTo(95.68, 1);
+    expect(v).toBeCloseTo(62.5, 1);
   });
 });
 

@@ -173,18 +173,21 @@ describe("bridge from revenue to PAT", () => {
   });
 });
 
-describe("a balance KPI after the cards' period (2026-12-09)", () => {
+describe("key figures at one whole quarter (2026-12-09)", () => {
   const ln = (id: string, std: string | null, kind: StatementLine["kind"], unit: StatementLine["unit"], values: Record<string, number>): StatementLine => ({ id, section: "P&L", label: id, unit, unitLabel: null, kind, std, entity: "", sortOrder: 0, values });
-  it("shows its latest month, said so, while the money cards stay on the quarter", () => {
-    const rev = ln("rev", "REV_OPS", "FLOW", "INR_CR", { "2026-04": 1, "2026-05": 1, "2026-06": 1, "2026-07": 2 });
+  const rev = ln("rev", "REV_OPS", "FLOW", "INR_CR", { "2026-04": 1, "2026-05": 1, "2026-06": 1, "2026-07": 2 });
+  it("a balance KPI shows the quarter's closing figure, never a later month", () => {
     const villas = ln("villas", null, "STOCK", "NUM", { "2025-07": 1000, "2026-06": 1200, "2026-07": 1212 });
     const m = { id: "k", label: "Closing villas", as: "VALUE" as const, line: "villas", num: null, den: null, why: "" };
-    const figs = keyFigures([rev, villas], ["FY27-Q1"], "Q", [m], {}, "2026-12");
-    expect(figs.find((f) => f.id === "rev_ops")?.value).toBe(3);
-    const v = figs.find((f) => f.id === "k");
-    expect(v?.value).toBe(1212);
-    expect(v?.asOf).toBe("2026-07");
-    expect(v?.yoy?.text).toBe("+21.2%");
-    expect(keyFigures([rev, villas], ["FY27-Q1"], "Q", [m], {}, "2026-06").find((f) => f.id === "k")?.asOf).toBeUndefined();
+    const v = keyFigures([rev, villas], ["FY27-Q1"], "Q", [m]).find((f) => f.id === "k");
+    expect(v?.value).toBe(1200);
+    expect(v?.period).toBe("FY27-Q1");
+  });
+  it("a ratio KPI's quarter is the ratio of the quarter's sums, never an average of the months' ratios", () => {
+    const nights = ln("n", null, "FLOW", "NUM", { "2026-04": 90, "2026-05": 20, "2026-06": 50 });
+    const avail = ln("a", null, "FLOW", "NUM", { "2026-04": 100, "2026-05": 200, "2026-06": 100 });
+    const m = { id: "occ", label: "Occupancy", as: "PCT" as const, line: null, num: "n", den: "a", why: "" };
+    // Months 90%, 10%, 50% (average 50%); the sums give 160 / 400 = 40%.
+    expect(keyFigures([rev, nights, avail], ["FY27-Q1"], "Q", [m]).find((f) => f.id === "occ")?.value).toBeCloseTo(40, 6);
   });
 });
