@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnHeaders, columnSkip, copyRepeats, keptRows, listMonthSums, pickColumns, readingProfileZ, rowDrop, sheetUse, type HeaderCell } from "@/lib/domain/readRules";
+import { balanceRows, columnHeaders, columnSkip, copyRepeats, fileMonth, keptRows, listMonthSums, missedDatedColumns, pickColumns, profileUnit, profileUnitOver, readingProfileZ, rowDrop, sheetUse, yearToDate, type HeaderCell } from "@/lib/domain/readRules";
 import { adjustedHeadline, autoPnl, collapseSpecRows, moveBelowEbitda, partsProblems, specHeadlines, specTableRows, type PnlSpec, type PnlSpecRow } from "@/lib/domain/pnlSpec";
 import { buildMisLayout, type LayoutCell } from "@/lib/domain/misLayout";
 import type { StatementLine } from "@/lib/domain/statements";
@@ -294,5 +294,75 @@ describe("the P&L's parts come from the sheet's formulas", () => {
     );
     expect(a.spec?.rows.map((r) => `${r.label}[${(r.children ?? []).map((k) => k.label).join(",")}]`)).toEqual(["Revenue[]", "COGS[C1,C2]", "EBITDA[]"]);
     expect(a.problems).toEqual([]);
+  });
+});
+describe("columns the model left out, and year-to-date columns (2026-12-06)", () => {
+  it("adds a dated month column with figures that the map missed, not an empty one", () => {
+    const rows = grid({
+      3: { B: "Particulars", C: "2026-07-01", D: "2026-08-01", E: "2026-09-01", F: "2026-10-01" },
+      5: { B: "Cash and bank", C: 100, D: 200, E: 300 },
+      6: { B: "Borrowings", C: 10, D: 20, E: 30 },
+    });
+    const cols = [{ col: "C", period: "2026-07" }, { col: "D", period: "2026-08" }];
+    expect(missedDatedColumns(rows, [5, 6], cols)).toEqual([{ col: "E", period: "2026-09" }]);
+    // Never past the month the file is for, and never a column of zeros.
+    expect(missedDatedColumns(rows, [5, 6], cols, "2026-08")).toEqual([]);
+    const zeros = grid({ 3: { C: "2026-07-01", D: "2026-08-01", E: "2026-09-01" }, 5: { B: "Cash", C: 1, D: 2, E: 0 } });
+    expect(missedDatedColumns(zeros, [5], cols)).toEqual([]);
+    // One dated mapped column is not enough to trust the row.
+    expect(missedDatedColumns(rows, [5, 6], [{ col: "C", period: "2026-07" }])).toEqual([]);
+  });
+  it("re-dates a year column that sums only the first months, whatever its header says", () => {
+    const months = { "2025-04": 10, "2025-05": 12, "2025-06": 11, "2025-07": 9, "2025-08": 14, "2025-09": 13 };
+    const six = Object.values(months).reduce((a, b) => a + b, 0);
+    const scale = (k: number) => Object.fromEntries(Object.entries(months).map(([m, v]) => [m, v * k]));
+    expect(yearToDate("FY26", [{ value: six, months }, { value: six * 2, months: scale(2) }])).toBe("FY26-H1");
+    expect(yearToDate("FY26", [{ value: 10, months }, { value: 20, months: scale(2) }])).toBe("2025-04");
+    expect(yearToDate("FY26", [{ value: 33, months }, { value: 66, months: scale(2) }])).toBe("FY26-Q1");
+    expect(yearToDate("FY26", [{ value: 42, months }, { value: 84, months: scale(2) }])).toBe("YTD-2025-07");
+    // A real full year (all twelve months), one row only, or rows that disagree: left as read.
+    const twelve = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${i < 9 ? 2025 : 2026}-${String(((i + 3) % 12) + 1).padStart(2, "0")}`, 5]));
+    expect(yearToDate("FY26", [{ value: 60, months: twelve }, { value: 60, months: twelve }])).toBeNull();
+    expect(yearToDate("FY26", [{ value: six, months }])).toBeNull();
+    expect(yearToDate("FY26", [{ value: six, months }, { value: 999, months }, { value: 998, months }])).toBeNull();
+    expect(yearToDate("FY26-Q1", [{ value: 10, months }, { value: 20, months: scale(2) }])).toBeNull();
+  });
+});
+describe("the month a file is for (2026-12-06)", () => {
+  it("reads it from the name, or gives none", () => {
+    expect(fileMonth("MIS_Sep 2026.xlsx")).toBe("2026-09");
+    expect(fileMonth("Kimbal MIS Data_October'26.xlsx")).toBe("2026-10");
+    expect(fileMonth("Mokobara MIS Sep26 - Investors (India).xlsx")).toBe("2026-09");
+    expect(fileMonth("MIS_Jun 2026 (v6.1).xlsx")).toBe("2026-06");
+    expect(fileMonth("MIS P&L_Apr-Oct 2024.xlsx")).toBeNull();
+    expect(fileMonth("InSolare_MIS_Q1_FY26-27.xlsx")).toBeNull();
+    expect(fileMonth("Book2.xlsx")).toBeNull();
+  });
+});
+describe("a balance sheet's key balances by rule (2026-12-06)", () => {
+  it("takes the dated columns and the key rows, nothing else", () => {
+    const rows = grid({
+      4: { A: "BALANCE SHEET" },
+      7: { B: "Particulars", C: "2026-08-01", D: "2026-09-01", E: "2026-10-01" },
+      9: { B: "Equity Share Capital", C: 5, D: 5 },
+      10: { B: "Advance to vendors", C: 3, D: 4 },
+      11: { B: "Cash and Bank ", C: 50, D: 30 },
+      12: { B: "Short-term borrowings", C: 10, D: 12 },
+    });
+    expect(balanceRows(rows)).toEqual({
+      columns: [{ col: "C", period: "2026-08" }, { col: "D", period: "2026-09" }, { col: "E", period: "2026-10" }],
+      rows: [{ row: 9, label: "Equity Share Capital" }, { row: 11, label: "Cash and Bank" }, { row: 12, label: "Short-term borrowings" }],
+    });
+    expect(balanceRows(grid({ 1: { B: "Cash", C: 1 } }))).toBeNull();
+  });
+});
+
+describe("profileUnitOver", () => {
+  it("lets a profile unit marked over replace the sheet's printed one", () => {
+    const p = readingProfileZ.parse({ units: [{ sheet: "^Balance Sheet$", scale: "Rupees", over: true }, { sheet: "^P&L$", scale: "Lakh" }] });
+    expect(profileUnit("Balance Sheet", p)).toBe("Rupees");
+    expect(profileUnitOver("Balance Sheet", p)).toBe(true);
+    expect(profileUnitOver("P&L", p)).toBe(false);
+    expect(profileUnitOver("Cash Flow", p)).toBe(false);
   });
 });

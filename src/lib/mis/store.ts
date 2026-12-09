@@ -503,51 +503,21 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   if (deleteValues.length) await tx.misValue.deleteMany({ where: { id: { in: deleteValues } } });
   if (createIssues.length) await tx.misIssue.createMany({ data: createIssues });
   if (resolve.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: resolve }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
-  open += await blockIssues(tx, companyId, groups, pickedFile, want, blockLineOf, readings);
+  open += await blockIssues(tx, companyId, groups);
   open += await misdatedIssues(tx, companyId, periods, misdated, readings);
   open += await stepIssues(tx, companyId, [...new Set([...want.values()].map((p) => p.lineId))]);
   return open;
 }
 
-/** B1: a statement column whose lines come from more than one file carries an issue; one from one file clears it. */
-async function blockIssues(
-  tx: Tx,
-  companyId: string,
-  groups: Map<string, string[]>,
-  pickedFile: Map<string, string | null>,
-  want: Map<string, { lineId: string; period: string }>,
-  blockLineOf: Map<string, { id: string; std: string | null; entity: string; label: string }>,
-  readings: { fileId: string; file: { originalName: string } }[],
-): Promise<number> {
-  const nameOf = new Map(readings.map((r) => [r.fileId, r.file.originalName]));
+/**
+ * B1: a statement column whose lines come from more than one file. Never an issue since 2026-12-06 (the team: only our
+ * own reading errors are flagged; the latest MIS winning on its lines mixes files on purpose): open ones are resolved.
+ */
+async function blockIssues(tx: Tx, companyId: string, groups: Map<string, string[]>): Promise<number> {
   const keyOf = (g: string) => `MIXED:${g.replace(/\|/g, ":")}`;
-  const existing = new Set(
-    (await tx.misIssue.findMany({ where: { companyId, key: { in: [...groups.keys()].map(keyOf) }, status: "OPEN" }, select: { key: true } })).map((i) => i.key),
-  );
-  let open = 0;
-  const clear: string[] = [];
-  for (const [g, ks] of groups) {
-    const files = [...new Set(ks.map((k) => pickedFile.get(k)).filter((f): f is string => !!f))];
-    const key = keyOf(g);
-    if (files.length > 1) {
-      open++;
-      const [, block, period] = g.split("|");
-      const lines = ks.map((k) => blockLineOf.get(want.get(k)?.lineId ?? ""));
-      const anchor = lines.find((l) => l?.std === "PAT" || l?.std === "CASH" || l?.std === "CFO") ?? lines[0];
-      const names = files.map((f) => nameOf.get(f) ?? "a file");
-      await upsertIssue(tx, companyId, key, {
-        kind: "SUM",
-        lineId: anchor?.id ?? null,
-        period: period ?? null,
-        detail: {
-          periods: [period],
-          text: `${block} for ${periodLabel(period ?? "")} mixes files (${names.join(", ")}): no one file gives all its lines, so they may not add up. Upload the period's statement, or pick the figures.`,
-        },
-      });
-    } else if (existing.has(key)) clear.push(key);
-  }
-  if (clear.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: clear }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
-  return open;
+  const keys = [...groups.keys()].map(keyOf);
+  if (keys.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: keys }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  return 0;
 }
 
 /** A file's column dated to the wrong period (left out of it): an issue until the file no longer gives such figures. */

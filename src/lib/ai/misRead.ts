@@ -24,7 +24,7 @@ import { cellNumber, gridText, readWorkbook } from "@/lib/mis/excelGrid";
 import { decideScale, misreadSmall, oneScale, rescalable, stated, statedScale, type ScaleSource } from "@/lib/domain/moneyScale";
 import { partsScale, rowFormula } from "@/lib/domain/businessMap";
 import { completeSheet, sheetEntities } from "@/lib/domain/excelBlocks";
-import { columnHeaders, copyRepeats, keptRows, listMonthSums, pickColumns, profileEntity, profileUnit, rowDrop, sheetUse, type ReadingProfile } from "@/lib/domain/readRules";
+import { balanceRows, columnHeaders, copyRepeats, datedHeaderRow, fileMonth, keptRows, listMonthSums, missedDatedColumns, pickColumns, profileEntity, profileUnit, profileUnitOver, rowDrop, sheetUse, yearToDate, type ReadingProfile } from "@/lib/domain/readRules";
 import { todayISO } from "@/lib/domain/dates";
 import type { GridCell } from "@/lib/mis/excelGrid";
 import { pdfText } from "./deck";
@@ -239,29 +239,53 @@ const excelZ = z.object({
   ),
 });
 
+/** Sheets that hold the statements: a P&L, balance sheet or cash flow (asked again when the first map leaves one out). */
+const STATEMENT_SHEET = /(balance\s*sheet|\bbs\b|cash\s*flow|\bp\s*&\s*l\b|\bpnl\b|\bpl\b|profit|income\s+statement)/i;
+
 async function readExcel(data: Buffer, fileName: string, companyName: string, o: ReadOptions): Promise<MisReadDraft> {
   const all = await readWorkbook(data);
   if (!all.length) throw new AiError("failed", "That Excel file has no visible sheets with data.");
   // Reading rules (SPEC §15.19): projection, assumption and plan sheets are never read (nor sent); a company's profile
   // may name the only sheets to read.
   const profile = o.profile ?? null;
-  const asOf = o.asOf ?? todayISO().slice(0, 7);
+  // A file named for a month has no actuals after it (2026-12-06: a Sep 2026 MIS's Oct and Nov columns are to come).
+  const named = fileMonth(fileName);
+  const after = named ? `${Number(named.slice(0, 4)) + (named.endsWith("-12") ? 1 : 0)}-${String((Number(named.slice(5)) % 12) + 1).padStart(2, "0")}` : null;
+  const today = o.asOf ?? todayISO().slice(0, 7);
+  const asOf = after && after < today ? after : today;
   // A profile's "only these sheets" is for its own workbook format: a workbook with none of them is read by the rules.
   const only = profile?.only?.length && !all.some((s) => sheetUse(s.name, profile) === "read") ? { ...profile, only: undefined } : profile;
   const sheets = all.filter((s) => sheetUse(s.name, only) !== "skip");
   const dropped = { rows: {} as Record<string, number>, columns: {} as Record<string, number>, sheets: all.filter((s) => !sheets.includes(s)).map((s) => s.name) };
   const count = (m: Record<string, number>, k: string, n = 1) => (m[k] = (m[k] ?? 0) + n);
   if (!sheets.length) throw new AiError("failed", "That Excel file has no sheets of actual figures to read.");
-  const prompt = [
-    `Company: ${companyName}`,
-    `File: ${fileName}`,
-    ...wantText(o),
-    "The MIS is an Excel file. Its cells follow, sheet by sheet: 'R12: A=Revenue | C=123456789' means row 12, column A holds 'Revenue', column C holds 123456789.",
-    "Map the tables in scope: for each, the sheet, a section name, which columns hold which period, and the rows in scope with their row number, label, unit and kind. Give cell addresses only; do not copy figures.",
-    "---",
-    gridText(sheets),
-  ].join("\n");
-  const asked = await ask(excelZ, excelJson, prompt, null, o.model ?? misModel);
+  const prompt = (these: typeof sheets) =>
+    [
+      `Company: ${companyName}`,
+      `File: ${fileName}`,
+      ...wantText(o),
+      "The MIS is an Excel file. Its cells follow, sheet by sheet: 'R12: A=Revenue | C=123456789' means row 12, column A holds 'Revenue', column C holds 123456789.",
+      "Map the tables in scope: for each, the sheet, a section name, which columns hold which period, and the rows in scope with their row number, label, unit and kind. Give cell addresses only; do not copy figures.",
+      "---",
+      gridText(these),
+    ].join("\n");
+  const one = (these: typeof sheets) => ask(excelZ, excelJson, prompt(these), null, o.model ?? misModel);
+  const firstAsk = await one(sheets);
+  // A statement sheet the map left out entirely (2026-12-06: Theater's Sep 2026 MIS lost its balance sheet and cash
+  // flow, so its cash stopped at the month before): asked again on its own. Only P&L, balance sheet and cash flow
+  // sheets with figures; other sheets the model leaves out stay out.
+  const missed = sheets.filter(
+    (s) => sheetUse(s.name, only) === "read" && STATEMENT_SHEET.test(s.name) && !firstAsk.tables.some((t) => t.sheet === s.name) && [...s.rows.values()].reduce((n, cells) => n + [...cells.values()].filter((g) => g.num !== null).length, 0) >= 10,
+  );
+  const again = await Promise.all(missed.map((s) => one([s]).catch(() => ({ tables: [] as typeof firstAsk.tables }))));
+  const asked = { tables: [...firstAsk.tables, ...again.flatMap((a, i) => a.tables.filter((t) => t.sheet === missed[i]?.name))] };
+  // A balance sheet still left out: its key balances (cash, borrowings, working capital, equity) by rule, in the
+  // columns its dated header gives (2026-12-06: the model counts the rest as balance-sheet detail).
+  for (const s of missed) {
+    if (!/balance\s*sheet|\bbs\b/i.test(s.name) || asked.tables.some((t) => t.sheet === s.name)) continue;
+    const b = balanceRows(s.rows);
+    if (b) asked.tables.push({ sheet: s.name, entity: "", section: "Balance sheet", columns: b.columns, rows: b.rows.map((r) => ({ row: r.row, label: r.label, unit: "money" as const, scale: null, unitLabel: null, kind: "STOCK" as const })) });
+  }
   // Columns by rule, not by the model (SPEC §15.19): budget, plan, projection, YTD, growth, "%" and total columns, prior-
   // year comparatives and periods not ended are left out; a dated month header gives the month.
   const map = {
@@ -269,13 +293,34 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       .filter((t) => sheets.some((s) => s.name === t.sheet))
       .map((t) => {
         const sheet = sheets.find((s) => s.name === t.sheet);
-        const cols = t.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.col) && isPeriodKey(c.period)).map((c) => ({ col: c.col.toUpperCase(), period: c.period }));
+        const mappedCols = t.columns.filter((c) => /^[A-Z]{1,3}$/i.test(c.col) && isPeriodKey(c.period)).map((c) => ({ col: c.col.toUpperCase(), period: c.period }));
+        // Dated month columns the model left out (2026-12-06), then the column rules for all.
+        const cols = sheet ? [...mappedCols, ...missedDatedColumns(sheet.rows, t.rows.map((r) => r.row), mappedCols, fileMonth(fileName))] : mappedCols;
         const first = t.rows.length ? Math.min(...t.rows.map((r) => r.row)) : 1;
         const headerRows = Array.from({ length: 12 }, (_, i) => first - 12 + i).filter((r) => r > 0);
         const heads = sheet ? columnHeaders(sheet.rows, headerRows, cols.map((c) => c.col)) : new Map();
         const { keep, skipped } = pickColumns(cols, heads, asOf, profile);
         for (const s of skipped) count(dropped.columns, s.why);
-        return { ...t, columns: keep };
+        // A year or half column that sums only the period's first months is that (2026-12-06), never a full year: by
+        // the figures of the table's money rows against the sheet's dated month columns.
+        const dated = sheet ? datedHeaderRow(sheet.rows, first) : null;
+        const money = t.rows.filter((r) => r.unit === "money");
+        const out: typeof keep = [];
+        for (const c of keep) {
+          const real = dated
+            ? yearToDate(
+                c.period,
+                money.map((r) => ({
+                  value: sheet?.rows.get(r.row)?.get(c.col)?.num ?? null,
+                  months: Object.fromEntries([...dated.months].map(([col, m]) => [m, sheet?.rows.get(r.row)?.get(col)?.num]).filter((x): x is [string, number] => typeof x[1] === "number")),
+                })),
+              )
+            : null;
+          if (!real) out.push(c);
+          else if (keep.some((o) => o.period === real) || out.some((o) => o.period === real)) count(dropped.columns, "year to date");
+          else out.push({ col: c.col, period: real });
+        }
+        return { ...t, columns: out };
       })
       .filter((t) => t.columns.length),
   };
@@ -337,7 +382,9 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
     // A company's profile may give a sheet's unit where its words don't.
     const sheetWide = oneScale(headerCells.map(([, g]) => g.text));
     const colScale = new Map<string, MoneyScale>();
-    if (!sheetWide)
+    // A profile unit marked `over` replaces the sheet's printed one (its title's unit is wrong for its cells).
+    const over = profileUnitOver(t.sheet, profile);
+    if (!sheetWide && !over)
       for (const c of periodCols) {
         // Always as stated (2026-12-03: no plausibility cap).
         const s = oneScale(headerCells.filter(([col]) => col === c).map(([, g]) => g.text));
@@ -353,7 +400,7 @@ async function readExcel(data: Buffer, fileName: string, companyName: string, o:
       // The sheet's own words win; a profile's unit fills in where they say nothing, and makes a stated unit it agrees
       // with final (never converted to match other files).
       const found = r.unit === "money" ? decideScale({ rowTexts: words(r.row), tableTexts, tableRaws, rowRaws, model: r.scale }) : null;
-      const decided = found && given && (!stated(found.by) || found.scale === given) ? { scale: given, by: "profile" as const } : found;
+      const decided = found && given && (over || !stated(found.by) || found.scale === given) ? { scale: given, by: "profile" as const } : found;
       const spec: RowSpec = { ...r, scale: decided ? decided.scale : r.scale, section: (r.block ?? t.section).trim(), label: r.label.trim() };
       pending.push({ ti, ri, t, r, cols, colScale, decided, spec });
     });
