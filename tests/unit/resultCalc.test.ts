@@ -23,9 +23,9 @@ describe("period calculator (SPEC §15.12)", () => {
     const ytd = m({ "YTD-2026-06": 70.5, "YTD-2026-09": 190 });
     const q2 = periodValue("FLOW", ytd, "FY27-Q2");
     expect(q2?.value).toBeCloseTo(119.5, 6);
-    expect(q2?.how).toBe("YTD Sep 2026 − YTD Jun 2026");
-    expect(periodValue("FLOW", ytd, "FY27-Q1")).toEqual({ value: 70.5, how: "as YTD Jun 2026" });
-    expect(periodValue("FLOW", ytd, "FY27-H1")).toEqual({ value: 190, how: "as YTD Sep 2026" });
+    expect(q2?.how).toBe("Apr–Sep 26 (6 months, YTD) − Apr–Jun 26 (3 months, YTD)");
+    expect(periodValue("FLOW", ytd, "FY27-Q1")).toEqual({ value: 70.5, how: "as Apr–Jun 26 (3 months, YTD)" });
+    expect(periodValue("FLOW", ytd, "FY27-H1")).toEqual({ value: 190, how: "as Apr–Sep 26 (6 months, YTD)" });
     const q4 = periodValue("FLOW", m({ FY26: 1000, "YTD-2025-12": 720 }), "FY26-Q4");
     expect(q4?.value).toBe(280);
   });

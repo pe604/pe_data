@@ -108,6 +108,17 @@ export function differs(a: number, b: number): boolean {
 }
 
 /**
+ * The same issue detail, whatever the order of its keys (2026-12-09): Postgres jsonb stores keys reordered (shorter
+ * first), so comparing JSON.stringify of a stored detail with a fresh one always differed and every dismissed issue
+ * reopened on the next settle.
+ */
+export function sameDetail(a: unknown, b: unknown): boolean {
+  const canon = (x: unknown): unknown =>
+    Array.isArray(x) ? x.map(canon) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon((x as Record<string, unknown>)[k])])) : x;
+  return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+}
+
+/**
  * Close enough to be the same figure (SPEC §15.17, issue rules 2026-12-01): within 2%, or within ₹0.05 Cr for money
  * (0.005 otherwise). Rounding and small restatements, never a data issue.
  */
@@ -188,26 +199,52 @@ export function oddFiles(byLine: { fileId: string; value: number }[][], unit: (l
 }
 
 /**
- * The reading shown for a line and period: a financial statement first; then, between MIS and result notes, the file
- * that runs latest (its last month), an MIS before a result note of the same month (2026-12-06: the latest MIS wins on
- * every period it covers, not only its newest: smallcase's MIS till Oct 2026 restates FY26-Q1 CASE EBITDA against the
- * Q2 FY26 results note); then the last uploaded (2026-12-03: smallcase's files were uploaded
+ * An audited financial statement (the team, 2026-12-09): a statement file whose name doesn't call it provisional,
+ * unaudited, draft, reviewed or an MIS, and doesn't name an interim period (a quarter, half year, nine months, quarterly
+ * or monthly figures, or a date other than 31 March). Annual statements, audit reports, annual reports and signed
+ * financials are; Kimbal's "Ind AS Financial Statements_Q3FY26" and Theater's "Provisional Financial Statements_Feb
+ * 2026" are not.
+ */
+export function isAuditedStatement(r: { source: string; fileName: string }): boolean {
+  if (r.source !== "STATEMENT") return false;
+  const n = r.fileName.replace(/\.[a-z0-9]+$/i, "");
+  if (/provisional|un-?audited|draft|limited[\s_-]*review|reviewed|(?<![a-z])mis(?![a-z])/i.test(n)) return false;
+  if (/(?<![a-z0-9])(q[1-4]|h[12]|9m)(?![0-9])|quarter|half[\s_-]*year|interim|month/i.test(n)) return false;
+  if (/\b(?:jan|feb|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s_'-]*\d{2,4}\b/i.test(n)) return false;
+  const date = /\b(\d{1,2})[./-](\d{1,2})[./-]\d{2,4}\b/.exec(n);
+  if (date && !(Number(date[1]) === 31 && Number(date[2]) === 3)) return false;
+  return true;
+}
+
+/**
+ * The reading shown for a line and period (the team, 2026-12-09: only an audited statement beats the latest MIS):
+ * 1. an audited financial statement;
+ * 2. where an MIS gives the figure, among MIS and result notes the file that runs latest (its last month), an MIS before
+ *    a result note of the same month (2026-12-06: the latest MIS wins on every period it covers, not only its newest:
+ *    smallcase's MIS till Oct 2026 restates FY26-Q1 CASE EBITDA against the Q2 FY26 results note);
+ * 3. a provisional, unaudited or interim statement (below the MIS, above result notes);
+ * 4. result notes.
+ * Within a tier: the file that runs latest, then the last uploaded (2026-12-03: smallcase's files were uploaded
  * together, and the MIS till Sep 2025 and till Dec 2025, uploaded seconds after the MIS till Sep 2026, had won by upload
  * time).
  */
 export function pickReading<R extends Reading>(rs: R[], opts: { exact?: boolean } = {}): R | undefined {
-  const stmt = (r: R) => (r.source === "STATEMENT" ? 1 : 0);
-  const sorted = [...rs].sort(
-    (a, b) =>
-      stmt(b) - stmt(a) ||
-      (b.asOf ?? "").localeCompare(a.asOf ?? "") ||
-      (a.source === "MIS" ? 0 : 1) - (b.source === "MIS" ? 0 : 1) ||
-      b.uploadedAt.localeCompare(a.uploadedAt) ||
-      a.fileId.localeCompare(b.fileId),
-  );
+  const byDate = (xs: R[]) =>
+    [...xs].sort(
+      (a, b) =>
+        (b.asOf ?? "").localeCompare(a.asOf ?? "") ||
+        (a.source === "MIS" ? 0 : 1) - (b.source === "MIS" ? 0 : 1) ||
+        b.uploadedAt.localeCompare(a.uploadedAt) ||
+        a.fileId.localeCompare(b.fileId),
+    );
+  const audited = rs.filter((r) => isAuditedStatement(r));
+  const others = rs.filter((r) => r.source === "STATEMENT" && !isAuditedStatement(r));
+  const notes = rs.filter((r) => r.source !== "STATEMENT");
+  const tiers = audited.length ? [audited, others, notes] : notes.some((r) => r.source === "MIS") ? [notes, others] : [others, notes];
+  const sorted = tiers.flatMap(byDate);
   const top = sorted[0];
   // An audited statement's figure is never swapped.
-  if (!opts.exact || !top || top.source === "STATEMENT") return top;
+  if (!opts.exact || !top || isAuditedStatement(top)) return top;
   // Counts (opts.exact): the same figure given more exactly wins (review of 2026-12-03): a results snapshot's 17.4 lakh
   // investors (1,740 thousand) is an MIS's 1,742 thousand rounded (made-up figures), so the MIS's figure shows. Within half a step of the
   // rounded figure's last digit, and within 2%.
