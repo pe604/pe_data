@@ -12,3 +12,19 @@ export function errorResponse(e: unknown): Response {
   console.error("[route] failed", (e as { code?: string })?.code ?? (e as Error)?.name);
   return Response.json({ error: "Something went wrong. Try again." }, { status: 500 });
 }
+
+/** The Origin must be this app's own: the host the request came to (directly or through the proxy). */
+export function sameOrigin(req: Request): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return false;
+  let host: string;
+  try {
+    host = new URL(origin).host.toLowerCase();
+  } catch {
+    return false;
+  }
+  const own = [req.headers.get("host"), req.headers.get("x-forwarded-host")?.split(",")[0]]
+    .map((h) => h?.trim().toLowerCase())
+    .filter((h): h is string => !!h);
+  return own.includes(host);
+}

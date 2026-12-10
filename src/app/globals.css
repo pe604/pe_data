@@ -1696,3 +1696,50 @@ table.grid{min-width:1240px}
 .inv-sum .sub + .sub{display:block;margin-top:2px}
 .pf-confirm{border:0;background:none;padding:0;color:var(--amber);font-size:12.5px;font-weight:500;text-decoration:underline;text-underline-offset:2px}
 .pf-confirm[aria-pressed="true"]{color:var(--ink)}
+
+/* ---------- Ask (SPEC §18.5): header button and the panel on the right, full width on phones ---------- */
+.top .btn-ask{background:var(--band-2);border-color:var(--band-rule);color:var(--band-ink)}
+.top .btn-ask:hover{background:var(--band);border-color:var(--band-muted)}
+.ask-scrim{z-index:54}
+.ask-panel{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);background:var(--surface);z-index:55;box-shadow:var(--shadow-drawer);transform:translateX(102%);transition:transform .22s cubic-bezier(.2,.7,.2,1);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);visibility:hidden}
+.ask-panel.open{transform:none;visibility:visible}
+.ask-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--rule)}
+.ask-title{margin:0;font-family:var(--display);font-weight:500;font-size:20px;color:var(--ink)}
+.ask-head-actions{display:flex;gap:6px;align-items:center}
+.ask-close{font-size:22px;line-height:1;width:34px;padding:0}
+.ask-body{flex:1;min-height:0;display:grid;grid-template-columns:200px minmax(0,1fr)}
+.ask-threads{border-right:1px solid var(--rule-2);overflow:auto;padding:10px 8px;background:var(--surface-2)}
+.ask-threads ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.ask-thread{display:block;width:100%;text-align:left;background:none;border:0;border-radius:var(--r-sm);padding:7px 8px;font-size:13px;color:var(--ink-2);line-height:1.35;overflow-wrap:anywhere}
+.ask-thread:hover{background:var(--hover);color:var(--ink)}
+.ask-thread.on{background:var(--sel);color:var(--ink);font-weight:500}
+.ask-threads-empty{font-size:12.5px;padding:6px 8px;margin:0}
+.ask-chat{display:flex;flex-direction:column;min-width:0;min-height:0}
+.ask-scroll{flex:1;overflow:auto;padding:16px 20px}
+.ask-start .hint{margin:0 0 12px}
+.ask-starters{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.ask-starter{background:var(--green-soft);color:var(--ink);border:1px solid transparent;border-radius:var(--r);padding:7px 11px;font-size:13px;text-align:left;line-height:1.35;max-width:100%;overflow-wrap:anywhere}
+.ask-starter:hover{border-color:var(--green)}
+.ask-turn{margin:0 0 20px}
+.ask-q{margin:0 0 8px;font-weight:600;color:var(--ink);font-size:14px;overflow-wrap:anywhere}
+.ask-a{font-family:var(--serif);font-size:15px;line-height:1.55;color:var(--ink);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ask-a p{margin:0 0 8px}
+.ask-step{margin:0 0 4px;font-size:12.5px;color:var(--muted)}
+.ask-error{margin:6px 0;color:var(--brick);font-size:13.5px}
+.ask-looked{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:8px;font-size:12.5px;color:var(--muted)}
+.ask-looked-h{font-weight:600;color:var(--ink-2)}
+.ask-chips{display:flex;flex-wrap:wrap;gap:6px}
+.ask-chip{border:0;cursor:pointer;white-space:normal;text-align:left}
+.ask-chip:hover{background:var(--sel)}
+.ask-form{display:flex;gap:8px;align-items:flex-end;padding:12px 20px;border-top:1px solid var(--rule)}
+.ask-input{flex:1;min-width:0;height:auto;min-height:44px;resize:vertical;padding:8px 10px;font:inherit;font-size:14px;border:1px solid var(--rule);border-radius:var(--r);background:var(--surface);color:var(--ink)}
+.ask-thread:focus-visible,.ask-starter:focus-visible,.ask-chip:focus-visible,.ask-close:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+@media (max-width:760px){
+  .ask-body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .ask-threads{border-right:0;border-bottom:1px solid var(--rule-2);max-height:96px;padding:6px 16px}
+  .ask-head,.ask-scroll,.ask-form{padding-left:16px;padding-right:16px}
+  .top .btn-ask{padding:0 10px}
+}
+/* The Ask button needs room on narrow phones: the "PE Desk" label beside the wordmark gives way below 480px. */
+@media (max-width:480px){.top .brand .app{display:none}.top .btn-ask{padding:0 8px}}
+@media (prefers-reduced-motion:reduce){.ask-panel{transition:none}}

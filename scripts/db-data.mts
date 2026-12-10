@@ -22,6 +22,8 @@ const ORDER = [
   "EventSector", "Event", "EventSeen", "FundingDeal", "FundingSeen", "FundingNote", "FundingSector", "FundingSubSector", "FundingTaxonomyChange",
   // Thesis and fit rating (SPEC §17)
   "ThesisVersion", "ThesisRow", "FitRating", "FitInput", "FitJob", "AnalystRead",
+  // Claude connector and Ask (SPEC §18.7)
+  "AskThread", "AskLog", "ConnectorCall",
 ];
 // Sign-in (SPEC §3.1): sessions and codes are short-lived secrets, never copied between databases. After an import
 // everyone signs in again; the allow list (User.canLogin) travels with User.

@@ -71,6 +71,12 @@ const schema = z.object({
   // Performance audit: "1" logs a timing line per action, page and route (and a Server-Timing header on routes);
   // "sql" also logs each query's SQL with its duration (for EXPLAIN). Off when unset. Never logs values.
   PERF_LOG: z.enum(["", "1", "sql"]).optional().default(""),
+  // Claude connector (SPEC §18.4): one shared token, 32+ characters. Unset or shorter = the connector is off (404)
+  MCP_TOKEN: z.string().optional().default(""),
+  // The model Ask uses (SPEC §18.5)
+  OPENROUTER_ASK_MODEL: z.string().optional().default(""),
+  // Ask's monthly cap in US$ (SPEC §18.5). Read leniently below: an unreadable value falls back to the default
+  ASK_MONTHLY_CAP_USD: z.string().optional().default(""),
 });
 
 const blankToUndefined = Object.fromEntries(
@@ -140,3 +146,24 @@ export const fundingModel = env.OPENROUTER_FUNDING_MODEL || "anthropic/claude-op
  * model, once per company and when its lines change; it reads line names only, never figures.
  */
 export const numbersModel = env.OPENROUTER_NUMBERS_MODEL || "anthropic/claude-opus-5.5";
+
+/** The connector's token must be at least this long (SPEC §18.4). */
+export const MCP_TOKEN_MIN = 32;
+/** The Claude connector is on only with a token of 32+ characters (SPEC §18.4). A shorter one turns it off, not the app. */
+export const connectorOn = env.MCP_TOKEN.length >= MCP_TOKEN_MIN;
+if (env.MCP_TOKEN && !connectorOn) console.warn("connector off: MCP_TOKEN is shorter than 32 characters");
+/** The connector's token (never logged, never in a URL); empty when the connector is off. */
+export const mcpToken = connectorOn ? env.MCP_TOKEN : "";
+
+/**
+ * Ask's model (SPEC §18.5): a fixed model, not the `~anthropic/claude-sonnet-latest` alias, so a silent model change
+ * can't break the Ask eval (scripts/ask-eval.mts). Tool calling with data_collection "deny" checked on OpenRouter.
+ */
+export const askModel = env.OPENROUTER_ASK_MODEL || "anthropic/claude-sonnet-5.5";
+
+/** Ask's monthly cap in US$ (SPEC §18.5), default 25. A blank, unreadable or non-positive value uses the default. */
+export const ASK_CAP_DEFAULT = 25;
+export const askMonthlyCapUsd = (() => {
+  const n = Number(env.ASK_MONTHLY_CAP_USD);
+  return env.ASK_MONTHLY_CAP_USD && Number.isFinite(n) && n > 0 ? n : ASK_CAP_DEFAULT;
+})();

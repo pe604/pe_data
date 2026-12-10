@@ -2,7 +2,7 @@
 // and its parent in the business map; and the figures for comparing a few of them over time on one period grid. Pure
 // and client-safe. Unit-tested in tests/unit/metrics.test.ts.
 import { breakdowns, groupLinks, sumTies, lineCountScale, type LinkItem } from "./lineLinks";
-import type { StatementLine } from "./statements";
+import { figure, type StatementLine } from "./statements";
 
 export const METRIC_WHATS = ["Revenue", "Segment revenue", "Cost", "Marketing", "EBITDA", "Profit", "Volume", "Base", "Price", "Users", "Balance", "Ratio", "Other"] as const;
 export type MetricWhat = (typeof METRIC_WHATS)[number];
@@ -185,3 +185,36 @@ export function ratioSeries(
 
 /** A metric's unit key for Compare: money, percent, or a count at its scale ("NUM:100000"). */
 export const compareUnitKey = (l: Pick<StatementLine, "unit" | "unitLabel" | "label">): string => (l.unit === "NUM" ? `NUM:${lineCountScale(l)}` : l.unit);
+
+/** One metric chosen in Compare: a line, or a ratio of two lines. */
+export type ComparePick = { kind: "line"; id: string } | { kind: "ratio"; num: string; den: string };
+export const comparePickKey = (p: ComparePick) => (p.kind === "line" ? p.id : `${p.num}/${p.den}`);
+
+export interface CompareBuilt {
+  key: string;
+  label: string;
+  /** The unit the figures are in: a line's own, or the ratio's (PCT, INR, TIMES) */
+  unit: string;
+  unitKey: string;
+  values: (number | null)[];
+}
+
+/**
+ * The series Compare shows for the chosen metrics over `periods` (the view's figure for each period). Used by the
+ * Compare view and by the connector's compare_metrics tool (SPEC §18.2), so both show the same figures. A pick whose
+ * line is missing is left out.
+ */
+export function compareBuild(picks: readonly ComparePick[], byId: ReadonlyMap<string, StatementLine>, periods: readonly string[]): CompareBuilt[] {
+  const valuesOf = (l: StatementLine) => periods.map((p) => figure(l, p)?.value ?? null);
+  return picks.flatMap((p): CompareBuilt[] => {
+    if (p.kind === "line") {
+      const l = byId.get(p.id);
+      return l ? [{ key: comparePickKey(p), label: l.label, unit: l.unit as string, unitKey: compareUnitKey(l), values: valuesOf(l) }] : [];
+    }
+    const a = byId.get(p.num);
+    const b = byId.get(p.den);
+    if (!a || !b) return [];
+    const r = ratioSeries({ ...a, values: valuesOf(a) }, { ...b, values: valuesOf(b) });
+    return [{ key: comparePickKey(p), label: r.label, unit: r.unit as string, unitKey: r.unit, values: r.values }];
+  });
+}

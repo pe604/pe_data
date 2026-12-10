@@ -25,11 +25,65 @@ export interface GenerateRequest {
 }
 
 /** Models whose OpenRouter endpoints refuse `temperature` (with require_parameters they return "No endpoints found"). */
-export const rejectsTemperature = (model: string) => /^anthropic\/claude-opus-5/.test(model);
+// Claude 5 Sonnet takes no temperature either (OpenRouter lists none for it, and require_parameters then finds no endpoint).
+export const rejectsTemperature = (model: string) => /^anthropic\/claude-(opus|sonnet)-5/.test(model);
 
-/** Swappable model backend (SPEC §2). Returns the raw JSON text. */
+// ─── Chat with tools (Ask, SPEC §18.5) ──────────────────────────────────────
+
+/** A message in OpenAI's chat format. Tool results go back as `tool` messages. */
+export type ChatMessage =
+  | { role: "system"; content: string }
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: ChatToolCall[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export interface ChatToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+/** A tool the model may call (OpenAI function format). */
+export interface ChatToolSpec {
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}
+
+export interface ChatRequest {
+  messages: ChatMessage[];
+  tools?: ChatToolSpec[];
+  model: string;
+  /** Tried in turn when the model is no longer served (404). Ask passes its own list (SPEC §18.5) */
+  fallbacks?: string[];
+  maxTokens?: number;
+  temperature?: number;
+  /** "none": the model must answer in words (the tools stay defined, which tool results in the messages need) */
+  toolChoice?: "auto" | "none";
+  /** Mark the system prompt and the tool list for prompt caching (Anthropic models through OpenRouter) */
+  cache?: boolean;
+  signal?: AbortSignal;
+  /** Called with each piece of the answer's text as it arrives (the request then streams) */
+  onText?: (delta: string) => void;
+}
+
+export interface ChatResponse {
+  /** The assistant's text, or null when it only asked for tools */
+  content: string | null;
+  toolCalls: ChatToolCall[];
+  finishReason: string | null;
+  /** The model that answered */
+  model: string;
+  /** This call's own cost and token counts (also added to aiUsage) */
+  costUsd: number;
+  tokensIn: number;
+  tokensOut: number;
+  cachedTokens: number;
+}
+
+/** Swappable model backend (SPEC §2). `generateJson` returns the raw JSON text; `chat` runs one turn with tools. */
 export interface AiProvider {
   generateJson(req: GenerateRequest): Promise<string>;
+  chat(req: ChatRequest): Promise<ChatResponse>;
 }
 
 export class AiError extends Error {
@@ -37,6 +91,8 @@ export class AiError extends Error {
     public code: "not_configured" | "empty" | "blocked" | "cancelled" | "no_credits" | "failed",
     message: string,
     public status?: number,
+    /** What the call cost when it failed after the usage arrived (non-OK reply, refusal, a stream cut short); 0 when unknown */
+    public costUsd = 0,
   ) {
     super(message);
   }
@@ -141,6 +197,166 @@ class OpenRouterProvider implements AiProvider {
     }
     return text;
   }
+
+  async chat(req: ChatRequest): Promise<ChatResponse> {
+    const { messages, tools, model, fallbacks = [], maxTokens, temperature = 0.2, cache, signal, onText, toolChoice } = req;
+    // Prompt caching: the system prompt carries cache_control (Anthropic caches the tools and system as one prefix);
+    // the last tool is marked too. OpenRouter passes both to Anthropic. Text only, never logged.
+    const wire = messages.map((m) =>
+      m.role === "system" && cache ? { role: "system", content: [{ type: "text", text: m.content, cache_control: { type: "ephemeral" } }] } : m,
+    );
+    const wireTools = tools?.length ? tools.map((t, i) => (cache && i === tools.length - 1 ? { ...t, cache_control: { type: "ephemeral" } } : t)) : undefined;
+    type Usage = { prompt_tokens?: number; completion_tokens?: number; cost?: number; prompt_tokens_details?: { cached_tokens?: number } };
+    type Body = {
+      model?: string;
+      choices?: { message?: { content?: string | null; tool_calls?: ChatToolCall[] }; finish_reason?: string | null }[];
+      error?: { code?: number; metadata?: { scope?: string } };
+      usage?: Usage;
+    } | null;
+    const call = async (m: string): Promise<{ res: Response; body: Body }> => {
+      let res: Response;
+      try {
+        res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          signal,
+          headers: { Authorization: `Bearer ${env.OPENROUTER_API_KEY}`, "Content-Type": "application/json", "X-Title": "Niveshaay PE Desk" },
+          body: JSON.stringify({
+            model: m,
+            ...(rejectsTemperature(m) ? {} : { temperature }),
+            ...(maxTokens ? { max_tokens: maxTokens } : {}),
+            messages: wire,
+            ...(wireTools ? { tools: wireTools, ...(toolChoice ? { tool_choice: toolChoice } : {}) } : {}),
+            // Deal data: only providers that don't store or train on prompts, and that support tools.
+            provider: { data_collection: "deny", require_parameters: true },
+            usage: { include: true },
+            ...(onText ? { stream: true } : {}),
+          }),
+        });
+      } catch (e) {
+        if (signal?.aborted) throw new AiError("cancelled", "Cancelled");
+        throw e;
+      }
+      if (onText && res.ok && res.body) return { res, body: await readStream(res.body, onText, signal) };
+      return { res, body: (await res.json().catch(() => null)) as Body };
+    };
+
+    let used = model;
+    let { res, body } = await call(model);
+    for (const next of fallbacks.filter((f) => f !== model)) {
+      if (res.status !== 404) break;
+      console.warn("[ai] model unavailable, trying another", used, "->", next);
+      used = next;
+      ({ res, body } = await call(next));
+    }
+    const u = body?.usage;
+    if (u) {
+      aiUsage.calls++;
+      aiUsage.tokensIn += u.prompt_tokens ?? 0;
+      aiUsage.tokensOut += u.completion_tokens ?? 0;
+      aiUsage.costUsd += u.cost ?? 0;
+    }
+    // A failure after the usage arrived still cost money: the error carries it, so Ask's log and monthly cap count it.
+    const spent = u?.cost ?? 0;
+    if (res.status === 402) throw new AiError("no_credits", "The AI account is out of credits.", 402, spent);
+    if (res.status === 403 && body?.error?.metadata?.scope === "key_limit") throw new AiError("no_credits", "The AI key has reached its monthly spending limit.", 403, spent);
+    if (!res.ok || body?.error) throw new AiError("failed", "The model could not answer.", body?.error?.code ?? res.status, spent);
+    const choice = body?.choices?.[0];
+    if (choice?.finish_reason === "content_filter") throw new AiError("blocked", "The model declined to answer.", undefined, spent);
+    return {
+      content: choice?.message?.content ?? null,
+      toolCalls: choice?.message?.tool_calls ?? [],
+      finishReason: choice?.finish_reason ?? null,
+      model: body?.model ?? used,
+      costUsd: u?.cost ?? 0,
+      tokensIn: u?.prompt_tokens ?? 0,
+      tokensOut: u?.completion_tokens ?? 0,
+      cachedTokens: u?.prompt_tokens_details?.cached_tokens ?? 0,
+    };
+  }
+}
+
+/**
+ * Reads an OpenRouter stream (server-sent events) into the same shape as a whole answer: text pieces go to `onText` as
+ * they come, tool calls are put together from their pieces, and the usage arrives in the last chunk.
+ */
+async function readStream(
+  stream: ReadableStream<Uint8Array>,
+  onText: (delta: string) => void,
+  signal?: AbortSignal,
+): Promise<{ model?: string; choices: { message: { content: string | null; tool_calls: ChatToolCall[] }; finish_reason: string | null }[]; error?: { code?: number }; usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number; prompt_tokens_details?: { cached_tokens?: number } } }> {
+  type Delta = { content?: string | null; tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[] };
+  type Chunk = { model?: string; choices?: { delta?: Delta; finish_reason?: string | null }[]; usage?: Record<string, unknown>; error?: { code?: number } };
+  const reader = stream.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let text = "";
+  let model: string | undefined;
+  let finish: string | null = null;
+  let usage: Chunk["usage"];
+  let error: { code?: number } | undefined;
+  const calls: { id: string; name: string; args: string }[] = [];
+  const handle = (line: string) => {
+    if (!line.startsWith("data:")) return; // comments (": OPENROUTER PROCESSING") and blank lines
+    const data = line.slice(5).trim();
+    if (!data || data === "[DONE]") return;
+    let c: Chunk;
+    try {
+      c = JSON.parse(data) as Chunk;
+    } catch {
+      return;
+    }
+    if (c.error) error = c.error;
+    if (c.model) model = c.model;
+    if (c.usage) usage = c.usage;
+    const ch = c.choices?.[0];
+    if (!ch) return;
+    if (ch.finish_reason) finish = ch.finish_reason;
+    const d = ch.delta;
+    if (d?.content) {
+      text += d.content;
+      onText(d.content);
+    }
+    for (const t of d?.tool_calls ?? []) {
+      const at = (calls[t.index] ??= { id: "", name: "", args: "" });
+      if (t.id) at.id = t.id;
+      if (t.function?.name) at.name += t.function.name;
+      if (t.function?.arguments) at.args += t.function.arguments;
+    }
+  };
+  // Cut short (timeout or a broken connection): the error carries the cost when the usage had already arrived.
+  const spent = () => (typeof usage?.cost === "number" ? usage.cost : 0);
+  for (;;) {
+    if (signal?.aborted) {
+      await reader.cancel().catch(() => undefined);
+      throw new AiError("cancelled", "Cancelled", undefined, spent());
+    }
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch {
+      throw signal?.aborted ? new AiError("cancelled", "Cancelled", undefined, spent()) : new AiError("failed", "The model could not answer.", undefined, spent());
+    }
+    const { done, value } = chunk;
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      handle(buf.slice(0, i).trimEnd());
+      buf = buf.slice(i + 1);
+    }
+  }
+  if (buf.trim()) handle(buf.trim());
+  return {
+    model,
+    error,
+    usage: usage as { prompt_tokens?: number; completion_tokens?: number; cost?: number; prompt_tokens_details?: { cached_tokens?: number } } | undefined,
+    choices: [
+      {
+        message: { content: text || null, tool_calls: calls.filter((c) => c && c.name).map((c, n) => ({ id: c.id || `call_${n}`, type: "function" as const, function: { name: c.name, arguments: c.args || "{}" } })) },
+        finish_reason: finish,
+      },
+    ],
+  };
 }
 
 /**
