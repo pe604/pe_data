@@ -148,7 +148,7 @@ export function periodsFor(grain: Grain, lines: LineData[], upTo?: string): stri
 export const isAnnualCarry = (f: { how: string | null } | null) => !!f && /^as at FY\d{2}$/.test(f.how ?? "");
 
 /**
- * A figure that makes a quarter or month column exist (2026-12-10, Kimbal's Q4 FY20–FY24 from annual statements): saved
+ * A figure that makes a quarter or month column exist (2026-12-10, a company's Q4 columns for years it has only annual statements for): saved
  * for that period, or worked out from its own months, quarters or year-to-date figures. A year-end balance carried to
  * Q4 from the annual statement does not (it still shows in a Q4 column that other figures create).
  */

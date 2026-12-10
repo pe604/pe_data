@@ -156,7 +156,7 @@ function flow(values: ReadonlyMap<string, number>, p: string, visiting: Set<stri
         }
         if (!ok) break;
       }
-      // A difference (FY − 9M, YTD Sep − YTD Jun, H1 − Q1) only from figures of one basis (2026-12-10: Kimbal's Q4 FY24
+      // A difference (FY − 9M, YTD Sep − YTD Jun, H1 − Q1) only from figures of one basis (2026-12-10: a company's Q4
       // was an audited statement's year less a results note's nine months, which are not comparable). A sum stays.
       if (ok && r.minus.length && src === MIXED) continue;
       if (ok && r.plus.length) {
