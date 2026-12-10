@@ -361,16 +361,17 @@ describe("one file per part and date", () => {
     expect(t2?.rows.find((r) => r.id === "bs:total_assets")?.cells[0]?.value).toBe(50);
     expect(t2?.memoAt("2026-03").receivables).toBe(45);
   });
-  it("has no tolerance: a column out by one paisa stays out", () => {
-    const ls = [
+  it("ties within rounding (0.01) and no further", () => {
+    const at = (cash: number) => [
       bs("cap", "Share capital", { "2026-03": 10 }),
-      bs("cash", "Cash and bank balance", { "2026-03": 9.99 }, { std: "CASH" }),
+      bs("cash", "Cash and bank balance", { "2026-03": cash }, { std: "CASH" }),
       bs("tl", "Total equity and liabilities", { "2026-03": 10 }),
       bs("ta", "Total assets", { "2026-03": 10 }),
     ];
-    const t2 = buildBalanceSheet(ls, settingOf(ls));
+    expect(buildBalanceSheet(at(9.99), settingOf(at(9.99)))?.columns.map((c) => c.key)).toEqual(["2026-03"]);
+    const t2 = buildBalanceSheet(at(9.98), settingOf(at(9.98)));
     expect(t2?.columns).toEqual([]);
-    expect(t2?.hidden[0]?.note).toBe("Mar 2026 hidden: off by 0.01");
+    expect(t2?.hidden[0]?.note).toBe("Mar 2026 hidden: off by 0.02");
     // Figures that tie once summed (floating point) do tie.
     const ok = [
       bs("cap", "Share capital", { "2026-03": 0.1 }),
@@ -381,12 +382,12 @@ describe("one file per part and date", () => {
     ];
     expect(buildBalanceSheet(ok, settingOf(ok))?.columns.map((c) => c.key)).toEqual(["2026-03"]);
   });
-  it("needs the file's own totals to tie to the paisa before a date can be a column", () => {
+  it("needs the file's own totals to tie within 0.01 before a date can be a column", () => {
     const ls = [
       bs("cap", "Share capital", { "2026-03": 10 }),
       bs("cash", "Cash and bank balance", { "2026-03": 10 }, { std: "CASH" }),
       bs("tl", "Total equity and liabilities", { "2026-03": 10 }),
-      bs("ta", "Total assets", { "2026-03": 10.01 }),
+      bs("ta", "Total assets", { "2026-03": 10.02 }),
     ];
     expect(buildBalanceSheet(ls, settingOf(ls))?.fullAt("2026-03").full).toBe(false);
   });
@@ -470,6 +471,14 @@ describe("entity, other breakdowns and tiles", () => {
     const memo = Object.fromEntries((t?.memo ?? []).map((r) => [r.label, r.cells.map((c) => c.value)]));
     expect(memo["Net working capital"]).toEqual([30, 35]);
     expect(memo["Net current assets (MIS)"]).toEqual([null, 50]);
+  });
+  it("never shows the file's own net working capital under the memo's name: an MIS line of that name is 'Net current assets (MIS)'", () => {
+    const lines = [...company(), bs("nwc-mis", "Net working capital", { "2026-03": 41 }, { std: "NWC", ...from("mis", "MIS", { "2026-03": 1 }) })];
+    const t = buildBalanceSheet(lines, settingOf(lines));
+    const labels = (t?.memo ?? []).map((r) => r.label);
+    expect(labels.filter((l) => l === "Net working capital")).toHaveLength(1);
+    expect(t?.memo.find((r) => r.line === "nwc-mis")?.label).toBe("Net current assets (MIS)");
+    expect(new Set(labels).size).toBe(labels.length);
   });
   it("lists the non-current investments under the file's own net debt, each by its name, only where the file gives one", () => {
     // The investments come with a liability of the same size, so Mar 2026 still ties (125 a side).

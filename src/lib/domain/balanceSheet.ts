@@ -366,10 +366,10 @@ export interface BalanceSheetTable {
 }
 export type BasisWhat ="netWorth" | "debt" | "cash" | "currentInvestments" | "inventory" | "receivables" | "payables";
 
-/** The most a tile may move and still switch to the memo on its own (₹ Cr). A column's proof has no tolerance. */
+/** Rounding (₹ Cr): a column ties, and a tile may switch to the memo on its own, within 0.01. */
 export const BS_TIE = 0.01;
-/** Equal to the paisa (less than half a paisa apart: floating-point sums, not a tolerance). A column ties only so. */
-const samePaisa = (a: number, b: number) => Math.abs(a - b) < 0.005;
+/** Within rounding: at most 0.01 apart (the tiny epsilon absorbs floating-point sums). A column ties only so. */
+const withinRounding = (a: number, b: number) => Math.abs(a - b) <= BS_TIE + 1e-9;
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const bsColumnLabel = (m: string) => `${MON[Number(m.slice(5, 7)) - 1] ?? m.slice(5, 7)} ${m.slice(0, 4)}`;
@@ -552,7 +552,7 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     const ls = figs("total_liabilities");
     const as = figs("total_assets");
     let r: BsFullProof;
-    const pairs = ls.flatMap((a) => as.filter((b) => b.basis === a.basis && samePaisa(a.v, b.v)).map((b) => [a, b] as const));
+    const pairs = ls.flatMap((a) => as.filter((b) => b.basis === a.basis && withinRounding(a.v, b.v)).map((b) => [a, b] as const));
     const pair = pairs.find(([a, b]) => a.statement && b.statement) ?? pairs[0];
     const pick = (x: { id: string; v: number } | undefined) => (x ? { id: x.id, v: x.v } : null);
     if (!isQuarterEnd(d)) r = { liabilities: pick(ls[0]), assets: pick(as[0]), full: false, why: "not a year-end or quarter-end" };
@@ -618,9 +618,9 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     const A = sideAt("A", d, only);
     const TL = f.liabilities?.v ?? null;
     const TA = f.assets?.v ?? null;
-    if (L !== null && A !== null && TL !== null && TA !== null && samePaisa(L, A) && samePaisa(L, TL) && samePaisa(A, TA)) return true;
+    if (L !== null && A !== null && TL !== null && TA !== null && withinRounding(L, A) && withinRounding(L, TL) && withinRounding(A, TA)) return true;
     const label = bsColumnLabel(d);
-    const gap = L === null || A === null ? null : !samePaisa(L, A) ? L - A : TL !== null && !samePaisa(L, TL) ? L - TL : TA !== null ? A - TA : null;
+    const gap = L === null || A === null ? null : !withinRounding(L, A) ? L - A : TL !== null && !withinRounding(L, TL) ? L - TL : TA !== null ? A - TA : null;
     const note =
       gap === null
         ? `${label} hidden: the file gives no ${L === null ? "liabilities" : "assets"} lines`
@@ -728,7 +728,7 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     const o = onlyAt(c.key);
     const check = (code: BsTotal, what: string, ours: number | null, skipIf = false) => {
       const t = totalAt(code, c.key, o);
-      if (t && ours !== null && !skipIf && !samePaisa(t.v, ours)) checks.push({ key: c.key, label: c.label, what, line: nameOf.get(t.id) ?? "", given: t.v, ours });
+      if (t && ours !== null && !skipIf && !withinRounding(t.v, ours)) checks.push({ key: c.key, label: c.label, what, line: nameOf.get(t.id) ?? "", given: t.v, ours });
     };
     const nw = netWorthAt(c.key, o);
     check("total_net_worth", "Net worth", nw.value, nw.total !== null);
@@ -823,6 +823,20 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     ...fileRows.map((x) => row({ id: `bs:memo:file:${x.l.id}`, label: x.l.label, line: x.l.id, cells: colKeys.map((k) => cell(at(x.l, k), "As the file gives it", issues.has(`${x.l.id}|${k}`))) })),
     ...nciRows,
   ].filter((r) => r.cells.some((c) => c.value !== null));
+  // A file's own figure never shares a name with the memo's worked-out one (an MIS "Net working capital" beside ours).
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
+  const taken = new Set(memo.filter((r) => !r.id.startsWith("bs:memo:file:")).map((r) => norm(r.label)));
+  for (const r of memo) {
+    if (!r.id.startsWith("bs:memo:file:")) continue;
+    const x = fileRows.find((y) => y.l.id === r.line);
+    if (!x) continue;
+    const fromMis = Object.values(x.l.sources ?? {}).every((s) => s === "MIS");
+    const base = x.l.std === "NWC" ? "Net current assets" : "Net debt";
+    let label = taken.has(norm(r.label)) ? `${base} (${fromMis ? "MIS" : "as the file gives it"})` : r.label;
+    for (let n = 2; taken.has(norm(label)); n++) label = `${base} (${fromMis ? "MIS" : "as the file gives it"}, ${n})`;
+    r.label = label;
+    taken.add(norm(label));
+  }
 
   /** Every line (and file total) behind a memo figure at a date comes from a statement (signed, audited). */
   const onStatement: BalanceSheetTable["onStatement"] = (d, whats) => {
