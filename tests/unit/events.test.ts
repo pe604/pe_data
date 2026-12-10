@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseEventbrite, parseEventsEye, parseTradeIndia, usableListings, type ListingItem } from "@/lib/domain/eventListings";
-import { fundingText, keepFound, PRIORITY_SECTORS, rankSectors, sectorRegex, STARTER_SECTORS, vetProposals } from "@/lib/domain/eventSectors";
+import { fundingText, keepFound, PRIORITY_SECTORS, rankSectors, sectorRegex, STARTER_SECTORS, updatedSector, vetProposals } from "@/lib/domain/eventSectors";
 import { eventDateLabel, eventDigestText, eventReminderDue, eventReminderText, isSoon, eventNewsUrl, eventText, EVENT_KINDS, EVENT_SECTORS, groupEvents, isScanDue, looksLikeEvent, mentionsTracked, roundRobin, safeEventUrl, sameEvent, type EventItem } from "@/lib/domain/events";
 import { EVENT_SEEDS } from "@/lib/domain/eventSeeds";
 
@@ -125,6 +125,37 @@ describe("events (SPEC §15.14)", () => {
     expect(keepFound({ kind: "FAMILY_OFFICE", tier: "WORTH_A_LOOK" })).toBe(true);
     // Every starting priority sector exists, so a typo can't silently demote one
     for (const p of PRIORITY_SECTORS) expect(STARTER_SECTORS.some((s) => s.name === p)).toBe(true);
+  });
+
+  it("keeps every major expo in a priority sector, not only the flagship (Raksha Expo, 2026-12-05)", () => {
+    const raksha = { kind: "SECTOR_EXPO", tier: "WORTH_A_LOOK", sector: "Defence and aerospace" };
+    expect(keepFound(raksha, PRIORITY_SECTORS)).toBe(true);
+    expect(keepFound(raksha)).toBe(false); // no priority list given: old behaviour
+    expect(keepFound({ ...raksha, sector: "Logistics" }, PRIORITY_SECTORS)).toBe(false);
+    expect(keepFound({ kind: "NETWORKING", tier: "WORTH_A_LOOK", sector: "Defence and aerospace" }, PRIORITY_SECTORS)).toBe(false);
+  });
+
+  it("Raksha Expo headlines pass the free checks before the AI", () => {
+    expect(looksLikeEvent("Telangana to host three-day Raksha Expo from December 7")).toBe(true);
+    expect(looksLikeEvent("Hyderabad to host first integrated Raksha Expo in December")).toBe(true);
+    const defence = STARTER_SECTORS.filter((s) => s.name === "Defence and aerospace");
+    expect(sectorRegex(defence).test("Raksha Expo 2026, Bharat Future City")).toBe(true);
+    expect(sectorRegex(defence).test("DRDO industry meet")).toBe(true);
+  });
+
+  it("updates live sector rows once: adds keywords, replaces only an unchanged starter search", () => {
+    const old = { name: "Defence and aerospace", keywords: ["defence", "defense", "aero", "aviation", "drone", "uav"], query: "India defence aerospace expo OR show OR conclave drone" };
+    const upd = updatedSector(old);
+    expect(upd?.keywords).toContain("raksha");
+    expect(upd?.keywords).toContain("defence");
+    expect(upd?.query).toContain("raksha");
+    // The team's own search is kept; keywords they added are kept
+    const custom = updatedSector({ ...old, keywords: [...old.keywords, "armour"], query: "my own search" });
+    expect(custom?.query).toBe("my own search");
+    expect(custom?.keywords).toContain("armour");
+    // Already up to date, or not a sector being updated: nothing to do
+    expect(updatedSector({ ...old, ...upd! })).toBeNull();
+    expect(updatedSector({ name: "Fintech", keywords: [], query: null })).toBeNull();
   });
 
   it("spends nothing on events already tracked with a date, and gives every search a turn", () => {

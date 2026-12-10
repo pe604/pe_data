@@ -75,19 +75,19 @@ const system = (all: JudgeSector[]) => {
   const top = sectors.filter((s) => s.priority);
   const rest = sectors.filter((s) => !s.priority);
   return [
-    "You screen news, LinkedIn posts and event listings for a growth-stage private equity fund in India, looking for the few events its deal team should attend. Be strict: the team wants fewer, better events.",
+    "You screen news, LinkedIn posts and event listings for a growth-stage private equity fund in India, looking for the events its deal team should attend. Be strict outside the TOP PRIORITY sectors: the team wants fewer, better events there. In TOP PRIORITY sectors, keep every major show.",
     "Keep an item only if it announces a specific, named, in-person event that has not happened yet, in India or aimed at Indian investors, and that is one of:",
     "- a national flagship investor and founder event run by a recognised organiser: an industry body such as IVCA or TiE (its global summit or a major chapter's flagship TiEcon), a leading media house such as VCCircle, or a leading fund or bank (kind NETWORKING). Drop open ticketed mixers, happy hours, founder meetups and clubs, regional startup fairs and pay-to-pitch events;",
     "- a conference run by a recognised investment bank or broker for its clients, such as Avendus, Equirus, JM Financial, Motilal Oswal or Kotak (kind BANKER);",
     "- a family office forum by a recognised organiser (kind FAMILY_OFFICE);",
     "- a sector event (kind SECTOR_EXPO), only in these sectors, and only within each sector's focus. Only the events that are truly the top of their category in India count:",
-    `  TOP PRIORITY sectors: the one or two flagship national shows of the sector, plus its leading national convention where the industry's leaders gather (e.g. W.Media's Cloud and Datacenter Convention for data centres).`,
+    `  TOP PRIORITY sectors: every major national show, expo, convention or conclave of the sector, not only the flagship. This includes a new or first-edition show and a show run by a central or state government (even one held alongside a state investment summit) when national players take part: government agencies, PSUs, or the sector's leading companies (e.g. Raksha Expo in Hyderabad, with DRDO, HAL, BEL and Tata Advanced Systems; W.Media's Cloud and Datacenter Convention for data centres). Missing one of these is worse than keeping one too many.`,
     ...top.map(sectorLine),
     `  OTHER sectors: only the one flagship national event of the sector.`,
     ...rest.map(sectorLine),
-    "  Drop everything else: regional and city shows (Pune, Kolhapur, Vadodara, Ludhiana and so on), second-tier or new trade fairs, dealer and distributor shows, standalone award ceremonies, and shows in any other field such as agriculture, food, textiles, homeware or real estate.",
-    "Drop reports on events already over, webinars, college fests, generic business summits, job fairs, state investor meets with no investor angle, and small local meetups.",
-    "tier: TOP only for the events above that are the flagship of their category: what the leading investors and the whole industry attend, such as Aero India, CPHI India, SEMICON India, IMTEX, The smarter E India, The Battery Show India, Global Fintech Fest, the IVCA Conclave or the TiE Global Summit. At most two or three events a year in any one sector are TOP. Investment bank and family office events may be WORTH_A_LOOK. Everything else you keep is WORTH_A_LOOK, and the code then drops sector expos and networking events that are not TOP.",
+    "  Drop everything else: regional and city shows with only local exhibitors (Pune, Kolhapur, Vadodara, Ludhiana and so on), dealer and distributor shows, standalone award ceremonies, and shows in any other field such as agriculture, food, textiles, homeware or real estate. In OTHER sectors also drop second-tier or new trade fairs.",
+    "Drop reports on events already over, webinars, college fests, generic business summits, job fairs, state investor meets with no investor angle, and small local meetups. A TOP PRIORITY sector expo held inside a state summit is a sector expo, not a state investor meet: keep it.",
+    "tier: TOP only for the events above that are the flagship of their category: what the leading investors and the whole industry attend, such as Aero India, CPHI India, SEMICON India, IMTEX, The smarter E India, The Battery Show India, Global Fintech Fest, the IVCA Conclave or the TiE Global Summit. At most two or three events a year in any one sector are TOP. Investment bank and family office events may be WORTH_A_LOOK. Everything else you keep is WORTH_A_LOOK. The code keeps WORTH_A_LOOK sector expos only in TOP PRIORITY sectors, so set sector correctly.",
   "start_date and end_date: YYYY-MM-DD, only if the item states them. Never guess or work out a date; use null.",
   "city, organiser: as stated, else null. name: the event's proper name with its year if stated.",
   "Items from a listing site are scheduled events: judge whether they fit, not whether they are announced.",
@@ -146,5 +146,6 @@ async function judgeOnce(today: string, items: EventCandidate[], tracked: Tracke
   ].join("\n");
   const raw = await aiProvider().generateJson({ system: system(sectors), prompt, jsonSchema: schema(sectors.map((s) => s.name)), model: MODEL, signal: opts.signal, maxTokens: 8000 });
   const parsed = z.object({ items: z.array(found) }).parse(JSON.parse(raw));
-  return parsed.items.filter((v) => v.keep && items.some((i) => i.key === v.key) && keepFound(v));
+  const priority = new Set(sectors.filter((s) => s.priority).map((s) => s.name));
+  return parsed.items.filter((v) => v.keep && items.some((i) => i.key === v.key) && keepFound(v, priority));
 }

@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { judgeEvents, type EventCandidate, type JudgeSector } from "@/lib/ai/events";
 import { todayISO } from "@/lib/domain/dates";
 import { usableListings, type ListingItem } from "@/lib/domain/eventListings";
-import { LISTINGS_READ, NO_VC_TRACTION, PRIORITY_SECTORS, sectorRegex, STARTER_SECTORS } from "@/lib/domain/eventSectors";
+import { LISTINGS_READ, NO_VC_TRACTION, PRIORITY_SECTORS, sectorRegex, STARTER_SECTORS, updatedSector } from "@/lib/domain/eventSectors";
 import { EVENT_LINKEDIN_PAGES, INVESTOR_QUERIES, PRIORITY_QUERIES, eventReminderDue, eventReminderText, eventNewsUrl, eventText, isScanDue, looksLikeEvent, mentionsTracked, roundRobin, safeEventUrl, sameEvent, type EventKind, type EventTier } from "@/lib/domain/events";
 import { EVENT_SEEDS } from "@/lib/domain/eventSeeds";
 import { parseGoogleNewsRss, type RawItem } from "@/lib/domain/news";
@@ -21,12 +21,17 @@ export const LAST_SCAN = "events:last-scan";
 const FIRST_LISTINGS = 250;
 const SCAN_LISTINGS = 40;
 type Added = { name: string; tier: EventTier; city: string | null; startDate: string | null; endDate: string | null };
-const NEWS_DAYS = 4; // scans run twice a week, so a longer window only fetches the same items again
+// 2026-12-05: was 4 days and 40 items. Scans run Mon and Thu, so a 4-day window gave each story one chance, and links
+// over the cap were never seen again. 7 days overlaps the scans; EventSeen stops anything being judged (paid for) twice.
+const NEWS_DAYS = 7;
 const LINKEDIN_POSTS = 5;
-const MAX_ITEMS = 40;
+const MAX_ITEMS = 64;
 const BATCH = 8;
-const MAX_BATCHES = 6;
+const MAX_BATCHES = 8;
 const WINDOW_MS = NEWS_DAYS * 86_400_000;
+/** One-time look back after the 2026-12-05 fix, so priority events dropped by the old rules are judged again. */
+const BACKFILL = "events:priority-backfill:v1";
+const BACKFILL_DAYS = 45;
 const errCode = (e: unknown) => (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40);
 const day = (iso: string) => new Date(iso + "T00:00:00Z");
 const isoOrNull = (s: string | null) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null);
@@ -55,11 +60,11 @@ export async function seedEvents(): Promise<void> {
 const liveSectors = () => db.eventSector.findMany({ where: { enabled: true } });
 
 /** One list per search, plus one for LinkedIn. */
-async function gather(queries: string[]): Promise<EventCandidate[][]> {
+async function gather(queries: string[], days = NEWS_DAYS, linkedin = true): Promise<EventCandidate[][]> {
   const out: EventCandidate[][] = [];
   for (const q of queries) {
     try {
-      const res = await fetch(eventNewsUrl(q, NEWS_DAYS), {
+      const res = await fetch(eventNewsUrl(q, days), {
         headers: { "User-Agent": "Mozilla/5.0 (compatible; NiveshaayPipeline/1.0)", Accept: "application/rss+xml, application/xml" },
         signal: AbortSignal.timeout(20_000),
       });
@@ -69,7 +74,7 @@ async function gather(queries: string[]): Promise<EventCandidate[][]> {
       console.error("[events] news failed", errCode(e));
     }
   }
-  if (apifyConfigured && EVENT_LINKEDIN_PAGES.length) {
+  if (linkedin && apifyConfigured && EVENT_LINKEDIN_PAGES.length) {
     try {
       const posts = await fetchLinkedinPosts(EVENT_LINKEDIN_PAGES, Date.now() - WINDOW_MS, LINKEDIN_POSTS);
       const all: RawItem[] = [...posts.values()].flat();
@@ -85,11 +90,15 @@ const asISO = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 const loadKnown = () => db.event.findMany({ select: { id: true, name: true, startDate: true, endDate: true, city: true, venue: true, description: true, organiser: true, url: true } });
 
 /** One scan of news and LinkedIn: gather, drop what isn't worth paying for, judge, add what's new. */
-export async function scanEvents(): Promise<{ items: number; judged: number; added: number }> {
+export async function scanEvents(opts: { backfill?: boolean } = {}): Promise<{ items: number; judged: number; added: number }> {
   const sectors = await liveSectors();
-  const all = roundRobin(await gather([...INVESTOR_QUERIES, ...PRIORITY_QUERIES, ...sectors.flatMap((s) => (s.query ? [s.query] : []))]));
+  // Backfill: priority searches only, a longer window, no LinkedIn, and links judged before are judged again.
+  const queries = opts.backfill
+    ? [...PRIORITY_QUERIES, ...sectors.flatMap((s) => (s.priority && s.query ? [s.query] : []))]
+    : [...INVESTOR_QUERIES, ...PRIORITY_QUERIES, ...sectors.flatMap((s) => (s.query ? [s.query] : []))];
+  const all = roundRobin(await gather(queries, opts.backfill ? BACKFILL_DAYS : NEWS_DAYS, !opts.backfill));
   const unique = all.filter((r, i) => all.findIndex((x) => x.url === r.url) === i);
-  const seen = new Set((await db.eventSeen.findMany({ where: { url: { in: unique.map((u) => u.url) } }, select: { url: true } })).map((s) => s.url));
+  const seen = opts.backfill ? new Set<string>() : new Set((await db.eventSeen.findMany({ where: { url: { in: unique.map((u) => u.url) } }, select: { url: true } })).map((s) => s.url));
   const fresh = unique.filter((u) => !seen.has(u.url));
   const known = await loadKnown();
   const tracked = known.map((k) => ({ name: k.name, startDate: asISO(k.startDate) }));
@@ -299,6 +308,15 @@ const saveLastScan = async (now: Date, r: { items: number; judged: number; added
   await db.appSetting.upsert({ where: { key: LAST_SCAN }, create: { key: LAST_SCAN, value }, update: { value } });
 };
 
+/** Once, after the 2026-12-05 fix: priority searches over the last 45 days, judged again under the new rules. */
+async function priorityBackfill(now: Date): Promise<void> {
+  if (!aiConfigured || (await db.appSetting.findUnique({ where: { key: BACKFILL } }))) return;
+  const r = await scanEvents({ backfill: true });
+  if (!r.judged || !(await claim(BACKFILL))) return; // nothing judged (AI or news down): try again at the next tick
+  await saveLastScan(now, r);
+  console.log(`[events] priority backfill: ${r.items} links, ${r.judged} judged, ${r.added} added`);
+}
+
 /** Once: fills the list from the listing sites straight away. No message: the group hears 10 days before each event. */
 async function firstListingRead(now: Date): Promise<void> {
   if (!aiConfigured || (await db.appSetting.findUnique({ where: { key: LISTINGS_READ } }))) return;
@@ -313,8 +331,16 @@ export async function eventsTick(now = new Date()): Promise<void> {
   await db.eventSector.createMany({ data: STARTER_SECTORS.map((s) => ({ ...s, priority: PRIORITY_SECTORS.has(s.name) })), skipDuplicates: true }); // a switched-off sector stays off
   // Once: sectors with no VC money behind them are switched off. The team can switch them back on.
   if (await claim("events:no-vc-traction:v1")) await db.eventSector.updateMany({ where: { name: { in: [...NO_VC_TRACTION] } }, data: { enabled: false } });
+  // Once (2026-12-05): new defence and space keywords and searches reach the live sector rows.
+  if (await claim("events:sector-update:v2")) {
+    for (const row of await db.eventSector.findMany()) {
+      const upd = updatedSector(row);
+      if (upd) await db.eventSector.update({ where: { name: row.name }, data: upd });
+    }
+  }
   await fundingTick(now, claim);
   await firstListingRead(now);
+  await priorityBackfill(now);
   await weeklyScan(now);
   const soon = await sendSoonAlerts(now);
   if (soon) console.log(`[events] ${soon} coming-up messages sent`);
