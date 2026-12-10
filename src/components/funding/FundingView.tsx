@@ -12,11 +12,12 @@ import {
   updateFundingDeal,
   type FundingView as Data,
 } from "@/actions/funding";
-import { fmtDate } from "@/lib/domain/dates";
+import { fmtDate, todayISO } from "@/lib/domain/dates";
 import { FILED_ROUND } from "@/lib/domain/formD";
-import { change, DEAL_KINDS, INR_PER_USD, linkPieces, money, periodRange, periodStats, sectorInfo, shortDate, type FundingDealItem, type PeriodStats, type SectorStat } from "@/lib/domain/funding";
+import { change, DEAL_KINDS, INR_PER_USD, linkPieces, money, periodStats, sectorInfo, shortDate, type FundingDealItem, type PeriodStats, type SectorStat } from "@/lib/domain/funding";
 import { echoLine, largestThemes, radarTiles, SIGNAL_LABEL, themeMomentum, type ThemeRow } from "@/lib/domain/fundingRadar";
 import { BUSINESS_MODELS, INDIA_PULL_LABEL, isOtherSub, LEGACY_SECTORS, SORT_LABELS, sortRounds, subKey, type IndiaPull, type Region, type SortMode } from "@/lib/domain/fundingTaxonomy";
+import { customKey, customProblem, dayLabel, DEFAULT_RANGE, QUICK_RANGES } from "@/lib/domain/fundingRange";
 import { useToast } from "../ui/toast";
 
 /** A share of the money: "<1%" rather than "0%" for a small one. */
@@ -102,7 +103,7 @@ function PullBadge({ p }: { p: string | null }) {
 function Kpis({ s, data, filed }: { s: PeriodStats; data: Data; filed: FundingDealItem[] }) {
   const prev = data.prev;
   // "on Sep": short enough for a phone's two-column cards.
-  const vs = prev ? (data.period.kind === "MONTH" ? `on ${prev.label.slice(0, 3)}` : "on prior week") : "";
+  const vs = prev ? (data.period.kind === "MONTH" ? `on ${prev.label.slice(0, 3)}` : data.period.kind === "RANGE" ? `on ${prev.label}` : "on prior week") : "";
   const top = s.sectors.find((x) => x.amount > 0);
   const filedVisible = filed.filter((d) => !d.hidden && d.kind === "EQUITY");
   return (
@@ -167,6 +168,13 @@ function Kpis({ s, data, filed }: { s: PeriodStats; data: Data; filed: FundingDe
 const writerName = (model: string | null) => (model ? model.replace(/^[^/]+\//, "").replace(/^claude-/, "Claude ").replace(/-(\d)/g, " $1").replace(/\b(opus|sonnet|haiku)\b/, (m) => m[0].toUpperCase() + m.slice(1)) : "AI");
 
 function Column({ data, count, urlFor }: { data: Data; count: number; urlFor: (n: string) => string | null }) {
+  // A range has no column: it is written for each month and week (SPEC §15.16.2).
+  if (data.period.kind === "RANGE")
+    return (
+      <section className="fd-card fd-column-empty">
+        <p>The column is written for each month and week. Pick a month or week above to read it.</p>
+      </section>
+    );
   const { column: c, week: w } = data;
   const by = (
     <div className="fd-by">
@@ -269,7 +277,7 @@ function Column({ data, count, urlFor }: { data: Data; count: number; urlFor: (n
 
 function Radar({ rows, data, looks, onPick }: { rows: ThemeRow[]; data: Data; looks: Looks; onPick: (sector: string, sub: string) => void }) {
   const tiles = data.historyEnough ? radarTiles(rows) : largestThemes(rows);
-  const unit = data.period.kind === "MONTH" ? "months" : "weeks";
+  const unit = data.period.kind === "MONTH" ? "months" : data.period.kind === "RANGE" ? "periods of the same length" : "weeks";
   const change = (c: number | null) => (c == null ? "new this period" : `${c >= 0 ? "+" : "−"}${Math.abs(Math.round(c))}% on the ${unit} before`);
   return (
     <section className="fd-radar" aria-label="Theme radar">
@@ -949,11 +957,14 @@ function SectorPanel({
   );
 }
 
-/** Funding tab (SPEC §15.16, §15.16.1): India or the US for a month or a week, the radar, the column, sectors and rounds. */
-export function FundingView({ region, setRegion }: { region: Region; setRegion: (r: Region) => void }) {
+/**
+ * Funding tab (SPEC §15.16, §15.16.1, §15.16.2): India or the US for a range (Last 3 months by default), a month or a
+ * week; the radar, the column, sectors and rounds. The period lives with the parent, which keeps it in the URL.
+ */
+export function FundingView({ region, setRegion, period, setPeriod }: { region: Region; setRegion: (r: Region) => void; period: string | null; setPeriod: (p: string | null) => void }) {
   const toast = useToast();
   const [data, setData] = useState<Data | null>(null);
-  const [period, setPeriod] = useState<string | null>(null);
+  const [custom, setCustom] = useState<{ from: string; to: string; problem: string | null } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [openSub, setOpenSub] = useState<string | null>(null);
   const [mode, setMode] = useState<"sector" | "sub">("sector");
@@ -983,7 +994,7 @@ export function FundingView({ region, setRegion }: { region: Region; setRegion: 
   const stats = useMemo(() => (data ? periodStats(data.deals, looks) : null), [data, looks]);
   const themes = useMemo(() => {
     if (!data) return [];
-    const end = new Date(Date.parse(periodRange(data.period.key)[1] + "T00:00:00Z") - 86_400_000).toISOString().slice(0, 10);
+    const end = new Date(Date.parse(data.range[1] + "T00:00:00Z") - 86_400_000).toISOString().slice(0, 10);
     return themeMomentum(data.deals, data.history, data.firstSeen, end);
   }, [data]);
   const urlFor = useMemo(() => {
@@ -1044,6 +1055,20 @@ export function FundingView({ region, setRegion }: { region: Region; setRegion: 
     setOpen(sector);
     setOpenSub(sub);
   };
+  const pick = (key: string) => {
+    setOpen(null);
+    setOpenSub(null);
+    setCustom(null);
+    setPeriod(key);
+  };
+  // Custom dates (SPEC §15.16.2): a bad pair keeps the period on screen and says why.
+  const showCustom = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!custom) return;
+    const problem = customProblem(custom.from, custom.to, todayISO());
+    if (problem) setCustom({ ...custom, problem });
+    else pick(customKey(custom.from, custom.to));
+  };
   const toggleRegion = () => {
     const next: Region = region === "US" ? "IN" : "US";
     setOpen(null);
@@ -1082,17 +1107,26 @@ export function FundingView({ region, setRegion }: { region: Region; setRegion: 
               {data.period.kind === "MONTH" ? "Letter (PDF)" : "Note (PDF)"}
             </a>
           )}
+          {QUICK_RANGES.map((r) => (
+            <button key={r.key} type="button" className={`fd-chip${data.period.key === r.key ? " on" : ""}`} aria-pressed={data.period.key === r.key} onClick={() => pick(r.key)}>
+              {r.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`fd-chip${custom || (data.period.kind === "RANGE" && data.period.key.includes("..")) ? " on" : ""}`}
+            aria-expanded={!!custom}
+            onClick={() => setCustom(custom ? null : { from: data.range[0], to: todayISO() < data.range[1] ? todayISO() : data.range[1], problem: null })}
+          >
+            {data.period.kind === "RANGE" && data.period.key.includes("..") ? data.period.label : "Custom"}
+          </button>
           {months.slice(0, 4).map((p) => (
             <button
               key={p.key}
               type="button"
               className={`fd-chip${data.period.key === p.key ? " on" : ""}`}
               aria-pressed={data.period.key === p.key}
-              onClick={() => {
-                setOpen(null);
-                setOpenSub(null);
-                setPeriod(p.key);
-              }}
+              onClick={() => pick(p.key)}
             >
               {p.label}
               {p.key === months[0].key ? " so far" : ""}
@@ -1102,11 +1136,7 @@ export function FundingView({ region, setRegion }: { region: Region; setRegion: 
             className={`sel fd-week-sel${data.period.kind === "WEEK" ? " on" : ""}`}
             aria-label="Week"
             value={data.period.kind === "WEEK" ? data.period.key : ""}
-            onChange={(e) => {
-              setOpen(null);
-              setOpenSub(null);
-              setPeriod(e.target.value || months[1]?.key || months[0].key);
-            }}
+            onChange={(e) => pick(e.target.value || DEFAULT_RANGE)}
           >
             <option value="">By week…</option>
             {weeks.map((w) => (
@@ -1120,9 +1150,33 @@ export function FundingView({ region, setRegion }: { region: Region; setRegion: 
         </div>
       </div>
 
+      {custom && (
+        <form className="fd-custom" onSubmit={showCustom} aria-label="Custom dates">
+          <label className="field">
+            <span className="lbl">From</span>
+            <input className="inp" type="date" required max={todayISO()} value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value, problem: null })} />
+          </label>
+          <label className="field">
+            <span className="lbl">To</span>
+            <input className="inp" type="date" required max={todayISO()} value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value, problem: null })} />
+          </label>
+          <button className="btn primary" type="submit">
+            Show
+          </button>
+          {custom.problem && (
+            <span className="fd-warn" role="alert">
+              {custom.problem}
+            </span>
+          )}
+        </form>
+      )}
+      {data.dataFrom && data.range[0] < data.dataFrom && (
+        <p className="fd-mm fd-data-from">Data from {dayLabel(data.dataFrom)}: earlier rounds aren&apos;t in the tracker.</p>
+      )}
+
       {stats.count === 0 && !data.column ? (
         <div className="fd-card fd-column-empty">
-          <h2 className="fd-empty-h">No rounds read yet for {data.period.kind === "MONTH" ? data.period.label : `the week of ${data.period.label}`}</h2>
+          <h2 className="fd-empty-h">No rounds read yet for {data.period.kind === "MONTH" ? data.period.label : data.period.kind === "RANGE" ? "this period" : `the week of ${data.period.label}`}</h2>
           <p>{data.since ? "Rounds appear here as the news reports them. The news is read twice a day." : us ? "The first read of US news and filings is under way. Rounds for the last 3 months appear over the next few hours." : "The first read of the news is under way. Rounds for the last two months appear within the hour."}</p>
         </div>
       ) : (
@@ -1156,7 +1210,7 @@ export function FundingView({ region, setRegion }: { region: Region; setRegion: 
               </button>
             </div>
           </div>
-          <Changes data={data} act={act} />
+          {data.period.kind !== "RANGE" && <Changes data={data} act={act} />}
           {mode === "sector" ? (
             <>
               <span className="fd-mm">Ranked by money raised. Select a sector for {data.column ? "the editor's take and " : ""}every round, grouped by sub-sector.</span>

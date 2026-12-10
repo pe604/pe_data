@@ -1,10 +1,11 @@
 "use server";
 
-// Funding tracker. SPEC §15.16, §15.16.1.
+// Funding tracker. SPEC §15.16, §15.16.1, §15.16.2.
 import { z } from "zod";
 import { currentUser, requireFundingViewer, requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { DEAL_KINDS, fundingKey, stageFor } from "@/lib/domain/funding";
+import { fundingPeriodZ } from "@/lib/domain/fundingRange";
 import { activeSectors, BUSINESS_MODELS, liveSubs, otherSub, REGIONS, subKey } from "@/lib/domain/fundingTaxonomy";
 import { applyProposal, dismissProposal, loadTaxonomy, lockItem, mergeSubSectors, renameSubSector, settleSuggestion } from "@/lib/funding/taxonomy";
 import { buildView, type FundingView } from "@/lib/funding/view";
@@ -12,7 +13,8 @@ import { run, UserError } from "@/lib/server/action";
 
 export type { FundingPeriod, FundingView } from "@/lib/funding/view";
 
-const PERIOD = z.string().regex(/^\d{4}-(\d{2}|W\d{2})$/);
+// A month, a week, or a range (SPEC §15.16.2).
+const PERIOD = fundingPeriodZ;
 const REGION = z.enum(REGIONS);
 const ID = z.string().min(1).max(40);
 
