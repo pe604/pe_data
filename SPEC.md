@@ -803,6 +803,17 @@ Rules for every company, applied by code after the model maps an Excel MIS (`src
 - **No "mixed files" issue (2026-12-09).** A period whose lines come from different files is not an issue (a later MIS keeping its own lines does that on purpose); open ones are resolved on the next settle.
 - **Reading profile** (AppSetting `numbers:reading-profile:<company>`, `readingProfileZ`; company details stay in the database): the only sheets to read (ignored for a workbook that has none of them), sheets to skip, copy sheets, columns to skip, a sheet's unit (marked `over` where the sheet's printed unit is wrong for its cells: Theater's balance sheet is titled "₹ in Lakhs" over rupee figures), a sheet that is another entity ("Standalone"), rows to drop (label pattern, on a sheet, unless a pattern), the P&L sheet, the headline row, basis labels written on P&L rows ("MIS basis", "100% of SPVs", "Ind AS"/"IGAAP"), and the revenue split and KPIs to keep (told to the model). Set for Kimbal, Mokobara, XYXX, Theater, Insolare and Kind Energies from Part C of the plan.
 
+### 15.20 One EBITDA, and the page's rules for blanks (the team, 2026-12-10)
+
+- **One headline series (D1).** The tile, the chip under the EBITDA chart ("x · EBITDA margin y% · Q2 FY27"), the chart, Compare's first view and the P&L's EBITDA cell read the same one EBITDA series, and the chip's margin is that EBITDA over the headline revenue's figure for the same period. The series is `headlineLines` (domain/headline.ts): the P&L's own headline rows where the page has a spec P&L, else the standard lines. A unit test holds tile = chip = P&L cell.
+- **The name is "EBITDA".** A worked-out EBITDA, and a spec row, show "EBITDA"; the basis ("worked out from the statement", "Excl. other income; Ind AS 116") is the row's `note` (spec row, at most 160 characters), shown as the row's tooltip. Stored data is not renamed by the app.
+- **n.m.** A growth shows "n.m." where the earlier period is zero or negative, or the change is beyond 500%; a margin where it is beyond 200% either way, or the revenue under ₹0.5 Cr. Charts leave such a point out.
+- **Columns and rows.** A column with no figure in any row is not shown; the quarterly view starts at the first quarter with revenue; a row empty in every period (P&L, balance sheet, KPIs) is not shown.
+- **Annual-only companies (D7).** Where no quarter has a figure, the key figures are the latest year's, labelled with it ("FY26").
+- **Old balances (D8).** A balance tile whose period is two or more quarters before the P&L tile's is amber and says "n quarters old".
+- **Business KPIs.** The table lists the plan's KPIs and the proved breakdowns; the other raw lines are not listed, behind the count "N raw lines hidden" (nothing is deleted).
+- **Derived figures.** A figure the rules allow to be derived (Q4 = audited year − Q1 − Q2 − Q3, all on the same basis and entity; a quarter = a year-to-date difference) is a value with source `DERIVED`, held by settle like a typed one, labelled "Derived", marked in the cell, with a tooltip naming how and the files it came from. The provenance sits on the figure: `MisValue.derivation` (JSON, nullable; migration `20261210100000_misvalue_derivation`) = { method, inputFiles } (`derivationZ`; file ids, the tooltip resolves names; null for every other source), and the tooltip reads "Derived: FY26 (Annual report FY26.pdf) − Q1 + Q2 + Q3 (MIS Sep 2026.xlsx, …)". Allowed only when every input shares basis and entity; never an estimate.
+
 ## 16. Non-goals (for now)
 
 - Email ingestion

@@ -1430,6 +1430,11 @@ table.grid{min-width:1240px}
 .np-key .np-label{font-weight:600}
 .np-margin th,.np-margin td{font-style:italic;color:var(--muted);font-size:12.5px}
 .np-derived{color:var(--muted);font-style:italic}
+.np-dv{margin-left:3px;font-size:10px;font-style:normal;font-weight:600;color:var(--gold);vertical-align:super}
+.mf-derived{font-style:italic;text-decoration:underline dotted}
+.nb-chg.nm{color:var(--muted)}
+.kf-tile.stale .kf-p,.kf-old{color:var(--amber, var(--gold))}
+.kf-tile.stale{border-color:var(--amber, var(--gold))}
 .np-group th{position:sticky;left:0;text-align:left;background:var(--surface-2);font-family:var(--display);font-weight:500;color:var(--ink);font-size:13px}
 .np-toggle{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left}
 .np-toggle span{display:inline-block;width:14px;color:var(--green);font-weight:700}

@@ -22,6 +22,7 @@ import {
   sameNameTwin,
   apartBy,
   SPLIT_AT,
+  HELD_SOURCES,
   placeRow,
   sourceOfFile,
   stdByCode,
@@ -483,7 +484,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
     const left = ytdOut.get(k);
     const rs = toRs(k).filter((r) => !left?.has(r.fileId));
     const current = valueAt.get(k);
-    const held = current && (current.pinned || current.source === "MANUAL" || current.source === "IMPORT");
+    const held = current && (current.pinned || HELD_SOURCES.includes(current.source));
     const g = groupOf(k);
     const code = blockLineOf.get(lineId)?.std;
     const fit = g ? tieChoice(rs, code, new Map([...(othersOf.get(g) ?? [])].filter(([c]) => c !== code))) : null;

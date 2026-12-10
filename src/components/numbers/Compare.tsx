@@ -4,6 +4,7 @@
 // the periods on view, on one axis: as they are when their units match, indexed to 100 at the first common period when
 // they differ. Below, every line as a metric: what it is, its unit, flow / balance / ratio, and what it is part of.
 import { useMemo, useState } from "react";
+import type { Headline } from "@/lib/domain/headline";
 import type { LinkItem } from "@/lib/domain/lineLinks";
 import { compareSeries, compareUnitKey, metricCatalog, METRIC_WHATS, ratioSeries, type Metric } from "@/lib/domain/metrics";
 import { periodLabel } from "@/lib/domain/misHistory";
@@ -30,7 +31,9 @@ function fmtIn(v: number | null, unit: string): string {
   return neg ? `(${s})` : s;
 }
 
-export function Compare({ lines, links, periods }: { lines: StatementLine[]; links: readonly LinkItem[]; periods: string[] }) {
+export function Compare({ lines: given, links, periods, headline }: { lines: StatementLine[]; links: readonly LinkItem[]; periods: string[]; headline?: Headline }) {
+  // The one revenue and EBITDA the tiles and the P&L read are on the list too (SPEC §15.20).
+  const lines = useMemo(() => [...[headline?.revenue, headline?.ebitda].filter((l): l is StatementLine => !!l && !given.some((g) => g.id === l.id)), ...given], [given, headline]);
   const catalog = useMemo(() => metricCatalog(lines, links), [lines, links]);
   const byId = useMemo(() => new Map(lines.map((l) => [l.id, l])), [lines]);
   const usable = useMemo(() => catalog.filter((m) => periods.some((p) => { const l = byId.get(m.id); return !!l && figure(l, p) !== null; })), [catalog, byId, periods]);
@@ -38,11 +41,16 @@ export function Compare({ lines, links, periods }: { lines: StatementLine[]; lin
   const first = useMemo<Chosen[]>(() => {
     const out: Chosen[] = [];
     for (const w of ["Revenue", "EBITDA", "Marketing"] as const) {
+      const hid = w === "Revenue" ? headline?.revenue?.id : w === "EBITDA" ? headline?.ebitda?.id : undefined;
+      if (hid && byId.has(hid)) {
+        out.push({ kind: "line", id: hid });
+        continue;
+      }
       const m = usable.find((x) => x.what === w && byId.get(x.id)?.std) ?? usable.find((x) => x.what === w);
       if (m) out.push({ kind: "line", id: m.id });
     }
     return out;
-  }, [usable, byId]);
+  }, [usable, byId, headline]);
   const [picked, setPicked] = useState<Chosen[] | null>(null);
   const chosen = (picked ?? first).filter((p) => (p.kind === "line" ? byId.has(p.id) : byId.has(p.num) && byId.has(p.den)));
   const [q, setQ] = useState("");

@@ -887,10 +887,12 @@ model MisValue {
   line         MisLine  @relation(fields: [lineId], references: [id], onDelete: Cascade)
   period       String
   value        Decimal  @db.Decimal(24, 6)
-  /// MIS, RESULT (read off a result image), STATEMENT (financial statements), MANUAL, IMPORT
+  /// MIS, RESULT (read off a result image), STATEMENT (financial statements), MANUAL, IMPORT, DERIVED (SPEC §15.20)
   source       String
   sourceFileId String?
   sourceFile   File?    @relation(fields: [sourceFileId], references: [id], onDelete: SetNull)
+  /// DERIVED only: { method: "FY26 − Q1 + Q2 + Q3", inputFiles: [file ids] } (derivationZ); null otherwise
+  derivation   Json?
   /// True once an analyst picked this value in a data issue: later reads don't replace it (SPEC §15.17)
   pinned       Boolean  @default(false)
   updatedById  String

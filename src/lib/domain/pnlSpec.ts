@@ -9,6 +9,7 @@ import type { MisLayout, MisLayoutRow } from "./misLayout";
 import { quarterKey } from "./resultCalc";
 import { matches, type ReadingProfile } from "./readRules";
 import { comparePeriods } from "./misHistory";
+import { marginPct } from "./numbersRules";
 
 const idZ = z.string().min(1).max(60);
 
@@ -27,6 +28,8 @@ export interface PnlSpecRow {
   ratio?: { num: string; den: string } | null;
   /** Bold: a subtotal the eye follows */
   key?: boolean;
+  /** The row's basis, shown as its tooltip ("Excl. other income; Ind AS 116"), at most 160 characters (SPEC §15.20) */
+  note?: string;
   /** Shown under it when opened (+) */
   children?: PnlSpecRow[];
   /** Shown under it when opened, behind an "Other breakdowns" row */
@@ -41,6 +44,7 @@ const rowZ: z.ZodType<PnlSpecRow> = z.lazy(() =>
     sum: z.array(z.object({ id: idZ, sign: z.union([z.literal(1), z.literal(-1)]) })).min(1).max(12).nullable().optional(),
     ratio: z.object({ num: idZ, den: idZ }).nullable().optional(),
     key: z.boolean().optional(),
+    note: z.string().trim().min(1).max(160).optional(),
     children: z.array(rowZ).max(60).optional(),
     other: z.array(rowZ).max(10).optional(),
   }),
@@ -156,6 +160,16 @@ export function marginFallbacks(spec: PnlSpec, byRow: ReadonlyMap<string, PnlSpe
   return out;
 }
 
+/** "nm" where a ratio's figure means nothing (SPEC §15.20): its denominator a money row under ₹0.5 Cr, or the ratio beyond 200%. */
+function marginOver(num: string, den: string, period: string, byRow: ReadonlyMap<string, PnlSpecRow>, byLine: ReadonlyMap<string, StatementLine>): "nm" | null {
+  const d = byRow.get(den);
+  const money = !!d && (d.line ? byLine.get(d.line)?.unit === "INR_CR" : !!d.sum);
+  if (!money) return null;
+  const n = specValue(num, period, byRow, byLine);
+  const x = specValue(den, period, byRow, byLine);
+  return marginPct(n?.value, x?.value) === "nm" ? "nm" : null;
+}
+
 /** The spec as table rows for the periods on view: main rows on view, the rest under their row's +. */
 export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], periods: readonly string[], issues: ReadonlySet<string>, ttm = false): TableRow[] {
   const byRow = new Map(specRows(spec.rows).map((r) => [r.id, r]));
@@ -186,9 +200,14 @@ export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], pe
       children: [...kids.map((k) => k.id), ...(other.length ? [otherId] : [])],
       parent,
       group: "",
+      ...(r.note ? { note: r.note } : {}),
       cells: periods.map((p) => {
         const f = specValue(r.id, p, byRow, byLine) ?? worked(r.id, p);
-        return f ?{ value: f.value, how: f.how, issue: !!line && issues.has(`${line.id}|${p}`) } : { value: null, how: null, issue: false };
+        if (!f) return { value: null, how: null, issue: false };
+        // A margin or rate over a money row: n.m. where it means nothing (SPEC §15.20).
+        const m = r.ratio ? marginOver(r.ratio.num, r.ratio.den, p, byRow, byLine) : null;
+        if (m === "nm") return { value: null, how: f.how, issue: false, nm: true };
+        return { value: f.value, how: f.how, issue: !!line && issues.has(`${line.id}|${p}`) };
       }),
       ttm: ttm ? specTtm(r.id, periods, byRow, byLine) : null,
       ...(line ? { line: line.id } : {}),

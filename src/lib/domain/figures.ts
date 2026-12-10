@@ -88,7 +88,10 @@ export const READ_SOURCES = ["STATEMENT", "RESULT", "MIS"] as const;
 export type ReadSource = (typeof READ_SOURCES)[number];
 /** Statements win, then result notes, then the MIS (SPEC §15.17, decided 2026-11-30). */
 export const SOURCE_RANK: Record<ReadSource, number> = { STATEMENT: 3, RESULT: 2, MIS: 1 };
-export const SOURCE_LABELS: Record<string, string> = { STATEMENT: "Statements", RESULT: "Result note", MIS: "MIS", MANUAL: "Typed by hand", IMPORT: "Pasted" };
+export const SOURCE_LABELS: Record<string, string> = { STATEMENT: "Statements", RESULT: "Result note", MIS: "MIS", MANUAL: "Typed by hand", IMPORT: "Pasted", DERIVED: "Derived" };
+
+/** Sources settle never replaces by reading: typed by hand, pasted, or derived by a stated rule (SPEC §15.20). */
+export const HELD_SOURCES: readonly string[] = ["MANUAL", "IMPORT", "DERIVED"];
 
 export interface Reading {
   value: number;

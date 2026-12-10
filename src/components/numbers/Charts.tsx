@@ -2,6 +2,8 @@
 
 import { useMemo } from "react";
 import { chartSet, fmtMetric, keyFigures, monthsOf, type ChartDef, type KeyFigure, type Metric, type MetricUnit } from "@/lib/domain/dashPlan";
+import type { Headline } from "@/lib/domain/headline";
+import { staleBalanceNote } from "@/lib/domain/numbersRules";
 import { periodLabel } from "@/lib/domain/misHistory";
 import { startOf, type Grain, type StatementLine } from "@/lib/domain/statements";
 import { Sparkline, SPLIT_COLOURS } from "../charts/charts";
@@ -21,10 +23,10 @@ const axisFor = (unit: MetricUnit) => (v: number) => {
   return unit === "PCT" ? `${s}%` : unit === "TIMES" ? `${s}x` : s;
 };
 
-function Change({ c, vs }: { c: { text: string; up: boolean } | null; vs: string }) {
+function Change({ c, vs }: { c: { text: string; up: boolean; nm?: boolean } | null; vs: string }) {
   if (!c) return null;
   return (
-    <span className={"nb-chg" + (c.up ? " up" : " down")}>
+    <span className={"nb-chg" + (c.nm ? " nm" : c.up ? " up" : " down")}>
       {c.text} <span className="muted">{vs}</span>
     </span>
   );
@@ -39,20 +41,29 @@ export function KeyFigures({
   grain,
   kpis,
   headline,
+  years,
 }: {
   lines: StatementLine[];
   periods: string[];
   grain: Grain;
   kpis: Metric[];
   /** The P&L's own net revenue and headline EBITDA rows, as lines */
-  headline?: { revenue?: StatementLine; ebitda?: StatementLine };
+  headline?: Headline;
+  /** The years the company has: the tiles fall back to the latest one where no quarter has a figure (SPEC §15.20) */
+  years?: string[];
 }) {
-  const figs: KeyFigure[] = useMemo(() => keyFigures(lines, periods, grain, kpis, headline), [lines, periods, grain, kpis, headline]);
+  const figs: KeyFigure[] = useMemo(() => {
+    const f = keyFigures(lines, periods, grain, kpis, headline);
+    if (f.length || grain === "Y" || !years?.length) return f;
+    return keyFigures(lines, years, "Y", [], headline);
+  }, [lines, periods, grain, kpis, headline, years]);
   if (!figs.length) return <p className="muted">No figures in this range.</p>;
   return (
     <div className="kf" role="group" aria-label="Key figures">
-      {figs.map((f) => (
-        <div key={f.id} className="kf-tile">
+      {figs.map((f) => {
+        const old = f.last ? staleBalanceNote(f.last.period, f.period) : null;
+        return (
+        <div key={f.id} className={"kf-tile" + (old ? " stale" : "")}>
           <span className="kf-lab">{f.label}</span>
           <strong className="kf-v">
             {f.value === null ? (
@@ -69,6 +80,7 @@ export function KeyFigures({
             <span className="kf-p">
               {periodLabel(f.last.period)}: {fmtMetric(f.last.value, f.unit)}
               {f.unit === "INR_CR" ? " Cr" : f.unitLabel ? ` ${f.unitLabel}` : ""}
+              {old && <span className="kf-old"> · {old}</span>}
             </span>
           )}
           <span className="kf-foot">
@@ -80,7 +92,8 @@ export function KeyFigures({
           </span>
           <span className="kf-p">{periodLabel(f.period)}</span>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -91,15 +104,18 @@ export function NumbersCharts({
   periods,
   grain,
   kpis,
+  headline,
   onDrill,
 }: {
   lines: StatementLine[];
   periods: string[];
   grain: Grain;
   kpis: Metric[];
+  /** The one revenue and EBITDA the tiles and the P&L read (SPEC §15.20) */
+  headline?: Headline;
   onDrill: (range: { from: string; to: string }) => void;
 }) {
-  const defs = useMemo(() => chartSet(lines, periods, kpis), [lines, periods, kpis]);
+  const defs = useMemo(() => chartSet(lines, periods, kpis, headline), [lines, periods, kpis, headline]);
   const headers = useMemo(() => periods.map(periodLabel), [periods]);
   if (!defs.length) return <p className="muted">No figures to chart in this range.</p>;
   const pick =
@@ -134,7 +150,7 @@ export function NumbersCharts({
 
 function latestOf(s: { values: (number | null)[] } | undefined, headers: string[]) {
   if (!s) return null;
-  for (let i = s.values.length - 1; i >= 0; i--) if (s.values[i] !== null) return { v: s.values[i] as number, at: headers[i] ?? "" };
+  for (let i = s.values.length - 1; i >= 0; i--) if (s.values[i] !== null) return { v: s.values[i] as number, at: headers[i] ?? "", i };
   return null;
 }
 
@@ -170,7 +186,9 @@ function ChartCard({ d: full, headers: allHeaders, onPick: pickAll }: { d: Chart
     const top: Series[] = d.top.map((s, k) => ({ ...s, colour: d.stacked ? colourAt(k) : PRIMARY }));
     const bottom: Series[] = d.bottom.map((s) => ({ ...s, colour: PERCENT }));
     const last = d.stacked ? null : latestOf(d.top[0], headers);
-    const lastPct = latestOf(d.bottom[0], headers);
+    // The chip's margin is the margin of the period its figure is for (never an earlier period's).
+    const pctAt = last ? d.bottom[0]?.values[last.i] : null;
+    const lastPct = pctAt !== null && pctAt !== undefined ? { v: pctAt } : null;
     return (
       <figure className="cg-card">
         <figcaption>
