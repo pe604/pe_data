@@ -1,0 +1,653 @@
+// The balance sheet as Screener sets it out (SPEC §15.17, 2026-12-11): period-end columns (each March year-end, then
+// the latest balance sheet after it), ten rows (equity capital, reserves, borrowings, other liabilities, total
+// liabilities, fixed assets, CWIP, investments, other assets, total assets), a "+" under four of them opening to their
+// parts and the file's lines, a proof per column (total liabilities = total assets, never plugged) and a memo block
+// below (net worth, total debt, cash & bank, net debt, net working capital) that the balance tiles can read.
+// Which bucket each file line belongs to is proposed here (classifyBsLine) and stored once per company (BsSetting), so
+// it is stable and can be corrected. Pure and client-safe; unit-tested in tests/unit/balanceSheet.test.ts.
+import { z } from "zod";
+import { lineKey } from "./misHistory";
+import { endMonth, figure, tabOf, type Cell, type StatementLine, type TableRow } from "./statements";
+
+/** The parts a line can add to (Screener's rows and what their "+" opens). */
+export const BS_PARTS = [
+  "equity_capital",
+  "reserves",
+  "lt_borrowings",
+  "st_borrowings",
+  "lease",
+  "other_borrowings",
+  "payables",
+  "advances",
+  "provisions",
+  "nci",
+  "other_liabilities",
+  "gross_block",
+  "acc_dep",
+  "net_block",
+  "cwip",
+  "investments",
+  "inventory",
+  "receivables",
+  "cash",
+  "loans_advances",
+  "other_assets",
+] as const;
+export type BsPart = (typeof BS_PARTS)[number];
+
+/**
+ * The file's own totals: never added, only a cross-check (and the figure of their row where no line under it has one).
+ * subtotal: a total the table has no row for (current assets, net working capital); skip: not part of the balance sheet.
+ */
+export const BS_TOTALS = ["total_net_worth", "total_debt", "total_liabilities", "total_assets", "subtotal", "skip"] as const;
+export type BsTotal = (typeof BS_TOTALS)[number];
+export type BsCode = BsPart | BsTotal;
+export const BS_CODES = [...BS_PARTS, ...BS_TOTALS] as const;
+
+/** A stored code: "<code>", or "<part>:fill" for a line that counts only where its part has no other figure that date. */
+export const BS_MAP_VALUES = [...BS_CODES, ...BS_PARTS.map((p) => `${p}:fill` as const)] as const;
+export type BsMapValue = (typeof BS_MAP_VALUES)[number];
+
+/** The balance tiles the memo block can feed (standard line codes). */
+export const BS_TILE_CODES = ["NET_WORTH", "DEBT", "CASH", "NET_DEBT", "RECEIVABLES", "INVENTORY", "PAYABLES", "NWC"] as const;
+export type BsTileCode = (typeof BS_TILE_CODES)[number];
+
+/**
+ * A company's balance sheet setting (AppSetting `numbers:bs-map:<companyId>`): which entity's lines are the group's
+ * balance sheet, each line's bucket, and per balance tile whether it reads the memo block or keeps its own line.
+ */
+export const bsSettingZ = z.object({
+  entity: z.string().max(80),
+  map: z.record(z.string().min(1).max(40), z.enum(BS_MAP_VALUES)),
+  tiles: z.partialRecord(z.enum(BS_TILE_CODES), z.enum(["current", "memo"])).default({}),
+});
+export type BsSetting = z.infer<typeof bsSettingZ>;
+
+export const parseBsCode = (v: BsMapValue): { code: BsCode; fill: boolean } =>
+  v.endsWith(":fill") ? { code: v.slice(0, -5) as BsPart, fill: true } : { code: v as BsCode, fill: false };
+
+// ─── Rows ────────────────────────────────────────────────────────────────────
+
+type RowId = "equity" | "reserves" | "borrowings" | "other_liab" | "fixed" | "cwip" | "investments" | "other_assets";
+interface RowDef {
+  id: RowId;
+  label: string;
+  side: "L" | "A";
+  parts: { part: BsPart; label: string }[];
+  /** The file's total that stands for the row where no line under it has a figure */
+  total: BsTotal | null;
+}
+const ROWS: RowDef[] = [
+  { id: "equity", label: "Equity capital", side: "L", parts: [{ part: "equity_capital", label: "Equity capital" }], total: null },
+  { id: "reserves", label: "Reserves", side: "L", parts: [{ part: "reserves", label: "Reserves" }], total: null },
+  {
+    id: "borrowings",
+    label: "Borrowings",
+    side: "L",
+    parts: [
+      { part: "lt_borrowings", label: "Long-term borrowings" },
+      { part: "st_borrowings", label: "Short-term borrowings" },
+      { part: "lease", label: "Lease liabilities" },
+      { part: "other_borrowings", label: "Other borrowings" },
+    ],
+    total: "total_debt",
+  },
+  {
+    id: "other_liab",
+    label: "Other liabilities",
+    side: "L",
+    parts: [
+      { part: "payables", label: "Trade payables" },
+      { part: "advances", label: "Advances from customers" },
+      { part: "provisions", label: "Provisions" },
+      { part: "nci", label: "Non-controlling interest" },
+      { part: "other_liabilities", label: "Other liability items" },
+    ],
+    total: null,
+  },
+  {
+    id: "fixed",
+    label: "Fixed assets",
+    side: "A",
+    parts: [
+      { part: "gross_block", label: "Gross block" },
+      { part: "acc_dep", label: "Accumulated depreciation" },
+      { part: "net_block", label: "Net block" },
+    ],
+    total: null,
+  },
+  { id: "cwip", label: "CWIP", side: "A", parts: [{ part: "cwip", label: "CWIP" }], total: null },
+  { id: "investments", label: "Investments", side: "A", parts: [{ part: "investments", label: "Investments" }], total: null },
+  {
+    id: "other_assets",
+    label: "Other assets",
+    side: "A",
+    parts: [
+      { part: "inventory", label: "Inventories" },
+      { part: "receivables", label: "Trade receivables" },
+      { part: "cash", label: "Cash & bank" },
+      { part: "loans_advances", label: "Loans & advances" },
+      { part: "other_assets", label: "Other asset items" },
+    ],
+    total: null,
+  },
+];
+const PART_LABEL = new Map(ROWS.flatMap((r) => r.parts.map((p) => [p.part, p.label] as const)));
+export const bsPartLabel = (c: BsCode): string => PART_LABEL.get(c as BsPart) ?? c.replace(/_/g, " ");
+
+// ─── Classifying a line ──────────────────────────────────────────────────────
+
+/** Sections whose lines are not the company's own balance sheet (a subsidiary's AOC-1, facility-wise debt, fund use). */
+const NOT_BS_SECTION = /\baoc\b|subsidiar|associates?\b|joint ventures?|order book|banking limits|bank utili[sz]ations?|debt profile|utili[sz]ation of funds|status of funds|cash ?flow/;
+/** Lines that are not balance sheet figures, wherever they sit (limits, days, order books, assets under management). */
+const NOT_BS_LABEL =
+  /\bdays\b|\blimits?\b|sanction|order ?book|\baum\b|assets under management|^assets in\b|loan book|book size|capacity|utili[sz]ed|available|facility|facilities|outstanding|status of funds|increase|decrease|non fund based|^fund based$|subsidiar|employees|per share|number of|fee based|non fee|assets held/;
+
+/**
+ * The bucket a stored line proposes for the balance sheet: by its standard code where it has one, else its label and
+ * section (as classifyCfLine does for the cash flow). `sure` is false where the line fell to other liability / asset
+ * items, or could not be placed (skip): those are listed for a person. Null = not a balance sheet line at all.
+ * A line outside the balance sheet section (a "Key metrics" repeat of a figure) is proposed as `fill`: it counts only
+ * where its part has no other figure that date, so a figure read twice is not counted twice.
+ */
+export function classifyBsLine(l: Pick<StatementLine, "label" | "std" | "section" | "kind" | "unit">): { value: BsMapValue; sure: boolean } | null {
+  if (l.unit !== "INR_CR" || l.kind !== "STOCK") return null;
+  const tab = tabOf(l);
+  if (tab === "cf" || tab === "pnl") return null;
+  const s = lineKey(l.section);
+  const t = lineKey(l.label);
+  const inBs = tab === "bs";
+  if (NOT_BS_SECTION.test(s) || NOT_BS_LABEL.test(t)) return inBs ? { value: "skip", sure: true } : null;
+  const code = bsCodeOf(t, l.std);
+  if (code) {
+    const fill = !inBs && (BS_PARTS as readonly string[]).includes(code);
+    return { value: fill ? (`${code}:fill` as BsMapValue) : code, sure: true };
+  }
+  if (!inBs) return null;
+  // A balance sheet line no rule knows: to the side its words name, else left out and listed.
+  if (/asset/.test(t)) return { value: "other_assets", sure: false };
+  if (/liabilit/.test(t)) return { value: "other_liabilities", sure: false };
+  return { value: "skip", sure: false };
+}
+
+function bsCodeOf(t: string, std: string | null): BsCode | null {
+  switch (std) {
+    case "NET_WORTH":
+      return "total_net_worth";
+    case "DEBT":
+      return "total_debt";
+    case "NET_DEBT":
+    case "NWC":
+      return "subtotal";
+    case "CASH":
+      return "cash";
+    case "INVENTORY":
+      return "inventory";
+    case "RECEIVABLES":
+      return "receivables";
+    case "PAYABLES":
+      return "payables";
+  }
+  // The file's totals.
+  if (/total (equity|shareholders funds) and liabilit|total liabilities and (equity|shareholders)|total capital and liabilit/.test(t)) return "total_liabilities";
+  if (/^total assets$/.test(t)) return "total_assets";
+  if (/^(total )?net worth$|^total equity$|shareholders? funds|equity attributable/.test(t)) return "total_net_worth";
+  if (/^total (debt|borrowings)$|^gross debt$|total group debt|^total fund based debt$/.test(t)) return "total_debt";
+  if (/^(total )?(current|non current) (assets|liabilities)$|^total liabilit|^net debt|^net working capital|^working capital$|^total non/.test(t)) return "subtotal";
+  // Liabilities and equity.
+  if (/non controlling|minority interest/.test(t)) return "nci";
+  if (/share capital|^equity capital$|paid up/.test(t)) return "equity_capital";
+  if (/reserves|surplus|retained earnings|other equity|securities premium|^net income/.test(t)) return "reserves";
+  if (/lease liabilit/.test(t)) return "lease";
+  // Assets that read like borrowings ("short term loans and advances") first; trade receivables "incl. advances" stay receivables.
+  if (/^trade receivables?\b/.test(t)) return "receivables";
+  if (/loans? (and|&) advances|capital advances?|advances? (to|paid)|prepaid|security deposits?$|^deposits?( asset)?$/.test(t)) return "loans_advances";
+  if (/(long term|non current).*(borrowing|loan|debt)|(borrowings?|loans?|debt) (long term|non current)|term loans?|term debt/.test(t)) return "lt_borrowings";
+  if (/(short term|current).*(borrowing|loan|debt)|(borrowings?|loans?|debt) (short term|current)|working capital (loan|debt|borrowing)|overdraft|\bod\b|cash credit/.test(t)) return "st_borrowings";
+  if (/debentures?|\bncds?\b|vendor financ|loans? from (directors?|promoters?|related)|unsecured (loans?|borrowings?)|secured loans?|inter corporate|^loans$|^borrowings$|commercial paper/.test(t)) return "other_borrowings";
+  if (/advances? (from|received from) customers|customer advances|contract liabilit|advances? received|deferred revenue|unearned/.test(t)) return "advances";
+  if (/provision/.test(t)) return "provisions";
+  if (/payable|creditors/.test(t)) return "payables";
+  if (/other (current |non current |financial )?liabilit|deferred tax liabilit|statutory dues|duties and taxes/.test(t)) return "other_liabilities";
+  // Assets.
+  if (/gross block|gross (fixed assets|carrying)/.test(t)) return "gross_block";
+  if (/accumulated (depreciation|amorti)|less depreciation/.test(t)) return "acc_dep";
+  if (/capital work|\bcwip\b|under development/.test(t)) return "cwip";
+  if (/net block|property plant|tangible assets|intangible|fixed assets|right of use|\brou\b|goodwill|^land$|^buildings?$|plant and machinery|furniture|vehicles|office equipment/.test(t)) return "net_block";
+  if (/investment/.test(t)) return "investments";
+  if (/inventor|stock in trade|^(rm|wip|fg)$|raw materials?|finished goods|work in progress|goods in transit|stores and spares/.test(t)) return "inventory";
+  if (/receivable|debtors|retentions? with/.test(t)) return "receivables";
+  if (/cash|bank balances?|^bank( accounts)?$|fixed deposits?|\bfds?\b|\bfdr\b|bank deposits|lien/.test(t)) return "cash";
+  if (/other (current |non current |financial )?assets|deferred tax assets?|mat credit|\bgst\b|input (tax )?credit|tax assets|unbilled|accrued|contract assets/.test(t)) return "other_assets";
+  return null;
+}
+
+/** The entity whose lines make the group's balance sheet: the main one, unless only a consolidated entity has statements. */
+export function proposeBsEntity(lines: readonly StatementLine[]): string {
+  const stat = (e: string) => lines.some((l) => l.entity === e && classifyBsLine(l) && Object.values(l.sources ?? {}).includes("STATEMENT"));
+  if (stat("")) return "";
+  const cons = [...new Set(lines.map((l) => l.entity))].find((e) => /consolidated/i.test(e) && stat(e));
+  return cons ?? "";
+}
+
+/** The proposed setting for a company: every balance sheet line's bucket; tiles keep their own lines. */
+export function proposeBsSetting(lines: readonly StatementLine[]): { setting: BsSetting; unsure: string[] } {
+  const map: Record<string, BsMapValue> = {};
+  const unsure: string[] = [];
+  for (const l of lines) {
+    const c = classifyBsLine(l);
+    if (!c) continue;
+    map[l.id] = c.value;
+    if (!c.sure) unsure.push(l.id);
+  }
+  return { setting: { entity: proposeBsEntity(lines), map, tiles: {} }, unsure };
+}
+
+// ─── Building the table ──────────────────────────────────────────────────────
+
+export interface BsColumn {
+  /** The month the balance sheet is at, "2026-09" */
+  key: string;
+  label: string;
+}
+export interface BsFlag {
+  key: string;
+  label: string;
+  liabilities: number;
+  assets: number;
+  /** Total liabilities − total assets */
+  gap: number;
+}
+export interface BsCheck {
+  key: string;
+  label: string;
+  /** What the file's total was checked against */
+  what: string;
+  line: string;
+  given: number;
+  ours: number;
+}
+export interface BsMemo {
+  netWorth: number | null;
+  debt: number | null;
+  cash: number | null;
+  netDebt: number | null;
+  nwc: number | null;
+  inventory: number | null;
+  receivables: number | null;
+  payables: number | null;
+}
+/** What one memo figure at one date is made of (for the dry run and the tile check). */
+export interface BsBasis {
+  /** Ids of the lines added */
+  lines: string[];
+  /** The file's total used where no line under it had a figure */
+  total: string | null;
+}
+export interface BalanceSheetTable {
+  entity: string;
+  columns: BsColumn[];
+  rows: TableRow[];
+  memo: TableRow[];
+  flags: BsFlag[];
+  checks: BsCheck[];
+  /** Every month-end with a mapped figure, oldest first (the tiles' series reach every one of them) */
+  dates: string[];
+  memoAt: (date: string) => BsMemo;
+  basisAt: (date: string, what: "netWorth" | "debt" | "cash" | "inventory" | "receivables" | "payables") => BsBasis;
+}
+
+/** The most a proof may be out by (rounding, ₹ Cr). */
+export const BS_TIE = 0.01;
+
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const bsColumnLabel = (m: string) => `${MON[Number(m.slice(5, 7)) - 1] ?? m.slice(5, 7)} ${m.slice(0, 4)}`;
+
+const sum = (vs: (number | null)[]): number | null => (vs.some((v) => v !== null) ? vs.reduce<number>((s, v) => s + (v ?? 0), 0) : null);
+
+/**
+ * Within one part at one date: figures that are a breakdown of another figure there (raw materials + WIP + finished
+ * goods = inventory; lien-marked + free = cash) are not added again, nor is a figure given twice. Returns the ids kept.
+ */
+export function dropBreakdowns(items: readonly { id: string; v: number }[]): Set<string> {
+  const keep = new Set(items.map((x) => x.id));
+  const live = () => items.filter((x) => keep.has(x.id) && Math.abs(x.v) > 0.005);
+  // The same figure twice: the first stays.
+  const seen: number[] = [];
+  for (const x of live()) {
+    if (seen.some((v) => Math.abs(v - x.v) <= 0.005)) keep.delete(x.id);
+    else seen.push(x.v);
+  }
+  // A figure that is the sum of two or more others: the others are its breakdown (largest totals first).
+  for (const big of [...live()].sort((a, b) => Math.abs(b.v) - Math.abs(a.v))) {
+    if (!keep.has(big.id)) continue;
+    const rest = live().filter((x) => x.id !== big.id);
+    if (rest.length < 2 || rest.length > 12) continue;
+    let best: number | null = null;
+    for (let mask = 1; mask < 1 << rest.length; mask++) {
+      const n = popcount(mask);
+      if (n < 2) continue;
+      let s = 0;
+      for (let i = 0; i < rest.length; i++) if (mask & (1 << i)) s += rest[i]?.v ?? 0;
+      if (Math.abs(s - big.v) <= 0.01 * n + 0.005 && (best === null || n > popcount(best))) best = mask;
+    }
+    if (best !== null) rest.forEach((x, i) => best !== null && best & (1 << i) && keep.delete(x.id));
+  }
+  return keep;
+}
+const popcount = (n: number) => {
+  let c = 0;
+  for (let x = n; x; x &= x - 1) c++;
+  return c;
+};
+
+/**
+ * The balance sheet of a company's entity from its lines and stored setting. Null when no column has a balance sheet
+ * (a figure on both sides). `upTo` (YYYY-MM): later dates are projections and left out.
+ */
+export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSetting, opts: { upTo?: string; entity?: string; issues?: ReadonlySet<string> } = {}): BalanceSheetTable | null {
+  const entity = opts.entity ?? setting.entity;
+  const issues = opts.issues ?? new Set<string>();
+  const mapped = all
+    .filter((l) => l.entity === entity && setting.map[l.id])
+    .map((l) => ({ l, ...parseBsCode(setting.map[l.id] as BsMapValue) }))
+    .filter((x) => x.code !== "skip");
+  if (!mapped.length) return null;
+
+  // Every month-end a mapped line has a figure for.
+  const dateSet = new Set<string>();
+  for (const x of mapped) for (const k of Object.keys(x.l.values)) {
+    const m = endMonth(k);
+    if (m && (!opts.upTo || m <= opts.upTo)) dateSet.add(m);
+  }
+  const dates = [...dateSet].sort();
+  const at = (l: StatementLine, d: string) => figure(l, d)?.value ?? null;
+
+  // One part at one date: its lines (a fill line only where nothing else has a figure), less breakdowns.
+  const partCache = new Map<string, { value: number | null; used: string[]; shown: string[] }>();
+  const partAt = (part: BsPart, d: string) => {
+    const ck = `${part}|${d}`;
+    const hit = partCache.get(ck);
+    if (hit) return hit;
+    const members = mapped.filter((x) => x.code === part);
+    const withFig = (xs: typeof members) => xs.map((x) => ({ id: x.l.id, v: at(x.l, d) })).filter((y): y is { id: string; v: number } => y.v !== null);
+    let items = withFig(members.filter((x) => !x.fill));
+    if (!items.length) items = withFig(members.filter((x) => x.fill));
+    const keep = dropBreakdowns(items);
+    const used = items.filter((y) => keep.has(y.id));
+    let value = sum(used.map((y) => y.v));
+    // Accumulated depreciation reduces the block whatever sign the file gives it.
+    if (part === "acc_dep" && value !== null) value = -Math.abs(value);
+    const r = { value, used: used.map((y) => y.id), shown: items.map((y) => y.id) };
+    partCache.set(ck, r);
+    return r;
+  };
+  const totalLine = (code: BsTotal) => mapped.filter((x) => x.code === code);
+  const totalAt = (code: BsTotal, d: string): { v: number; id: string } | null => {
+    for (const x of totalLine(code)) {
+      const v = at(x.l, d);
+      if (v !== null) return { v, id: x.l.id };
+    }
+    return null;
+  };
+  const rowAt = (r: RowDef, d: string): { value: number | null; total: string | null } => {
+    if (r.id === "fixed") {
+      // Net block where the file gives it, else gross block less accumulated depreciation.
+      const net = partAt("net_block", d).value;
+      if (net !== null) return { value: net, total: null };
+      const g = partAt("gross_block", d).value;
+      const a = partAt("acc_dep", d).value;
+      return { value: g !== null ? g + (a ?? 0) : null, total: null };
+    }
+    const v = sum(r.parts.map((p) => partAt(p.part, d).value));
+    if (v !== null || !r.total) return { value: v, total: null };
+    const t = totalAt(r.total, d);
+    return t ? { value: t.v, total: t.id } : { value: null, total: null };
+  };
+  const rowDef = (id: RowId) => ROWS.find((r) => r.id === id) as RowDef;
+  /**
+   * Net worth: equity capital + reserves where the file gives both; else the file's net worth where it gives one (a
+   * share capital line alone is not the net worth); else what there is.
+   */
+  const netWorthAt = (d: string): { value: number | null; total: string | null } => {
+    const cap = rowAt(rowDef("equity"), d).value;
+    const res = rowAt(rowDef("reserves"), d).value;
+    if (cap !== null && res !== null) return { value: cap + res, total: null };
+    const t = totalAt("total_net_worth", d);
+    if (t) return { value: t.v, total: t.id };
+    return { value: sum([cap, res]), total: null };
+  };
+  const sideAt = (side: "L" | "A", d: string): number | null => {
+    if (side === "L") return sum([netWorthAt(d).value, rowAt(rowDef("borrowings"), d).value, rowAt(rowDef("other_liab"), d).value]);
+    return sum(ROWS.filter((r) => r.side === "A").map((r) => rowAt(r, d).value));
+  };
+
+  // Columns: each March with figures on both sides, then the latest balance sheet after the last March.
+  const hasBs = (d: string) => sideAt("L", d) !== null && sideAt("A", d) !== null;
+  const withBs = dates.filter(hasBs);
+  const marches = withBs.filter((d) => d.endsWith("-03"));
+  const lastMarch = marches[marches.length - 1] ?? "";
+  const after = withBs.filter((d) => d > lastMarch).pop();
+  const colKeys = [...marches, ...(after ? [after] : [])];
+  if (!colKeys.length) return null;
+  const columns = colKeys.map((k) => ({ key: k, label: bsColumnLabel(k) }));
+  const nameOf = new Map(mapped.map((x) => [x.l.id, x.l.label]));
+
+  const cell = (value: number | null, how: string | null = null, issue = false): Cell => ({ value, how, issue });
+  const row = (r: Partial<TableRow> & Pick<TableRow, "id" | "label" | "cells">): TableRow => ({ unit: "INR_CR", unitLabel: null, kind: "STOCK", depth: 0, key: false, children: [], parent: null, group: "", ttm: null, ...r });
+  const lineCells = (l: StatementLine, part: BsPart) =>
+    colKeys.map((k) => {
+      const v = at(l, k);
+      const p = partAt(part, k);
+      const counted = p.used.includes(l.id);
+      const why = v === null ? null : !p.shown.includes(l.id) ? "Not counted: its part has other figures for this date" : counted ? null : "Not counted: part of another figure, or the same figure given twice";
+      return cell(v, why, issues.has(`${l.id}|${k}`));
+    });
+  const partHow = (part: BsPart, k: string) => {
+    const n = partAt(part, k).used.length;
+    return n > 1 ? `Sum of ${n} lines` : null;
+  };
+
+  const out: TableRow[] = [];
+  const add = (r: TableRow, kids: TableRow[]) => {
+    r.children = kids.filter((k) => k.parent === r.id).map((k) => k.id);
+    out.push(r, ...kids);
+  };
+  /** The lines of a part as rows under `parent` (only lines with a figure in a column). */
+  const lineRows = (part: BsPart, parent: string, depth: number) =>
+    mapped
+      .filter((x) => x.code === part && colKeys.some((k) => at(x.l, k) !== null))
+      .map((x) => row({ id: `${parent}:${x.l.id}`, label: x.l.label, cells: lineCells(x.l, part), depth, parent, line: x.l.id }));
+
+  const totalRow = (id: string, label: string, side: "L" | "A") =>
+    row({
+      id,
+      label,
+      key: true,
+      cells: colKeys.map((k) => {
+        const nw = netWorthAt(k);
+        const how = side === "L" && nw.total && rowAt(rowDef("equity"), k).value === null && rowAt(rowDef("reserves"), k).value === null ? `Net worth as the file gives it (${nameOf.get(nw.total) ?? "a total"}), not split into capital and reserves` : null;
+        return cell(sideAt(side, k), how);
+      }),
+    });
+
+  for (const r of ROWS) {
+    const id = `bs:${r.id}`;
+    const cells = colKeys.map((k) => {
+      const v = rowAt(r, k);
+      return cell(v.value, v.total ? `As the file gives it (${nameOf.get(v.total) ?? "a total"}); no lines under it` : r.parts.length === 1 ? partHow(r.parts[0]?.part as BsPart, k) : null);
+    });
+    const kids: TableRow[] = [];
+    if (r.parts.length === 1) {
+      const lr = lineRows(r.parts[0]?.part as BsPart, id, 1);
+      if (lr.length > 1) kids.push(...lr);
+    } else
+      for (const p of r.parts) {
+        const lr = lineRows(p.part, `${id}:${p.part}`, 2);
+        if (!lr.length) continue;
+        const pid = `${id}:${p.part}`;
+        const pcells = colKeys.map((k) => cell(partAt(p.part, k).value, partHow(p.part, k)));
+        if (lr.length === 1) {
+          const only = lr[0] as TableRow;
+          kids.push(row({ id: pid, label: p.label, cells: pcells, depth: 1, parent: id, ...(only.line ? { line: only.line } : {}) }));
+        } else {
+          kids.push(row({ id: pid, label: p.label, cells: pcells, depth: 1, parent: id, children: lr.map((x) => x.id) }), ...lr);
+        }
+      }
+    add(row({ id, label: r.label, cells }), kids);
+    if (r.id === "other_liab") out.push(totalRow("bs:total_liabilities", "Total liabilities", "L"));
+  }
+  out.push(totalRow("bs:total_assets", "Total assets", "A"));
+
+  // The proof per column, and the file's own totals as a cross-check.
+  const flags: BsFlag[] = [];
+  const checks: BsCheck[] = [];
+  for (const c of columns) {
+    const L = sideAt("L", c.key);
+    const A = sideAt("A", c.key);
+    if (L !== null && A !== null && Math.abs(L - A) > BS_TIE) flags.push({ key: c.key, label: c.label, liabilities: L, assets: A, gap: L - A });
+    const check = (code: BsTotal, what: string, ours: number | null, skipIf = false) => {
+      const t = totalAt(code, c.key);
+      if (t && ours !== null && !skipIf && Math.abs(t.v - ours) > BS_TIE) checks.push({ key: c.key, label: c.label, what, line: nameOf.get(t.id) ?? "", given: t.v, ours });
+    };
+    const nw = netWorthAt(c.key);
+    check("total_net_worth", "Net worth", nw.value, nw.total !== null);
+    const b = rowAt(rowDef("borrowings"), c.key);
+    check("total_debt", "Borrowings", b.value, b.total !== null);
+    check("total_liabilities", "Total liabilities", L);
+    check("total_assets", "Total assets", A);
+  }
+  const flagged = new Map(flags.map((f) => [f.key, f]));
+  for (const id of ["bs:total_liabilities", "bs:total_assets"]) {
+    const i = out.findIndex((r) => r.id === id);
+    if (i < 0) continue;
+    const r = out[i] as TableRow;
+    out[i] = { ...r, cells: r.cells.map((c, j) => { const f = flagged.get(colKeys[j] ?? ""); return f ? { ...c, how: `Does not tie: total liabilities less total assets is ${f.gap.toFixed(2)}`, issue: true } : c; }) };
+  }
+
+  const memoAt = (d: string): BsMemo => {
+    const netWorth = netWorthAt(d).value;
+    const debt = rowAt(rowDef("borrowings"), d).value;
+    const cash = partAt("cash", d).value;
+    const inventory = partAt("inventory", d).value;
+    const receivables = partAt("receivables", d).value;
+    const payables = partAt("payables", d).value;
+    return {
+      netWorth,
+      debt,
+      cash,
+      netDebt: debt !== null && cash !== null ? debt - cash : null,
+      nwc: inventory !== null && receivables !== null && payables !== null ? inventory + receivables - payables : null,
+      inventory,
+      receivables,
+      payables,
+    };
+  };
+  const basisAt: BalanceSheetTable["basisAt"] = (d, what) => {
+    if (what === "netWorth") {
+      const nw = netWorthAt(d);
+      return { lines: nw.total ? [] : [...partAt("equity_capital", d).used, ...partAt("reserves", d).used], total: nw.total };
+    }
+    if (what === "debt") {
+      const b = rowAt(rowDef("borrowings"), d);
+      return { lines: b.total ? [] : rowDef("borrowings").parts.flatMap((p) => partAt(p.part, d).used), total: b.total };
+    }
+    return { lines: partAt(what, d).used, total: null };
+  };
+
+  const memoRow = (id: string, label: string, f: (m: BsMemo) => number | null, how: string) => row({ id: `bs:memo:${id}`, label, cells: colKeys.map((k) => cell(f(memoAt(k)), how)) });
+  const memo = [
+    memoRow("nw", "Net worth", (m) => m.netWorth, "Equity capital + reserves"),
+    memoRow("debt", "Total debt", (m) => m.debt, "Borrowings"),
+    memoRow("cash", "Cash & bank", (m) => m.cash, "Cash & bank under other assets"),
+    memoRow("netdebt", "Net debt", (m) => m.netDebt, "Total debt less cash & bank"),
+    memoRow("nwc", "Net working capital", (m) => m.nwc, "Inventories + trade receivables − trade payables"),
+  ].filter((r) => r.cells.some((c) => c.value !== null));
+
+  return { entity, columns, rows: out, memo, flags, checks, dates, memoAt, basisAt };
+}
+
+// ─── The memo block as lines (one source for the balance tiles and ratios) ─────
+
+const MEMO_OF: Record<BsTileCode, { label: string; f: (m: BsMemo) => number | null }> = {
+  NET_WORTH: { label: "Net worth", f: (m) => m.netWorth },
+  DEBT: { label: "Total debt", f: (m) => m.debt },
+  CASH: { label: "Cash & bank", f: (m) => m.cash },
+  NET_DEBT: { label: "Net debt", f: (m) => m.netDebt },
+  RECEIVABLES: { label: "Trade receivables", f: (m) => m.receivables },
+  INVENTORY: { label: "Inventories", f: (m) => m.inventory },
+  PAYABLES: { label: "Trade payables", f: (m) => m.payables },
+  NWC: { label: "Net working capital", f: (m) => m.nwc },
+};
+
+/** One memo figure as a balance line, at every month-end the balance sheet has a figure for. */
+export function memoLine(bs: BalanceSheetTable, code: BsTileCode): StatementLine {
+  const values: Record<string, number> = {};
+  for (const d of bs.dates) {
+    const v = MEMO_OF[code].f(bs.memoAt(d));
+    if (v !== null) values[d] = v;
+  }
+  return { id: `bs-memo:${code}`, section: "Balance sheet", label: MEMO_OF[code].label, unit: "INR_CR", unitLabel: null, kind: "STOCK", std: code, entity: "", sortOrder: -1, values, note: "From the balance sheet's memo block" };
+}
+
+const BASIS_OF: Partial<Record<BsTileCode, "netWorth" | "debt" | "cash" | "inventory" | "receivables" | "payables">> = {
+  NET_WORTH: "netWorth",
+  DEBT: "debt",
+  CASH: "cash",
+  INVENTORY: "inventory",
+  RECEIVABLES: "receivables",
+  PAYABLES: "payables",
+};
+
+export interface TileComparison {
+  code: BsTileCode;
+  /** The company's own line the tile reads today (null: the company has none) */
+  current: StatementLine | null;
+  memo: StatementLine;
+  points: { period: string; current: number | null; memo: number | null; memoLines: string[]; memoTotal: string | null }[];
+  /** The memo figure is made of the tile's own line, alone, in every period the tile shows */
+  sameBasis: boolean;
+  /** The largest move, current → memo, over those periods (Infinity where one side has no figure) */
+  move: number;
+  /** Switch to the memo block: same basis and no move beyond the rounding */
+  auto: boolean;
+}
+
+/**
+ * For each balance tile the company has a line for: today's figure and the memo block's over the periods the tile
+ * shows, what the memo adds, and whether it can switch on its own (same basis, |move| ≤ 0.01 everywhere). Net debt and
+ * net working capital are worked out in the memo, so never the same basis as a line given in a file.
+ */
+export function compareTiles(lines: readonly StatementLine[], bs: BalanceSheetTable, periods: readonly string[]): TileComparison[] {
+  const out: TileComparison[] = [];
+  for (const code of BS_TILE_CODES) {
+    const current = lines.find((l) => l.entity === "" && l.std === code && l.kind !== "RATIO") ?? null;
+    if (!current) continue;
+    const memo = memoLine(bs, code);
+    const basis = BASIS_OF[code];
+    const points = periods
+      .map((p) => {
+        const end = endMonth(p) ?? p;
+        const b = basis ? bs.basisAt(end, basis) : { lines: [], total: null };
+        return { period: p, current: figure(current, p)?.value ?? null, memo: figure(memo, p)?.value ?? null, memoLines: b.lines, memoTotal: b.total };
+      })
+      .filter((x) => x.current !== null || x.memo !== null);
+    const sameBasis = !!basis && points.length > 0 && points.every((x) => x.current === null || (x.memoTotal === current.id && !x.memoLines.length) || (x.memoLines.length === 1 && x.memoLines[0] === current.id && !x.memoTotal));
+    const move = points.reduce((m, x) => Math.max(m, x.current === null || x.memo === null ? Infinity : Math.abs(x.memo - x.current)), 0);
+    out.push({ code, current, memo, points, sameBasis, move, auto: sameBasis && move <= BS_TIE });
+  }
+  return out;
+}
+
+/**
+ * The lines the balance tiles, charts and ratios read: for each tile the setting switches to the memo block, the memo
+ * line takes the standard code from the company's own line (which stays, without the code). Unchanged otherwise.
+ */
+export function withBalanceMemo(lines: StatementLine[], bs: BalanceSheetTable | null, setting: BsSetting | null): StatementLine[] {
+  if (!bs || !setting) return lines;
+  const codes = BS_TILE_CODES.filter((c) => setting.tiles[c] === "memo");
+  if (!codes.length) return lines;
+  const memo = codes.map((c) => memoLine(bs, c)).filter((l) => Object.keys(l.values).length);
+  const taken = new Set(memo.map((l) => l.std));
+  return [...memo, ...lines.map((l) => (l.std && taken.has(l.std) ? { ...l, std: null } : l))];
+}

@@ -18,6 +18,8 @@ import type { MisLayout } from "@/lib/domain/misLayout";
 import { autoPnl, pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { loadReadingProfile } from "@/lib/numbers/readingProfile";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
+import { loadBsSetting } from "@/lib/numbers/bsMap";
+import type { BsSetting } from "@/lib/domain/balanceSheet";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
@@ -106,6 +108,8 @@ export interface StatementsData {
   pnlSpec: PnlSpec | null;
   /** "<lineId>|<period>" of a derived figure → its tooltip ("Derived: …, from these files"), SPEC §15.20 */
   derived: Record<string, string>;
+  /** The balance sheet setting (SPEC §15.17, 2026-12-11); null until one is stored: the balance sheet stays as it was */
+  bsSetting: BsSetting | null;
 }
 
 const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
@@ -116,13 +120,14 @@ export async function getStatements(companyId: string) {
     await requireRole();
     const cid = id.parse(companyId);
     const c = await investedCompany(cid);
-    const [lines, issues, links, unitMap, misLayout, specRow] = await Promise.all([
+    const [lines, issues, links, unitMap, misLayout, specRow, bsSetting] = await Promise.all([
       db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true, source: true, derivation: true } } } }),
       loadIssues(cid, true),
       db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
       db.businessUnitMap.findUnique({ where: { companyId: cid }, select: { units: true } }),
       loadMisLayout(cid),
       db.appSetting.findUnique({ where: { key: `numbers:pnl-spec:${cid}` } }),
+      loadBsSetting(cid),
     ]);
     let pnlSpec: PnlSpec | null = null;
     try {
@@ -182,6 +187,7 @@ export async function getStatements(companyId: string) {
       misLayout,
       pnlSpec,
       derived,
+      bsSetting,
     };
   });
 }
