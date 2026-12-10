@@ -141,7 +141,20 @@ export function periodsFor(grain: Grain, lines: LineData[], upTo?: string): stri
     if (all[all.length - 1] !== p && !all.includes(p)) all.push(p);
   }
   const money = lines.filter((l) => l.kind !== "RATIO");
-  return all.filter((p) => (!upTo || (endMonth(p) ?? "") <= upTo) && money.some((l) => figure(l, p) !== null));
+  return all.filter((p) => (!upTo || (endMonth(p) ?? "") <= upTo) && money.some((l) => (grain === "Y" ? figure(l, p) !== null : hasOwnFigure(l, p))));
+}
+
+/** A balance carried from a year to its last quarter or month ("as at FY24"): the year's figure, not the quarter's own. */
+export const isAnnualCarry = (f: { how: string | null } | null) => !!f && /^as at FY\d{2}$/.test(f.how ?? "");
+
+/**
+ * A figure that makes a quarter or month column exist (2026-12-10, Kimbal's Q4 FY20–FY24 from annual statements): saved
+ * for that period, or worked out from its own months, quarters or year-to-date figures. A year-end balance carried to
+ * Q4 from the annual statement does not (it still shows in a Q4 column that other figures create).
+ */
+export function hasOwnFigure(l: LineData, period: string): boolean {
+  const f = figure(l, period);
+  return f !== null && !isAnnualCarry(f);
 }
 
 /**
