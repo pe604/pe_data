@@ -404,9 +404,9 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                           ) : null
                         }
                       />
-                      {balance.flags.length > 0 && (
+                      {balance.hidden.length > 0 && (
                         <p className="muted np-note" role="note">
-                          {balance.flags.map((f) => `${f.label}: total liabilities differ from total assets by ${Math.abs(f.gap).toFixed(2)}`).join(". ")}.
+                          {balance.hidden.map((h) => h.note).join(". ")}.
                         </p>
                       )}
                       {balance.memo.length > 0 && (
@@ -430,7 +430,9 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                       <h3 id="np-bs-h" className="np-h">
                         {TAB_LABELS.bs}
                       </h3>
-                      <p className="muted pview-pad">No balance sheet in the files yet</p>
+                      <p className="muted pview-pad">
+                        {balance && balance.hidden.length > 0 ? `No balance sheet that ties yet. ${balance.hidden.map((h) => h.note).join(". ")}.` : "No balance sheet in the files yet"}
+                      </p>
                     </>
                   )}
                 </section>

@@ -303,13 +303,13 @@ export interface BsColumn {
   key: string;
   label: string;
 }
-export interface BsFlag {
+/** A year-end or quarter-end the file gives in full that is left out of the table: its own lines do not tie, to the paisa. */
+export interface BsHidden {
   key: string;
   label: string;
-  liabilities: number;
-  assets: number;
-  /** Total liabilities − total assets */
-  gap: number;
+  /** How far out: total liabilities less total assets, else ours less the file's total; null where a side has no line */
+  gap: number | null;
+  note: string;
 }
 export interface BsCheck {
   key: string;
@@ -344,14 +344,17 @@ export interface BsFullProof {
   assets: { id: string; v: number } | null;
   full: boolean;
   why: string;
+  /** The file both totals come from (a full balance sheet only): every line of its column comes from it */
+  basis?: string;
 }
 export interface BalanceSheetTable {
   entity: string;
-  /** Year-ends and quarter-ends with a full balance sheet; may be empty (the memo still feeds the tiles) */
+  /** Year-ends and quarter-ends with a full balance sheet whose own lines tie; may be empty (the memo still feeds the tiles) */
   columns: BsColumn[];
   rows: TableRow[];
   memo: TableRow[];
-  flags: BsFlag[];
+  /** Full balance sheets left out because their lines do not tie */
+  hidden: BsHidden[];
   checks: BsCheck[];
   /** Every month-end with a mapped figure, oldest first (the memo and the tiles' series reach every one of them) */
   dates: string[];
@@ -363,8 +366,10 @@ export interface BalanceSheetTable {
 }
 export type BasisWhat ="netWorth" | "debt" | "cash" | "currentInvestments" | "inventory" | "receivables" | "payables";
 
-/** The most a proof may be out by (rounding, ₹ Cr). */
+/** The most a tile may move and still switch to the memo on its own (₹ Cr). A column's proof has no tolerance. */
 export const BS_TIE = 0.01;
+/** Equal to the paisa (less than half a paisa apart: floating-point sums, not a tolerance). A column ties only so. */
+const samePaisa = (a: number, b: number) => Math.abs(a - b) < 0.005;
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const bsColumnLabel = (m: string) => `${MON[Number(m.slice(5, 7)) - 1] ?? m.slice(5, 7)} ${m.slice(0, 4)}`;
@@ -381,6 +386,40 @@ function keyAt(l: StatementLine, d: string): string | null {
 /** The basis of a figure: the file it came from, else its source (STATEMENT, MIS, …). */
 const basisOf = (l: StatementLine, k: string) => (l.files?.[k] ? `file:${l.files[k]}` : `src:${l.sources?.[k] ?? ""}`);
 const isStatement = (l: StatementLine, k: string) => l.sources?.[k] === "STATEMENT";
+
+/** Every file's figure (the readings) on the lines the setting maps, for the one-file-per-column rule. */
+export function withReadings<T extends StatementLine>(lines: readonly T[], rows: readonly { lineId: string; period: string; fileId: string; value: number; source: string }[]): T[] {
+  const by = new Map<string, Record<string, Record<string, { v: number; s: string }>>>();
+  for (const r of rows) {
+    const m = by.get(r.lineId) ?? {};
+    (m[r.period] ??= {})[r.fileId] = { v: r.value, s: r.source };
+    by.set(r.lineId, m);
+  }
+  return lines.map((l) => (by.has(l.id) ? { ...l, readings: by.get(l.id) } : l));
+}
+
+/** A line's figure at a month-end as one file gave it (`basis` "file:<id>"), else undefined. */
+function figIn(l: StatementLine, d: string, basis: string): number | undefined {
+  const fid = basis.startsWith("file:") ? basis.slice(5) : null;
+  for (const k of [d, ...sameEnd(d)]) {
+    const v = l.values[k];
+    if (v !== undefined && basisOf(l, k) === basis) return v;
+    const r = fid ? l.readings?.[k]?.[fid] : undefined;
+    if (r) return r.v;
+  }
+  return undefined;
+}
+/** Every file's figure for a line at a month-end: the shown one first, then each other file's reading. */
+function figsAt(l: StatementLine, d: string): { v: number; basis: string; statement: boolean }[] {
+  const out: { v: number; basis: string; statement: boolean }[] = [];
+  const k = keyAt(l, d);
+  const v = k === null ? undefined : l.values[k];
+  if (k !== null && v !== undefined) out.push({ v, basis: basisOf(l, k), statement: isStatement(l, k) });
+  for (const kk of [d, ...sameEnd(d)])
+    for (const [fid, r] of Object.entries(l.readings?.[kk] ?? {}))
+      if (!out.some((o) => o.basis === `file:${fid}`)) out.push({ v: r.v, basis: `file:${fid}`, statement: r.s === "STATEMENT" });
+  return out;
+}
 
 /**
  * Within one part at one date: figures that are a breakdown of another figure there (raw materials + WIP + finished
@@ -453,10 +492,14 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
   const dates = [...dateSet].sort();
   const at = (l: StatementLine, d: string) => figure(l, d)?.value ?? null;
 
-  // One part at one date: its lines (a fill line only where nothing else has a figure), one file's only, less breakdowns.
+  /*
+   * One part at one date: its lines (a fill line only where nothing else has a figure), one file's only, less
+   * breakdowns. `only` (a column's file): every line comes from that file, and a part it does not give stays empty,
+   * never filled from another file.
+   */
   const partCache = new Map<string, { value: number | null; used: string[]; shown: string[]; otherFile: string[] }>();
-  const partAt = (part: BsPart, d: string) => {
-    const ck = `${part}|${d}`;
+  const partAt = (part: BsPart, d: string, only: string | null = null) => {
+    const ck = `${part}|${d}|${only ?? ""}`;
     const hit = partCache.get(ck);
     if (hit) return hit;
     const members = mapped.filter((x) => x.code === part);
@@ -466,23 +509,35 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
         const v = k === null ? undefined : x.l.values[k];
         return k === null || v === undefined ? [] : [{ id: x.l.id, v, basis: basisOf(x.l, k), statement: isStatement(x.l, k) }];
       });
-    let items = withFig(members.filter((x) => !x.fill));
-    if (!items.length) items = withFig(members.filter((x) => x.fill));
-    const one = pickOneBasis(items);
+    // The column's file's own figures (its readings), whatever figure the line shows.
+    const inFile = (xs: typeof members) =>
+      only === null
+        ? []
+        : xs.flatMap((x) => {
+            const v = figIn(x.l, d, only);
+            return v === undefined ? [] : [{ id: x.l.id, v, basis: only, statement: false }];
+          });
+    const all0 = withFig(members.filter((x) => !x.fill));
+    const fills = withFig(members.filter((x) => x.fill));
+    const own = inFile(members.filter((x) => !x.fill));
+    const items = only === null ? (all0.length ? all0 : fills) : [...all0, ...fills, ...own];
+    const one = only === null ? pickOneBasis(items) : own.length ? own : inFile(members.filter((x) => x.fill));
     const keep = dropBreakdowns(one);
     const used = one.filter((y) => keep.has(y.id));
     let value = sum(used.map((y) => y.v));
     // Accumulated depreciation reduces the block whatever sign the file gives it.
     if (part === "acc_dep" && value !== null) value = -Math.abs(value);
-    const r = { value, used: used.map((y) => y.id), shown: items.map((y) => y.id), otherFile: items.filter((y) => !one.includes(y)).map((y) => y.id) };
+    const oneIds = new Set(one.map((y) => y.id));
+    const shownIds = [...new Set(items.map((y) => y.id))];
+    const r = { value, used: used.map((y) => y.id), shown: shownIds, otherFile: shownIds.filter((x) => !oneIds.has(x)) };
     partCache.set(ck, r);
     return r;
   };
   const totalLines = (code: BsTotal) => mapped.filter((x) => x.code === code);
-  const totalAt = (code: BsTotal, d: string): { v: number; id: string } | null => {
+  const totalAt = (code: BsTotal, d: string, only: string | null = null): { v: number; id: string } | null => {
     for (const x of totalLines(code)) {
-      const v = at(x.l, d);
-      if (v !== null) return { v, id: x.l.id };
+      const v = only === null ? (at(x.l, d) ?? undefined) : figIn(x.l, d, only);
+      if (v !== undefined) return { v, id: x.l.id };
     }
     return null;
   };
@@ -492,19 +547,16 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
   const fullAt = (d: string): BsFullProof => {
     const hit = fullCache.get(d);
     if (hit) return hit;
-    const figs = (code: BsTotal) =>
-      totalLines(code).flatMap((x) => {
-        const k = keyAt(x.l, d);
-        const v = k === null ? undefined : x.l.values[k];
-        return k === null || v === undefined ? [] : [{ id: x.l.id, v, basis: basisOf(x.l, k) }];
-      });
+    // Every file's totals (the shown figure and each file's reading): a statement's pair first, else the shown one's.
+    const figs = (code: BsTotal) => totalLines(code).flatMap((x) => figsAt(x.l, d).map((f) => ({ id: x.l.id, ...f })));
     const ls = figs("total_liabilities");
     const as = figs("total_assets");
     let r: BsFullProof;
-    const pair = ls.flatMap((a) => as.filter((b) => b.basis === a.basis && Math.abs(a.v - b.v) <= BS_TIE).map((b) => [a, b] as const))[0];
+    const pairs = ls.flatMap((a) => as.filter((b) => b.basis === a.basis && samePaisa(a.v, b.v)).map((b) => [a, b] as const));
+    const pair = pairs.find(([a, b]) => a.statement && b.statement) ?? pairs[0];
     const pick = (x: { id: string; v: number } | undefined) => (x ? { id: x.id, v: x.v } : null);
     if (!isQuarterEnd(d)) r = { liabilities: pick(ls[0]), assets: pick(as[0]), full: false, why: "not a year-end or quarter-end" };
-    else if (pair) r = { liabilities: pick(pair[0]), assets: pick(pair[1]), full: true, why: "both totals given and tie" };
+    else if (pair) r = { liabilities: pick(pair[0]), assets: pick(pair[1]), full: true, why: "both totals given and tie", basis: pair[0].basis };
     else if (!ls.length && !as.length) r = { liabilities: null, assets: null, full: false, why: "no total liabilities or total assets in the file" };
     else if (!ls.length) r = { liabilities: null, assets: pick(as[0]), full: false, why: "no total liabilities in the file" };
     else if (!as.length) r = { liabilities: pick(ls[0]), assets: null, full: false, why: "no total assets in the file" };
@@ -513,19 +565,19 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     return r;
   };
 
-  const rowAt = (r: RowDef, d: string): { value: number | null; total: string | null } => {
+  const rowAt = (r: RowDef, d: string, only: string | null = null): { value: number | null; total: string | null } => {
     if (r.id === "fixed") {
       // Net block where the file gives it, else gross block less accumulated depreciation.
-      const net = partAt("net_block", d).value;
+      const net = partAt("net_block", d, only).value;
       if (net !== null) return { value: net, total: null };
-      const g = partAt("gross_block", d).value;
-      const a = partAt("acc_dep", d).value;
+      const g = partAt("gross_block", d, only).value;
+      const a = partAt("acc_dep", d, only).value;
       return { value: g !== null ? g + (a ?? 0) : null, total: null };
     }
-    const v = sum(r.parts.map((p) => partAt(p.part, d).value));
+    const v = sum(r.parts.map((p) => partAt(p.part, d, only).value));
     if (v !== null || !r.total) return { value: v, total: null };
     // No line under it: the file's own total (total debt) is that date's figure.
-    const t = totalAt(r.total, d);
+    const t = totalAt(r.total, d, only);
     return t ? { value: t.v, total: t.id } : { value: null, total: null };
   };
   const rowDef = (id: RowId) => ROWS.find((r) => r.id === id) as RowDef;
@@ -533,25 +585,57 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
    * Net worth: equity capital + reserves where the file gives both; else the file's net worth where it gives one;
    * else, only in a full balance sheet, what there is (a share capital line alone is not the net worth of a date).
    */
-  const netWorthAt = (d: string): { value: number | null; total: string | null } => {
-    const cap = rowAt(rowDef("equity"), d).value;
-    const res = rowAt(rowDef("reserves"), d).value;
+  const netWorthAt = (d: string, only: string | null = null): { value: number | null; total: string | null } => {
+    const cap = rowAt(rowDef("equity"), d, only).value;
+    const res = rowAt(rowDef("reserves"), d, only).value;
     if (cap !== null && res !== null) return { value: cap + res, total: null };
-    const t = totalAt("total_net_worth", d);
+    const t = totalAt("total_net_worth", d, only);
     if (t) return { value: t.v, total: t.id };
     return { value: fullAt(d).full ? sum([cap, res]) : null, total: null };
   };
-  const sideAt = (side: "L" | "A", d: string): number | null => {
-    if (side === "L") return sum([netWorthAt(d).value, rowAt(rowDef("borrowings"), d).value, rowAt(rowDef("other_liab"), d).value]);
-    return sum(ROWS.filter((r) => r.side === "A").map((r) => rowAt(r, d).value));
+  const sideAt = (side: "L" | "A", d: string, only: string | null = null): number | null => {
+    if (side === "L") return sum([netWorthAt(d, only).value, rowAt(rowDef("borrowings"), d, only).value, rowAt(rowDef("other_liab"), d, only).value]);
+    return sum(ROWS.filter((r) => r.side === "A").map((r) => rowAt(r, d, only).value));
   };
 
-  // Columns: each March with a full balance sheet, then the latest full one after the last such March.
+  /*
+   * Columns: each March with a full balance sheet, then the latest full one after the last such March. A column is
+   * read from one file only (the one its two totals come from) and shown only where those lines tie to the paisa:
+   * total liabilities = total assets = the file's totals. Any other is left out with a note, never plugged or filled
+   * from another file.
+   */
   const full = dates.filter((d) => fullAt(d).full);
   const marches = full.filter((d) => d.endsWith("-03"));
   const lastMarch = marches[marches.length - 1] ?? "";
   const after = full.filter((d) => d > lastMarch).pop();
-  const colKeys = [...marches, ...(after ? [after] : [])];
+  const candidates = [...marches, ...(after ? [after] : [])];
+  const fileOf = (d: string) => fullAt(d).basis ?? null;
+  const hidden: BsHidden[] = [];
+  const colKeys = candidates.filter((d) => {
+    const f = fullAt(d);
+    const only = fileOf(d);
+    const L = sideAt("L", d, only);
+    const A = sideAt("A", d, only);
+    const TL = f.liabilities?.v ?? null;
+    const TA = f.assets?.v ?? null;
+    if (L !== null && A !== null && TL !== null && TA !== null && samePaisa(L, A) && samePaisa(L, TL) && samePaisa(A, TA)) return true;
+    const label = bsColumnLabel(d);
+    const gap = L === null || A === null ? null : !samePaisa(L, A) ? L - A : TL !== null && !samePaisa(L, TL) ? L - TL : TA !== null ? A - TA : null;
+    const note =
+      gap === null
+        ? `${label} hidden: the file gives no ${L === null ? "liabilities" : "assets"} lines`
+        : `${label} hidden: off by ${Math.abs(gap).toFixed(2)}`;
+    hidden.push({ key: d, label, gap, note });
+    return false;
+  });
+  const shownFile = new Map(colKeys.map((k) => [k, fileOf(k)]));
+  /** The file a date's figures are read from: a shown column's own, else any (one file per part). */
+  const onlyAt = (d: string) => shownFile.get(d) ?? null;
+  /** A line's figure in a column: the column's file's own, else the one shown (then marked not counted). */
+  const cellAt = (l: StatementLine, k: string) => {
+    const o = onlyAt(k);
+    return (o === null ? undefined : figIn(l, k, o)) ?? at(l, k);
+  };
   const columns = colKeys.map((k) => ({ key: k, label: bsColumnLabel(k) }));
   const nameOf = new Map(mapped.map((x) => [x.l.id, x.l.label]));
 
@@ -559,8 +643,8 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
   const row = (r: Partial<TableRow> & Pick<TableRow, "id" | "label" | "cells">): TableRow => ({ unit: "INR_CR", unitLabel: null, kind: "STOCK", depth: 0, key: false, children: [], parent: null, group: "", ttm: null, ...r });
   const lineCells = (l: StatementLine, part: BsPart) =>
     colKeys.map((k) => {
-      const v = at(l, k);
-      const p = partAt(part, k);
+      const v = cellAt(l, k);
+      const p = partAt(part, k, onlyAt(k));
       const counted = p.used.includes(l.id);
       const why =
         v === null
@@ -568,14 +652,14 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
           : !p.shown.includes(l.id)
             ? "Not counted: its part has other figures for this date"
             : p.otherFile.includes(l.id)
-              ? "Not counted: another file gives this part for this date (the statement's is used)"
+              ? "Not counted: from another file than this column's balance sheet"
               : counted
                 ? null
                 : "Not counted: part of another figure, or the same figure given twice";
       return cell(v, why, issues.has(`${l.id}|${k}`));
     });
   const partHow = (part: BsPart, k: string) => {
-    const n = partAt(part, k).used.length;
+    const n = partAt(part, k, onlyAt(k)).used.length;
     return n > 1 ? `Sum of ${n} lines` : null;
   };
 
@@ -587,7 +671,7 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
   /** The lines of a part as rows under `parent` (only lines with a figure in a column). */
   const lineRows = (part: BsPart, parent: string, depth: number) =>
     mapped
-      .filter((x) => x.code === part && colKeys.some((k) => at(x.l, k) !== null))
+      .filter((x) => x.code === part && colKeys.some((k) => cellAt(x.l, k) !== null))
       .map((x) => row({ id: `${parent}:${x.l.id}`, label: x.l.label, cells: lineCells(x.l, part), depth, parent, line: x.l.id }));
 
   const totalRow = (id: string, label: string, side: "L" | "A") =>
@@ -596,9 +680,10 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
       label,
       key: true,
       cells: colKeys.map((k) => {
-        const nw = netWorthAt(k);
-        const how = side === "L" && nw.total && rowAt(rowDef("equity"), k).value === null && rowAt(rowDef("reserves"), k).value === null ? `Net worth as the file gives it (${nameOf.get(nw.total) ?? "a total"}), not split into capital and reserves` : null;
-        return cell(sideAt(side, k), how);
+        const o = onlyAt(k);
+        const nw = netWorthAt(k, o);
+        const how = side === "L" && nw.total && rowAt(rowDef("equity"), k, o).value === null && rowAt(rowDef("reserves"), k, o).value === null ? `Net worth as the file gives it (${nameOf.get(nw.total) ?? "a total"}), not split into capital and reserves` : null;
+        return cell(sideAt(side, k, o), how);
       }),
     });
 
@@ -606,7 +691,7 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     for (const r of ROWS) {
       const id = `bs:${r.id}`;
       const cells = colKeys.map((k) => {
-        const v = rowAt(r, k);
+        const v = rowAt(r, k, onlyAt(k));
         return cell(v.value, v.total ? `As the file gives it (${nameOf.get(v.total) ?? "a total"}); no lines under it` : r.parts.length === 1 ? partHow(r.parts[0]?.part as BsPart, k) : null);
       });
       const kids: TableRow[] = [];
@@ -623,7 +708,7 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
           const lr = lineRows(p.part, `${id}:${p.part}`, 2);
           if (!lr.length) continue;
           const pid = `${id}:${p.part}`;
-          const pcells = colKeys.map((k) => cell(partAt(p.part, k).value, partHow(p.part, k)));
+          const pcells = colKeys.map((k) => cell(partAt(p.part, k, onlyAt(k)).value, partHow(p.part, k)));
           if (lr.length === 1) {
             const only = lr[0] as TableRow;
             kids.push(row({ id: pid, label: p.label, cells: pcells, depth: 1, parent: id, ...(only.line ? { line: only.line } : {}) }));
@@ -637,36 +722,18 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     out.push(totalRow("bs:total_assets", "Total assets", "A"));
   }
 
-  // The proof per column, and the file's own totals as a cross-check.
-  const flags: BsFlag[] = [];
+  // Every shown column ties to the file's two totals; its net worth and borrowings are cross-checked against the file's.
   const checks: BsCheck[] = [];
   for (const c of columns) {
-    const L = sideAt("L", c.key);
-    const A = sideAt("A", c.key);
-    if (L !== null && A !== null && Math.abs(L - A) > BS_TIE) flags.push({ key: c.key, label: c.label, liabilities: L, assets: A, gap: L - A });
+    const o = onlyAt(c.key);
     const check = (code: BsTotal, what: string, ours: number | null, skipIf = false) => {
-      const t = totalAt(code, c.key);
-      if (t && ours !== null && !skipIf && Math.abs(t.v - ours) > BS_TIE) checks.push({ key: c.key, label: c.label, what, line: nameOf.get(t.id) ?? "", given: t.v, ours });
+      const t = totalAt(code, c.key, o);
+      if (t && ours !== null && !skipIf && !samePaisa(t.v, ours)) checks.push({ key: c.key, label: c.label, what, line: nameOf.get(t.id) ?? "", given: t.v, ours });
     };
-    const nw = netWorthAt(c.key);
+    const nw = netWorthAt(c.key, o);
     check("total_net_worth", "Net worth", nw.value, nw.total !== null);
-    const b = rowAt(rowDef("borrowings"), c.key);
+    const b = rowAt(rowDef("borrowings"), c.key, o);
     check("total_debt", "Borrowings", b.value, b.total !== null);
-    check("total_liabilities", "Total liabilities", L);
-    check("total_assets", "Total assets", A);
-  }
-  const flagged = new Map(flags.map((f) => [f.key, f]));
-  for (const id of ["bs:total_liabilities", "bs:total_assets"]) {
-    const i = out.findIndex((r) => r.id === id);
-    if (i < 0) continue;
-    const r = out[i] as TableRow;
-    out[i] = {
-      ...r,
-      cells: r.cells.map((c, j) => {
-        const f = flagged.get(colKeys[j] ?? "");
-        return f ? { ...c, how: `Does not tie: total liabilities less total assets is ${f.gap.toFixed(2)}`, issue: true } : c;
-      }),
-    };
   }
 
   // Other breakdowns (the group view only): lines the setting shows apart, under their heading, as the file gives them.
@@ -692,14 +759,18 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     }
   }
 
-  const memoAt = (d: string): BsMemo => {
-    const netWorth = netWorthAt(d).value;
-    const debt = rowAt(rowDef("borrowings"), d).value;
-    const cash = partAt("cash", d).value;
-    const currentInvestments = partAt("current_investments", d).value;
-    const inventory = partAt("inventory", d).value;
-    const receivables = partAt("receivables", d).value;
-    const payables = partAt("payables", d).value;
+  /*
+   * The memo at a date. The tiles' series (o = null) follows precedence: one file per part, the statement's first. The
+   * table's memo rows (o = the column's file) are that file's own figures, like the column above them.
+   */
+  const memoIn = (d: string, o: string | null): BsMemo => {
+    const netWorth = netWorthAt(d, o).value;
+    const debt = rowAt(rowDef("borrowings"), d, o).value;
+    const cash = partAt("cash", d, o).value;
+    const currentInvestments = partAt("current_investments", d, o).value;
+    const inventory = partAt("inventory", d, o).value;
+    const receivables = partAt("receivables", d, o).value;
+    const payables = partAt("payables", d, o).value;
     return {
       netWorth,
       debt,
@@ -713,20 +784,22 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
       payables,
     };
   };
+  const memoAt = (d: string) => memoIn(d, null);
   const basisAt: BalanceSheetTable["basisAt"] = (d, what) => {
+    const o = null;
     if (what === "netWorth") {
-      const nw = netWorthAt(d);
-      return { lines: nw.total ? [] : [...partAt("equity_capital", d).used, ...partAt("reserves", d).used], total: nw.total };
+      const nw = netWorthAt(d, o);
+      return { lines: nw.total ? [] : [...partAt("equity_capital", d, o).used, ...partAt("reserves", d, o).used], total: nw.total };
     }
     if (what === "debt") {
-      const b = rowAt(rowDef("borrowings"), d);
-      return { lines: b.total ? [] : rowDef("borrowings").parts.flatMap((p) => partAt(p.part, d).used), total: b.total };
+      const b = rowAt(rowDef("borrowings"), d, o);
+      return { lines: b.total ? [] : rowDef("borrowings").parts.flatMap((p) => partAt(p.part, d, o).used), total: b.total };
     }
-    if (what === "currentInvestments") return { lines: partAt("current_investments", d).used, total: null };
-    return { lines: partAt(what, d).used, total: null };
+    if (what === "currentInvestments") return { lines: partAt("current_investments", d, o).used, total: null };
+    return { lines: partAt(what, d, o).used, total: null };
   };
 
-  const memoRow = (id: string, label: string, f: (m: BsMemo) => number | null, how: string) => row({ id: `bs:memo:${id}`, label, cells: colKeys.map((k) => cell(f(memoAt(k)), how)) });
+  const memoRow = (id: string, label: string, f: (m: BsMemo) => number | null, how: string) => row({ id: `bs:memo:${id}`, label, cells: colKeys.map((k) => cell(f(memoIn(k, onlyAt(k))), how)) });
   // The file's own net debt and net working capital (a net current assets line) beside the memo's, by their own names.
   const fileRows = mapped.filter((x) => x.code === "subtotal" && (x.l.std === "NET_DEBT" || x.l.std === "NWC"));
   // Where the file gives its own net debt, the non-current investments the memo does not net off sit under it, each
@@ -736,7 +809,7 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     const id = "bs:memo:nci";
     const kids = lineRows("investments", id, 1);
     nciRows.push(
-      row({ id, label: "Non-current investments (not netted off)", cells: colKeys.map((k) => cell(partAt("investments", k).value, "Non-current investments: the file's net debt may net these off; the memo's does not")), children: kids.length > 1 ? kids.map((k) => k.id) : [] }),
+      row({ id, label: "Non-current investments (not netted off)", cells: colKeys.map((k) => cell(partAt("investments", k, onlyAt(k)).value, "Non-current investments: the file's net debt may net these off; the memo's does not")), children: kids.length > 1 ? kids.map((k) => k.id) : [] }),
       ...(kids.length > 1 ? kids : []),
     );
   }
@@ -766,7 +839,7 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     });
   };
 
-  return { entity, columns, rows: out, memo, flags, checks, dates, memoAt, basisAt, fullAt, onStatement };
+  return { entity, columns, rows: out, memo, hidden, checks, dates, memoAt, basisAt, fullAt, onStatement };
 }
 
 // ─── The memo block as lines (one source for the balance tiles and ratios) ─────

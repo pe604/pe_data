@@ -9,6 +9,7 @@ import {
   proposeBsEntity,
   proposeBsSetting,
   withBalanceMemo,
+  withReadings,
   type BsSetting,
 } from "@/lib/domain/balanceSheet";
 import { figure, type StatementLine } from "@/lib/domain/statements";
@@ -198,11 +199,10 @@ describe("buildBalanceSheet", () => {
     expect(setting.other).toEqual({});
     expect(bsSettingZ.safeParse(setting).success).toBe(true);
   });
-  it("has a column only where the file gives a full balance sheet at a year-end or quarter-end", () => {
+  it("has a column only where the file gives a full balance sheet at a year-end or quarter-end, and its lines tie", () => {
     expect(t.columns).toEqual([
       { key: "2025-03", label: "Mar 2025" },
       { key: "2026-03", label: "Mar 2026" },
-      { key: "2026-09", label: "Sep 2026" },
     ]);
     // June: only total debt and cash, no totals. August: totals that tie, but a month-end.
     expect(t.fullAt("2026-06")).toMatchObject({ full: false, why: "no total liabilities or total assets in the file" });
@@ -240,32 +240,32 @@ describe("buildBalanceSheet", () => {
     ]);
   });
   it("adds the lines, not the file's totals or a breakdown", () => {
-    expect(cells("bs:borrowings")).toEqual([25, 25, 25]);
-    expect(cells("bs:other_assets:inventory")).toEqual([25, 30, 33]); // raw materials + finished goods are its breakdown
-    expect(cells("bs:investments")).toEqual([null, 5, null]);
-    expect(cells("bs:total_liabilities")).toEqual([90, 105, 112]);
-    expect(cells("bs:total_assets")).toEqual([90, 105, 105]);
-    expect(cells("bs:fixed")).toEqual([30, 35, 34]);
+    expect(cells("bs:borrowings")).toEqual([25, 25]);
+    expect(cells("bs:other_assets:inventory")).toEqual([25, 30]);
+    expect(cells("bs:investments")).toEqual([null, 5]);
+    expect(cells("bs:total_liabilities")).toEqual([90, 105]);
+    expect(cells("bs:total_assets")).toEqual([90, 105]);
+    expect(cells("bs:fixed")).toEqual([30, 35]);
+    // At a date that is not a column, raw materials + finished goods are the inventory's breakdown.
+    expect(t.memoAt("2026-09").inventory).toBe(33);
   });
   it("opens Borrowings and Other assets to their parts and lines", () => {
     const b = t.rows.find((r) => r.id === "bs:borrowings");
     expect(b?.children).toEqual(["bs:borrowings:lt_borrowings", "bs:borrowings:st_borrowings"]);
-    const inv = t.rows.find((r) => r.id === "bs:other_assets:inventory");
-    expect(inv?.children.length).toBe(3);
   });
-  it("flags a column whose lines do not tie, without plugging it, and cross-checks the file's totals", () => {
-    expect(t.flags).toEqual([{ key: "2026-09", label: "Sep 2026", liabilities: 112, assets: 105, gap: 7 }]);
-    expect(t.rows.find((r) => r.id === "bs:total_assets")?.cells[2]?.issue).toBe(true);
-    expect(t.checks).toEqual([{ key: "2026-09", label: "Sep 2026", what: "Total assets", line: "Total assets", given: 112, ours: 105 }]);
+  it("leaves out a column whose lines do not tie, with a note, never plugging it", () => {
+    expect(t.hidden).toEqual([{ key: "2026-09", label: "Sep 2026", gap: 7, note: "Sep 2026 hidden: off by 7.00" }]);
+    expect(t.checks).toEqual([]);
   });
   it("works out the memo block: net debt nets off cash and current investments; NWC = inventories + receivables − payables", () => {
     const memo = Object.fromEntries(t.memo.map((r) => [r.label, r.cells.map((c) => c.value)]));
-    expect(memo["Net worth"]).toEqual([50, 60, 65]);
-    expect(memo["Total debt"]).toEqual([25, 25, 25]);
-    expect(memo["Cash & bank"]).toEqual([10, 10, 10]);
-    expect(memo["Current investments"]).toEqual([null, 5, null]);
-    expect(memo["Net debt"]).toEqual([15, 10, 15]);
-    expect(memo["Net working capital"]).toEqual([30, 35, 39]);
+    expect(memo["Net worth"]).toEqual([50, 60]);
+    expect(memo["Total debt"]).toEqual([25, 25]);
+    expect(memo["Cash & bank"]).toEqual([10, 10]);
+    expect(memo["Current investments"]).toEqual([null, 5]);
+    expect(memo["Net debt"]).toEqual([15, 10]);
+    expect(memo["Net working capital"]).toEqual([30, 35]);
+    expect(t.memoAt("2026-09").nwc).toBe(39);
   });
   it("leaves non-current investments out of net debt", () => {
     const ls = [
@@ -327,9 +327,68 @@ describe("one file per part and date", () => {
   it("never adds two files' figures in one part: the statement's cash is the table's", () => {
     expect(t.memoAt("2026-03").cash).toBe(4);
     expect(t.basisAt("2026-03", "cash").lines).toEqual(["ar-cash"]);
-    expect(t.flags).toEqual([]);
+    expect(t.hidden).toEqual([]);
     const misRow = t.rows.find((r) => r.line === "mis-cash");
-    expect(misRow?.cells[0]).toMatchObject({ value: 12, how: "Not counted: another file gives this part for this date (the statement's is used)" });
+    expect(misRow?.cells[0]).toMatchObject({ value: 12, how: "Not counted: from another file than this column's balance sheet" });
+  });
+  it("reads a column from its statement only: a line the statement lacks is never taken from the MIS", () => {
+    // The statement gives no cash at all; the MIS does. The column stays out, the MIS's cash is not borrowed.
+    const ls = lines.filter((l) => l.id !== "ar-cash");
+    const t2 = buildBalanceSheet(ls, settingOf(ls));
+    expect(t2?.columns).toEqual([]);
+    expect(t2?.hidden).toEqual([{ key: "2026-03", label: "Mar 2026", gap: 4, note: "Mar 2026 hidden: off by 4.00" }]);
+    // At a date that is not a shown column the MIS still feeds the memo (and the tiles).
+    expect(t2?.memoAt("2026-03").cash).toBe(12);
+    expect(t2?.memoAt("2026-09").cash).toBe(14);
+  });
+  it("reads a column from its file's own figures where a later MIS's figure is the one shown; the tiles keep the shown one", () => {
+    const ar = (v: Record<string, number>) => from("ar", "STATEMENT", v);
+    const base = [
+      bs("cap", "Share capital", { "2026-03": 10 }, ar({ "2026-03": 1 })),
+      bs("res", "Reserves and surplus", { "2026-03": 40 }, ar({ "2026-03": 1 })),
+      // The receivables shown for March come from a later MIS (45); the statement gave 30.
+      bs("rec", "Trade receivables", { "2026-03": 45 }, { std: "RECEIVABLES", ...from("mis", "MIS", { "2026-03": 1 }) }),
+      bs("cash", "Cash and bank balance", { "2026-03": 20 }, { std: "CASH", ...ar({ "2026-03": 1 }) }),
+      bs("tl", "Total equity and liabilities", { "2026-03": 50 }, ar({ "2026-03": 1 })),
+      bs("ta", "Total assets", { "2026-03": 50 }, ar({ "2026-03": 1 })),
+    ];
+    // Without the statement's own reading the column is short (no borrowing from the MIS): left out.
+    expect(buildBalanceSheet(base, settingOf(base))?.hidden[0]?.note).toBe("Mar 2026 hidden: off by 30.00");
+    const ls = withReadings(base, [{ lineId: "rec", period: "2026-03", fileId: "ar", value: 30, source: "STATEMENT" }]);
+    const t2 = buildBalanceSheet(ls, settingOf(ls));
+    expect(t2?.columns.map((c) => c.key)).toEqual(["2026-03"]);
+    expect(t2?.rows.find((r) => r.id === "bs:other_assets:receivables")?.cells[0]?.value).toBe(30);
+    expect(t2?.rows.find((r) => r.id === "bs:total_assets")?.cells[0]?.value).toBe(50);
+    expect(t2?.memoAt("2026-03").receivables).toBe(45);
+  });
+  it("has no tolerance: a column out by one paisa stays out", () => {
+    const ls = [
+      bs("cap", "Share capital", { "2026-03": 10 }),
+      bs("cash", "Cash and bank balance", { "2026-03": 9.99 }, { std: "CASH" }),
+      bs("tl", "Total equity and liabilities", { "2026-03": 10 }),
+      bs("ta", "Total assets", { "2026-03": 10 }),
+    ];
+    const t2 = buildBalanceSheet(ls, settingOf(ls));
+    expect(t2?.columns).toEqual([]);
+    expect(t2?.hidden[0]?.note).toBe("Mar 2026 hidden: off by 0.01");
+    // Figures that tie once summed (floating point) do tie.
+    const ok = [
+      bs("cap", "Share capital", { "2026-03": 0.1 }),
+      bs("res", "Reserves and surplus", { "2026-03": 0.2 }),
+      bs("cash", "Cash and bank balance", { "2026-03": 0.3 }, { std: "CASH" }),
+      bs("tl", "Total equity and liabilities", { "2026-03": 0.3 }),
+      bs("ta", "Total assets", { "2026-03": 0.3 }),
+    ];
+    expect(buildBalanceSheet(ok, settingOf(ok))?.columns.map((c) => c.key)).toEqual(["2026-03"]);
+  });
+  it("needs the file's own totals to tie to the paisa before a date can be a column", () => {
+    const ls = [
+      bs("cap", "Share capital", { "2026-03": 10 }),
+      bs("cash", "Cash and bank balance", { "2026-03": 10 }, { std: "CASH" }),
+      bs("tl", "Total equity and liabilities", { "2026-03": 10 }),
+      bs("ta", "Total assets", { "2026-03": 10.01 }),
+    ];
+    expect(buildBalanceSheet(ls, settingOf(ls))?.fullAt("2026-03").full).toBe(false);
   });
   it("uses the MIS where it is the only file, less its breakdown", () => {
     expect(t.memoAt("2026-09").cash).toBe(14);
@@ -406,15 +465,17 @@ describe("entity, other breakdowns and tiles", () => {
     expect(withBalanceMemo(lines, t, { ...setting, tiles: {} })).toBe(lines);
   });
   it("shows the file's own net working capital beside the memo's, by its own name", () => {
-    const lines = [...company(), bs("nca", "Net current assets (MIS)", { "2026-09": 50 }, { std: "NWC" })];
+    const lines = [...company(), bs("nca", "Net current assets (MIS)", { "2026-03": 50 }, { std: "NWC" })];
     const t = buildBalanceSheet(lines, settingOf(lines));
     const memo = Object.fromEntries((t?.memo ?? []).map((r) => [r.label, r.cells.map((c) => c.value)]));
-    expect(memo["Net working capital"]).toEqual([30, 35, 39]);
-    expect(memo["Net current assets (MIS)"]).toEqual([null, null, 50]);
+    expect(memo["Net working capital"]).toEqual([30, 35]);
+    expect(memo["Net current assets (MIS)"]).toEqual([null, 50]);
   });
   it("lists the non-current investments under the file's own net debt, each by its name, only where the file gives one", () => {
-    const base = company();
+    // The investments come with a liability of the same size, so Mar 2026 still ties (125 a side).
+    const base = company().map((l) => (l.id === "tl" || l.id === "ta" ? { ...l, values: { ...l.values, "2026-03": 125 } } : l));
     const extra = [
+      bs("prov", "Other non-current liabilities", { "2026-03": 20 }, from("ar", "STATEMENT", { "2026-03": 1 })),
       bs("nd", "Net debt (file)", { "2026-03": -20 }, { std: "NET_DEBT" }),
       bs("assoc", "Investment in associate", { "2026-03": 12 }, from("ar", "STATEMENT", { "2026-03": 1 })),
       bs("mf", "Mutual funds (non-current)", { "2026-03": 8 }, from("ar", "STATEMENT", { "2026-03": 1 })),
@@ -424,13 +485,14 @@ describe("entity, other breakdowns and tiles", () => {
     const setting = { ...s, map: { ...s.map, nd: "subtotal", assoc: "investments", mf: "investments" } } as BsSetting;
     const t = buildBalanceSheet(lines, setting);
     const memo = Object.fromEntries((t?.memo ?? []).map((r) => [r.label, r.cells.map((c) => c.value)]));
-    expect(memo["Net debt (file)"]).toEqual([null, -20, null]);
-    expect(memo["Non-current investments (not netted off)"]).toEqual([null, 20, null]);
-    expect(memo["Investment in associate"]).toEqual([null, 12, null]);
-    expect(memo["Mutual funds (non-current)"]).toEqual([null, 8, null]);
+    expect(t?.columns.map((c) => c.key)).toEqual(["2025-03", "2026-03"]);
+    expect(memo["Net debt (file)"]).toEqual([null, -20]);
+    expect(memo["Non-current investments (not netted off)"]).toEqual([null, 20]);
+    expect(memo["Investment in associate"]).toEqual([null, 12]);
+    expect(memo["Mutual funds (non-current)"]).toEqual([null, 8]);
     expect(t?.memo.find((r) => r.id === "bs:memo:nci")?.children.length).toBe(2);
     // No file net debt: no such row.
-    const t2 = buildBalanceSheet([...base, ...extra.slice(1)], { ...setting, map: { ...setting.map, nd: "skip" } });
+    const t2 = buildBalanceSheet([...base, ...extra.filter((l) => l.id !== "nd")], { ...setting, map: { ...setting.map, nd: "skip" } });
     expect(t2?.memo.some((r) => r.id === "bs:memo:nci")).toBe(false);
   });
   it("statement mode: the statement's figure on its dates, the company's own MIS line on every other date", () => {
