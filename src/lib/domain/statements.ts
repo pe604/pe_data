@@ -41,6 +41,8 @@ export interface StatementLine extends LineData {
   sortOrder: number;
   /** The line's basis, shown as the row's tooltip (a worked-out EBITDA) */
   note?: string;
+  /** period → id of the file the shown figure came from (the balance sheet never adds two files' figures in one part) */
+  files?: Record<string, string>;
 }
 
 // ─── Periods ────────────────────────────────────────────────────────────────

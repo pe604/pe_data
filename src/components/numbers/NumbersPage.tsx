@@ -169,8 +169,9 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   // The cash flow as Screener sets it out (SPEC §15.17, 2026-12-10): years and one current YTD column, with the one EBITDA.
   const cashFlow = useMemo(() => (entity === "" ? buildCashFlow(lines, ebitdaForCashFlow(headlines?.ebitda, lines), issues) : null), [entity, lines, headlines, issues]);
   // The balance sheet as Screener sets it out (SPEC §15.17, 2026-12-11), once the company's setting is stored (until
-  // then the balance sheet stays as it was). The group view reads the entity the setting names; the balance tiles,
-  // charts and ratios read the memo block only for the tiles the setting switches.
+  // then the balance sheet stays as it was). The group view reads the entity the setting names; its columns are only
+  // the dates with a full balance sheet, while the memo block, at every date, feeds the balance tiles, charts and
+  // ratios for the tiles the setting switches.
   const bsSetting = d?.bsSetting ?? null;
   const balance = useMemo(
     () => (d && bsSetting ? buildBalanceSheet(d.lines, bsSetting, { entity: entity === "" ? bsSetting.entity : entity, upTo: todayISO().slice(0, 7), issues }) : null),
@@ -381,7 +382,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             t === "bs" && bsSetting ? (
               periods.length > 0 ? (
                 <section key={t} id="np-bs" className="np-sec" aria-labelledby="np-bs-h">
-                  {balance ? (
+                  {balance && balance.columns.length > 0 ? (
                     <>
                       <StatementTable
                         key={`bs:${balance.entity}:${balance.columns.map((c) => c.key).join(",")}`}

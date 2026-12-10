@@ -19,12 +19,12 @@ export async function saveBalanceSheetSetting(companyId: string, setting: z.inpu
     const s = bsSettingZ.safeParse(setting);
     if (!s.success) throw new UserError("That balance sheet setting is not valid.");
     await investedCompany(cid);
-    const ids = Object.keys(s.data.map);
+    const ids = [...new Set([...Object.keys(s.data.map), ...Object.keys(s.data.other)])];
     const found = ids.length ? await db.misLine.count({ where: { companyId: cid, id: { in: ids } } }) : 0;
     if (found !== ids.length) throw new UserError("Some of those lines no longer exist. Reload the page.");
     if (s.data.entity && !(await db.misLine.findFirst({ where: { companyId: cid, entity: s.data.entity }, select: { id: true } })))
       throw new UserError("That entity has no lines. Reload the page.");
-    await db.$transaction((tx) => storeBsSetting(tx, cid, s.data, me.id, `Balance sheet: setting saved (${ids.length} lines mapped)`));
+    await db.$transaction((tx) => storeBsSetting(tx, cid, s.data, me.id, `Balance sheet: setting saved (${Object.keys(s.data.map).length} lines mapped)`));
     return null;
   });
 }

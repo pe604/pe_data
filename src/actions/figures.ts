@@ -121,7 +121,7 @@ export async function getStatements(companyId: string) {
     const cid = id.parse(companyId);
     const c = await investedCompany(cid);
     const [lines, issues, links, unitMap, misLayout, specRow, bsSetting] = await Promise.all([
-      db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true, source: true, derivation: true } } } }),
+      db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true, source: true, derivation: true, sourceFileId: true } } } }),
       loadIssues(cid, true),
       db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
       db.businessUnitMap.findUnique({ where: { companyId: cid }, select: { units: true } }),
@@ -150,6 +150,7 @@ export async function getStatements(companyId: string) {
         sortOrder: l.sortOrder,
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
         sources: Object.fromEntries(l.values.map((v) => [v.period, v.source])),
+        files: Object.fromEntries(l.values.flatMap((v) => (v.sourceFileId ? [[v.period, v.sourceFileId] as const] : []))),
       }));
     // Derived figures (SPEC §15.20): the tooltip names the files the inputs came from; a null derivation still says "Derived".
     const derivedRows = lines.flatMap((l) => l.values.filter((v) => v.source === "DERIVED").map((v) => ({ key: `${l.id}|${v.period}`, d: v.derivation })));
