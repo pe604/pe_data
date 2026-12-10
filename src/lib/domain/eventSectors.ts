@@ -16,8 +16,8 @@ export const STARTER_SECTORS: SectorSetup[] = [
   { name: "AI and software", keywords: ["artificial intelligence", "ai", "saas", "software", "machine learning", "generative", "cyber"], query: "India AI summit OR expo OR conclave startups" },
   { name: "Data centres and digital infrastructure", keywords: ["data centre", "data center", "datacenter", "cloud", "colocation", "telecom", "5g", "gpu", "hyperscale"], query: 'India data centre OR datacenter OR "AI infrastructure" summit OR convention OR expo' },
   { name: "Healthcare and life sciences", keywords: ["health", "medical", "medtech", "hospital", "pharma", "biotech", "bio", "diagnostic", "life science", "genom", "cdmo", "crdmo", "cphi", "api", "drug"], query: 'India pharma CDMO OR CRDMO OR biotech OR "drug discovery" summit OR conference OR expo' },
-  { name: "Space", keywords: ["space", "satellite", "rocket"], query: "India space expo OR conclave OR summit" },
-  { name: "Defence and aerospace", keywords: ["defence", "defense", "aero", "aviation", "drone", "uav"], query: "India defence aerospace expo OR show OR conclave drone" },
+  { name: "Space", keywords: ["space", "satellite", "rocket", "isro", "in-space", "launch vehicle"], query: "India space OR satellite OR ISRO expo OR conclave OR summit" },
+  { name: "Defence and aerospace", keywords: ["defence", "defense", "aero", "aviation", "drone", "uav", "raksha", "suraksha", "military", "missile", "drdo", "dpsu", "idex", "homeland security"], query: "India defence OR raksha OR aerospace expo OR conclave OR exhibition OR show" },
   { name: "Batteries and storage", keywords: ["batter", "energy storage", "lithium"], query: "India battery energy storage expo OR show OR summit" },
   { name: "Renewables", keywords: ["solar", "renewable", "wind energy", "hydrogen", "energy transition", "power", "climate", "cleantech", "clean tech", "green energy"], query: "India renewable energy solar climate expo OR summit" },
   { name: "Semiconductors and electronics", keywords: ["semiconductor", "electronic", "pcb", "ems", "chip"], query: "India semiconductor electronics expo OR summit" },
@@ -46,8 +46,9 @@ export const SECTOR_FOCUS: Record<string, string> = {
   "Data centres and digital infrastructure": "AI infrastructure: data centres, cloud, GPU compute, colocation, interconnect, and power and cooling for data centres. Not telecom retail or handsets.",
   "AI and software": "AI and enterprise software that companies build and sell. Not ERP, IoT or IT vendor and dealer fairs.",
   "Semiconductors and electronics": "Chip design, fabs and packaging, electronics manufacturing (EMS) and components. Not consumer electronics or appliance fairs.",
-  "Defence and aerospace": "Defence manufacturing, aerospace, drones and defence tech. Not aircraft interiors or airline services.",
-  Space: "Launch, satellites and space tech.",
+  "Defence and aerospace":
+    "Defence manufacturing, aerospace, drones and defence tech. 'Raksha' is Hindi for defence. Includes national-scale expos run by the Ministry of Defence or a state government (e.g. Raksha Expo, Hyderabad), even a first edition or one held alongside a state investment summit, when DRDO, DPSUs (HAL, BEL, BDL) or major private defence firms take part. Not aircraft interiors or airline services.",
+  Space: "Launch, satellites and space tech, including ISRO, IN-SPACe and state space-policy expos.",
   "Healthcare and life sciences": "Pharma innovation (drug discovery, biotech, complex generics), CDMO / CRDMO and contract research, APIs, and medtech innovation. Not ayurveda, wellness, health tourism, nutraceuticals, hospital supply or medical equipment dealer fairs, or pharma packaging.",
   "Industrials and manufacturing": "Only the national flagship shows, such as IMTEX. Not city or regional machinery fairs.",
   Consumer: "Consumer brands and D2C. Not consumer electronics or mobile handset fairs.",
@@ -56,9 +57,32 @@ export const SECTOR_FOCUS: Record<string, string> = {
 /**
  * The code's check after the AI (2026-11-17): sector expos and networking events are kept only when they are the top
  * events of their category (TOP). Investment bank conferences and family office forums are their own category.
+ * Priority sectors (2026-12-05, after Raksha Expo was missed): every major sector expo is kept, not only the flagship,
+ * as the `EventSector.priority` column always promised. Networking stays TOP-only.
  */
-export function keepFound(v: { kind: string; tier: string }): boolean {
-  return v.kind === "BANKER" || v.kind === "FAMILY_OFFICE" || v.kind === "OWN" || v.tier === "TOP";
+export function keepFound(v: { kind: string; tier: string; sector?: string | null }, prioritySectors: ReadonlySet<string> = new Set()): boolean {
+  if (v.kind === "BANKER" || v.kind === "FAMILY_OFFICE" || v.kind === "OWN" || v.tier === "TOP") return true;
+  return v.kind === "SECTOR_EXPO" && !!v.sector && prioritySectors.has(v.sector);
+}
+
+/**
+ * One-time update of sectors already in the database (2026-12-05). Starter sectors are only inserted once, so new
+ * keywords and searches in STARTER_SECTORS never reached the live rows. Keywords are added, never removed; the search is
+ * replaced only if it is still the old starter one, so a search the team changed is left alone.
+ */
+export const SECTOR_UPDATES: { name: string; oldQuery: string }[] = [
+  { name: "Defence and aerospace", oldQuery: "India defence aerospace expo OR show OR conclave drone" },
+  { name: "Space", oldQuery: "India space expo OR conclave OR summit" },
+];
+
+export function updatedSector(row: { name: string; keywords: string[]; query: string | null }): { keywords: string[]; query: string | null } | null {
+  const upd = SECTOR_UPDATES.find((u) => u.name === row.name);
+  const starter = STARTER_SECTORS.find((s) => s.name === row.name);
+  if (!upd || !starter) return null;
+  const keywords = [...new Set([...row.keywords, ...starter.keywords])];
+  const query = row.query === upd.oldQuery ? starter.query : row.query;
+  if (keywords.length === row.keywords.length && query === row.query) return null;
+  return { keywords, query };
 }
 
 /**

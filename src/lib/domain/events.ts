@@ -228,6 +228,10 @@ export const PRIORITY_QUERIES = [
   "W.Media CDC cloud datacenter convention India",
   "India AI infrastructure GPU data centre summit OR conclave",
   "CPHI OR CDMO OR CRDMO India pharma conference OR summit",
+  // 2026-12-05: Raksha Expo was missed. Government and Hindi-named defence and space shows.
+  'Raksha Expo OR "defence expo" India',
+  "DRDO OR iDEX OR DPSU OR HAL conclave OR expo OR exhibition India",
+  "ISRO OR IN-SPACe space conclave OR expo OR summit India",
 ] as const;
 
 /** Organisers whose LinkedIn pages are worth a look each week. Each slug was checked against a live page. */
