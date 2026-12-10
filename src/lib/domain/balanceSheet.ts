@@ -591,7 +591,8 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     if (cap !== null && res !== null) return { value: cap + res, total: null };
     const t = totalAt("total_net_worth", d, only);
     if (t) return { value: t.v, total: t.id };
-    return { value: fullAt(d).full ? sum([cap, res]) : null, total: null };
+    // (A column a file states with one total is that file's own balance sheet too: what it gives is its net worth.)
+    return { value: fullAt(d).full || (only !== null && stated(d) !== null) ? sum([cap, res]) : null, total: null };
   };
   const sideAt = (side: "L" | "A", d: string, only: string | null = null): number | null => {
     if (side === "L") return sum([netWorthAt(d, only).value, rowAt(rowDef("borrowings"), d, only).value, rowAt(rowDef("other_liab"), d, only).value]);
@@ -603,22 +604,46 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
    * read from one file only (the one its two totals come from) and shown only where those lines tie to the paisa:
    * total liabilities = total assets = the file's totals. Any other is left out with a note, never plugged or filled
    * from another file.
+   *
+   * A date's balance sheet as one file states it (2026-12-11, "every company"): a full one (both totals, tying), else a
+   * year- or quarter-end where a file gives at least one of the two totals (a sheet whose other "Total" was not read,
+   * or whose two totals do not tie). Its file is a statement's where one gives a total there, else the first. Such a
+   * date is a column only if its lines tie to the totals the file gives; otherwise it is left out with a note, never
+   * dropped silently. The memo and the tiles still read fullAt only.
    */
-  const full = dates.filter((d) => fullAt(d).full);
+  type Stated = { basis: string; liabilities: number | null; assets: number | null };
+  const statedCache = new Map<string, Stated | null>();
+  const stated = (d: string): Stated | null => {
+    const hit = statedCache.get(d);
+    if (hit !== undefined) return hit;
+    const f = fullAt(d);
+    let r: Stated | null = null;
+    if (f.full && f.basis) r = { basis: f.basis, liabilities: f.liabilities?.v ?? null, assets: f.assets?.v ?? null };
+    else if (isQuarterEnd(d)) {
+      const figs = (code: BsTotal) => totalLines(code).flatMap((x) => figsAt(x.l, d));
+      const ls = figs("total_liabilities");
+      const as = figs("total_assets");
+      const pick = [...ls, ...as].find((g) => g.statement) ?? ls[0] ?? as[0];
+      if (pick) r = { basis: pick.basis, liabilities: ls.find((g) => g.basis === pick.basis)?.v ?? null, assets: as.find((g) => g.basis === pick.basis)?.v ?? null };
+    }
+    statedCache.set(d, r);
+    return r;
+  };
+  const full = dates.filter((d) => stated(d) !== null);
   const marches = full.filter((d) => d.endsWith("-03"));
   const lastMarch = marches[marches.length - 1] ?? "";
   const after = full.filter((d) => d > lastMarch).pop();
   const candidates = [...marches, ...(after ? [after] : [])];
-  const fileOf = (d: string) => fullAt(d).basis ?? null;
+  const fileOf = (d: string) => stated(d)?.basis ?? null;
   const hidden: BsHidden[] = [];
   const colKeys = candidates.filter((d) => {
-    const f = fullAt(d);
+    const f = stated(d);
     const only = fileOf(d);
     const L = sideAt("L", d, only);
     const A = sideAt("A", d, only);
-    const TL = f.liabilities?.v ?? null;
-    const TA = f.assets?.v ?? null;
-    if (L !== null && A !== null && TL !== null && TA !== null && withinRounding(L, A) && withinRounding(L, TL) && withinRounding(A, TA)) return true;
+    const TL = f?.liabilities ?? null;
+    const TA = f?.assets ?? null;
+    if (L !== null && A !== null && (TL !== null || TA !== null) && withinRounding(L, A) && (TL === null || withinRounding(L, TL)) && (TA === null || withinRounding(A, TA))) return true;
     const label = bsColumnLabel(d);
     const gap = L === null || A === null ? null : !withinRounding(L, A) ? L - A : TL !== null && !withinRounding(L, TL) ? L - TL : TA !== null ? A - TA : null;
     const note =

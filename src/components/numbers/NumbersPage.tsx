@@ -6,7 +6,7 @@ import { listCompanyFiles } from "@/actions/files";
 import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
-import { buildCashFlow, ebitdaForCashFlow } from "@/lib/domain/cashFlow";
+import { buildCashFlow, cashFlowEntity, cashFlowNote, ebitdaForCashFlow } from "@/lib/domain/cashFlow";
 import { buildBalanceSheet, withBalanceMemo } from "@/lib/domain/balanceSheet";
 import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
 import { collapseSpecRows, specTableRows } from "@/lib/domain/pnlSpec";
@@ -167,7 +167,14 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const years = useMemo(() => periodsFor("Y", lines, todayISO().slice(0, 7)), [lines]);
   const derivedTips = d?.derived;
   // The cash flow as Screener sets it out (SPEC §15.17, 2026-12-10): years and one current YTD column, with the one EBITDA.
-  const cashFlow = useMemo(() => (entity === "" ? buildCashFlow(lines, ebitdaForCashFlow(headlines?.ebitda, lines), issues) : null), [entity, lines, headlines, issues]);
+  // The group's cash flow is the statement of the entity the balance sheet setting names as the group's, where it has one
+  // (2026-12-11: a consolidated statutory statement beside a main entity of MIS figures).
+  const cfEntity = useMemo(() => (d ? cashFlowEntity(d.lines, d.bsSetting?.entity) : ""), [d]);
+  const cashFlow = useMemo(
+    () => (entity === "" && d ? buildCashFlow(d.lines, ebitdaForCashFlow(headlines?.ebitda, lines), issues, { entity: cfEntity, upTo: todayISO().slice(0, 7) }) : null),
+    [entity, d, lines, headlines, issues, cfEntity],
+  );
+  const cfNote = useMemo(() => (d ? cashFlowNote(d.lines, cfEntity) : ""), [d, cfEntity]);
   // The balance sheet as Screener sets it out (SPEC §15.17, 2026-12-11), once the company's setting is stored (until
   // then the balance sheet stays as it was). The group view reads the entity the setting names; its columns are only
   // the dates with a full balance sheet, while the memo block, at every date, feeds the balance tiles, charts and
@@ -442,7 +449,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 <h3 id="np-cf-h" className="np-h">
                   {TAB_LABELS.cf}
                 </h3>
-                <p className="muted pview-pad">No cash flow statement in the files yet</p>
+                <p className="muted pview-pad">{cfNote}</p>
               </section>
             ) : t === "cf" && cashFlow ? (
               <section key={t} id="np-cf" className="np-sec" aria-labelledby="np-cf-h">
@@ -458,10 +465,17 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   grouped={false}
                   onIssue={() => go("issues")}
                   toast={toast}
+                  extra={
+                    cfEntity ? (
+                      <span className="muted np-src" title="The entity whose statement is the group's cash flow">
+                        {cfEntity}
+                      </span>
+                    ) : null
+                  }
                 />
                 {cashFlow.flags.length > 0 && (
                   <p className="muted np-note" role="note">
-                    {cashFlow.flags.map((f) => `${f.label}: ${f.proof === "sum" ? "operating + investing + financing differs from net cash flow" : "opening cash + net cash flow differs from closing cash"} by ${Math.abs(f.gap).toFixed(2)}`).join(". ")}.
+                    {cashFlow.flags.map((f) => `${f.label} ${f.proof === "sum" ? "doesn't add up: operating + investing + financing differs from net cash flow" : "doesn't roll: opening cash + net cash flow differs from closing cash"} by ${Math.abs(f.gap).toFixed(2)}`).join(". ")}.
                   </p>
                 )}
               </section>

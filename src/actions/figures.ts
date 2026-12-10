@@ -19,7 +19,7 @@ import { autoPnl, pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { loadReadingProfile } from "@/lib/numbers/readingProfile";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { loadBsSetting } from "@/lib/numbers/bsMap";
-import { withReadings, type BsSetting } from "@/lib/domain/balanceSheet";
+import { proposeBsSetting, withReadings, type BsSetting } from "@/lib/domain/balanceSheet";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
@@ -108,8 +108,13 @@ export interface StatementsData {
   pnlSpec: PnlSpec | null;
   /** "<lineId>|<period>" of a derived figure → its tooltip ("Derived: …, from these files"), SPEC §15.20 */
   derived: Record<string, string>;
-  /** The balance sheet setting (SPEC §15.17, 2026-12-11); null until one is stored: the balance sheet stays as it was */
+  /**
+   * The balance sheet setting (SPEC §15.17): the stored one, else the one proposed from the lines (2026-12-11, every
+   * company in Screener's layout), whose tiles keep their own lines; null only when there are no lines at all.
+   */
   bsSetting: BsSetting | null;
+  /** Whether bsSetting is proposed (not stored): it maps the lines only and never switches a tile */
+  bsProposed: boolean;
 }
 
 const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
@@ -138,9 +143,6 @@ export async function getStatements(companyId: string) {
     }
     const units = unitsZ.safeParse(unitMap?.units ?? []);
     const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-    // Every file's figure on the balance lines the setting maps: a balance sheet column is read from one file only.
-    const bsIds = bsSetting ? Object.entries(bsSetting.map).filter(([, v]) => v !== "skip").map(([k]) => k) : [];
-    const readingRows = bsIds.length ? await db.misReading.findMany({ where: { lineId: { in: bsIds }, line: { companyId: cid } }, select: { lineId: true, period: true, fileId: true, value: true, source: true } }) : [];
     const plain: StatementLine[] = lines.map((l) => ({
         id: l.id,
         section: l.section,
@@ -155,6 +157,12 @@ export async function getStatements(companyId: string) {
         sources: Object.fromEntries(l.values.map((v) => [v.period, v.source])),
         files: Object.fromEntries(l.values.flatMap((v) => (v.sourceFileId ? [[v.period, v.sourceFileId] as const] : []))),
       }));
+    // Screener's balance sheet for every company (2026-12-11): the stored setting, else the one proposed from the lines,
+    // with no tile switched (settings only pick the tiles' source; without one, tiles keep today's figures).
+    const setting = bsSetting ?? (lines.length ? proposeBsSetting(plain).setting : null);
+    // Every file's figure on the balance lines the setting maps: a balance sheet column is read from one file only.
+    const bsIds = setting ? Object.entries(setting.map).filter(([, v]) => v !== "skip").map(([k]) => k) : [];
+    const readingRows = bsIds.length ? await db.misReading.findMany({ where: { lineId: { in: bsIds }, line: { companyId: cid } }, select: { lineId: true, period: true, fileId: true, value: true, source: true } }) : [];
     const read = withReadings(plain, readingRows.map((r) => ({ ...r, value: Number(r.value) })));
     // Derived figures (SPEC §15.20): the tooltip names the files the inputs came from; a null derivation still says "Derived".
     const derivedRows = lines.flatMap((l) => l.values.filter((v) => v.source === "DERIVED").map((v) => ({ key: `${l.id}|${v.period}`, d: v.derivation })));
@@ -192,7 +200,8 @@ export async function getStatements(companyId: string) {
       misLayout,
       pnlSpec,
       derived,
-      bsSetting,
+      bsSetting: setting,
+      bsProposed: !bsSetting && !!setting,
     };
   });
 }
