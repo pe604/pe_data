@@ -1006,3 +1006,13 @@ export function statementLine(lines: readonly StatementLine[], bs: BalanceSheetT
   }
   return { ...(own ?? memo), id: `bs-stmt:${code}`, std: code, entity: "", values, sources, files, note: "The balance sheet's statement figure where there is one, else the company's own line" };
 }
+
+/**
+ * What the balance sheet section says when it has no column and none was left out (2026-12-11: never "No balance sheet"
+ * when the files do give balance sheet lines): no lines at all, else the lines they give with no total at a period end.
+ */
+export function balanceSheetNote(lines: readonly StatementLine[], entity = ""): string {
+  const names = [...new Set(lines.filter((l) => l.entity === entity && tabOf(l) === "bs" && Object.keys(l.values).length).map((l) => l.label))];
+  if (!names.length) return "No balance sheet in the files yet";
+  return `No full balance sheet in the files yet: they give only ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
+}

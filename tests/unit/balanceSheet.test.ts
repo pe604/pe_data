@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  balanceSheetNote,
   buildBalanceSheet,
   bsSettingZ,
   classifyBsLine,
@@ -556,5 +557,15 @@ describe("entity, other breakdowns and tiles", () => {
     // Debt at Jun 2026 is the file's total in both; at Mar and Sep the memo adds the borrowings lines.
     expect(cmp.DEBT?.auto).toBe(false);
     expect(cmp.INVENTORY).toMatchObject({ sameBasis: true, auto: true });
+  });
+});
+
+describe("balanceSheetNote (2026-12-11)", () => {
+  it("says there is no balance sheet only when the files give no balance sheet line", () => {
+    expect(balanceSheetNote([])).toBe("No balance sheet in the files yet");
+    expect(balanceSheetNote([bs("cash", "Cash and bank balance", { "2026-08": 4 }), bs("inv", "Inventory", { "2026-08": 9 })])).toBe(
+      "No full balance sheet in the files yet: they give only Cash and bank balance, Inventory",
+    );
+    expect(balanceSheetNote([bs("cash", "Cash", { "2026-03": 4 }, { entity: "Other" })])).toBe("No balance sheet in the files yet");
   });
 });

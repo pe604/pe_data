@@ -127,6 +127,12 @@ describe("cash flow table", () => {
     expect(ebitdaForCashFlow(head, [ebitda])).toBe(head);
     expect(ebitdaForCashFlow(undefined, [])).toBeNull();
   });
+  it("sets another entity's cash flow only against that entity's own EBITDA", () => {
+    const head = { ...ebitda, id: "spec:x" };
+    const own = { ...ebitda, id: "c:ebitda", entity: "Consolidated (statutory)" };
+    expect(ebitdaForCashFlow(head, [ebitda], "Consolidated (statutory)")).toBeNull();
+    expect(ebitdaForCashFlow(head, [ebitda, own], "Consolidated (statutory)")).toBe(own);
+  });
 });
 
 describe("annual figures never make a quarter column (B2, 2026-12-10)", () => {
@@ -189,7 +195,7 @@ describe("a cash flow given month by month (2026-12-11)", () => {
   });
   it("never says there is no cash flow statement when the files give cash flow lines", () => {
     expect(cashFlowNote([])).toBe("No cash flow statement in the files yet");
-    expect(cashFlowNote([cf("Capex", { FY26: -3 }, { std: "CAPEX" })])).toBe("No cash flow statement in the files yet: they give only Capex");
+    expect(cashFlowNote([cf("Capex", { FY26: -3 }, { std: "CAPEX" })])).toBe("Not a full cash flow statement: the files give only Capex");
     expect(cashFlowNote([cf("Cash from operations", { "2026-05": 2 }, { std: "CFO" })])).toBe("The files' cash flow figures make no full year or year to date yet");
   });
 });

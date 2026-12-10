@@ -110,9 +110,15 @@ export function classifyCfLine(label: string, std: string | null, section = ""):
  * one, else the company's standard EBITDA line (stored, or the one worked out from the statements). Kept in this one
  * small function so the cash flow, the tile and the chip read the same series.
  */
-export function ebitdaForCashFlow(headline: StatementLine | undefined | null, lines: readonly StatementLine[]): StatementLine | null {
-  if (headline) return headline;
-  return lines.find((l) => l.entity === "" && l.std === "EBITDA" && l.unit === "INR_CR") ?? null;
+export function ebitdaForCashFlow(
+  headline: StatementLine | undefined | null,
+  lines: readonly StatementLine[],
+  /** The entity whose cash flow is on screen: another entity's statement (the group's consolidated one) is set against
+   * that entity's own EBITDA line only, never the main entity's, which may be on another basis (2026-12-11) */
+  entity = "",
+): StatementLine | null {
+  if (headline && entity === "") return headline;
+  return lines.find((l) => l.entity === entity && l.std === "EBITDA" && l.unit === "INR_CR") ?? null;
 }
 
 export interface CfColumn {
@@ -371,7 +377,8 @@ export function cashFlowEntity(lines: readonly StatementLine[], groupEntity: str
 
 /**
  * What the cash flow section says when there is no table (2026-12-11: never "No cash flow statement" when the files
- * do give cash flow lines): no lines at all; only a lone line or two that are not a statement (capex alone); or a
+ * do give cash flow lines): no lines at all; only a lone line or two that are not a statement (capex alone: the page
+ * shows those lines under the note); or a
  * statement whose figures make no full year or year to date yet.
  */
 export function cashFlowNote(lines: readonly StatementLine[], entity = ""): string {
@@ -379,7 +386,7 @@ export function cashFlowNote(lines: readonly StatementLine[], entity = ""): stri
   if (!cf.length) return "No cash flow statement in the files yet";
   if (!hasCashFlow(lines, entity)) {
     const names = [...new Set(cf.map((l) => l.label))];
-    return `No cash flow statement in the files yet: they give only ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
+    return `Not a full cash flow statement: the files give only ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
   }
   return "The files' cash flow figures make no full year or year to date yet";
 }
