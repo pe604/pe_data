@@ -88,7 +88,7 @@ function recipes(p: string): { plus: string[]; minus: string[] }[] {
 }
 
 /** Every key that ends on the same month as `p` (balances: FY27 = Q4 FY27 = H2 FY27 = YTD Mar 2027 = Mar 2027). */
-function sameEnd(p: string): string[] {
+export function sameEnd(p: string): string[] {
   const ms = periodMonths(p);
   const end = ms[ms.length - 1];
   if (!end) return [];

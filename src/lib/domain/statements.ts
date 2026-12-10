@@ -41,6 +41,13 @@ export interface StatementLine extends LineData {
   sortOrder: number;
   /** The line's basis, shown as the row's tooltip (a worked-out EBITDA) */
   note?: string;
+  /** period → id of the file the shown figure came from (the balance sheet never adds two files' figures in one part) */
+  files?: Record<string, string>;
+  /**
+   * period → file id → what that file gave (its source: STATEMENT, MIS, RESULT). Balance lines only: a balance sheet
+   * column is read from one file's own figures, not the one shown (which may be a later MIS's).
+   */
+  readings?: Record<string, Record<string, { v: number; s: string }>>;
 }
 
 // ─── Periods ────────────────────────────────────────────────────────────────

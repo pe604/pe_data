@@ -188,11 +188,25 @@ function halfStep(v: ReadValue | undefined): number {
 /**
  * Flows: for each quarter (or half / year) printed alongside all its months, whether the months add up to it
  * ("Q2 FY27: months add up to 300.00, file shows 250.00"). Balances: whether a quarter (half, year, YTD) equals its
- * last month ("Q4 FY26: 1,164 but Mar 2026 shows 1,113"), which catches figures read into the wrong column.
+ * last month ("Q4 FY26: 1,164 but Mar 2026 shows 1,113"), which catches figures read into the wrong column; not when
+ * all its months are printed and add up to it (a flow read as a balance).
  */
 export function monthsVsTotals(kind: LineKind, values: ReadValue[], fmt: (n: number) => string): string[] {
   const byPeriod = new Map(values.map((v) => [v.period, v]));
   const out: string[] = [];
+  // A quarter (half, year) printed with all its months: their sum, and whether it matches the figure within rounding
+  // (half a unit of the last printed digit of each month and of the total, or 0.5% of the total). null when a month is
+  // missing or the period has no months to add.
+  const monthsSum = (v: ReadValue): { sum: number; addsUp: boolean } | null => {
+    const t = periodType(v.period);
+    if (t !== "quarter" && t !== "half" && t !== "year") return null;
+    const ms = periodMonths(v.period);
+    if (!ms.every((m) => byPeriod.has(m))) return null;
+    const sum = ms.reduce((a, m) => a + (byPeriod.get(m)?.value ?? 0), 0);
+    const printed = ms.reduce((a, m) => a + halfStep(byPeriod.get(m)), halfStep(v));
+    const tol = Math.max(Math.abs(v.value) * 0.005, 0.0051 * ms.length, printed * 1.0001, 1e-9);
+    return { sum, addsUp: Math.abs(sum - v.value) <= tol };
+  };
   if (kind === "STOCK") {
     for (const v of values) {
       if (periodType(v.period) === "month") continue;
@@ -200,21 +214,18 @@ export function monthsVsTotals(kind: LineKind, values: ReadValue[], fmt: (n: num
       const e = end ? byPeriod.get(end) : undefined;
       if (!e) continue;
       const tol = Math.max(halfStep(v) + halfStep(e), Math.abs(v.value) * 1e-6, 1e-9);
-      if (Math.abs(e.value - v.value) > tol) out.push(`${periodLabel(v.period)}: ${fmt(v.value)} but ${periodLabel(end ?? "")} shows ${fmt(e.value)}`);
+      if (Math.abs(e.value - v.value) <= tol) continue;
+      // All the quarter's months are printed and add up to it: the row is a flow read as a balance (a platform's
+      // revenue rows, 2026-12-11), not a figure in the wrong column. A balance is never the sum of its months.
+      if (monthsSum(v)?.addsUp) continue;
+      out.push(`${periodLabel(v.period)}: ${fmt(v.value)} but ${periodLabel(end ?? "")} shows ${fmt(e.value)}`);
     }
     return out;
   }
   if (kind !== "FLOW") return [];
   for (const v of values) {
-    const t = periodType(v.period);
-    if (t !== "quarter" && t !== "half" && t !== "year") continue;
-    const ms = periodMonths(v.period);
-    if (!ms.every((m) => byPeriod.has(m))) continue;
-    const sum = ms.reduce((a, m) => a + (byPeriod.get(m)?.value ?? 0), 0);
-    // Allow rounding: half a unit of the last printed digit of each month and of the total, or 0.5% of the total.
-    const printed = ms.reduce((a, m) => a + halfStep(byPeriod.get(m)), halfStep(v));
-    const tol = Math.max(Math.abs(v.value) * 0.005, 0.0051 * ms.length, printed * 1.0001, 1e-9);
-    if (Math.abs(sum - v.value) > tol) out.push(`${periodLabel(v.period)}: months add up to ${fmt(sum)}, file shows ${fmt(v.value)}`);
+    const s = monthsSum(v);
+    if (s && !s.addsUp) out.push(`${periodLabel(v.period)}: months add up to ${fmt(s.sum)}, file shows ${fmt(v.value)}`);
   }
   return out;
 }

@@ -18,6 +18,8 @@ import type { MisLayout } from "@/lib/domain/misLayout";
 import { autoPnl, pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { loadReadingProfile } from "@/lib/numbers/readingProfile";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
+import { loadBsSetting } from "@/lib/numbers/bsMap";
+import { withReadings, type BsSetting } from "@/lib/domain/balanceSheet";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
@@ -106,6 +108,8 @@ export interface StatementsData {
   pnlSpec: PnlSpec | null;
   /** "<lineId>|<period>" of a derived figure → its tooltip ("Derived: …, from these files"), SPEC §15.20 */
   derived: Record<string, string>;
+  /** The balance sheet setting (SPEC §15.17, 2026-12-11); null until one is stored: the balance sheet stays as it was */
+  bsSetting: BsSetting | null;
 }
 
 const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
@@ -116,13 +120,14 @@ export async function getStatements(companyId: string) {
     await requireRole();
     const cid = id.parse(companyId);
     const c = await investedCompany(cid);
-    const [lines, issues, links, unitMap, misLayout, specRow] = await Promise.all([
-      db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true, source: true, derivation: true } } } }),
+    const [lines, issues, links, unitMap, misLayout, specRow, bsSetting] = await Promise.all([
+      db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true, source: true, derivation: true, sourceFileId: true } } } }),
       loadIssues(cid, true),
       db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
       db.businessUnitMap.findUnique({ where: { companyId: cid }, select: { units: true } }),
       loadMisLayout(cid),
       db.appSetting.findUnique({ where: { key: `numbers:pnl-spec:${cid}` } }),
+      loadBsSetting(cid),
     ]);
     let pnlSpec: PnlSpec | null = null;
     try {
@@ -133,7 +138,10 @@ export async function getStatements(companyId: string) {
     }
     const units = unitsZ.safeParse(unitMap?.units ?? []);
     const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-    const read: StatementLine[] = lines.map((l) => ({
+    // Every file's figure on the balance lines the setting maps: a balance sheet column is read from one file only.
+    const bsIds = bsSetting ? Object.entries(bsSetting.map).filter(([, v]) => v !== "skip").map(([k]) => k) : [];
+    const readingRows = bsIds.length ? await db.misReading.findMany({ where: { lineId: { in: bsIds }, line: { companyId: cid } }, select: { lineId: true, period: true, fileId: true, value: true, source: true } }) : [];
+    const plain: StatementLine[] = lines.map((l) => ({
         id: l.id,
         section: l.section,
         label: l.label,
@@ -145,7 +153,9 @@ export async function getStatements(companyId: string) {
         sortOrder: l.sortOrder,
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
         sources: Object.fromEntries(l.values.map((v) => [v.period, v.source])),
+        files: Object.fromEntries(l.values.flatMap((v) => (v.sourceFileId ? [[v.period, v.sourceFileId] as const] : []))),
       }));
+    const read = withReadings(plain, readingRows.map((r) => ({ ...r, value: Number(r.value) })));
     // Derived figures (SPEC §15.20): the tooltip names the files the inputs came from; a null derivation still says "Derived".
     const derivedRows = lines.flatMap((l) => l.values.filter((v) => v.source === "DERIVED").map((v) => ({ key: `${l.id}|${v.period}`, d: v.derivation })));
     const derivedIds = [...new Set(derivedRows.flatMap((r) => { const p = derivationZ.safeParse(r.d); return p.success ? p.data.inputFiles : []; }))];
@@ -182,6 +192,7 @@ export async function getStatements(companyId: string) {
       misLayout,
       pnlSpec,
       derived,
+      bsSetting,
     };
   });
 }
