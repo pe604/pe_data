@@ -417,11 +417,31 @@ export function specRowLine(spec: PnlSpec, row: PnlSpecRow, lines: readonly Stat
   const byLine = new Map(lines.map((l) => [l.id, l]));
   const periods = new Set(lines.filter((l) => l.entity === "").flatMap((l) => Object.keys(l.values)));
   const values: Record<string, number> = {};
+  const sources: Record<string, string> = {};
   for (const p of periods) {
     const f = specValue(row.id, p, byRow, byLine);
-    if (f) values[p] = f.value;
+    if (!f) continue;
+    values[p] = f.value;
+    const s = specSource(row.id, p, byRow, byLine, new Set());
+    if (s) sources[p] = s;
   }
-  return { id: `spec:${row.id}`, section: "P&L", label: row.label, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values };
+  return { id: `spec:${row.id}`, section: "P&L", label: row.label, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values, sources };
+}
+
+/**
+ * Where a spec row's figure for a period came from, so a quarter worked out from it as a difference stays within one basis
+ * (2026-12-10): a line's own source, the one source all of a sum's rows share, else "mixed"; null when unknown.
+ */
+function specSource(id: string, p: string, byRow: ReadonlyMap<string, PnlSpecRow>, byLine: ReadonlyMap<string, StatementLine>, seen: Set<string>): string | null {
+  const r = byRow.get(id);
+  if (!r || seen.has(id)) return null;
+  seen.add(id);
+  const l = r.line ? byLine.get(r.line) : undefined;
+  if (l && l.values[p] !== undefined) return l.sources?.[p] ?? null;
+  if (!r.sum) return null;
+  const ss = r.sum.map((x) => specSource(x.id, p, byRow, byLine, seen)).filter((s): s is string => !!s);
+  const first = ss[0] ?? null;
+  return ss.every((s) => s === first) ? first : "mixed";
 }
 
 const SUBTOTAL_RE = /\b(gross (profit|margin)s?|material margin|contribution( (profit|margin))?|cm ?[1-4]|ebitda|ebidta|operating profit|profit before|profit after|net profit|pbt|pat|ebt)\b/i;

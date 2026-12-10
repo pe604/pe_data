@@ -83,7 +83,7 @@ const valueMap = (l: LineData) => new Map(Object.entries(l.values));
 export function figure(l: LineData, period: string): { value: number; how: string | null } | null {
   const qtd = /^QTD-(\d{4}-\d{2})$/.exec(period);
   if (qtd) return quarterToDate(l, qtd[1] ?? "");
-  return periodValue(l.kind, valueMap(l), period);
+  return periodValue(l.kind, valueMap(l), period, l.sources ? new Map(Object.entries(l.sources)) : undefined);
 }
 
 /** A quarter's months so far ("QTD-2026-08": Jul and Aug 2026): flows add up, a balance is the last month's. */

@@ -144,6 +144,7 @@ export async function getStatements(companyId: string) {
         entity: l.entity,
         sortOrder: l.sortOrder,
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
+        sources: Object.fromEntries(l.values.map((v) => [v.period, v.source])),
       }));
     // Derived figures (SPEC §15.20): the tooltip names the files the inputs came from; a null derivation still says "Derived".
     const derivedRows = lines.flatMap((l) => l.values.filter((v) => v.source === "DERIVED").map((v) => ({ key: `${l.id}|${v.period}`, d: v.derivation })));
