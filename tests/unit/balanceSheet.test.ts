@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  balanceSheetNote,
   buildBalanceSheet,
   bsSettingZ,
   classifyBsLine,
@@ -136,6 +137,9 @@ describe("dropBreakdowns and pickOneBasis", () => {
     ]);
     expect([...k]).toEqual(["inv"]);
   });
+  it("does not take two small, different figures for one given twice", () => {
+    expect([...dropBreakdowns([{ id: "a", v: 0.0412 }, { id: "b", v: 0.0377 }])].sort()).toEqual(["a", "b"]);
+  });
   it("keeps a figure given twice once, and parts that are not a breakdown", () => {
     expect([...dropBreakdowns([{ id: "a", v: 5 }, { id: "b", v: 5 }, { id: "c", v: 7 }])]).toEqual(["a", "c"]);
     expect([...dropBreakdowns([{ id: "a", v: 5 }, { id: "b", v: 9 }])]).toEqual(["a", "b"]);
@@ -217,13 +221,32 @@ describe("buildBalanceSheet", () => {
       bs("ta", "Total assets", { "2026-03": 10.5 }),
     ];
     const t2 = buildBalanceSheet(ls, settingOf(ls));
-    expect(t2?.columns).toEqual([]);
-    expect(t2?.rows).toEqual([]);
     expect(t2?.fullAt("2026-03").full).toBe(false);
     expect(t2?.fullAt("2026-06").why).toBe("no total assets in the file");
+    // 2026-12-11: still a column where the file states one total and its lines tie to it (June); where its two totals
+    // do not tie (March), left out with a note, never silently.
+    expect(t2?.columns).toEqual([{ key: "2026-06", label: "Jun 2026" }]);
+    expect(t2?.hidden.map((h) => h.note)).toEqual(["Mar 2026 hidden: off by 0.50"]);
     // Its balances still feed the memo, and the tiles, at every date.
     expect(t2?.memoAt("2026-06").cash).toBe(10);
     expect(t2?.dates).toEqual(["2026-03", "2026-06"]);
+  });
+  it("shows a year-end a file states with one total (the other not read) only where its lines tie to it", () => {
+    const ls = [
+      bs("cap", "Share capital", { "2025-03": 4, "2026-03": 4 }),
+      bs("res", "Reserves and surplus", { "2025-03": 6, "2026-03": 8 }),
+      bs("pay", "Trade payables", { "2025-03": 5, "2026-03": 5 }, { std: "PAYABLES" }),
+      bs("cash", "Cash and bank balance", { "2025-03": 15, "2026-03": 16 }, { std: "CASH" }),
+      bs("ta", "Total assets", { "2025-03": 15, "2026-03": 17 }),
+    ];
+    const t3 = buildBalanceSheet(ls, settingOf(ls));
+    expect(t3?.fullAt("2025-03").full).toBe(false);
+    expect(t3?.columns).toEqual([{ key: "2025-03", label: "Mar 2025" }]);
+    expect(t3?.hidden).toMatchObject([{ key: "2026-03", note: "Mar 2026 hidden: off by 1.00" }]);
+    // No total at all: not a column, and no note (nothing says the file has a balance sheet there).
+    const t4 = buildBalanceSheet(ls.slice(0, 4), settingOf(ls.slice(0, 4)));
+    expect(t4?.columns).toEqual([]);
+    expect(t4?.hidden).toEqual([]);
   });
   it("has the ten rows in Screener's order", () => {
     expect(t.rows.filter((r) => r.depth === 0).map((r) => r.label)).toEqual([
@@ -534,5 +557,15 @@ describe("entity, other breakdowns and tiles", () => {
     // Debt at Jun 2026 is the file's total in both; at Mar and Sep the memo adds the borrowings lines.
     expect(cmp.DEBT?.auto).toBe(false);
     expect(cmp.INVENTORY).toMatchObject({ sameBasis: true, auto: true });
+  });
+});
+
+describe("balanceSheetNote (2026-12-11)", () => {
+  it("says there is no balance sheet only when the files give no balance sheet line", () => {
+    expect(balanceSheetNote([])).toBe("No balance sheet in the files yet");
+    expect(balanceSheetNote([bs("cash", "Cash and bank balance", { "2026-08": 4 }), bs("inv", "Inventory", { "2026-08": 9 })])).toBe(
+      "No full balance sheet in the files yet: they give only Cash and bank balance, Inventory",
+    );
+    expect(balanceSheetNote([bs("cash", "Cash", { "2026-03": 4 }, { entity: "Other" })])).toBe("No balance sheet in the files yet");
   });
 });

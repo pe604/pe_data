@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCashFlow, cashFlowColumns, classifyCfLine, ebitdaForCashFlow, hasCashFlow } from "@/lib/domain/cashFlow";
+import { buildCashFlow, cashFlowColumns, cashFlowEntity, cashFlowNote, classifyCfLine, ebitdaForCashFlow, firstMonthOf, hasCashFlow } from "@/lib/domain/cashFlow";
 import { periodsFor, type StatementLine } from "@/lib/domain/statements";
 
 const cf = (label: string, values: Record<string, number>, o: Partial<StatementLine> = {}): StatementLine => ({
@@ -127,6 +127,12 @@ describe("cash flow table", () => {
     expect(ebitdaForCashFlow(head, [ebitda])).toBe(head);
     expect(ebitdaForCashFlow(undefined, [])).toBeNull();
   });
+  it("sets another entity's cash flow only against that entity's own EBITDA", () => {
+    const head = { ...ebitda, id: "spec:x" };
+    const own = { ...ebitda, id: "c:ebitda", entity: "Consolidated (statutory)" };
+    expect(ebitdaForCashFlow(head, [ebitda], "Consolidated (statutory)")).toBeNull();
+    expect(ebitdaForCashFlow(head, [ebitda, own], "Consolidated (statutory)")).toBe(own);
+  });
 });
 
 describe("annual figures never make a quarter column (B2, 2026-12-10)", () => {
@@ -144,5 +150,73 @@ describe("annual figures never make a quarter column (B2, 2026-12-10)", () => {
   it("a Q4 worked out from the year and its own quarters is a quarter", () => {
     const rev = { ...cf("Revenue", { FY24: 10, "FY24-Q1": 1, "FY24-Q2": 2, "FY24-Q3": 3 }), section: "P&L" };
     expect(periodsFor("Q", [rev])).toContain("FY24-Q4");
+  });
+});
+
+describe("a cash flow given month by month (2026-12-11)", () => {
+  // A made-up MIS cash flow: Apr 2024 to Sep 2025, every month the same.
+  const months: string[] = [];
+  for (let i = 0; i < 18; i++) {
+    const y = 2024 + Math.floor((3 + i) / 12);
+    months.push(`${y}-${String(((3 + i) % 12) + 1).padStart(2, "0")}`);
+  }
+  const each = (v: number) => Object.fromEntries(months.map((m) => [m, v]));
+  const opening = Object.fromEntries(months.map((m, i) => [m, 100 + i]));
+  const closing = Object.fromEntries(months.map((m, i) => [m, 101 + i]));
+  const lines = [
+    cf("Cash from operations", each(2), { std: "CFO" }),
+    cf("Net cash provided by investing activities", each(-0.5)),
+    cf("Net cash provided by financing activities", each(-0.5)),
+    cf("Net cash flow increase / (decrease)", each(1)),
+    cf("Opening cash balance", opening, { kind: "STOCK" }),
+    cf("Closing cash balance", closing, { kind: "STOCK" }),
+  ];
+  it("adds the months up to each full year, then the months after it to date", () => {
+    expect(cashFlowColumns(lines, "2026-12").map((c) => c.key)).toEqual(["FY25", "YTD-2025-09"]);
+    // Nothing after the current month (a projection).
+    expect(cashFlowColumns(lines, "2025-06").map((c) => c.key)).toEqual(["FY25", "YTD-2025-06"]);
+  });
+  it("takes opening cash from the first month of a column it adds up, and ties", () => {
+    const t = buildCashFlow(lines, null, new Set(), { upTo: "2026-12" });
+    const row = (id: string) => t?.rows.find((r) => r.id === id)?.cells.map((c) => c.value);
+    expect(row("cf:op")).toEqual([24, 12]);
+    expect(row("cf:open")).toEqual([100, 112]);
+    expect(row("cf:close")).toEqual([112, 118]);
+    expect(t?.flags).toEqual([]);
+    expect(firstMonthOf("FY25")).toBe("2024-04");
+    expect(firstMonthOf("YTD-2025-09")).toBe("2025-04");
+  });
+  it("reads the group's entity where the balance sheet setting names one with a statement, else the main one", () => {
+    const cons = lines.map((l) => ({ ...l, id: `c:${l.id}`, entity: "Consolidated (statutory)" }));
+    expect(cashFlowEntity([...cons], "Consolidated (statutory)")).toBe("Consolidated (statutory)");
+    expect(cashFlowEntity(lines, "Consolidated (statutory)")).toBe("");
+    expect(cashFlowEntity(lines, "")).toBe("");
+    expect(buildCashFlow(cons, null, new Set(), { entity: "Consolidated (statutory)", upTo: "2026-12" })?.columns.map((c) => c.key)).toEqual(["FY25", "YTD-2025-09"]);
+  });
+  it("never says there is no cash flow statement when the files give cash flow lines", () => {
+    expect(cashFlowNote([])).toBe("No cash flow statement in the files yet");
+    expect(cashFlowNote([cf("Capex", { FY26: -3 }, { std: "CAPEX" })])).toBe("Not a full cash flow statement: the files give only Capex");
+    expect(cashFlowNote([cf("Cash from operations", { "2026-05": 2 }, { std: "CFO" })])).toBe("The files' cash flow figures make no full year or year to date yet");
+  });
+});
+
+describe("the effect of exchange rates on cash (2026-12-11)", () => {
+  it("is part of the move from opening to closing cash, shown under net cash flow", () => {
+    expect(classifyCfLine("Exchange differences on cash and cash equivalents", null).role).toBe("fx");
+    expect(classifyCfLine("Effect of exchange rate changes on cash and cash equivalents", null).role).toBe("fx");
+    const t = buildCashFlow(
+      [
+        cf("Net cash from operating activities", { FY26: 5 }),
+        cf("Net cash from investing activities", { FY26: -2 }),
+        cf("Net cash from financing activities", { FY26: -1 }),
+        cf("Net increase / (decrease) in cash and cash equivalents", { FY26: 2 }),
+        cf("Cash and cash equivalents at the beginning of the year", { FY26: 10 }, { kind: "STOCK" }),
+        cf("Exchange differences on cash and cash equivalents", { FY26: 0.5 }),
+        cf("Cash and cash equivalents at the end of the year", { FY26: 12.5 }, { kind: "STOCK" }),
+      ],
+      null,
+    );
+    expect(t?.flags).toEqual([]);
+    expect(t?.rows.find((r) => r.id === "cf:net")?.children).toEqual(["cf:open", "cf:fx", "cf:close"]);
   });
 });

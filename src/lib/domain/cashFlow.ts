@@ -8,7 +8,7 @@ import { lineKey, periodLabel } from "./misHistory";
 import { endMonth, figure, tabOf, type Cell, type StatementLine, type TableRow } from "./statements";
 
 export type Activity = "op" | "inv" | "fin";
-export type CfRole = "total" | "net" | "opening" | "closing" | "subtotal" | "line";
+export type CfRole = "total" | "net" | "opening" | "closing" | "fx" | "subtotal" | "line";
 
 export interface CfClass {
   role: CfRole;
@@ -86,6 +86,8 @@ export function classifyCfLine(label: string, std: string | null, section = ""):
   if (std === "CFO") return { role: "total", activity: "op", group: null };
   if (std === "CAPEX") return { role: "line", activity: "inv", group: "Fixed assets purchased" };
   const t = lineKey(label);
+  // The effect of exchange rates on cash held abroad: part of the move from opening to closing cash, not an activity.
+  if (/exchange (rate )?(difference|fluctuation|changes?)|effect of (foreign )?exchange|translation (difference|reserve)/.test(t) && /cash/.test(t)) return { role: "fx", activity: null, group: null };
   if (OPENING.test(t) && /cash|bank/.test(t)) return { role: "opening", activity: null, group: null };
   if (CLOSING.test(t) && /cash|bank/.test(t)) return { role: "closing", activity: null, group: null };
   if (NET.test(t) && /cash|increase|decrease/.test(t) && !/operat|invest|financ/.test(t)) return { role: "net", activity: null, group: null };
@@ -108,9 +110,15 @@ export function classifyCfLine(label: string, std: string | null, section = ""):
  * one, else the company's standard EBITDA line (stored, or the one worked out from the statements). Kept in this one
  * small function so the cash flow, the tile and the chip read the same series.
  */
-export function ebitdaForCashFlow(headline: StatementLine | undefined | null, lines: readonly StatementLine[]): StatementLine | null {
-  if (headline) return headline;
-  return lines.find((l) => l.entity === "" && l.std === "EBITDA" && l.unit === "INR_CR") ?? null;
+export function ebitdaForCashFlow(
+  headline: StatementLine | undefined | null,
+  lines: readonly StatementLine[],
+  /** The entity whose cash flow is on screen: another entity's statement (the group's consolidated one) is set against
+   * that entity's own EBITDA line only, never the main entity's, which may be on another basis (2026-12-11) */
+  entity = "",
+): StatementLine | null {
+  if (headline && entity === "") return headline;
+  return lines.find((l) => l.entity === entity && l.std === "EBITDA" && l.unit === "INR_CR") ?? null;
 }
 
 export interface CfColumn {
@@ -137,23 +145,61 @@ export interface CashFlowTable {
 /** The most a proof may be out by (rounding in the statements, in ₹ Cr). */
 export const CF_TIE = 0.02;
 
-/** The columns: every year a cash flow line has a stored figure for (oldest first), then the latest YTD after them. */
-export function cashFlowColumns(cf: readonly StatementLine[]): CfColumn[] {
+/** The month a period's flows start from: April of the financial year its last month falls in ("FY26", "YTD-2026-09"). */
+export function firstMonthOf(key: string): string | null {
+  const e = endMonth(key);
+  if (!e) return null;
+  const y = Number(e.slice(0, 4));
+  const m = Number(e.slice(5, 7));
+  return `${m >= 4 ? y : y - 1}-04`;
+}
+
+const shiftMonth = (m: string, by: number) => {
+  const i = Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1 + by;
+  return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`;
+};
+
+/**
+ * The columns: every year a cash flow line has a stored figure for, and (2026-12-11) every year an activity total
+ * adds up to from its own months or quarters (an MIS that gives the cash flow month by month), oldest first; then the
+ * latest year to date after them: a stored one, else the months after the last year added up (never a projection:
+ * nothing after `upTo`).
+ */
+export function cashFlowColumns(cf: readonly StatementLine[], upTo?: string): CfColumn[] {
   const keys = new Set(cf.flatMap((l) => Object.keys(l.values)));
-  const years = [...keys].filter((k) => /^FY\d{2}$/.test(k)).sort();
+  const totals = cf.filter((l) => l.kind === "FLOW" && classifyCfLine(l.label, l.std, l.section).role === "total");
+  const ends = [...keys].map(endMonth).filter((m): m is string => !!m && (!upTo || m <= upTo));
+  const worked = new Set<string>();
+  for (const m of ends) {
+    const y = Number(m.slice(0, 4)) + (Number(m.slice(5, 7)) >= 4 ? 1 : 0);
+    const fy = `FY${String(y % 100).padStart(2, "0")}`;
+    if (!keys.has(fy) && (!upTo || `${y}-03` <= upTo) && totals.some((l) => figure(l, fy) !== null)) worked.add(fy);
+  }
+  const years = [...new Set([...[...keys].filter((k) => /^FY\d{2}$/.test(k)), ...worked])].sort();
   const cols: CfColumn[] = years.map((k) => ({ key: k, label: periodLabel(k), ytd: false }));
   const lastEnd = years.length ? (endMonth(years[years.length - 1] ?? "") ?? "") : "";
-  const ytd = [...keys]
-    .filter((k) => /^YTD-\d{4}-\d{2}$/.test(k) && !k.endsWith("-03") && (endMonth(k) ?? "") > lastEnd)
+  let ytd = [...keys]
+    .filter((k) => /^YTD-\d{4}-\d{2}$/.test(k) && !k.endsWith("-03") && (endMonth(k) ?? "") > lastEnd && (!upTo || (endMonth(k) ?? "") <= upTo))
     .sort((a, b) => (endMonth(a) ?? "").localeCompare(endMonth(b) ?? ""))
     .pop();
+  // No stored one: the months after the last year, added up (the latest month an activity total reaches).
+  const latest = ends.reduce((a, b) => (b > a ? b : a), "");
+  if (!ytd && latest > lastEnd) {
+    for (let m = latest, n = 0; m > lastEnd && n < 12; m = shiftMonth(m, -1), n++) {
+      if (m.endsWith("-03")) break;
+      if (totals.some((l) => figure(l, `YTD-${m}`) !== null)) {
+        ytd = `YTD-${m}`;
+        break;
+      }
+    }
+  }
   if (ytd) cols.push({ key: ytd, label: periodLabel(ytd), ytd: true });
   return cols;
 }
 
 /** Whether a company's lines hold a cash flow statement at all (an activity total, or lines under two activities). */
-export function hasCashFlow(lines: readonly StatementLine[]): boolean {
-  const cf = lines.filter((l) => l.entity === "" && l.unit === "INR_CR" && tabOf(l) === "cf");
+export function hasCashFlow(lines: readonly StatementLine[], entity = ""): boolean {
+  const cf = lines.filter((l) => l.entity === entity && l.unit === "INR_CR" && tabOf(l) === "cf");
   const cls = cf.map((l) => classifyCfLine(l.label, l.std, l.section));
   return cls.some((c) => c.role === "total") || new Set(cls.filter((c) => c.activity).map((c) => c.activity)).size >= 2;
 }
@@ -165,10 +211,17 @@ const val = (l: StatementLine | undefined, key: string): number | null => (l ? (
  * its groups and their lines), net cash flow (opening to opening and closing cash), free cash flow, cash from operations
  * over EBITDA. `ebitda` is the P&L's one EBITDA (ebitdaForCashFlow).
  */
-export function buildCashFlow(lines: readonly StatementLine[], ebitda: StatementLine | null, issues: ReadonlySet<string> = new Set()): CashFlowTable | null {
-  const cf = lines.filter((l) => l.entity === "" && l.unit === "INR_CR" && tabOf(l) === "cf");
-  if (!cf.length || !hasCashFlow(lines)) return null;
-  const columns = cashFlowColumns(cf);
+export function buildCashFlow(
+  lines: readonly StatementLine[],
+  ebitda: StatementLine | null,
+  issues: ReadonlySet<string> = new Set(),
+  /** The entity whose statement is the group's (cashFlowEntity), and the last month (no projections) */
+  opts: { entity?: string; upTo?: string } = {},
+): CashFlowTable | null {
+  const entity = opts.entity ?? "";
+  const cf = lines.filter((l) => l.entity === entity && l.unit === "INR_CR" && tabOf(l) === "cf");
+  if (!cf.length || !hasCashFlow(lines, entity)) return null;
+  const columns = cashFlowColumns(cf, opts.upTo);
   if (!columns.length) return null;
   const keys = columns.map((c) => c.key);
 
@@ -183,11 +236,21 @@ export function buildCashFlow(lines: readonly StatementLine[], ebitda: Statement
   const net = pickRole("net");
   const opening = pickRole("opening");
   const closing = pickRole("closing");
+  const fx = pickRole("fx");
 
   const cell = (v: number | null, how: string | null = null, issue = false): Cell => ({ value: v, how, issue });
+  // Opening cash of a column added up from months is the first month's opening, not the last month's.
+  const fig = (l: StatementLine, k: string) => {
+    if (l === opening && l.kind === "STOCK" && l.values[k] === undefined) {
+      const m = firstMonthOf(k);
+      const f = m ? figure(l, m) : null;
+      return f ? { value: f.value, how: `as at the start of ${periodLabel(m ?? k)}` } : null;
+    }
+    return figure(l, k);
+  };
   const own = (l: StatementLine | undefined): Cell[] =>
     keys.map((k) => {
-      const f = l ? figure(l, k) : null;
+      const f = l ? fig(l, k) : null;
       return cell(f?.value ?? null, f?.how ?? null, !!l && issues.has(`${l.id}|${k}`));
     });
   const row = (r: Partial<TableRow> & Pick<TableRow, "id" | "label" | "cells">): TableRow => ({
@@ -247,8 +310,9 @@ export function buildCashFlow(lines: readonly StatementLine[], ebitda: Statement
   // Net cash flow, with opening and closing cash under its +.
   const netRow = row({ id: "cf:net", label: "Net cash flow", cells: own(net), key: true, ...(net ? { line: net.id } : {}) });
   const openRow = opening ? row({ id: "cf:open", label: "Cash at the beginning of the period", cells: own(opening), depth: 1, parent: "cf:net", line: opening.id }) : null;
+  const fxRow = fx && keys.some((k) => val(fx, k) !== null) ? row({ id: "cf:fx", label: "Effect of exchange rates on cash", cells: own(fx), depth: 1, parent: "cf:net", line: fx.id }) : null;
   const closeRow = closing ? row({ id: "cf:close", label: "Cash at the end of the period", cells: own(closing), depth: 1, parent: "cf:net", line: closing.id }) : null;
-  if (net || openRow || closeRow) add(netRow, [openRow, closeRow].filter((r): r is TableRow => r !== null));
+  if (net || openRow || closeRow) add(netRow, [openRow, fxRow, closeRow].filter((r): r is TableRow => r !== null));
 
   // Proofs, per column: the three activities add up to net cash flow; opening plus net is closing.
   const flags: CfFlag[] = [];
@@ -262,15 +326,15 @@ export function buildCashFlow(lines: readonly StatementLine[], ebitda: Statement
       const gap = o + v + f - n;
       if (Math.abs(gap) > CF_TIE) flags.push({ key: k, label, proof: "sum", gap });
     }
-    const op = val(opening, k);
+    const op = opening ? (fig(opening, k)?.value ?? null) : null;
     const cl = val(closing, k);
     if (op !== null && cl !== null && n !== null) {
-      const gap = op + n - cl;
+      const gap = op + n + (val(fx, k) ?? 0) - cl;
       if (Math.abs(gap) > CF_TIE) flags.push({ key: k, label, proof: "cash", gap });
     }
   });
   const flagged = new Map<string, string[]>();
-  for (const f of flags) flagged.set(f.key, [...(flagged.get(f.key) ?? []), f.proof === "sum" ? "Operating + investing + financing is not net cash flow" : "Opening cash + net cash flow is not closing cash"]);
+  for (const f of flags) flagged.set(f.key, [...(flagged.get(f.key) ?? []), f.proof === "sum" ? "Operating + investing + financing is not net cash flow" : "Opening cash + net cash flow (+ exchange rate effect) is not closing cash"]);
   const netIdx = out.findIndex((r) => r.id === "cf:net");
   if (netIdx >= 0)
     out[netIdx] = { ...(out[netIdx] as TableRow), cells: (out[netIdx] as TableRow).cells.map((c, i) => (flagged.has(keys[i] ?? "") ? { ...c, how: `Does not tie: ${(flagged.get(keys[i] ?? "") ?? []).join("; ")}` } : c)) };
@@ -300,4 +364,29 @@ export function buildCashFlow(lines: readonly StatementLine[], ebitda: Statement
     if (pct.some((c) => c.value !== null)) out.push(row({ id: "cf:cfo-ebitda", label: "CFO / EBITDA", unit: "PCT", kind: "MARGIN", cells: pct }));
   }
   return { columns, rows: out, flags };
+}
+
+/**
+ * The entity whose cash flow statement is the group's (2026-12-11): the one the balance sheet setting names as the
+ * group's (a consolidated statutory statement where the main entity has only an MIS) when it holds a cash flow
+ * statement, else the main entity.
+ */
+export function cashFlowEntity(lines: readonly StatementLine[], groupEntity: string | null | undefined): string {
+  return groupEntity && hasCashFlow(lines, groupEntity) ? groupEntity : "";
+}
+
+/**
+ * What the cash flow section says when there is no table (2026-12-11: never "No cash flow statement" when the files
+ * do give cash flow lines): no lines at all; only a lone line or two that are not a statement (capex alone: the page
+ * shows those lines under the note); or a
+ * statement whose figures make no full year or year to date yet.
+ */
+export function cashFlowNote(lines: readonly StatementLine[], entity = ""): string {
+  const cf = lines.filter((l) => l.entity === entity && l.unit === "INR_CR" && tabOf(l) === "cf" && Object.keys(l.values).length);
+  if (!cf.length) return "No cash flow statement in the files yet";
+  if (!hasCashFlow(lines, entity)) {
+    const names = [...new Set(cf.map((l) => l.label))];
+    return `Not a full cash flow statement: the files give only ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
+  }
+  return "The files' cash flow figures make no full year or year to date yet";
 }

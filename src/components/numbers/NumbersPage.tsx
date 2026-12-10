@@ -6,8 +6,8 @@ import { listCompanyFiles } from "@/actions/files";
 import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
-import { buildCashFlow, ebitdaForCashFlow } from "@/lib/domain/cashFlow";
-import { buildBalanceSheet, withBalanceMemo } from "@/lib/domain/balanceSheet";
+import { buildCashFlow, cashFlowEntity, cashFlowNote, ebitdaForCashFlow, hasCashFlow } from "@/lib/domain/cashFlow";
+import { balanceSheetNote, buildBalanceSheet, withBalanceMemo } from "@/lib/domain/balanceSheet";
 import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
 import { collapseSpecRows, specTableRows } from "@/lib/domain/pnlSpec";
 import { headlineLines } from "@/lib/domain/headline";
@@ -167,11 +167,23 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const years = useMemo(() => periodsFor("Y", lines, todayISO().slice(0, 7)), [lines]);
   const derivedTips = d?.derived;
   // The cash flow as Screener sets it out (SPEC §15.17, 2026-12-10): years and one current YTD column, with the one EBITDA.
-  const cashFlow = useMemo(() => (entity === "" ? buildCashFlow(lines, ebitdaForCashFlow(headlines?.ebitda, lines), issues) : null), [entity, lines, headlines, issues]);
-  // The balance sheet as Screener sets it out (SPEC §15.17, 2026-12-11), once the company's setting is stored (until
-  // then the balance sheet stays as it was). The group view reads the entity the setting names; its columns are only
-  // the dates with a full balance sheet, while the memo block, at every date, feeds the balance tiles, charts and
-  // ratios for the tiles the setting switches.
+  // The group's cash flow is the statement of the entity the balance sheet setting names as the group's, where it has one
+  // (2026-12-11: a consolidated statutory statement beside a main entity of MIS figures).
+  const cfEntity = useMemo(() => (d ? cashFlowEntity(d.lines, d.bsSetting?.entity) : ""), [d]);
+  // The entity whose cash flow is on screen: the group's in the group view, else the entity picked. CFO / EBITDA uses
+  // that entity's own EBITDA (the tile's only for the main entity), never one on another basis.
+  const cfShown = entity === "" ? cfEntity : entity;
+  const cashFlow = useMemo(
+    () => (d ? buildCashFlow(d.lines, ebitdaForCashFlow(entity === "" ? headlines?.ebitda : null, d.lines, cfShown), issues, { entity: cfShown, upTo: todayISO().slice(0, 7) }) : null),
+    [entity, d, headlines, issues, cfShown],
+  );
+  const cfNote = useMemo(() => (d ? cashFlowNote(d.lines, cfShown) : ""), [d, cfShown]);
+  // Cash flow lines that are not a full statement (a lone capex line): shown as they are, by year, under the note.
+  const cfYears = useMemo(() => (d ? periodsFor("Y", d.lines.filter((l) => l.entity === cfShown), todayISO().slice(0, 7)) : []), [d, cfShown]);
+  // The balance sheet as Screener sets it out (SPEC §15.17, 2026-12-11), from the stored setting or, where none is
+  // stored, the proposed one (which switches no tile). The group view reads the entity the setting names; its columns
+  // are the dates where a file's balance sheet ties, while the memo block, at every date, feeds the balance tiles,
+  // charts and ratios for the tiles a stored setting switches.
   const bsSetting = d?.bsSetting ?? null;
   const balance = useMemo(
     () => (d && bsSetting ? buildBalanceSheet(d.lines, bsSetting, { entity: entity === "" ? bsSetting.entity : entity, upTo: todayISO().slice(0, 7), issues }) : null),
@@ -213,13 +225,13 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
       // Excel MIS; the standard P&L where neither can be used. "As in the MIS" is no longer a section of its own.
       pnl: tidy(d?.pnlSpec && entity === "" ? collapseSpecRows(specTableRows(d.pnlSpec, lines, cols, issues, ttm), headlines?.revenue?.id.startsWith("spec:") ? headlines.revenue.id.replace(/^spec:/, "") : null) : buildTable(lines, "pnl", cols, issues, ttm, none, segments, layout, links)),
       bs: bsSetting ? (balance?.rows ?? []) : tidy(buildTable(lines, "bs", cols, issues, false, none, [], [], links)),
-      cf: cashFlow?.rows ?? [],
+      cf: cashFlow?.rows ?? (d && hasCashFlow(d.lines, cfShown) ? [] : tidy(buildTable(d ? d.lines.filter((l) => l.entity === cfShown) : [], "cf", cfYears, issues, false, none, [], [], links))),
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
       ratios: dropEmptyRows(plan ? [...buildRatios(figLines, shown, plan.stdRatios), ...kpiRows(plan.ratios, lines, shown, issues, false)] : buildRatios(figLines, shown)),
       // Lines the P&L already shows (its rows and segments) are not repeated among the files' other lines.
       ops: tidy([...planned, ...blocks, ...(curated ? [] : foldAll(buildTable(rest, "ops", cols, issues, false), "ops:all", (n) => `All lines from the files (${n})`))]),
     };
-  }, [d, entity, lines, shown, cols, issues, ttm, allKpis, segments, layout, placed, plan, links, units, headlines, derivedTips, cashFlow, bsSetting, balance, figLines]);
+  }, [d, entity, lines, shown, cols, issues, ttm, allKpis, segments, layout, placed, plan, links, units, headlines, derivedTips, cashFlow, cfShown, cfYears, bsSetting, balance, figLines]);
   const onLink = async (input: Parameters<typeof linkLine>[1]) => {
     const r = await linkLine(state.companyId, input).catch(() => null);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
@@ -234,8 +246,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   };
   // The sections this company has (an empty table is not shown, nor its link).
   const sections = TABS.filter((t) => {
-    if (t === "cf") return periods.length > 0; // always, with "No cash flow statement in the files yet" when there is none
-    if (t === "bs" && bsSetting) return periods.length > 0; // likewise "No balance sheet in the files yet"
+    if (t === "cf") return periods.length > 0; // always, with a note (cashFlowNote) when there is no full statement
+    if (t === "bs" && bsSetting) return periods.length > 0; // likewise, with a note (balanceSheetNote) when no column ties
     if (t === "pnl" || t === "bs" || t === "ratios" || t === "ops") return tables[t].length > 0;
     if (t === "issues") return (d?.openIssues ?? 0) > 0;
     if (t === "compare") return periods.length > 0;
@@ -431,7 +443,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                         {TAB_LABELS.bs}
                       </h3>
                       <p className="muted pview-pad">
-                        {balance && balance.hidden.length > 0 ? `No balance sheet that ties yet. ${balance.hidden.map((h) => h.note).join(". ")}.` : "No balance sheet in the files yet"}
+                        {balance && balance.hidden.length > 0 ? `No balance sheet that ties yet. ${balance.hidden.map((h) => h.note).join(". ")}.` : balanceSheetNote(d.lines, balance?.entity ?? (entity === "" ? bsSetting.entity : entity))}
                       </p>
                     </>
                   )}
@@ -442,7 +454,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 <h3 id="np-cf-h" className="np-h">
                   {TAB_LABELS.cf}
                 </h3>
-                <p className="muted pview-pad">No cash flow statement in the files yet</p>
+                <p className="muted pview-pad">{cfNote}</p>
               </section>
             ) : t === "cf" && cashFlow ? (
               <section key={t} id="np-cf" className="np-sec" aria-labelledby="np-cf-h">
@@ -458,12 +470,37 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   grouped={false}
                   onIssue={() => go("issues")}
                   toast={toast}
+                  extra={
+                    entity === "" && cfEntity ? (
+                      <span className="muted np-src" title="The entity whose statement is the group's cash flow">
+                        {cfEntity}
+                      </span>
+                    ) : null
+                  }
                 />
                 {cashFlow.flags.length > 0 && (
                   <p className="muted np-note" role="note">
-                    {cashFlow.flags.map((f) => `${f.label}: ${f.proof === "sum" ? "operating + investing + financing differs from net cash flow" : "opening cash + net cash flow differs from closing cash"} by ${Math.abs(f.gap).toFixed(2)}`).join(". ")}.
+                    {cashFlow.flags.map((f) => `${f.label} ${f.proof === "sum" ? "doesn't add up: operating + investing + financing differs from net cash flow" : "doesn't roll: opening cash + net cash flow differs from closing cash"} by ${Math.abs(f.gap).toFixed(2)}`).join(". ")}.
                   </p>
                 )}
+              </section>
+            ) : t === "cf" && !cashFlow ? (
+              <section key={t} id="np-cf" className="np-sec" aria-labelledby="np-cf-h">
+                <StatementTable
+                  key={`cf-lines:${cfShown}:${cfYears.join(",")}`}
+                  id="cf"
+                  title={TAB_LABELS.cf}
+                  {...dropEmptyColumns(tables.cf, cfYears)}
+                  colLabel={periodLabel}
+                  grain="Y"
+                  ttm={false}
+                  grouped={false}
+                  onIssue={() => go("issues")}
+                  toast={toast}
+                />
+                <p className="muted np-note" role="note">
+                  {cfNote}
+                </p>
               </section>
             ) : t === "cf" ? null : tables[t].length ? (
               <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>

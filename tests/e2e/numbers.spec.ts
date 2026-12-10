@@ -33,7 +33,8 @@ test("numbers: key figures, tables with parts, months from a quarter, a range, c
   await expect(pnl.getByText("Sale of goods")).toBeVisible();
 
   // Balance sheet and business KPIs on the same page
-  await expect(page.locator("#np-bs tr", { hasText: "Total debt" })).toContainText("45.00");
+  // (Screener's layout for every company, 2026-12-11: a debt balance alone is no full balance sheet, and the note names it; the tile keeps it.)
+  await expect(page.locator("#np-bs")).toContainText("No full balance sheet in the files yet: they give only Total debt");
   await expect(page.locator("#np-ops tr", { hasText: "Stores open" })).toContainText("13");
 
   // Charts: hover a period for its figures; a KPI's own chart
