@@ -6,6 +6,7 @@ import { listCompanyFiles } from "@/actions/files";
 import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
+import { buildCashFlow, ebitdaForCashFlow } from "@/lib/domain/cashFlow";
 import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
 import { collapseSpecRows, specHeadlines, specRowLine, specTableRows } from "@/lib/domain/pnlSpec";
 import { periodLabel } from "@/lib/domain/misHistory";
@@ -162,6 +163,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
       ebitda: h.ebitda ? specRowLine(d.pnlSpec, h.ebitda, lines, "EBITDA") : undefined,
     };
   }, [d, entity, lines]);
+  // The cash flow as Screener sets it out (SPEC §15.17, 2026-12-10): years and one current YTD column, whatever the grain.
+  const cashFlow = useMemo(() => (entity === "" ? buildCashFlow(lines, ebitdaForCashFlow(headlines?.ebitda, lines), issues) : null), [entity, lines, headlines, issues]);
   const tables = useMemo(() => {
     // As Screener: standard lines on view, the company's own folded under one row, revenue opening to its segments.
     // Business KPIs (SPEC §15.18, layout of 2026-12-03): the plan's KPIs (North Star first), one block per business
@@ -183,7 +186,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
       // Excel MIS; the standard P&L where neither can be used. "As in the MIS" is no longer a section of its own.
       pnl: d?.pnlSpec && entity === "" ? collapseSpecRows(specTableRows(d.pnlSpec, lines, cols, issues, ttm), headlines?.revenue?.id.replace(/^spec:/, "") ?? null) : buildTable(lines, "pnl", cols, issues, ttm, none, segments, layout, links),
       bs: buildTable(lines, "bs", cols, issues, false, none, [], [], links),
-      cf: buildTable(lines, "cf", cols, issues, ttm, none, [], [], links),
+      cf: cashFlow?.rows ?? [],
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
       ratios: plan
         ? [...buildRatios(lines, shown, plan.stdRatios), ...kpiRows(plan.ratios, lines, shown, issues, false)]
@@ -195,7 +198,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
         ...foldAll(buildTable(rest, "ops", cols, issues, false), "ops:all", (n) => `All lines from the files (${n})`),
       ],
     };
-  }, [d, entity, lines, shown, cols, issues, ttm, allKpis, segments, layout, placed, plan, links, units, headlines]);
+  }, [d, entity, lines, shown, cols, issues, ttm, allKpis, segments, layout, placed, plan, links, units, headlines, cashFlow]);
   const onLink = async (input: Parameters<typeof linkLine>[1]) => {
     const r = await linkLine(state.companyId, input).catch(() => null);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
@@ -210,7 +213,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   };
   // The sections this company has (an empty table is not shown, nor its link).
   const sections = TABS.filter((t) => {
-    if (t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
+    if (t === "cf") return periods.length > 0; // always, with "No cash flow statement in the files yet" when there is none
+    if (t === "pnl" || t === "bs" || t === "ratios" || t === "ops") return tables[t].length > 0;
     if (t === "issues") return (d?.openIssues ?? 0) > 0;
     if (t === "compare") return periods.length > 0;
     return true;
@@ -353,7 +357,35 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
           </section>
 
           {(["pnl", "bs", "cf", "ratios", "ops"] as const).map((t) =>
-            tables[t].length ? (
+            t === "cf" && !tables.cf.length && periods.length > 0 ? (
+              <section key={t} id="np-cf" className="np-sec" aria-labelledby="np-cf-h">
+                <h3 id="np-cf-h" className="np-h">
+                  {TAB_LABELS.cf}
+                </h3>
+                <p className="muted pview-pad">No cash flow statement in the files yet</p>
+              </section>
+            ) : t === "cf" && cashFlow ? (
+              <section key={t} id="np-cf" className="np-sec" aria-labelledby="np-cf-h">
+                <StatementTable
+                  key={`cf:${cashFlow.columns.map((c) => c.key).join(",")}`}
+                  id="cf"
+                  title={TAB_LABELS.cf}
+                  rows={cashFlow.rows}
+                  periods={cashFlow.columns.map((c) => c.key)}
+                  colLabel={(p) => cashFlow.columns.find((c) => c.key === p)?.label ?? p}
+                  grain="Y"
+                  ttm={false}
+                  grouped={false}
+                  onIssue={() => go("issues")}
+                  toast={toast}
+                />
+                {cashFlow.flags.length > 0 && (
+                  <p className="muted np-note" role="note">
+                    {cashFlow.flags.map((f) => `${f.label}: ${f.proof === "sum" ? "operating + investing + financing differs from net cash flow" : "opening cash + net cash flow differs from closing cash"} by ${Math.abs(f.gap).toFixed(2)}`).join(". ")}.
+                  </p>
+                )}
+              </section>
+            ) : t === "cf" ? null : tables[t].length ? (
               <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>
                 <StatementTable
                   key={`${t}:${grain}:${shown[0] ?? ""}:${shown.length}`}
@@ -362,7 +394,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   {...trimColumns(tables[t], t === "ratios" ? shown : cols)}
                   colLabel={colLabel}
                   grain={grain}
-                  ttm={ttm && (t === "pnl" || t === "cf")}
+                  ttm={ttm && t === "pnl"}
                   grouped={false}
                   onIssue={() => go("issues")}
                   onDrill={grain === "M" ? undefined : drill}
