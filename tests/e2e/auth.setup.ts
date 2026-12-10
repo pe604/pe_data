@@ -246,6 +246,13 @@ async function resetTestDb() {
      values ('e2e-deck', 'e2e-kestrel', 'kestrel-deck.pdf', 'DECK', 'application/pdf', 1000, 'e2e-never-stored', $1, (now() at time zone 'utc') - interval '1 day')`,
     [user],
   );
+  // Claude connector (SPEC §18): a made-up Rejected company for connector.spec's load_read alone (no theme, no read yet),
+  // so no count in another spec moves.
+  await db.query(
+    `insert into "Company"(id, name, stage, status, "dateReceived", "exitAt", "exitStage", "rejectReason", "createdById", "updatedAt")
+     values ('e2e-harbor', 'Harbor Kilns', 'CALL_PENDING', 'REJECTED', current_date - 60, current_date - 30, 'CALL_PENDING', 'A made-up reason for the connector test.', $1, now())`,
+    [user],
+  );
   // Sign-in (SPEC §3.1): a made-up allowed person, plus one more for login.spec, and a session for every other test.
   const person = (
     await db.query(`insert into "User"(id, name, email, role, "canLogin") values ('e2e-person', 'Asha Testwala', 'asha.test@niveshaay.com', 'EDITOR', true) returning id`)
@@ -253,6 +260,12 @@ async function resetTestDb() {
   await db.query(
     `insert into "User"(id, name, email, role, "canLogin") values ('e2e-login', 'Ravi Testkar', 'ravi.test@niveshaay.com', 'EDITOR', true),
        ('e2e-login2', 'Mira Testdas', 'mira.test@niveshaay.com', 'EDITOR', true), ('e2e-off', 'Old Testuser', 'old.test@niveshaay.com', 'EDITOR', false)`,
+  );
+  // Ask (SPEC §18.5): a made-up thread of the signed-in person, with one answer and what it looked at.
+  await db.query(`insert into "AskThread"(id, "userId", title, "updatedAt") values ('e2e-thread', $1, 'Which grid deals are in the pipeline?', now())`, [person]);
+  await db.query(
+    `insert into "AskLog"(id, "userId", "threadId", question, answer, ok, "lookedAt", model, "costUsd") values ('e2e-asklog', $1, 'e2e-thread', 'Which grid deals are in the pipeline?', $2, true, $3, 'test/model', 0.01)`,
+    [person, "Voltaris Grid Systems is in the pipeline at P1, in Internal Discussion.", JSON.stringify({ tools: ["list_companies"], companies: [{ id: "e2e-voltaris", name: "Voltaris Grid Systems" }] })],
   );
   const token = randomBytes(32).toString("base64url");
   await db.query(`insert into "Session"(id, "tokenHash", "userId", "expiresAt") values ('e2e-session', $1, $2, (now() at time zone 'utc') + interval '10 days')`, [

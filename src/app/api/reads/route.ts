@@ -1,5 +1,5 @@
 import { requireRole } from "@/lib/auth/session";
-import { errorResponse } from "@/lib/server/http";
+import { errorResponse, sameOrigin } from "@/lib/server/http";
 import { loadReads } from "@/lib/server/read";
 
 export const runtime = "nodejs";
@@ -7,22 +7,6 @@ export const runtime = "nodejs";
 /** At most 512 KB of JSON, and 50 reads, per request (SPEC §17.11). */
 const MAX_BODY = 512 * 1024;
 const MAX_READS = 50;
-
-/** The Origin must be this app's own: the host the request came to (directly or through the proxy). */
-function sameOrigin(req: Request): boolean {
-  const origin = req.headers.get("origin");
-  if (!origin) return false;
-  let host: string;
-  try {
-    host = new URL(origin).host.toLowerCase();
-  } catch {
-    return false;
-  }
-  const own = [req.headers.get("host"), req.headers.get("x-forwarded-host")?.split(",")[0]]
-    .map((h) => h?.trim().toLowerCase())
-    .filter((h): h is string => !!h);
-  return own.includes(host);
-}
 
 /**
  * Loads analyst reads (SPEC §17.11): a JSON body holding one read or a list of up to 50. Returns one result per read,

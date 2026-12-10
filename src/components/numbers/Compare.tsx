@@ -6,7 +6,7 @@
 import { useMemo, useState } from "react";
 import type { Headline } from "@/lib/domain/headline";
 import type { LinkItem } from "@/lib/domain/lineLinks";
-import { compareSeries, compareUnitKey, metricCatalog, METRIC_WHATS, ratioSeries, type Metric } from "@/lib/domain/metrics";
+import { compareBuild, comparePickKey, compareSeries, metricCatalog, METRIC_WHATS, type ComparePick, type Metric } from "@/lib/domain/metrics";
 import { periodLabel } from "@/lib/domain/misHistory";
 import { figure, type StatementLine } from "@/lib/domain/statements";
 import { SPLIT_COLOURS } from "../charts/charts";
@@ -14,8 +14,8 @@ import { SeriesChart, SeriesLegend } from "../charts/series";
 
 const MAX = 5;
 
-type Chosen = { kind: "line"; id: string } | { kind: "ratio"; num: string; den: string };
-const pickKey = (p: Chosen) => (p.kind === "line" ? p.id : `${p.num}/${p.den}`);
+type Chosen = ComparePick;
+const pickKey = comparePickKey;
 
 /** A figure in its own unit: ₹ Cr to 2 decimals, % to 1, ₹ per unit grouped, times to 2, counts grouped. */
 function fmtIn(v: number | null, unit: string): string {
@@ -65,18 +65,8 @@ export function Compare({ lines: given, links, periods, headline }: { lines: Sta
   const remove = (k: string) => setPicked(chosen.filter((c) => pickKey(c) !== k));
 
   const headers = periods.map(periodLabel);
-  const valuesOf = (l: StatementLine) => periods.map((p) => figure(l, p)?.value ?? null);
-  const built = chosen.flatMap((p) => {
-    if (p.kind === "line") {
-      const l = byId.get(p.id);
-      return l ? [{ key: pickKey(p), label: l.label, unit: l.unit as string, unitKey: compareUnitKey(l), values: valuesOf(l) }] : [];
-    }
-    const a = byId.get(p.num);
-    const b = byId.get(p.den);
-    if (!a || !b) return [];
-    const r = ratioSeries({ ...a, values: valuesOf(a) }, { ...b, values: valuesOf(b) });
-    return [{ key: pickKey(p), label: r.label, unit: r.unit as string, unitKey: r.unit, values: r.values }];
-  });
+  // The same figures as the connector's compare_metrics tool (SPEC §18.2): one function builds both.
+  const built = compareBuild(chosen, byId, periods);
   const cmp = compareSeries(built.map((b) => ({ label: b.label, unitKey: b.unitKey, values: b.values })));
   const series = cmp.series.map((s, i) => ({ label: s.label, values: s.values, colour: SPLIT_COLOURS[i % SPLIT_COLOURS.length] ?? "var(--green)" }));
   const unit = cmp.indexed ? "INDEX" : (built[0]?.unit ?? "INR_CR");

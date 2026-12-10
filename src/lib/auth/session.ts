@@ -43,6 +43,22 @@ export async function systemUser(): Promise<Me> {
   return teamUser;
 }
 
+/** The Claude connector's user (SPEC §18.4): Editor, never on the allow list, so History shows connector changes. */
+const CONNECTOR_EMAIL = "connector@portal.invalid";
+let connector: Promise<Me> | null = null;
+
+/** "Claude (connector)": every connector call acts as it (no browser, no session). Created on first use. */
+export async function connectorUser(): Promise<Me> {
+  connector ??= db.user
+    .upsert({ where: { email: CONNECTOR_EMAIL }, create: { email: CONNECTOR_EMAIL, name: "Claude (connector)", role: "EDITOR", canLogin: false }, update: {} })
+    .then((u): Me => ({ id: u.id, name: u.name, email: u.email, role: "EDITOR" }))
+    .catch((err: unknown) => {
+      connector = null; // retry next time (e.g. the DB was briefly unreachable)
+      throw err;
+    });
+  return connector;
+}
+
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** The person signed in on this request, or null (no cookie, unknown or expired session, or removed from the list). */

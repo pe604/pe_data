@@ -101,6 +101,8 @@ model User {
   misReadJobs       MisReadJob[]
   fitInputs         FitInput[]
   readsLoaded       AnalystRead[]
+  askThreads        AskThread[]
+  askLogs           AskLog[]
 }
 
 /// A signed-in browser (SPEC §3.1): 10 days from sign-in. Only the SHA-256 of the cookie's token is stored.
@@ -1192,4 +1194,57 @@ model AnalystRead {
 
   @@unique([companyId, hash])
   @@index([companyId, loadedAt])
+}
+
+// ─── Claude connector and Ask (SPEC §18) ─────────────────────────────────────
+
+/// One Ask conversation (SPEC §18.5). Private to its person; no tool reads it.
+model AskThread {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  /// The first question, 80 characters
+  title     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  logs      AskLog[]
+
+  @@index([userId, updatedAt])
+}
+
+/// One Ask question and its answer (SPEC §18.5). Never logged, never returned by a tool.
+model AskLog {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  threadId  String
+  thread    AskThread @relation(fields: [threadId], references: [id])
+  question  String
+  /// Empty when the question failed or was refused
+  answer    String
+  /// False when the answer was refused or the model failed; such rows are not shown in the panel
+  ok        Boolean   @default(true)
+  /// Tool names and company ids and names the answer rested on
+  lookedAt  Json
+  model     String
+  costUsd   Decimal   @db.Decimal(10, 6)
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@index([threadId, createdAt])
+}
+
+/// One connector tool call (SPEC §18.4). Holds no inputs or outputs.
+model ConnectorCall {
+  id        String   @id @default(cuid())
+  tool      String
+  companyId String?
+  bytes     Int
+  ms        Int
+  ok        Boolean
+  errorCode String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }

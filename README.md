@@ -45,6 +45,9 @@ npm run verify:export         # downloads the Excel export from the running dev 
 | `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE` | Evolution API v2 instance used for WhatsApp deck intake (SPEC §14). Blank = off |
 | `EVOLUTION_Receiver` | The WhatsApp group JID (`…@g.us`) to watch and reply in |
 | `WHATSAPP_POLL_SECONDS` | How often to check the group (default 60) |
+| `MCP_TOKEN` | The Claude connector's shared token (SPEC §18.4), at least 32 characters, created by you. Blank or shorter = connector off (`/api/mcp` answers 404) |
+| `OPENROUTER_ASK_MODEL` | Model for Ask (SPEC §18.5). Default `anthropic/claude-sonnet-5.5` |
+| `ASK_MONTHLY_CAP_USD` | Ask's monthly spending cap in US$, counted from `AskLog` (Asia/Kolkata months). Default 25 |
 
 **WhatsApp intake:** the app polls the group while it's running (it does not change the instance's existing webhook). A PDF/PPTX shared in the group becomes a Pipeline company dated the day it was sent, with Via = the sender or the person named after "from"/"via" in the caption or a nearby message, and the bot replies in the group. Senders are matched to team members by first name the first time, then by phone number.
 
@@ -70,6 +73,15 @@ Decks are received under NDA, so:
 - A read that fails a check (SPEC §17.6, §17.7) is refused whole, with the reasons. The company is matched by exact name (case and outer spaces ignored) among Pipeline and Rejected; nothing is guessed.
 - Read files carry deck figures: keep them in the git-ignored `thesis/reads/`.
 - Version 1 (the 1 to 5 fit rating from the deck) was withdrawn on 23 Nov 2026. Its tables stay in the database, unread.
+
+## Claude connector (SPEC §18.4)
+
+Claude (web, desktop or phone) can read what the dashboard holds, and load analyst reads, through a connector at `/api/mcp`. It is off until `MCP_TOKEN` (32+ characters) is set.
+
+- **Setting it up in Claude:** Customize, Connectors, Add custom connector. The MCP server URL is the dashboard's address followed by `/api/mcp`. Authentication is "No sign-in". Under Request headers, choose `authorization`, enter the word `Bearer`, a space and the token as the value, and mark it Required. On a Team or Enterprise plan an Owner adds it once, under Organization settings, Connectors.
+- **If the request-headers section is missing** in Claude's connector screen, connect from Claude Code instead: `claude mcp add --transport http niveshaay-pe <url>/api/mcp --header "Authorization: Bearer <token>"`.
+- Every connector call acts as the user "Claude (connector)", so History shows what came through it. Only `load_read` changes anything. The token is a secret: environment only, never in a URL. Rotate it by changing `MCP_TOKEN` and adding the connector again.
+- **Ask** is the panel inside the dashboard (the Ask button in the header). It answers from the same tools with `OPENROUTER_ASK_MODEL`, capped by `ASK_MONTHLY_CAP_USD`.
 
 ## Production (Docker)
 

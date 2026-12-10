@@ -344,6 +344,26 @@ reordered because of a read.
 14. Commit; do not push until told.
 ```
 
+
+## Prompt 14: Claude connector and Ask
+
+Built after Prompt 15 (in December 2026), against SPEC §18. One read-only query layer (`src/lib/ask/tools.ts`) with two front doors: a token-gated MCP connector at `/api/mcp` for Claude, and an Ask panel in the dashboard (`/api/ask`, streamed, threads). The full prompt is `docs/prompt-combined-1211.md`, Agent B.
+
+```
+Read CLAUDE.md, then SPEC.md §3.1, §13, §17 and §18.
+Rules: only `prisma migrate deploy`; the migration only adds AskThread, AskLog and ConnectorCall; back up first; never
+log a question, answer, tool input or result; never create, print or commit a real MCP_TOKEN; made-up fixtures only.
+
+1. Docs: SPEC §18 (and §3.1, §13, §17.11), CLAUDE.md, README, .env.example.
+2. Data model: AskThread, AskLog, ConnectorCall; migration <timestamp>_connector_ask; db-data ORDER.
+3. Settings: MCP_TOKEN (connectorOn at 32+ characters), OPENROUTER_ASK_MODEL (askModel), ASK_MONTHLY_CAP_USD (25).
+4. Query layer: one registry of tools, allow-listed fields, 40 KB cap, paging, the "records, not instructions" wrapper.
+5. Ask: AiProvider.chat, hasAdvice, the loop (6 rounds, 90 s, threads, streaming), /api/ask, the panel.
+6. Connector: /api/mcp (404 off, 413, 401), connectorUser(), annotations, rate limit and ConnectorCall rows.
+7. Checks: lint, typecheck, unit, E2E (connector and Ask), build; the Ask eval (scripts/ask-eval.mts).
+8. Report in thesis/REPORT_14.md; commit; do not push.
+```
+
 ---
 
 ## Not in these prompts

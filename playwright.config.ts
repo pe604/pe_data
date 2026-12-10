@@ -54,6 +54,8 @@ export default defineConfig({
       MAIL_USERNAME: "e2e",
       MAIL_PASSWORD: "e2e",
       MAIL_DEFAULT_SENDER: "desk@e2e.invalid",
+      // The Claude connector (SPEC §18.4) with a made-up token for the test server only. Never a real token.
+      MCP_TOKEN: "e2e-made-up-connector-token-0000000000",
     },
   },
 });

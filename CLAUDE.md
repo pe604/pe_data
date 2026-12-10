@@ -15,6 +15,7 @@ Internal, login-only deal tracker for Niveshaay's PE team (SEBI Cat II AIF). It 
 | Auth | **Login by emailed code** (SPEC §3.1): allow-listed `@niveshaay.com` people (`User.canLogin`, kept with `scripts/users.mts`) get a 6-digit code from the firm's Microsoft 365 mailbox (SMTP, `MAIL_*`, `src/lib/mail.ts`); a session that ends after 10 days without use (each use moves the stored end; the cookie itself lives 400 days; only its SHA-256 stored in `Session`). `src/lib/auth/session.ts`: `currentUser()`, `requireRole()`, `systemUser()` (the shared "Team" user, for jobs and scripts, never on the list); codes in `src/lib/auth/otp.ts`. No mail settings = nobody can sign in (never open access). `noindex` header + `robots.txt` keep it out of search engines |
 | Files | `StorageDriver` backed by an S3-compatible bucket (`AWS_S3_*`), every object AES-256-GCM encrypted client-side with `STORAGE_ENCRYPTION_KEY` (the bucket is publicly readable, so it must only ever hold ciphertext). No local file storage |
 | AI | **OpenRouter** chat completions (fetch, no SDK), server-only, behind `AiProvider` (`src/lib/ai/provider.ts`). Model from `OPENROUTER_MODEL` (default `google/gemini-2.5-pro`). The analyst read (SPEC §17.5, schema 2) makes no AI call: it is researched outside the dashboard and loaded as JSON. It carries no score: its **AI view** is one of six stages in words (Very high to Unsure) with a reason line, shown beside the team's priority, hidden until a priority is set, never a sort, and never changing a priority a person set (a Very high read sets P1 only where no priority is set, §17.9). Every request sets `provider.data_collection = "deny"`. The PDF's text layer (`unpdf`) goes with the PDF; `src/lib/summary/verify.ts` checks every financial figure against it, with one corrective retry (`src/lib/ai/summarise.ts`) |
+| Connector and Ask | SPEC §18. One read-only query layer, `src/lib/ask/tools.ts` (a registry of zod-checked tools, allow-listed fields, 40 KB per result, `{ note, data }` wrapper), with two front doors: the **Claude connector** `/api/mcp` (MCP over Streamable HTTP, stateless, `@modelcontextprotocol/server`, one shared `MCP_TOKEN` as `Authorization: Bearer`, acts as `connectorUser()` "Claude (connector)", one `ConnectorCall` row per call) and **Ask** (`/api/ask`, streamed answers from `askModel` = `OPENROUTER_ASK_MODEL`, default `anthropic/claude-sonnet-5.5`, threads in `AskThread`/`AskLog`, monthly cap `ASK_MONTHLY_CAP_USD` counted from `AskLog`) |
 | PPTX | LibreOffice headless converts PPTX → PDF (installed in the Docker image); slide-text extraction is the fallback when it's missing (e.g. Windows dev) |
 | Excel / zip | `exceljs` / `archiver`, in route handlers |
 | Validation | `zod` on every input |
@@ -68,6 +69,8 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 │   │       ├── files/              # POST upload (staged or attached); [id] GET view/download
 │   │       ├── companies/[id]/download-all/  # zip grouped Deck/ Model/ Other/
 │   │       ├── reads/              # POST analyst reads (SPEC §17.11): same origin, JSON, 512 KB
+│   │       ├── mcp/                # the Claude connector (SPEC §18.4): token-gated MCP endpoint
+│   │       ├── ask/                # POST Ask (SPEC §18.5): streamed answer
 │   │       └── export/             # Excel
 │   ├── actions/                    # server actions: companies.ts, files.ts (files + summaries), misc.ts (comments, team, sectors), portfolio.ts (rounds, contacts), tracker.ts (quarterly tracker, meetings), mis.ts (MIS reader), thesis.ts, read.ts (SPEC §17)
 │   ├── components/
@@ -75,12 +78,14 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 │   │   ├── shell/ bars/ toolbar/ table/ cells/ drawer/ add/ ui/
 │   │   ├── thesis/                 # Thesis tab (How the AI view works, Second look) and theme pages (SPEC §17.3–17.4); drawer/ReadTab.tsx is the Read tab
 │   │   ├── read/                   # AiView.tsx: the stage chip and the AI view cell (table, cards, theme pages)
+│   │   ├── ask/                    # the Ask panel (SPEC §18.5): threads, streamed answer, Looked at
 │   ├── generated/prisma/           # Prisma client (generated, git-ignored)
 │   └── lib/
 │       ├── auth/session.ts otp.ts  # currentUser(), requireRole(), systemUser(); sign-in codes (SPEC §3.1)
 │       ├── db.ts  env.ts           # Prisma client; zod-validated env (the only reader of process.env)
 │       ├── db-config.ts            # DB_* → connection URL + SSL/CA + schema (pure; also used by prisma.config.ts)
 │       ├── storage/                # StorageDriver (S3 + encryption), crypto.ts, tmp.ts (OS temp dir for LibreOffice only)
+│       ├── ask/                    # the query layer (tools.ts, SPEC §18.2) and Ask's loop (answer.ts)
 │       ├── ai/                     # AiProvider (OpenRouter), prompt, JSON schema, deck prep (PDF/PPTX), DB-backed job worker
 │       ├── summary/                # JSON → markdown builder, markdown → safe HTML renderer
 │       ├── whatsapp/               # Evolution API client + intake poller (SPEC §14); idle reminders, assignment and team-head messages (§15.7–15.9)
@@ -103,6 +108,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 - Uploads: check extension, sniff MIME from bytes, enforce `MAX_UPLOAD_MB`, store under a random key. Serve only through the authorised file routes with `Content-Disposition`.
 - OneDrive URLs: only `http:`/`https:`, validated on write and again before rendering. Never render a `javascript:` URL.
 - Never log deck text, prompts or AI output. Log ids and error codes only.
+- The connector token is a secret: environment only, never logged, never in a URL.
 - Reads carry deck figures: never log one, never use a real one as a fixture.
 - No number from a read appears anywhere in the app. Scores were withdrawn on 2026-11-28: a schema 1 read is refused on load, and a stored one is shown without its scores (`shownRead`). A read never changes a priority a person set; its one write to `Company.priority` is §17.9's rule (a Very high read loaded for an unprioritised Pipeline company sets P1, via `autoPriority`).
 - Read env only through `src/lib/env.ts`. Never print, log or commit `.env`.

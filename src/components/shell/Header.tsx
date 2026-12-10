@@ -5,6 +5,7 @@ import { signOut } from "@/actions/login";
 import { useStore } from "../store";
 import { IconDownload, IconPlus } from "../ui/icons";
 import { saveBlob } from "../ui/download";
+import { AskButton } from "../ask/AskPanel";
 
 export function Header() {
   const { openAdd, toast, me } = useStore();
@@ -33,6 +34,8 @@ export function Header() {
         <span className="app">PE Desk</span>
       </div>
       <div className="top-right">
+        {/* Ask (SPEC §18.5): a panel that answers from the dashboard's own data. */}
+        <AskButton />
         <button className="btn btn-export" type="button" onClick={exportExcel} disabled={busy} aria-label={busy ? "Preparing the Excel file" : "Export to Excel"}>
           <IconDownload />
           <span className="btn-label">{busy ? "Preparing…" : "Export to Excel"}</span>
