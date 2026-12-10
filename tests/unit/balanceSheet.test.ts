@@ -136,6 +136,9 @@ describe("dropBreakdowns and pickOneBasis", () => {
     ]);
     expect([...k]).toEqual(["inv"]);
   });
+  it("does not take two small, different figures for one given twice", () => {
+    expect([...dropBreakdowns([{ id: "a", v: 0.0412 }, { id: "b", v: 0.0377 }])].sort()).toEqual(["a", "b"]);
+  });
   it("keeps a figure given twice once, and parts that are not a breakdown", () => {
     expect([...dropBreakdowns([{ id: "a", v: 5 }, { id: "b", v: 5 }, { id: "c", v: 7 }])]).toEqual(["a", "c"]);
     expect([...dropBreakdowns([{ id: "a", v: 5 }, { id: "b", v: 9 }])]).toEqual(["a", "b"]);

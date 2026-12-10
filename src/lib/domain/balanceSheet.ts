@@ -428,10 +428,11 @@ function figsAt(l: StatementLine, d: string): { v: number; basis: string; statem
 export function dropBreakdowns(items: readonly { id: string; v: number }[]): Set<string> {
   const keep = new Set(items.map((x) => x.id));
   const live = () => items.filter((x) => keep.has(x.id) && Math.abs(x.v) > 0.005);
-  // The same figure twice: the first stays.
+  // The same figure twice: the first stays. "The same" to ₹5,000 (a wider tolerance took two small, different lines in
+  // one file for one figure given twice, and the column was off by their difference).
   const seen: number[] = [];
   for (const x of live()) {
-    if (seen.some((v) => Math.abs(v - x.v) <= 0.005)) keep.delete(x.id);
+    if (seen.some((v) => Math.abs(v - x.v) <= 0.0005)) keep.delete(x.id);
     else seen.push(x.v);
   }
   // A figure that is the sum of two or more others: the others are its breakdown (largest totals first).
