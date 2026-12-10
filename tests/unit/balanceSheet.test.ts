@@ -390,6 +390,27 @@ describe("entity, other breakdowns and tiles", () => {
     expect(memo["Net working capital"]).toEqual([30, 35, 39]);
     expect(memo["Net current assets (MIS)"]).toEqual([null, null, 50]);
   });
+  it("lists the non-current investments under the file's own net debt, each by its name, only where the file gives one", () => {
+    const base = company();
+    const extra = [
+      bs("nd", "Net debt (file)", { "2026-03": -20 }, { std: "NET_DEBT" }),
+      bs("assoc", "Investment in associate", { "2026-03": 12 }, from("ar", "STATEMENT", { "2026-03": 1 })),
+      bs("mf", "Mutual funds (non-current)", { "2026-03": 8 }, from("ar", "STATEMENT", { "2026-03": 1 })),
+    ];
+    const lines = [...base, ...extra];
+    const s = settingOf(lines);
+    const setting = { ...s, map: { ...s.map, nd: "subtotal", assoc: "investments", mf: "investments" } } as BsSetting;
+    const t = buildBalanceSheet(lines, setting);
+    const memo = Object.fromEntries((t?.memo ?? []).map((r) => [r.label, r.cells.map((c) => c.value)]));
+    expect(memo["Net debt (file)"]).toEqual([null, -20, null]);
+    expect(memo["Non-current investments (not netted off)"]).toEqual([null, 20, null]);
+    expect(memo["Investment in associate"]).toEqual([null, 12, null]);
+    expect(memo["Mutual funds (non-current)"]).toEqual([null, 8, null]);
+    expect(t?.memo.find((r) => r.id === "bs:memo:nci")?.children.length).toBe(2);
+    // No file net debt: no such row.
+    const t2 = buildBalanceSheet([...base, ...extra.slice(1)], { ...setting, map: { ...setting.map, nd: "skip" } });
+    expect(t2?.memo.some((r) => r.id === "bs:memo:nci")).toBe(false);
+  });
   it("compares each tile: same basis and no move switches on its own", () => {
     const lines = company();
     const t = buildBalanceSheet(lines, settingOf(lines));

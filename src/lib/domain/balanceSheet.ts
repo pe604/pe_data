@@ -701,6 +701,19 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
   };
 
   const memoRow = (id: string, label: string, f: (m: BsMemo) => number | null, how: string) => row({ id: `bs:memo:${id}`, label, cells: colKeys.map((k) => cell(f(memoAt(k)), how)) });
+  // The file's own net debt and net working capital (a net current assets line) beside the memo's, by their own names.
+  const fileRows = mapped.filter((x) => x.code === "subtotal" && (x.l.std === "NET_DEBT" || x.l.std === "NWC"));
+  // Where the file gives its own net debt, the non-current investments the memo does not net off sit under it, each
+  // line by its own name: what the gap between the two figures is made of.
+  const nciRows: TableRow[] = [];
+  if (fileRows.some((x) => x.l.std === "NET_DEBT")) {
+    const id = "bs:memo:nci";
+    const kids = lineRows("investments", id, 1);
+    nciRows.push(
+      row({ id, label: "Non-current investments (not netted off)", cells: colKeys.map((k) => cell(partAt("investments", k).value, "Non-current investments: the file's net debt may net these off; the memo's does not")), children: kids.length > 1 ? kids.map((k) => k.id) : [] }),
+      ...(kids.length > 1 ? kids : []),
+    );
+  }
   const memo = [
     memoRow("nw", "Net worth", (m) => m.netWorth, "Equity capital + reserves"),
     memoRow("debt", "Total debt", (m) => m.debt, "Borrowings"),
@@ -708,10 +721,8 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     memoRow("ci", "Current investments", (m) => m.currentInvestments, "Current investments under investments"),
     memoRow("netdebt", "Net debt", (m) => m.netDebt, "Total debt less cash & bank and current investments"),
     memoRow("nwc", "Net working capital", (m) => m.nwc, "Inventories + trade receivables − trade payables"),
-    // The file's own net debt and net working capital (a net current assets line) beside the memo's, by their own names.
-    ...mapped
-      .filter((x) => x.code === "subtotal" && (x.l.std === "NET_DEBT" || x.l.std === "NWC"))
-      .map((x) => row({ id: `bs:memo:file:${x.l.id}`, label: x.l.label, line: x.l.id, cells: colKeys.map((k) => cell(at(x.l, k), "As the file gives it", issues.has(`${x.l.id}|${k}`))) })),
+    ...fileRows.map((x) => row({ id: `bs:memo:file:${x.l.id}`, label: x.l.label, line: x.l.id, cells: colKeys.map((k) => cell(at(x.l, k), "As the file gives it", issues.has(`${x.l.id}|${k}`))) })),
+    ...nciRows,
   ].filter((r) => r.cells.some((c) => c.value !== null));
 
   return { entity, columns, rows: out, memo, flags, checks, dates, memoAt, basisAt, fullAt };
