@@ -65,7 +65,9 @@ const lineIdZ = z.string().min(1).max(40);
 export const bsSettingZ = z.object({
   entity: z.string().max(80),
   map: z.record(lineIdZ, z.enum(BS_MAP_VALUES)),
-  tiles: z.partialRecord(z.enum(BS_TILE_CODES), z.enum(["current", "memo"])).default({}),
+  // current: the company's own line; memo: the memo block at every date; statement: the memo block on dates where all
+  // of it comes from a statement (signed, audited), the company's own line (the MIS) on every other date.
+  tiles: z.partialRecord(z.enum(BS_TILE_CODES), z.enum(["current", "memo", "statement"])).default({}),
   other: z.record(lineIdZ, z.string().min(1).max(60)).default({}),
 });
 export type BsSetting = z.infer<typeof bsSettingZ>;
@@ -196,7 +198,11 @@ export function classifyBsLine(l: Pick<StatementLine, "label" | "std" | "section
  * enterprises and of other creditors; equity pending allotment or in warrants; totals with their (A+B) letters.
  */
 function scheduleIII(t: string): BsCode | null {
-  if (/dues of (micro|creditors)|due to (micro|other than micro)|creditors other than micro|^msme$/.test(t)) return "payables";
+  if (/dues (of )?(micro|creditors|msme|other than micro)|due to (micro|msme|other than micro|others)|creditors other than micro|^msme$/.test(t)) return "payables";
+  if (/employee benefit obligations?/.test(t)) return "provisions";
+  // Tally's groups: "Capital Account" is share capital and reserves together; a vendor payment facility is vendor financing.
+  if (/^capital account$/.test(t)) return "total_net_worth";
+  if (/vendor payment facilit/.test(t)) return "other_borrowings";
   if (/share application money|instruments (entirely equity|in the nature of equity)|(money (received )?against )?share warrants?/.test(t)) return "reserves";
   if (/^total shareholders? funds?$/.test(t)) return "total_net_worth";
   if (/^total assets( [a-z])+$/.test(t)) return "total_assets";
@@ -228,6 +234,7 @@ function bsCodeOf(t: string, std: string | null): BsCode | null {
   if (/^total assets$/.test(t)) return "total_assets";
   if (/^(total )?net worth$|^total equity$|shareholders? funds|equity attributable/.test(t)) return "total_net_worth";
   if (/^total (debt|borrowings)$|^gross debt$|total group debt|^total fund based debt$/.test(t)) return "total_debt";
+  if (/^total (property|fixed assets|tangible|intangible)/.test(t)) return "subtotal";
   if (/^(total )?(current|non current) (assets|liabilities)$|^total liabilit|^net debt|^net working capital|^net current assets|^working capital$|^total non/.test(t)) return "subtotal";
   // Liabilities and equity.
   if (/non controlling|minority interest/.test(t)) return "nci";
@@ -351,8 +358,10 @@ export interface BalanceSheetTable {
   memoAt: (date: string) => BsMemo;
   basisAt: (date: string, what: BasisWhat) => BsBasis;
   fullAt: (date: string) => BsFullProof;
+  /** Whether everything behind the memo figure(s) at a date comes from a statement */
+  onStatement: (date: string, whats: readonly BasisWhat[]) => boolean;
 }
-type BasisWhat = "netWorth" | "debt" | "cash" | "currentInvestments" | "inventory" | "receivables" | "payables";
+export type BasisWhat ="netWorth" | "debt" | "cash" | "currentInvestments" | "inventory" | "receivables" | "payables";
 
 /** The most a proof may be out by (rounding, ₹ Cr). */
 export const BS_TIE = 0.01;
@@ -742,7 +751,22 @@ export function buildBalanceSheet(all: readonly StatementLine[], setting: BsSett
     ...nciRows,
   ].filter((r) => r.cells.some((c) => c.value !== null));
 
-  return { entity, columns, rows: out, memo, flags, checks, dates, memoAt, basisAt, fullAt };
+  /** Every line (and file total) behind a memo figure at a date comes from a statement (signed, audited). */
+  const onStatement: BalanceSheetTable["onStatement"] = (d, whats) => {
+    const ids = whats.flatMap((w) => {
+      const b = basisAt(d, w);
+      return [...b.lines, ...(b.total ? [b.total] : [])];
+    });
+    if (!ids.length) return false;
+    const byId = new Map(mapped.map((x) => [x.l.id, x.l]));
+    return ids.every((id) => {
+      const l = byId.get(id);
+      const k = l ? keyAt(l, d) : null;
+      return !!l && k !== null && isStatement(l, k);
+    });
+  };
+
+  return { entity, columns, rows: out, memo, flags, checks, dates, memoAt, basisAt, fullAt, onStatement };
 }
 
 // ─── The memo block as lines (one source for the balance tiles and ratios) ─────
@@ -823,9 +847,49 @@ export function compareTiles(lines: readonly StatementLine[], bs: BalanceSheetTa
  */
 export function withBalanceMemo(lines: StatementLine[], bs: BalanceSheetTable | null, setting: BsSetting | null): StatementLine[] {
   if (!bs || !setting) return lines;
-  const codes = BS_TILE_CODES.filter((c) => setting.tiles[c] === "memo");
+  const codes = BS_TILE_CODES.filter((c) => setting.tiles[c] === "memo" || setting.tiles[c] === "statement");
   if (!codes.length) return lines;
-  const memo = codes.map((c) => memoLine(bs, c)).filter((l) => Object.keys(l.values).length);
+  const memo = codes
+    .map((c) => (setting.tiles[c] === "statement" ? statementLine(lines, bs, c) : memoLine(bs, c)))
+    .filter((l) => Object.keys(l.values).length);
   const taken = new Set(memo.map((l) => l.std));
   return [...memo, ...lines.map((l) => (l.std && taken.has(l.std) ? { ...l, std: null } : l))];
+}
+
+/** What each tile's memo figure is made of, for the statement test. */
+const WHATS_OF: Record<BsTileCode, BasisWhat[]> = {
+  NET_WORTH: ["netWorth"],
+  DEBT: ["debt"],
+  CASH: ["cash"],
+  NET_DEBT: ["debt", "cash", "currentInvestments"],
+  RECEIVABLES: ["receivables"],
+  INVENTORY: ["inventory"],
+  PAYABLES: ["payables"],
+  NWC: ["inventory", "receivables", "payables"],
+};
+
+/**
+ * A tile in "statement" mode: the memo figure on every date where all of it comes from a statement (signed, audited),
+ * the company's own line (the MIS) on every other date.
+ */
+export function statementLine(lines: readonly StatementLine[], bs: BalanceSheetTable, code: BsTileCode): StatementLine {
+  const own = lines.find((l) => l.entity === "" && l.std === code && l.kind !== "RATIO");
+  const memo = memoLine(bs, code);
+  const stmt = new Set(bs.dates.filter((d) => memo.values[d] !== undefined && bs.onStatement(d, WHATS_OF[code])));
+  const values: Record<string, number> = {};
+  const sources: Record<string, string> = {};
+  const files: Record<string, string> = {};
+  for (const [k, v] of Object.entries(own?.values ?? {})) {
+    if (stmt.has(endMonth(k) ?? "")) continue;
+    values[k] = v;
+    const s = own?.sources?.[k];
+    const f = own?.files?.[k];
+    if (s) sources[k] = s;
+    if (f) files[k] = f;
+  }
+  for (const d of stmt) {
+    values[d] = memo.values[d] as number;
+    sources[d] = "STATEMENT";
+  }
+  return { ...(own ?? memo), id: `bs-stmt:${code}`, std: code, entity: "", values, sources, files, note: "The balance sheet's statement figure where there is one, else the company's own line" };
 }

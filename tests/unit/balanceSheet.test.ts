@@ -101,6 +101,13 @@ describe("classifyBsLine (SPEC §15.17, balance sheet)", () => {
     expect(code("Trade payables – total outstanding dues of creditors other than micro enterprises and small enterprises")).toBe("payables");
     expect(code("Due to micro and small enterprises")).toBe("payables");
     expect(code("MSME")).toBe("payables");
+    expect(code("Total outstanding dues other than micro and small enterprises")).toBe("payables");
+    expect(code("Total outstanding dues of MSME")).toBe("payables");
+    expect(code("Due to others")).toBe("payables");
+    expect(code("Employee benefit obligations (non-current)")).toBe("provisions");
+    expect(code("Capital Account")).toBe("total_net_worth");
+    expect(code("Total Property, plant and equipment")).toBe("subtotal");
+    expect(code("Vendor Payment Facility")).toBe("other_borrowings");
     expect(code("Share application money pending allotment")).toBe("reserves");
     expect(code("Instruments entirely equity in nature")).toBe("reserves");
     expect(code("Money received against share warrants")).toBe("reserves");
@@ -425,6 +432,25 @@ describe("entity, other breakdowns and tiles", () => {
     // No file net debt: no such row.
     const t2 = buildBalanceSheet([...base, ...extra.slice(1)], { ...setting, map: { ...setting.map, nd: "skip" } });
     expect(t2?.memo.some((r) => r.id === "bs:memo:nci")).toBe(false);
+  });
+  it("statement mode: the statement's figure on its dates, the company's own MIS line on every other date", () => {
+    const lines = [
+      bs("cap", "Share capital", { "2026-03": 10 }, from("ar", "STATEMENT", { "2026-03": 1 })),
+      bs("res", "Reserves", { "2026-03": 52 }, from("ar", "STATEMENT", { "2026-03": 1 })),
+      // The MIS's net worth: every quarter, and Mar 2026 too (a different figure from the audited one).
+      bs("nw", "Net worth", { "2025-12": 55, "2026-03": 60, "2026-06": 65 }, { std: "NET_WORTH", ...from("mis", "MIS", { "2025-12": 1, "2026-03": 1, "2026-06": 1 }) }),
+    ];
+    const s = settingOf(lines);
+    const t = buildBalanceSheet(lines, s);
+    if (!t) throw new Error("no table");
+    expect(t.onStatement("2026-03", ["netWorth"])).toBe(true);
+    expect(t.onStatement("2026-06", ["netWorth"])).toBe(false);
+    const out = withBalanceMemo(lines, t, { ...s, tiles: { NET_WORTH: "statement" } });
+    const tile = out.find((l) => l.std === "NET_WORTH");
+    expect(tile?.values).toEqual({ "2025-12": 55, "2026-03": 62, "2026-06": 65 });
+    expect(tile?.sources?.["2026-03"]).toBe("STATEMENT");
+    expect(out.find((l) => l.id === "nw")?.std).toBeNull();
+    expect(bsSettingZ.safeParse({ ...s, tiles: { NET_WORTH: "statement" } }).success).toBe(true);
   });
   it("compares each tile: same basis and no move switches on its own", () => {
     const lines = company();
