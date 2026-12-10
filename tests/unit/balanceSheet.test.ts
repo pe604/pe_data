@@ -96,6 +96,21 @@ describe("classifyBsLine (SPEC §15.17, balance sheet)", () => {
     expect(code("Revenue", { kind: "FLOW" })).toBeNull();
     expect(code("Customers", { unit: "NUM" })).toBeNull();
   });
+  it("reads Schedule III's own wording: payables by dues, equity pending allotment, lettered totals", () => {
+    expect(code("Total outstanding dues of micro enterprises and small enterprises")).toBe("payables");
+    expect(code("Trade payables – total outstanding dues of creditors other than micro enterprises and small enterprises")).toBe("payables");
+    expect(code("Due to micro and small enterprises")).toBe("payables");
+    expect(code("MSME")).toBe("payables");
+    expect(code("Share application money pending allotment")).toBe("reserves");
+    expect(code("Instruments entirely equity in nature")).toBe("reserves");
+    expect(code("Money received against share warrants")).toBe("reserves");
+    expect(code("Total Shareholders Fund")).toBe("total_net_worth");
+    expect(code("Total Assets (A+B)")).toBe("total_assets");
+    expect(code("Total Current liabilities (C)")).toBe("subtotal");
+    expect(code("Secured Borrowings")).toBe("other_borrowings");
+    // Outside the balance sheet the word "outstanding" still keeps a line out.
+    expect(code("Total outstanding dues of micro enterprises", { section: "Key metrics" })).toBeNull();
+  });
   it("puts an unknown balance sheet line on the side its words name, else leaves it out (unsure)", () => {
     expect(classifyBsLine({ label: "Sundry assets", std: null, section: "Balance sheet", kind: "STOCK", unit: "INR_CR" })).toEqual({ value: "other_assets", sure: false });
     expect(classifyBsLine({ label: "Misc liabilities", std: null, section: "Balance sheet", kind: "STOCK", unit: "INR_CR" })).toEqual({ value: "other_liabilities", sure: false });

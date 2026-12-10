@@ -175,6 +175,9 @@ export function classifyBsLine(l: Pick<StatementLine, "label" | "std" | "section
   const s = lineKey(l.section);
   const t = lineKey(l.label);
   const inBs = tab === "bs";
+  // Schedule III's own wording, which the "not a balance sheet figure" words would otherwise catch ("outstanding").
+  const sched = inBs && !NOT_BS_SECTION.test(s) ? scheduleIII(t) : null;
+  if (sched) return { value: sched, sure: true };
   if (NOT_BS_SECTION.test(s) || NOT_BS_LABEL.test(t)) return inBs ? { value: "skip", sure: true } : null;
   const code = bsCodeOf(t, l.std);
   if (code) {
@@ -186,6 +189,20 @@ export function classifyBsLine(l: Pick<StatementLine, "label" | "std" | "section
   if (/asset/.test(t)) return { value: "other_assets", sure: false };
   if (/liabilit/.test(t)) return { value: "other_liabilities", sure: false };
   return { value: "skip", sure: false };
+}
+
+/**
+ * Lines a Schedule III balance sheet prints under its own names: trade payables split into dues of micro and small
+ * enterprises and of other creditors; equity pending allotment or in warrants; totals with their (A+B) letters.
+ */
+function scheduleIII(t: string): BsCode | null {
+  if (/dues of (micro|creditors)|due to (micro|other than micro)|creditors other than micro|^msme$/.test(t)) return "payables";
+  if (/share application money|instruments (entirely equity|in the nature of equity)|(money (received )?against )?share warrants?/.test(t)) return "reserves";
+  if (/^total shareholders? funds?$/.test(t)) return "total_net_worth";
+  if (/^total assets( [a-z])+$/.test(t)) return "total_assets";
+  if (/^total (current|non current) (assets|liabilities)( [a-z])+$/.test(t)) return "subtotal";
+  if (/^secured borrowings?$|^unsecured borrowings?$/.test(t)) return "other_borrowings";
+  return null;
 }
 
 function bsCodeOf(t: string, std: string | null): BsCode | null {
