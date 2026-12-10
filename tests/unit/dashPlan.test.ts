@@ -103,13 +103,14 @@ describe("dashboard figures", () => {
     expect(periodBefore("FY27-Q2", 4)).toBe("FY26-Q2");
     expect(periodBefore("FY27", 1)).toBe("FY26");
   });
-  it("shows change as % (pp for percentages), and none from zero or across a sign flip", () => {
+  it("shows change as % (pp for percentages), and n.m. from zero, a negative or beyond 500% (SPEC 15.20)", () => {
     expect(change(36, 30, "INR_CR")).toEqual({ text: "+20.0%", up: true });
-    expect(change(-2, -4, "INR_CR")?.text).toBe("+50.0%");
+    expect(change(-2, -4, "INR_CR")?.text).toBe("n.m.");
     expect(change(25, 20, "PCT")).toEqual({ text: "+5.0 pp", up: true });
-    expect(change(10, 0.2, "INR_CR")?.text).toBe("+4,900%"); // from a tiny base: whole numbers
-    expect(change(5, 0, "INR_CR")).toBeNull();
-    expect(change(5, -1, "INR_CR")).toBeNull();
+    expect(change(10, 0.2, "INR_CR")?.text).toBe("n.m."); // +4,900%
+    expect(change(50, 10, "INR_CR")?.text).toBe("+400%"); // under the 500% cap: still a figure
+    expect(change(5, 0, "INR_CR")?.nm).toBe(true);
+    expect(change(5, -1, "INR_CR")?.nm).toBe(true);
     expect(fmtMetric(240000, "INR")).toBe("₹2,40,000");
     expect(fmtMetric(-1.5, "INR_CR")).toBe("(1.50)");
     expect(fmtMetric(5, "TIMES")).toBe("5.00x");

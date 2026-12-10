@@ -7,6 +7,7 @@ import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
 import { SOURCE_LABELS } from "@/lib/domain/figures";
+import { derivationZ, derivedTip } from "@/lib/domain/numbersRules";
 import { AiError } from "@/lib/ai/provider";
 import { defaultPlan, type DashPlan } from "@/lib/domain/dashPlan";
 import { workedEbitda, type StatementLine } from "@/lib/domain/statements";
@@ -103,6 +104,8 @@ export interface StatementsData {
   misLayout: MisLayout | null;
   /** The P&L as the team set it from the latest MIS (SPEC §15.18); null for the standard P&L */
   pnlSpec: PnlSpec | null;
+  /** "<lineId>|<period>" of a derived figure → its tooltip ("Derived: …, from these files"), SPEC §15.20 */
+  derived: Record<string, string>;
 }
 
 const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
@@ -114,7 +117,7 @@ export async function getStatements(companyId: string) {
     const cid = id.parse(companyId);
     const c = await investedCompany(cid);
     const [lines, issues, links, unitMap, misLayout, specRow] = await Promise.all([
-      db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true } } } }),
+      db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true, source: true, derivation: true } } } }),
       loadIssues(cid, true),
       db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
       db.businessUnitMap.findUnique({ where: { companyId: cid }, select: { units: true } }),
@@ -141,7 +144,14 @@ export async function getStatements(companyId: string) {
         entity: l.entity,
         sortOrder: l.sortOrder,
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
+        sources: Object.fromEntries(l.values.map((v) => [v.period, v.source])),
       }));
+    // Derived figures (SPEC §15.20): the tooltip names the files the inputs came from; a null derivation still says "Derived".
+    const derivedRows = lines.flatMap((l) => l.values.filter((v) => v.source === "DERIVED").map((v) => ({ key: `${l.id}|${v.period}`, d: v.derivation })));
+    const derivedIds = [...new Set(derivedRows.flatMap((r) => { const p = derivationZ.safeParse(r.d); return p.success ? p.data.inputFiles : []; }))];
+    const fileRows = derivedIds.length ? await db.file.findMany({ where: { id: { in: derivedIds }, companyId: cid }, select: { id: true, originalName: true } }) : [];
+    const fileNames = new Map(fileRows.map((f) => [f.id, f.originalName]));
+    const derived = Object.fromEntries(derivedRows.map((r) => [r.key, derivedTip(r.d, fileNames)]));
     // EBITDA worked out where the files give none (audited statements only); not a stored line, so not in the plan's lines.
     const all = [...read, ...entities.map((e) => workedEbitda(read, e)).filter((l): l is StatementLine => l !== null)];
     const main = read.filter((l) => l.entity === "" && Object.keys(l.values).length);
@@ -171,6 +181,7 @@ export async function getStatements(companyId: string) {
       openIssues: toItems(issues).length,
       misLayout,
       pnlSpec,
+      derived,
     };
   });
 }

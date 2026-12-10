@@ -106,7 +106,7 @@ function sameEnd(p: string): string[] {
  * A line's figure for `period`: saved, or worked out. Flows add up (and subtract); balances take the figure at the
  * period's end; ratios only as saved for that exact period. Null when it can't be worked out.
  */
-export function periodValue(kind: LineKind, values: ReadonlyMap<string, number>, period: string): Derived | null {
+export function periodValue(kind: LineKind, values: ReadonlyMap<string, number>, period: string, sources?: ReadonlyMap<string, string>): Derived | null {
   const saved = values.get(period);
   if (saved !== undefined) return { value: saved, how: null };
   if (kind === "RATIO") return null;
@@ -117,15 +117,22 @@ export function periodValue(kind: LineKind, values: ReadonlyMap<string, number>,
     }
     return null;
   }
-  return flow(values, period, new Set(), 0);
+  return strip(flow(values, period, new Set(), 0, sources));
 }
 
-function flow(values: ReadonlyMap<string, number>, p: string, visiting: Set<string>, depth: number): Derived | null {
+/** A worked-out flow with the one source all its saved inputs share ("" unknown, MIXED when they differ). */
+type Flow = Derived & { src: string };
+const MIXED = "\u0000mixed";
+const strip = (f: Flow | null): Derived | null => (f ? { value: f.value, how: f.how } : null);
+// Unknown ("") takes the other side; two known sources that differ are mixed.
+const join = (a: string, b: string) => (a === b || !b ? a : !a ? b : MIXED);
+
+function flow(values: ReadonlyMap<string, number>, p: string, visiting: Set<string>, depth: number, sources?: ReadonlyMap<string, string>): Flow | null {
   const saved = values.get(p);
-  if (saved !== undefined) return { value: saved, how: null };
+  if (saved !== undefined) return { value: saved, how: null, src: sources?.get(p) ?? "" };
   for (const k of sameSpan(p)) {
     const v = values.get(k);
-    if (v !== undefined) return { value: v, how: `as ${periodLabel(k)}` };
+    if (v !== undefined) return { value: v, how: `as ${periodLabel(k)}`, src: sources?.get(k) ?? "" };
   }
   if (visiting.has(p) || depth > 4) return null;
   visiting.add(p);
@@ -133,23 +140,28 @@ function flow(values: ReadonlyMap<string, number>, p: string, visiting: Set<stri
     for (const r of recipes(p)) {
       let sum = 0;
       let ok = true;
+      let src: string | null = null;
       for (const [list, sign] of [
         [r.plus, 1],
         [r.minus, -1],
       ] as const) {
         for (const x of list) {
-          const d = flow(values, x, visiting, depth + 1);
+          const d = flow(values, x, visiting, depth + 1, sources);
           if (!d) {
             ok = false;
             break;
           }
           sum += sign * d.value;
+          src = src === null ? d.src : join(src, d.src);
         }
         if (!ok) break;
       }
+      // A difference (FY − 9M, YTD Sep − YTD Jun, H1 − Q1) only from figures of one basis (2026-12-10: a company's Q4
+      // was an audited statement's year less a results note's nine months, which are not comparable). A sum stays.
+      if (ok && r.minus.length && src === MIXED) continue;
       if (ok && r.plus.length) {
         const how = [r.plus.map(periodLabel).join(" + "), ...r.minus.map(periodLabel)].join(" − ");
-        return { value: sum, how };
+        return { value: sum, how, src: src ?? "" };
       }
     }
     return null;

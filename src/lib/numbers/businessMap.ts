@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { aiUsage } from "@/lib/ai/provider";
 import { todayISO } from "@/lib/domain/dates";
-import { sourceOfFile } from "@/lib/domain/figures";
+import { HELD_SOURCES, sourceOfFile } from "@/lib/domain/figures";
 import { endMonth, isActualPeriod } from "@/lib/domain/statements";
 import { numbersModel } from "@/lib/env";
 import { mergeLineInto, settleMany, upsertIssue } from "@/lib/mis/store";
@@ -823,7 +823,7 @@ async function planRepairs(companyId: string, m: BusinessMap, larger: boolean) {
     const readings: RepairLine["readings"] = {};
     for (const r of l.readings) (readings[r.period] ??= []).push({ value: Number(r.value), fileId: r.fileId });
     // A figure typed in, pasted or picked by a person is never changed.
-    const own = l.values.filter((v) => !v.pinned && v.source !== "MANUAL" && v.source !== "IMPORT");
+    const own = l.values.filter((v) => !v.pinned && !HELD_SOURCES.includes(v.source));
     return {
       id: l.id,
       label: l.label,
@@ -840,7 +840,7 @@ async function planRepairs(companyId: string, m: BusinessMap, larger: boolean) {
   const asked: Asked[] = [];
   const repairs = scaleRepairs(input, eqs, { larger, asked }).filter((r) => {
     const v = lines.find((l) => l.id === r.lineId)?.values.find((x) => x.period === r.period);
-    return v && !v.pinned && v.source !== "MANUAL" && v.source !== "IMPORT";
+    return v && !v.pinned && !HELD_SOURCES.includes(v.source);
   });
   return { lines, repairs, asked };
 }
@@ -946,7 +946,7 @@ export async function saveBusinessMap(companyId: string, userId: string, opts: {
         const byLine = new Map<string, string[]>();
         for (const fx of m.fixes) {
           const shown = await tx.misValue.findUnique({ where: { lineId_period: { lineId: fx.lineId, period: fx.period } } });
-          if (!shown || shown.pinned || shown.source === "MANUAL" || shown.source === "IMPORT") {
+          if (!shown || shown.pinned || HELD_SOURCES.includes(shown.source)) {
             report.held++;
             continue;
           }

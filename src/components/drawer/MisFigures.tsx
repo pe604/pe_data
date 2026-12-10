@@ -28,7 +28,7 @@ import { Popover } from "../ui/overlay";
 // Company file → MIS & results → Figures (SPEC §15.11): the figures history, sections × periods, editable.
 
 const SHOWN = 8;
-const SOURCE_LABEL = { MIS: "From", RESULT: "From result", STATEMENT: "From statements", MANUAL: "Entered by hand", IMPORT: "Imported" } as const;
+const SOURCE_LABEL = { MIS: "From", RESULT: "From result", STATEMENT: "From statements", MANUAL: "Entered by hand", IMPORT: "Imported", DERIVED: "Derived" } as const;
 
 type Pop =
   | { kind: "cell"; line: MisLineItem; period: string; el: HTMLElement }
@@ -138,7 +138,7 @@ export function MisFigures({ companyId, version, onChanged }: { companyId: strin
                             return (
                               <td
                                 key={p}
-                                className={"num mf-cell" + (c?.source === "MANUAL" ? " mf-manual" : "")}
+                                className={"num mf-cell" + (c?.source === "MANUAL" ? " mf-manual" : c?.source === "DERIVED" ? " mf-derived" : "")}
                                 role="button"
                                 tabIndex={0}
                                 aria-label={`${l.label}, ${periodLabel(p)}`}
