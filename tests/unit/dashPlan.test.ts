@@ -6,6 +6,7 @@ import {
   defaultPlan,
   fmtMetric,
   growthTable,
+  keyFigures,
   latestMonth,
   linesKey,
   metricValue,
@@ -102,13 +103,14 @@ describe("dashboard figures", () => {
     expect(periodBefore("FY27-Q2", 4)).toBe("FY26-Q2");
     expect(periodBefore("FY27", 1)).toBe("FY26");
   });
-  it("shows change as % (pp for percentages), and none from zero or across a sign flip", () => {
+  it("shows change as % (pp for percentages), and n.m. from zero, a negative or beyond 500% (SPEC 15.20)", () => {
     expect(change(36, 30, "INR_CR")).toEqual({ text: "+20.0%", up: true });
-    expect(change(-2, -4, "INR_CR")?.text).toBe("+50.0%");
+    expect(change(-2, -4, "INR_CR")?.text).toBe("n.m.");
     expect(change(25, 20, "PCT")).toEqual({ text: "+5.0 pp", up: true });
-    expect(change(10, 0.2, "INR_CR")?.text).toBe("+4,900%"); // from a tiny base: whole numbers
-    expect(change(5, 0, "INR_CR")).toBeNull();
-    expect(change(5, -1, "INR_CR")).toBeNull();
+    expect(change(10, 0.2, "INR_CR")?.text).toBe("n.m."); // +4,900%
+    expect(change(50, 10, "INR_CR")?.text).toBe("+400%"); // under the 500% cap: still a figure
+    expect(change(5, 0, "INR_CR")?.nm).toBe(true);
+    expect(change(5, -1, "INR_CR")?.nm).toBe(true);
     expect(fmtMetric(240000, "INR")).toBe("₹2,40,000");
     expect(fmtMetric(-1.5, "INR_CR")).toBe("(1.50)");
     expect(fmtMetric(5, "TIMES")).toBe("5.00x");
@@ -169,5 +171,24 @@ describe("bridge from revenue to PAT", () => {
   });
   it("needs revenue and PAT", () => {
     expect(bridgeSteps(lines.filter((l) => l.std !== "PAT"), "FY27-Q2")).toBeNull();
+  });
+});
+
+describe("key figures at one whole quarter (2026-12-09)", () => {
+  const ln = (id: string, std: string | null, kind: StatementLine["kind"], unit: StatementLine["unit"], values: Record<string, number>): StatementLine => ({ id, section: "P&L", label: id, unit, unitLabel: null, kind, std, entity: "", sortOrder: 0, values });
+  const rev = ln("rev", "REV_OPS", "FLOW", "INR_CR", { "2026-04": 1, "2026-05": 1, "2026-06": 1, "2026-07": 2 });
+  it("a balance KPI shows the quarter's closing figure, never a later month", () => {
+    const villas = ln("villas", null, "STOCK", "NUM", { "2025-07": 1000, "2026-06": 1200, "2026-07": 1212 });
+    const m = { id: "k", label: "Closing villas", as: "VALUE" as const, line: "villas", num: null, den: null, why: "" };
+    const v = keyFigures([rev, villas], ["FY27-Q1"], "Q", [m]).find((f) => f.id === "k");
+    expect(v?.value).toBe(1200);
+    expect(v?.period).toBe("FY27-Q1");
+  });
+  it("a ratio KPI's quarter is the ratio of the quarter's sums, never an average of the months' ratios", () => {
+    const nights = ln("n", null, "FLOW", "NUM", { "2026-04": 90, "2026-05": 20, "2026-06": 50 });
+    const avail = ln("a", null, "FLOW", "NUM", { "2026-04": 100, "2026-05": 200, "2026-06": 100 });
+    const m = { id: "occ", label: "Occupancy", as: "PCT" as const, line: null, num: "n", den: "a", why: "" };
+    // Months 90%, 10%, 50% (average 50%); the sums give 160 / 400 = 40%.
+    expect(keyFigures([rev, nights, avail], ["FY27-Q1"], "Q", [m]).find((f) => f.id === "occ")?.value).toBeCloseTo(40, 6);
   });
 });

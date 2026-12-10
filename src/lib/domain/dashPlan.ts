@@ -5,6 +5,8 @@
 import { z } from "zod";
 import { lineKey, periodMonths, type LineUnit } from "./misHistory";
 import { countScale, lineCountScale } from "./lineLinks";
+import { growthPct, NM_MARGIN_PCT, NM_MIN_REVENUE } from "./numbersRules";
+import type { Headline } from "./headline";
 import { buildRatios, endMonth, figure, grainOf, partsTree, periodBefore, YEAR_BACK, type Grain, type StatementLine, type TableRow } from "./statements";
 
 /** How a metric is worked out: a line as is, or one line over another. */
@@ -348,7 +350,7 @@ export function metricValue(m: Metric, byId: ReadonlyMap<string, StatementLine>,
   const a = m.as === "PCT" && n.kind === "FLOW" && d.kind === "STOCK" && months > 0 ? (raw * 12) / months : raw;
   if (m.as === "PCT") return (a / b) * 100;
   // ₹ Cr per unit → ₹ per unit; a count kept in thousands, lakhs or millions is scaled back first (2026-12-02:
-  // 3,521 "(000s)" active investors had made revenue per investor ₹95,696 instead of ₹96).
+  // made-up figures: 2,400 "(000s)" active investors would make revenue per investor ₹62,500 instead of ₹63).
   if (m.as === "PER_UNIT") return (a * 1e7) / (b * lineCountScale(d));
   return a / b;
 }
@@ -371,22 +373,36 @@ export interface KeyFigure {
   unit: MetricUnit;
   /** A count's unit as the files name it ("orders", "lakh"), when known */
   unitLabel: string | null;
-  value: number;
+  /** At the period every card shows; null where this figure has none for it */
+  value: number | null;
   period: string;
+  /** Where value is null: the last figure in range, and its period (shown small) */
+  last: { value: number; period: string } | null;
   /** Change on the same period a year earlier, and on the period before */
-  yoy: { text: string; up: boolean } | null;
-  prev: { text: string; up: boolean } | null;
+  yoy: { text: string; up: boolean; nm?: boolean } | null;
+  prev: { text: string; up: boolean; nm?: boolean } | null;
   /** For a sparkline: the figure over the periods in range */
   trend: (number | null)[];
 }
 
 /**
  * The key figures at the top of the page (SPEC §15.17, funds' "Tier 1"): revenue, EBITDA, PAT and net debt (or
- * borrowings, or cash), then the company's own business KPIs from the plan, eight cards at most. Each at the latest
- * period in range that has it; a figure the company doesn't have, or that is zero, is left out.
+ * borrowings, or cash), then the company's own business KPIs from the plan, eight cards at most. Every card shows the
+ * same period (2026-12-06): the latest in range with revenue (else with any of them); a card with no figure for it shows
+ * "–" and its last figure in range, small. Revenue and EBITDA are the P&L's own headline rows where the page has a P&L
+ * from the MIS (`headline`: smallcase's Net revenue CASE + AMC and Group EBITDA, Mokobara's Adjusted EBITDA). A figure
+ * the company doesn't have in range is left out.
  */
-export function keyFigures(lines: StatementLine[], periods: string[], grain: Grain, extra: Metric[] = []): KeyFigure[] {
-  const std = (code: string) => lines.find((l) => l.std === code && l.kind !== "RATIO");
+export function keyFigures(
+  lines: StatementLine[],
+  periods: string[],
+  grain: Grain,
+  extra: Metric[] = [],
+  headline: { revenue?: StatementLine; ebitda?: StatementLine } = {},
+): KeyFigure[] {
+  const heads = [headline.revenue, headline.ebitda].filter((l): l is StatementLine => !!l);
+  lines = [...heads, ...lines];
+  const std = (code: string) => heads.find((l) => l.std === code) ?? lines.find((l) => l.std === code && l.kind !== "RATIO");
   const value = (code: string, label: string): Metric | null => {
     const l = std(code);
     return l ? { id: code.toLowerCase(), label, as: "VALUE", line: l.id, num: null, den: null, why: "" } : null;
@@ -402,6 +418,10 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
   ].filter((m): m is Metric => !!m);
   const metrics: Metric[] = [...money, ...extra];
   const byId = new Map(lines.map((l) => [l.id, l]));
+  const atOf = (m: Metric) => (p: string | null) => (p ? metricValue(m, byId, p) : null);
+  // The one period every card shows.
+  const common = (money[0] && lastWith(periods, atOf(money[0]))) ?? metrics.map((m) => lastWith(periods, atOf(m))).filter((p): p is string => !!p).sort((a, b) => periods.indexOf(b) - periods.indexOf(a))[0];
+  if (!common) return [];
   const seen = new Set<string>();
   const out: KeyFigure[] = [];
   for (const m of metrics) {
@@ -410,12 +430,11 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
     const sig = `${m.as}:${m.line ?? ""}:${m.num ?? ""}:${m.den ?? ""}`;
     if (seen.has(sig)) continue;
     seen.add(sig);
-    const at = (p: string | null) => (p ? metricValue(m, byId, p) : null);
-    const p = lastWith(periods, at);
-    const v = at(p);
-    if (!p || v === null || v === 0) continue;
-    // Current only: a figure last reported more than a period before the range ends is not a key figure.
-    if (periods.indexOf(p) < periods.length - 2) continue;
+    const at = atOf(m);
+    const v = at(common);
+    const lp = v === null ? lastWith(periods, at) : common;
+    const lv = at(lp);
+    if (!lp || lv === null) continue;
     const unit = metricUnit(m, byId);
     out.push({
       id: m.id,
@@ -423,9 +442,10 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
       unit,
       unitLabel: m.as === "VALUE" && unit === "NUM" ? (byId.get(m.line ?? "")?.unitLabel ?? null) : null,
       value: v,
-      period: p,
-      yoy: change(v, at(periodBefore(p, YEAR_BACK[grain])), unit),
-      prev: grain === "Y" ? null : change(v, at(periodBefore(p, 1)), unit),
+      period: common,
+      last: v === null ? { value: lv, period: lp } : null,
+      yoy: v === null ? null : change(v, at(periodBefore(common, YEAR_BACK[grain])), unit),
+      prev: v === null || grain === "Y" ? null : change(v, at(periodBefore(common, 1)), unit),
       trend: dropSpikes(periods.map((q) => at(q))),
     });
   }
@@ -433,14 +453,16 @@ export function keyFigures(lines: StatementLine[], periods: string[], grain: Gra
 }
 
 /** Change from b to a: percentage points for percentages, else %; null when it means nothing (from 0 or a sign flip). */
-export function change(a: number | null, b: number | null, unit: MetricUnit): { text: string; up: boolean } | null {
+export function change(a: number | null, b: number | null, unit: MetricUnit): { text: string; up: boolean; nm?: boolean } | null {
   if (a == null || b == null) return null;
   if (unit === "PCT") {
     const d = a - b;
     return { text: `${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)} pp`, up: d >= 0 };
   }
-  if (b === 0 || (a < 0) !== (b < 0)) return null;
-  const pct = ((a - b) / Math.abs(b)) * 100;
+  // n.m. where the earlier figure is zero or negative, or the change is beyond 500% (SPEC §15.20).
+  const g = growthPct(a, b);
+  if (g === "nm" || g === null) return { text: "n.m.", up: false, nm: true };
+  const pct = g;
   const n = Math.abs(pct);
   // From a tiny base the change is huge: whole numbers, grouped ("+5,261%").
   const s = n >= 100 ? Math.round(n).toLocaleString("en-IN") : n.toFixed(1);
@@ -485,12 +507,25 @@ const hasLine = (s: ChartSeries) => s.values.filter((v) => v !== null && v !== 0
  * EBITDA and PAT with their margins; revenue mix; costs as % of revenue; cash and borrowings; working-capital days;
  * returns; then one small chart per business KPI from the plan. A chart with nothing but zeros or blanks is left out.
  */
-export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric[] = []): ChartDef[] {
-  const std = (code: string) => lines.find((l) => l.std === code && l.kind !== "RATIO");
+export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric[] = [], headline: Headline = {}): ChartDef[] {
+  const stdLine = (code: string) => lines.find((l) => l.std === code && l.kind !== "RATIO");
+  // The one revenue and the one EBITDA of the page (SPEC §15.20): the tile's, the chip's, the P&L's.
+  const std = (code: string) => (code === "REV_OPS" ? (headline.revenue ?? stdLine(code)) : code === "EBITDA" ? (headline.ebitda ?? stdLine(code)) : stdLine(code));
   const series = (l: StatementLine | undefined, label?: string): ChartSeries | null =>
     l ? { label: label ?? l.label, values: periods.map((p) => figure(l, p)?.value ?? null) } : null;
+  // A margin over the revenue of the same period; n.m. (left out) where it means nothing (SPEC §15.20).
   const ratio = (a: ChartSeries | null, b: ChartSeries | null, label: string, scale = 100): ChartSeries | null =>
-    a && b ? { label, values: a.values.map((v, i) => (v !== null && b.values[i] ? (v / (b.values[i] as number)) * scale : null)) } : null;
+    a && b
+      ? {
+          label,
+          values: a.values.map((v, i) => {
+            const r = b.values[i];
+            if (v === null || !r) return null;
+            if (scale === 100 && (Math.abs(r) < NM_MIN_REVENUE || Math.abs((v / r) * 100) > NM_MARGIN_PCT)) return null;
+            return (v / r) * scale;
+          }),
+        }
+      : null;
   const out: ChartDef[] = [];
   const rev = series(std("REV_OPS"), "Revenue");
   if (rev && hasData(rev)) {
@@ -502,7 +537,8 @@ export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric
         const l = std("REV_OPS");
         const prev = b && l ? (figure(l, b)?.value ?? null) : null;
         const v = rev.values[i] ?? null;
-        return v !== null && prev && prev > 0 && v >= 0 ? ((v - prev) / prev) * 100 : null;
+        const gr = v !== null && v >= 0 ? growthPct(v, prev) : null;
+        return gr === "nm" ? null : gr;
       }),
     };
     out.push({ kind: "pair", id: "revenue", title: "Revenue", unit: "INR_CR", top: [rev], stacked: false, bottom: hasLine(yoy) ? [yoy] : [] });
@@ -516,7 +552,8 @@ export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric
     const m = ratio(s, rev, mLabel);
     out.push({ kind: "pair", id: code.toLowerCase(), title, unit: "INR_CR", top: [s], stacked: false, bottom: m && hasLine(m) ? [m] : [] });
   }
-  const revLine = std("REV_OPS");
+  // The mix is the standard revenue line's parts (a spec headline row has no parts tree).
+  const revLine = stdLine("REV_OPS");
   if (revLine) {
     const kids = (partsTree(lines, periods).get(revLine.id) ?? []).map((id) => lines.find((l) => l.id === id)).filter((l): l is StatementLine => !!l && l.unit === revLine.unit);
     const parts = kids.map((l) => series(l)).filter((s): s is ChartSeries => !!s && hasData(s));
@@ -547,7 +584,7 @@ export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric
   if (returns.some(hasLine)) out.push({ kind: "lines", id: "returns", title: "Returns, %", unit: "PCT", series: returns.filter(hasLine) });
 
   const byId = new Map(lines.map((l) => [l.id, l]));
-  const shown = new Set([std("REV_OPS")?.id, std("EBITDA")?.id, std("PAT")?.id, std("CASH")?.id, std("DEBT")?.id].filter(Boolean));
+  const shown = new Set([stdLine("REV_OPS")?.id, stdLine("EBITDA")?.id, std("PAT")?.id, std("CASH")?.id, std("DEBT")?.id].filter(Boolean));
   for (const m of kpis) {
     if (m.as === "VALUE" && shown.has(m.line ?? "")) continue;
     const s: ChartSeries = { label: m.label, values: dropSpikes(periods.map((p) => metricValue(m, byId, p))) };
@@ -580,8 +617,8 @@ export function kpiUsable(m: Metric, byId: ReadonlyMap<string, StatementLine>, p
 }
 
 /**
- * A lone figure ten times off both its neighbours (a unit read wrongly in one file: 2,086 thousand, then 32.3, then
- * 2,150) is blanked for cards and charts, so one bad reading doesn't throw out a KPI. The tables still show it.
+ * A lone figure ten times off both its neighbours (a unit read wrongly in one file: 1,640 thousand, then 25.1, then
+ * 1,705; made-up figures) is blanked for cards and charts, so one bad reading doesn't throw out a KPI. The tables still show it.
  */
 export function dropSpikes(vs: (number | null)[]): (number | null)[] {
   const known = vs.map((v, i) => (v === null || v === 0 ? -1 : i)).filter((i) => i >= 0);

@@ -33,11 +33,11 @@ describe("revenue segments (Screener's Sales +)", () => {
 });
 
 describe("KPIs: a few, by their analyst names", () => {
-  const users = line({ id: "u", section: "Key metrics", label: "Active Investors", unit: "NUM", kind: "STOCK", unitLabel: "000s", values: vals([1860, 1917, 32.3, 2013]) });
+  const users = line({ id: "u", section: "Key metrics", label: "Active Investors", unit: "NUM", kind: "STOCK", unitLabel: "000s", values: vals([1510, 1566, 25.1, 1622]) });
   const aum = line({ id: "aum", section: "Key metrics", label: "Assets in smallcases", kind: "STOCK", values: vals([20000, 22000, 24000, 26000]) });
   const m = (p: Partial<Metric>): Metric => ({ id: "m", label: "M", as: "VALUE", line: null, num: null, den: null, why: "", ...p });
   it("one bad reading is blanked for cards and charts, not the whole KPI", () => {
-    expect(dropSpikes([1860, 1917, 32.3, 2013])).toEqual([1860, 1917, null, 2013]);
+    expect(dropSpikes([1510, 1566, 25.1, 1622])).toEqual([1510, 1566, null, 1622]);
     expect(dropSpikes([10, 100, 1000])).toEqual([10, 100, 1000]); // real tenfold growth stays
   });
   it("rows carry the plan's label, the North Star in bold, and where each figure came from", () => {
@@ -51,6 +51,14 @@ describe("KPIs: a few, by their analyst names", () => {
     const many = Array.from({ length: 12 }, (_, i) => line({ id: `k${i}`, section: "Key metrics", label: `K${i}`, unit: "NUM", kind: "STOCK", values: vals([1, 2, 3, 4 + i]) }));
     const extra = many.map((l) => m({ id: l.id, label: l.label, line: l.id }));
     expect(keyFigures([rev, ...many], qs, "Q", extra).length).toBe(MAX_KEY_FIGURES);
+  });
+  it("every card shows the same quarter; one with no figure for it shows the last it has", () => {
+    const last = qs[qs.length - 1] ?? "";
+    const cash = line({ id: "c", section: "Balance sheet", label: "Cash", std: "CASH", kind: "STOCK", values: Object.fromEntries(qs.slice(0, -1).map((q, i) => [q, 1 + i])) });
+    const f = keyFigures([rev, cash], qs, "Q");
+    expect(f.map((x) => x.period)).toEqual([last, last]);
+    expect(f[1]?.value).toBeNull();
+    expect(f[1]?.last?.period).toBe(qs[qs.length - 2]);
   });
   it("every other line folds under one closed row", () => {
     const rows = foldAll(buildTable([aum, users], "ops", qs), "ops:all", (n) => `All lines (${n})`);
@@ -196,10 +204,10 @@ describe("per-unit figures over counts kept in thousands or lakhs", () => {
     expect(countScale(null)).toBe(1);
   });
   it("revenue per investor uses the real count", () => {
-    const rv = line({ id: "rvx", label: "Revenue from operations", std: "REV_OPS", values: vals([33.69, 33.69, 33.69, 33.69]) });
-    const inv = line({ id: "inv", section: "Key metrics", label: "Active investors", unit: "NUM", kind: "STOCK", unitLabel: "# (000s)", values: vals([3521, 3521, 3521, 3521]) });
+    const rv = line({ id: "rvx", label: "Revenue from operations", std: "REV_OPS", values: vals([15, 15, 15, 15]) });
+    const inv = line({ id: "inv", section: "Key metrics", label: "Active investors", unit: "NUM", kind: "STOCK", unitLabel: "# (000s)", values: vals([2400, 2400, 2400, 2400]) });
     const v = metricValue({ id: "rpi", label: "Revenue per active investor", as: "PER_UNIT", line: null, num: "rvx", den: "inv", why: "" }, new Map([rv, inv].map((l) => [l.id, l])), "FY26-Q2");
-    expect(v).toBeCloseTo(95.68, 1);
+    expect(v).toBeCloseTo(62.5, 1);
   });
 });
 
@@ -235,6 +243,8 @@ describe("the files' own P&L lines placed by their names (Theater, 2026-12-03)",
     const m = rows.find((r) => r.id === "gpp");
     expect(m?.cells[0]?.value).toBeCloseTo((9.8 / 15) * 100);
     expect(m?.cells[0]?.how).toBe("Worked out from the two lines");
-    expect(m?.cells[2]?.value).toBe(58.1);
+    // The file's 58.1% is 1.9 points off the lines shown (60%): the worked-out margin shows (review of 2026-12-04, B2).
+    expect(m?.cells[2]?.value).toBeCloseTo(60);
+    expect(m?.cells[2]?.how).toMatch(/the file gives 58\.1%/);
   });
 });

@@ -6,7 +6,12 @@ import { listCompanyFiles } from "@/actions/files";
 import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
 import { todayISO } from "@/lib/domain/dates";
+import { buildCashFlow, ebitdaForCashFlow } from "@/lib/domain/cashFlow";
+import { buildBalanceSheet, withBalanceMemo } from "@/lib/domain/balanceSheet";
 import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
+import { collapseSpecRows, specTableRows } from "@/lib/domain/pnlSpec";
+import { headlineLines } from "@/lib/domain/headline";
+import { dropEmptyColumns, dropEmptyRows, markDerived, startAtRevenue } from "@/lib/domain/numbersRules";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
@@ -18,12 +23,14 @@ import {
   foldAll,
   GRAIN_LABELS,
   inRange,
+  partialQuarter,
   periodsFor,
   TAB_LABELS,
   TABS,
   trimColumns,
   visibleRows,
   windowOf,
+  WORKED_EBITDA_ID,
   type Grain,
   type StatementLine,
   type Tab,
@@ -34,6 +41,7 @@ import { DataIssues } from "../drawer/DataIssues";
 import { MisSection } from "../drawer/MisSection";
 import { useStore } from "../store";
 import { KeyFigures, NumbersCharts } from "./Charts";
+import { Compare } from "./Compare";
 
 /** The view's state, kept in the address (SPEC §15.17) so a link opens the same view. `tab` is the section to open at. */
 export interface NumbersState {
@@ -58,7 +66,7 @@ export function numbersQuery(s: NumbersState): string {
 }
 
 /** Old addresses named tabs that are now sections: overview → key figures. */
-const OLD_TABS: Record<string, Tab> = { overview: "summary" };
+const OLD_TABS: Record<string, Tab> = { overview: "summary", asmis: "pnl" };
 
 export function numbersFromQuery(search: string): NumbersState | null {
   const p = new URLSearchParams(search);
@@ -123,7 +131,22 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   // Quarterly when the files cover most quarters, else Annual, until someone picks (2026-12-02).
   const grain: Grain = useMemo(() => (state.picked ? state.grain : defaultGrain(lines, todayISO().slice(0, 7))), [state.picked, state.grain, lines]);
   const periods = useMemo(() => periodsFor(grain, lines, todayISO().slice(0, 7)), [grain, lines]);
-  const shown = useMemo(() => inRange(periods, state.from, state.to, grain), [periods, state.from, state.to, grain]);
+  // The one revenue and EBITDA of the page: the tiles, the chip, the charts, Compare and the P&L read these (SPEC §15.20).
+  const headlines = useMemo(() => (d ? headlineLines(lines, d.pnlSpec, entity) : null), [d, entity, lines]);
+  const inView = useMemo(() => inRange(periods, state.from, state.to, grain), [periods, state.from, state.to, grain]);
+  // The quarterly view starts at the first quarter with revenue.
+  const shown = useMemo(() => {
+    const rev = headlines?.revenue;
+    return grain === "Q" && rev ? startAtRevenue(inView, (p) => figure(rev, p) !== null) : inView;
+  }, [inView, grain, headlines]);
+  // The months after the last whole quarter: one column of their own after the quarters in the tables, never a quarter,
+  // and never in the key figures, charts or TTM (2026-12-09, StayVista's Jul-26).
+  const partial = useMemo(
+    () => (grain === "Q" && shown.length > 0 && shown[shown.length - 1] === periods[periods.length - 1] ? partialQuarter(lines, todayISO().slice(0, 7)) : null),
+    [grain, shown, periods, lines],
+  );
+  const cols = useMemo(() => (partial ? [...shown, partial.key] : shown), [shown, partial]);
+  const colLabel = useCallback((p: string) => (partial && p === partial.key ? partial.label : periodLabel(p)), [partial]);
   const issues = useMemo(() => new Set(d?.issueKeys ?? []), [d]);
   const allKpis = useMemo(() => (d?.plan && entity === "" ? businessKpis(d.plan.plan, lines) : []), [d, entity, lines]);
   // On top and in the charts only the KPIs whose figures hold up; all stay in the Business KPIs table.
@@ -141,6 +164,20 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const placed = useMemo(() => new Set([...segments, ...layout.flatMap((i) => [i.line, i.pct]).filter((x): x is string => !!x)]), [segments, layout]);
   const links = useMemo(() => d?.links ?? [], [d]);
   const units = useMemo(() => (d && entity === "" ? d.units : []), [d, entity]);
+  const years = useMemo(() => periodsFor("Y", lines, todayISO().slice(0, 7)), [lines]);
+  const derivedTips = d?.derived;
+  // The cash flow as Screener sets it out (SPEC §15.17, 2026-12-10): years and one current YTD column, with the one EBITDA.
+  const cashFlow = useMemo(() => (entity === "" ? buildCashFlow(lines, ebitdaForCashFlow(headlines?.ebitda, lines), issues) : null), [entity, lines, headlines, issues]);
+  // The balance sheet as Screener sets it out (SPEC §15.17, 2026-12-11), once the company's setting is stored (until
+  // then the balance sheet stays as it was). The group view reads the entity the setting names; its columns are only
+  // the dates with a full balance sheet, while the memo block, at every date, feeds the balance tiles, charts and
+  // ratios for the tiles the setting switches.
+  const bsSetting = d?.bsSetting ?? null;
+  const balance = useMemo(
+    () => (d && bsSetting ? buildBalanceSheet(d.lines, bsSetting, { entity: entity === "" ? bsSetting.entity : entity, upTo: todayISO().slice(0, 7), issues }) : null),
+    [d, bsSetting, entity, issues],
+  );
+  const figLines = useMemo(() => (entity === "" ? withBalanceMemo(lines, balance, bsSetting) : lines), [entity, lines, balance, bsSetting]);
   const tables = useMemo(() => {
     // As Screener: standard lines on view, the company's own folded under one row, revenue opening to its segments.
     // Business KPIs (SPEC §15.18, layout of 2026-12-03): the plan's KPIs (North Star first), one block per business
@@ -148,31 +185,41 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     // P&L subtotals and never show here.
     const none = { keep: new Set<string>() };
     const cellsOf = (l: StatementLine) =>
-      shown.map((p) => {
+      cols.map((p) => {
         const f = figure(l, p);
         return { value: f?.value ?? null, how: f?.how ?? null, issue: issues.has(`${l.id}|${p}`) };
       });
     const kpiLines = lines.filter((l) => !isContribution(l.label));
     const blocks = unitRows(units, kpiLines, links, shown, cellsOf, issues);
     const inBlocks = new Set(blocks.flatMap((r) => (r.line ? [r.line] : [])));
-    const rest = kpiLines.filter((l) => !placed.has(l.id) && !inBlocks.has(l.id) && shown.some((p) => figure(l, p) !== null));
+    const rest = kpiLines.filter((l) => !placed.has(l.id) && !inBlocks.has(l.id) && cols.some((p) => figure(l, p) !== null));
     const kpiMetrics = allKpis.filter((m) => ![m.line, m.num, m.den].some((id) => id && lines.some((l) => l.id === id && isContribution(l.label))));
+    const planned = kpiRows(kpiMetrics, lines, cols, issues);
+    // Rows the files give nothing for in any period are not shown; the basis of a worked-out line is its tooltip; a
+    // derived figure carries its provenance (SPEC §15.20).
+    const notes = new Map(lines.flatMap((l) => (l.note ? [[l.id, l.note] as const] : [])));
+    const tidy = (rows: TableRow[]) =>
+      markDerived(
+        dropEmptyRows(rows).map((r) => (!r.note && r.line && notes.has(r.line) ? { ...r, note: notes.get(r.line) } : r)),
+        cols,
+        derivedTips ?? {},
+      );
+    // The Business KPIs: the plan's KPIs and the proved breakdowns; the other raw lines sit behind a count (nothing is
+    // deleted). Without a plan or a breakdown the files' lines stay listed.
+    const curated = planned.length > 0 || blocks.length > 0;
     return {
-      pnl: buildTable(lines, "pnl", shown, issues, ttm, none, segments, layout, links),
-      bs: buildTable(lines, "bs", shown, issues, false, none, [], [], links),
-      cf: buildTable(lines, "cf", shown, issues, ttm, none, [], [], links),
+      hiddenRaw: curated ? rest.length : 0,
+      // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's, else the one read from the latest
+      // Excel MIS; the standard P&L where neither can be used. "As in the MIS" is no longer a section of its own.
+      pnl: tidy(d?.pnlSpec && entity === "" ? collapseSpecRows(specTableRows(d.pnlSpec, lines, cols, issues, ttm), headlines?.revenue?.id.startsWith("spec:") ? headlines.revenue.id.replace(/^spec:/, "") : null) : buildTable(lines, "pnl", cols, issues, ttm, none, segments, layout, links)),
+      bs: bsSetting ? (balance?.rows ?? []) : tidy(buildTable(lines, "bs", cols, issues, false, none, [], [], links)),
+      cf: cashFlow?.rows ?? [],
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
-      ratios: plan
-        ? [...buildRatios(lines, shown, plan.stdRatios), ...kpiRows(plan.ratios, lines, shown, issues, false)]
-        : buildRatios(lines, shown),
+      ratios: dropEmptyRows(plan ? [...buildRatios(figLines, shown, plan.stdRatios), ...kpiRows(plan.ratios, lines, shown, issues, false)] : buildRatios(figLines, shown)),
       // Lines the P&L already shows (its rows and segments) are not repeated among the files' other lines.
-      ops: [
-        ...kpiRows(kpiMetrics, lines, shown, issues),
-        ...blocks,
-        ...foldAll(buildTable(rest, "ops", shown, issues, false), "ops:all", (n) => `All lines from the files (${n})`),
-      ],
+      ops: tidy([...planned, ...blocks, ...(curated ? [] : foldAll(buildTable(rest, "ops", cols, issues, false), "ops:all", (n) => `All lines from the files (${n})`))]),
     };
-  }, [lines, shown, issues, ttm, allKpis, segments, layout, placed, plan, links, units]);
+  }, [d, entity, lines, shown, cols, issues, ttm, allKpis, segments, layout, placed, plan, links, units, headlines, derivedTips, cashFlow, bsSetting, balance, figLines]);
   const onLink = async (input: Parameters<typeof linkLine>[1]) => {
     const r = await linkLine(state.companyId, input).catch(() => null);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
@@ -187,8 +234,11 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   };
   // The sections this company has (an empty table is not shown, nor its link).
   const sections = TABS.filter((t) => {
-    if (t === "pnl" || t === "bs" || t === "cf" || t === "ratios" || t === "ops") return tables[t].length > 0;
+    if (t === "cf") return periods.length > 0; // always, with "No cash flow statement in the files yet" when there is none
+    if (t === "bs" && bsSetting) return periods.length > 0; // likewise "No balance sheet in the files yet"
+    if (t === "pnl" || t === "bs" || t === "ratios" || t === "ops") return tables[t].length > 0;
     if (t === "issues") return (d?.openIssues ?? 0) > 0;
+    if (t === "compare") return periods.length > 0;
     return true;
   });
 
@@ -324,30 +374,133 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 <p>Upload an MIS, statements or a result note under Files. They are read and saved automatically.</p>
               </div>
             ) : (
-              <KeyFigures lines={lines} periods={shown} grain={grain} kpis={kpis} />
+              <KeyFigures lines={figLines} periods={shown} grain={grain} kpis={kpis} headline={headlines ?? undefined} years={years} />
             )}
           </section>
 
           {(["pnl", "bs", "cf", "ratios", "ops"] as const).map((t) =>
-            tables[t].length ? (
+            t === "bs" && bsSetting ? (
+              periods.length > 0 ? (
+                <section key={t} id="np-bs" className="np-sec" aria-labelledby="np-bs-h">
+                  {balance && balance.columns.length > 0 ? (
+                    <>
+                      <StatementTable
+                        key={`bs:${balance.entity}:${balance.columns.map((c) => c.key).join(",")}`}
+                        id="bs"
+                        title={TAB_LABELS.bs}
+                        rows={balance.rows}
+                        periods={balance.columns.map((c) => c.key)}
+                        colLabel={(p) => balance.columns.find((c) => c.key === p)?.label ?? p}
+                        grain="Y"
+                        ttm={false}
+                        grouped={false}
+                        onIssue={() => go("issues")}
+                        toast={toast}
+                        extra={
+                          entity === "" && balance.entity ? (
+                            <span className="muted np-src" title="The entity whose statements are the group's balance sheet">
+                              {balance.entity}
+                            </span>
+                          ) : null
+                        }
+                      />
+                      {balance.hidden.length > 0 && (
+                        <p className="muted np-note" role="note">
+                          {balance.hidden.map((h) => h.note).join(". ")}.
+                        </p>
+                      )}
+                      {balance.memo.length > 0 && (
+                        <StatementTable
+                          key={`bs-memo:${balance.columns.map((c) => c.key).join(",")}`}
+                          id="bs-memo"
+                          title="Memo, not in the totals"
+                          rows={balance.memo}
+                          periods={balance.columns.map((c) => c.key)}
+                          colLabel={(p) => balance.columns.find((c) => c.key === p)?.label ?? p}
+                          grain="Y"
+                          ttm={false}
+                          grouped={false}
+                          onIssue={() => go("issues")}
+                          toast={toast}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <h3 id="np-bs-h" className="np-h">
+                        {TAB_LABELS.bs}
+                      </h3>
+                      <p className="muted pview-pad">
+                        {balance && balance.hidden.length > 0 ? `No balance sheet that ties yet. ${balance.hidden.map((h) => h.note).join(". ")}.` : "No balance sheet in the files yet"}
+                      </p>
+                    </>
+                  )}
+                </section>
+              ) : null
+            ) : t === "cf" && !tables.cf.length && periods.length > 0 ? (
+              <section key={t} id="np-cf" className="np-sec" aria-labelledby="np-cf-h">
+                <h3 id="np-cf-h" className="np-h">
+                  {TAB_LABELS.cf}
+                </h3>
+                <p className="muted pview-pad">No cash flow statement in the files yet</p>
+              </section>
+            ) : t === "cf" && cashFlow ? (
+              <section key={t} id="np-cf" className="np-sec" aria-labelledby="np-cf-h">
+                <StatementTable
+                  key={`cf:${cashFlow.columns.map((c) => c.key).join(",")}`}
+                  id="cf"
+                  title={TAB_LABELS.cf}
+                  rows={cashFlow.rows}
+                  periods={cashFlow.columns.map((c) => c.key)}
+                  colLabel={(p) => cashFlow.columns.find((c) => c.key === p)?.label ?? p}
+                  grain="Y"
+                  ttm={false}
+                  grouped={false}
+                  onIssue={() => go("issues")}
+                  toast={toast}
+                />
+                {cashFlow.flags.length > 0 && (
+                  <p className="muted np-note" role="note">
+                    {cashFlow.flags.map((f) => `${f.label}: ${f.proof === "sum" ? "operating + investing + financing differs from net cash flow" : "opening cash + net cash flow differs from closing cash"} by ${Math.abs(f.gap).toFixed(2)}`).join(". ")}.
+                  </p>
+                )}
+              </section>
+            ) : t === "cf" ? null : tables[t].length ? (
               <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>
                 <StatementTable
                   key={`${t}:${grain}:${shown[0] ?? ""}:${shown.length}`}
                   id={t}
                   title={TAB_LABELS[t]}
-                  {...trimColumns(tables[t], shown)}
+                  {...(() => {
+                    const t1 = trimColumns(tables[t], t === "ratios" ? shown : cols);
+                    return dropEmptyColumns(t1.rows, t1.periods);
+                  })()}
+                  colLabel={colLabel}
                   grain={grain}
-                  ttm={ttm && (t === "pnl" || t === "cf")}
+                  ttm={ttm && t === "pnl"}
                   grouped={false}
                   onIssue={() => go("issues")}
                   onDrill={grain === "M" ? undefined : drill}
                   toast={toast}
                   menu={t === "ratios" ? undefined : { lines, links, onLink, onUnlink }}
                   extra={
-                    t === "ops" && entity === "" && d.canPlan ? (
-                      <button className="linkbtn" type="button" onClick={() => void planKpis()} disabled={planning}>
-                        {planning ? "Picking the KPIs that matter…" : d.plan ? "Pick KPIs again" : "Pick KPIs"}
-                      </button>
+                    t === "pnl" && entity === "" && d.pnlSpec ? (
+                      <span className="muted np-src" title="Rows, order and nesting as this MIS sets them out; older periods are filled from every file read">
+                        As in {d.pnlSpec.fileName}
+                      </span>
+                    ) : t === "ops" && entity === "" ? (
+                      <>
+                        {tables.hiddenRaw > 0 && (
+                          <span className="muted np-src" title="Lines the files give that are not a KPI of the plan or a proved breakdown; nothing is deleted">
+                            {tables.hiddenRaw} raw lines hidden
+                          </span>
+                        )}
+                        {d.canPlan && (
+                          <button className="linkbtn" type="button" onClick={() => void planKpis()} disabled={planning}>
+                            {planning ? "Picking the KPIs that matter…" : d.plan ? "Pick KPIs again" : "Pick KPIs"}
+                          </button>
+                        )}
+                      </>
                     ) : null
                   }
                 />
@@ -361,7 +514,17 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 {TAB_LABELS.charts}
                 {grain !== "M" && <span className="np-h-sub">click a bar to see its months</span>}
               </h3>
-              <NumbersCharts lines={lines} periods={shown} grain={grain} kpis={kpis} onDrill={drill} />
+              <NumbersCharts lines={figLines} periods={shown} grain={grain} kpis={kpis} headline={headlines ?? undefined} onDrill={drill} />
+            </section>
+          )}
+
+          {periods.length > 0 && (
+            <section id="np-compare" className="np-sec" aria-labelledby="np-compare-h">
+              <h3 id="np-compare-h" className="np-h">
+                {TAB_LABELS.compare}
+                <span className="np-h-sub">pick up to five metrics, or a ratio of two, over the periods on view</span>
+              </h3>
+              <Compare key={`${state.companyId}:${entity}`} lines={lines} links={links} periods={shown} headline={headlines ?? undefined} />
             </section>
           )}
 
@@ -400,6 +563,7 @@ function StatementTable({
   toast,
   extra,
   menu,
+  colLabel = periodLabel,
 }: {
   id: string;
   title: string;
@@ -414,10 +578,13 @@ function StatementTable({
   extra?: ReactNode;
   /** The line menu (Part of…, Driver of…, Unlink), SPEC §15.18 */
   menu?: MenuProps;
+  /** A column's heading (a partial quarter's months say so) */
+  colLabel?: (p: string) => string;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menuAt, setMenuAt] = useState<{ lineId: string; top: number; left: number } | null>(null);
-  const menuLine = menuAt && menu ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
+  // A line worked out on the page (EBITDA from the statements) has nothing stored to link.
+  const menuLine = menuAt && menu && !menuAt.lineId.startsWith(WORKED_EBITDA_ID) ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
   const closeMenu = useCallback(() => setMenuAt(null), []);
   const rows = visibleRows(all, open);
   const toggle = (rid: string) => {
@@ -455,7 +622,7 @@ function StatementTable({
   }
   const copy = async () => {
     // The whole range goes to Excel, not just the columns on screen.
-    const head = ["", ...periods.map(periodLabel), ...(hasTtm ? ["TTM"] : [])].join("\t");
+    const head = ["", ...periods.map(colLabel), ...(hasTtm ? ["TTM"] : [])].join("\t");
     const body = rows.map((r) =>
       [`${"  ".repeat(r.depth)}${r.label}`, ...r.cells.map((c) => (c.value === null ? "" : String(Math.round(c.value * 100) / 100))), ...(hasTtm ? [r.ttm === null ? "" : String(Math.round(r.ttm * 100) / 100)] : [])].join("\t"),
     );
@@ -520,10 +687,10 @@ function StatementTable({
                   <th key={p} scope="col">
                     {m && onDrill ? (
                       <button type="button" className="np-colbtn" title="See its months" onClick={() => onDrill(m)}>
-                        {periodLabel(p)}
+                        {colLabel(p)}
                       </button>
                     ) : (
-                      periodLabel(p)
+                      colLabel(p)
                     )}
                   </th>
                 );
@@ -544,7 +711,7 @@ function StatementTable({
                     </tr>
                   )}
                   <tr className={`${r.key ? "np-key" : ""}${r.kind === "MARGIN" ? " np-margin" : ""}`}>
-                    <th scope="row" className="np-label" style={{ paddingLeft: `${12 + r.depth * 16}px` }}>
+                    <th scope="row" className="np-label" style={{ paddingLeft: `${12 + r.depth * 16}px` }} title={r.note}>
                       {r.children.length > 0 ? (
                         <button type="button" className="np-toggle" aria-expanded={open.has(r.id)} onClick={() => toggle(r.id)}>
                           {r.label} <span aria-hidden="true">{open.has(r.id) ? "−" : "+"}</span>
@@ -553,6 +720,7 @@ function StatementTable({
                         r.label
                       )}
                       {(r.unit === "NUM" || r.unit === "INR") && r.unitLabel ? <span className="muted np-unit"> {r.unitLabel}</span> : null}
+                      {r.tag ? <span className="np-tag" title="What drives this line (business map)">{r.tag}</span> : null}
                       {menu && r.line && r.kind !== "MARGIN" && (
                         <button
                           type="button"
@@ -569,8 +737,13 @@ function StatementTable({
                       )}
                     </th>
                     {cut(r.cells).map((c, i) => (
-                      <td key={i} className={c.how && r.kind !== "MARGIN" && !r.id.startsWith("kpi:") ? "np-derived" : undefined} title={c.how ?? undefined}>
-                        {fmt(c.value, r.unit)}
+                      <td key={i} className={c.derived ? "np-derived np-dv-cell" : c.how && r.kind !== "MARGIN" && !r.id.startsWith("kpi:") ? "np-derived" : undefined} title={c.how ?? undefined}>
+                        {c.nm ? "n.m." : fmt(c.value, r.unit)}
+                        {c.derived && (
+                          <span className="np-dv" aria-label="Derived figure">
+                            d
+                          </span>
+                        )}
                         {c.issue && (
                           <button type="button" className="np-dot" aria-label="This figure has a data issue" onClick={onIssue}>
                             •

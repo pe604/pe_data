@@ -146,12 +146,13 @@ describe("implied rates", () => {
 describe("matching sheet rows to lines", () => {
   it("matches by figures, allowing a 10× slip when the labels agree, and votes columns to periods", () => {
     const rows = [
-      { sheet: "S", row: 14, label: "Assets in smallcases", values: { q1: 33811, q2: 35000, q3: 38022 }, toCr: 1 },
-      { sheet: "S", row: 20, label: "Fee-based assets – 1P", values: { q1: 596, q2: 654, q3: 948 }, toCr: 1 },
+      // Made-up figures and company (Larkspur Invest): no real portfolio figure in tests.
+      { sheet: "S", row: 14, label: "Assets in portfolios", values: { q1: 24120, q2: 26500, q3: 29340 }, toCr: 1 },
+      { sheet: "S", row: 20, label: "Fee-based assets – 1P", values: { q1: 410, q2: 455, q3: 520 }, toCr: 1 },
     ];
     const m = matchRows(rows, [
-      { id: "L1", label: "Assets in smallcases", section: "Key Metrics", unit: "INR_CR", values: { q1: 3381.1, q2: 3500, q3: 38022 } },
-      { id: "L2", label: "Fee-based Assets – 1P", section: "smallcase Assets", unit: "INR_CR", values: { q1: 596, q2: 654, q3: 948 } },
+      { id: "L1", label: "Assets in portfolios", section: "Key Metrics", unit: "INR_CR", values: { q1: 2412, q2: 2650, q3: 29340 } },
+      { id: "L2", label: "Fee-based Assets – 1P", section: "Larkspur Assets", unit: "INR_CR", values: { q1: 410, q2: 455, q3: 520 } },
     ]);
     expect(m.find((x) => x.lineId === "L1")).toMatchObject({ row: 14, equal: 1, slips: [{ period: "q1" }, { period: "q2" }] });
     expect(m.find((x) => x.lineId === "L2")).toMatchObject({ row: 20, equal: 3 });

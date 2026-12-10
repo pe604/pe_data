@@ -14,6 +14,7 @@ import {
   needsPerson,
   oddFiles,
   pickReading,
+  sameDetail,
   SOURCE_RANK,
   quietFlag,
   sameFigure,
@@ -21,17 +22,22 @@ import {
   sameNameTwin,
   apartBy,
   SPLIT_AT,
+  HELD_SOURCES,
   placeRow,
   sourceOfFile,
   stdByCode,
+  STD_LINES,
+  unconfirmedAudits,
   unitFactor,
   type LineRef,
   type ReadSource,
   type RowRef,
 } from "@/lib/domain/figures";
-import { comparePeriods, lineKey, periodLabel, type LineKind } from "@/lib/domain/misHistory";
+import { blockFile, blockOf, columnSlip, cumulativeColumn, cumulativeRead, cumulativeWindows, earlierInYear, fromBlock, isProfitLine, misdatedFiles, notTaxAudit, shiftedColumns, tenSteps, tieChoice } from "@/lib/domain/figureChecks";
+import { comparePeriods, lineKey, periodLabel, periodMonths, type LineKind } from "@/lib/domain/misHistory";
 import { periodValue, quarterKey } from "@/lib/domain/resultCalc";
 import { audit } from "@/lib/server/company";
+import { blockLabel, blockLine, offTheirLine } from "@/lib/domain/excelBlocks";
 import type { Prisma } from "@/generated/prisma/client";
 
 // Saving a read file into a company's figures (SPEC §15.17): no review. Every reading is kept; the figure shown for a
@@ -65,12 +71,22 @@ const toRef = (l: LineRow): LineRef => ({
 export async function upsertIssue(tx: Tx, companyId: string, key: string, data: { kind: string; lineId?: string | null; period?: string | null; detail: object }) {
   const existing = await tx.misIssue.findUnique({ where: { companyId_key: { companyId, key } }, select: { status: true, detail: true } });
   // A dismissed issue stays dismissed unless what it is about changed; an open or resolved one is refreshed.
-  if (existing?.status === "DISMISSED" && JSON.stringify(existing.detail) === JSON.stringify(data.detail)) return;
+  if (existing?.status === "DISMISSED" && sameDetail(existing.detail, data.detail)) return;
   await tx.misIssue.upsert({
     where: { companyId_key: { companyId, key } },
     create: { companyId, key, kind: data.kind, lineId: data.lineId ?? null, period: data.period ?? null, detail: data.detail as Prisma.InputJsonValue },
     update: { detail: data.detail as Prisma.InputJsonValue, status: "OPEN", note: null, resolvedAt: null, resolvedById: null },
   });
+}
+
+/** Over this (₹1 lakh Cr) a figure is no portfolio company's: a stated unit that gives it is wrong. */
+const MAX_PLAUSIBLE_CR = 100_000;
+
+/** How many other files gave the figures a line shows, in these periods (the same figure, within rounding). */
+async function agreeingFiles(tx: Tx, lineId: string, shown: Record<string, number>, periods: string[], exceptFileId: string): Promise<number> {
+  if (!periods.length) return 0;
+  const rs = await tx.misReading.findMany({ where: { lineId, period: { in: periods }, fileId: { not: exceptFileId } }, select: { fileId: true, period: true, value: true } });
+  return new Set(rs.filter((r) => shown[r.period] !== undefined && sameFigure(Number(r.value), shown[r.period] ?? 0, "INR_CR")).map((r) => r.fileId)).size;
 }
 
 /**
@@ -153,7 +169,25 @@ export async function tidyLines(companyId: string, userId: string): Promise<numb
     await db.$transaction((tx) => mergeLineInto(tx, companyId, drop, keep, m.id, userId), { timeout: 120_000 });
     merged++;
   }
+  // Lines one file gives other figures for the same period are two measures, never one kept twice or renamed.
+  const measuresApart = async () => {
+    const at = new Map<string, { lineId: string; value: number }[]>();
+    for (const r of await db.misReading.findMany({ where: { line: { companyId } }, select: { lineId: true, period: true, value: true, fileId: true } })) {
+      const k = `${r.fileId}|${r.period}`;
+      at.set(k, [...(at.get(k) ?? []), { lineId: r.lineId, value: Number(r.value) }]);
+    }
+    const apart = new Set<string>();
+    for (const xs of at.values())
+      for (let i = 0; i < xs.length; i++)
+        for (let j = i + 1; j < xs.length; j++) {
+          const a = xs[i];
+          const b = xs[j];
+          if (a && b && a.lineId !== b.lineId && !sameFigure(a.value, b.value, "NUM")) apart.add(`${a.lineId}|${b.lineId}`).add(`${b.lineId}|${a.lineId}`);
+        }
+    return (a: { id: string }, b: { id: string }) => !apart.has(`${a.id}|${b.id}`);
+  };
   // 2. Lines renamed between files.
+  let may = await measuresApart();
   for (let round = 0; round < 60; round++) {
     const lines = (await load()).filter((l) => l.values.length);
     let pair: [L, L] | null = null;
@@ -161,7 +195,7 @@ export async function tidyLines(companyId: string, userId: string): Promise<numb
       for (let j = i + 1; j < lines.length; j++) {
         const a = lines[i] as L;
         const b = lines[j] as L;
-        if (isRename({ ...a, values: vals(a) }, { ...b, values: vals(b) })) {
+        if (may(a, b) && isRename({ ...a, values: vals(a) }, { ...b, values: vals(b) })) {
           pair = [a, b];
           break outer;
         }
@@ -179,9 +213,13 @@ export async function tidyLines(companyId: string, userId: string): Promise<numb
   // 3. The same name kept twice (2026-12-02): same entity, unit and kind, and figures that agree wherever both have
   // one (or never overlap). smallcase's People, Technology & Infra and Rent & Admin had been split by a restatement.
   // Lines whose figures are far apart (CASE People ≈26 vs AMC People ≈4) are different measures and stay apart.
+  may = await measuresApart();
   for (let round = 0; round < 60; round++) {
     const lines = (await load()).filter((l) => l.values.length);
-    const pair = sameNameTwin(lines.map((l) => ({ ...l, values: vals(l) })));
+    const pair = sameNameTwin(
+      lines.map((l) => ({ ...l, values: vals(l) })),
+      may,
+    );
     if (!pair) break;
     const [a, b] = pair.map((x) => lines.find((l) => l.id === x.id) as L);
     const latest = (l: L) => l.values.reduce((m, v) => (v.period > m ? v.period : m), "");
@@ -201,8 +239,24 @@ export async function tidyLines(companyId: string, userId: string): Promise<numb
 export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: string; period: string }[], userId: string): Promise<number> {
   const want = new Map(pairs.map((p) => [`${p.lineId}|${p.period}`, p]));
   if (!want.size) return 0;
-  const lineIds = [...new Set(pairs.map((p) => p.lineId))];
-  const periods = [...new Set(pairs.map((p) => p.period))];
+  // A statement block is settled as a whole for a period (review of 2026-12-04, B1): its other lines join the pairs.
+  const blockCodes = STD_LINES.filter((s) => blockOf(s.code)).map((s) => s.code);
+  const blockLines = await tx.misLine.findMany({ where: { companyId, std: { in: blockCodes } }, select: { id: true, std: true, entity: true, label: true } });
+  const blockLineOf = new Map(blockLines.map((l) => [l.id, l]));
+  const blockPeriods = [...new Set([...want.values()].filter((p) => blockLineOf.has(p.lineId)).map((p) => p.period))];
+  if (blockPeriods.length)
+    for (const r of await tx.misReading.findMany({ where: { lineId: { in: [...blockLineOf.keys()] }, period: { in: blockPeriods } }, select: { lineId: true, period: true }, distinct: ["lineId", "period"] }))
+      if (!want.has(`${r.lineId}|${r.period}`)) want.set(`${r.lineId}|${r.period}`, { lineId: r.lineId, period: r.period });
+  // The figures written. The checks that leave a file out of a period (year to date, odd one out, half year read as a
+  // quarter, misdated column) judge the file on every line it gives for that period, so settling two figures gives
+  // what settling the whole period gives (2026-12-09: Kimbal's Sep 2025 v2 MIS, a half year read as Q2 FY26, was
+  // caught on 6 lines when the period was settled and missed on 2 when only Total income and expenses were).
+  const settle = new Set(want.keys());
+  const settlePeriods = [...new Set([...want.values()].map((p) => p.period))];
+  for (const r of await tx.misReading.findMany({ where: { line: { companyId }, period: { in: settlePeriods } }, select: { lineId: true, period: true }, distinct: ["lineId", "period"] }))
+    if (!want.has(`${r.lineId}|${r.period}`)) want.set(`${r.lineId}|${r.period}`, { lineId: r.lineId, period: r.period });
+  const lineIds = [...new Set([...want.values()].map((p) => p.lineId))];
+  const periods = [...new Set([...want.values()].map((p) => p.period))];
   const readings = await tx.misReading.findMany({
     where: { lineId: { in: lineIds }, period: { in: periods } },
     include: { file: { select: { originalName: true, uploadedAt: true } } },
@@ -229,16 +283,48 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
     }
   // Year-to-date figures read as a quarter (Q2–Q4 only): for the few suspects, the line's other figures decide.
   const kindOf = new Map((await tx.misLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, kind: true } })).map((l) => [l.id, l.kind]));
+  // A file's quarter (half, year) column read at a power of ten off its own months (2026-12-04): the months of the same
+  // file prove the factor, and the column's money readings are taken at it.
+  const slipOf = new Map<string, number>(); // file|period → factor
+  const multi = periods.filter((p) => periodMonths(p).length > 1);
+  const flowIds = lineIds.filter((id) => unitOf.get(id) === "INR_CR" && kindOf.get(id) === "FLOW");
+  if (multi.length && fileIds.length && flowIds.length) {
+    const byFile = new Map<string, Map<string, Record<string, number>>>(); // file → line → period → value
+    for (const r of await tx.misReading.findMany({
+      where: { fileId: { in: fileIds }, lineId: { in: flowIds }, period: { in: [...new Set(multi.flatMap((p) => [p, ...periodMonths(p)]))] } },
+      select: { fileId: true, lineId: true, period: true, value: true },
+    })) {
+      const lines = byFile.get(r.fileId) ?? new Map<string, Record<string, number>>();
+      lines.set(r.lineId, { ...(lines.get(r.lineId) ?? {}), [r.period]: Number(r.value) });
+      byFile.set(r.fileId, lines);
+    }
+    for (const [f, lines] of byFile)
+      for (const p of multi) {
+        const fac = columnSlip([...lines.values()], p);
+        if (fac) slipOf.set(`${f}|${p}`, fac);
+      }
+  }
+  // A statement audited by its name alone counts as audited only if its revenue, PAT and total assets match a file that
+  // says it is audited (unconfirmedAudits, the team 2026-12-09).
+  const unconfirmed = unconfirmedAudits(
+    (await tx.misReading.findMany({
+      where: { source: "STATEMENT", line: { companyId, std: { in: ["REV_OPS", "PAT", "TOTAL_ASSETS"] } } },
+      select: { fileId: true, period: true, value: true, source: true, file: { select: { originalName: true } }, line: { select: { std: true, entity: true } } },
+    })).map((r) => ({ fileId: r.fileId, fileName: r.file.originalName, source: r.source, key: `${r.line.entity}|${r.line.std}`, period: r.period, value: Number(r.value) })),
+  );
+  // A tax audit report (Form 3CD) is never a source (notTaxAudit).
   const toRs = (k: string) =>
-    (readingsAt.get(k) ?? []).map((r) => ({
-      value: Number(r.value),
+    notTaxAudit((readingsAt.get(k) ?? []).map((r) => ({
+      value: Number(r.value) * (unitOf.get(r.lineId) === "INR_CR" ? (slipOf.get(`${r.fileId}|${r.period}`) ?? 1) : 1),
       source: r.source as ReadSource,
       fileId: r.fileId,
       fileName: r.file.originalName,
       uploadedAt: r.file.uploadedAt.toISOString(),
       asOf: asOf.get(r.fileId),
-    }));
-  const suspect = (k: string, period: string) => {
+      period: r.period,
+      ...(unconfirmed.has(r.fileId) ? { unconfirmed: true } : {}),
+    })));
+  const suspect =(k: string, period: string) => {
     const q = /^FY(\d{2})-Q([2-4])$/.exec(period);
     if (!q) return null;
     const rs = toRs(k);
@@ -283,9 +369,11 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   for (const [, ks] of byPeriod) {
     if (ks.length < 3) continue;
     const lists = ks.map((k) => toRs(k).filter((r) => !ytdOut.get(k)?.has(r.fileId)));
-    // Only a result note or statements can be the odd one out: an MIS restating earlier ones is the company's own
-    // correction and wins by the rule (the older MISes agreeing with each other doesn't make it wrong).
-    const notMis = new Set(lists.flat().filter((r) => r.source !== "MIS").map((r) => r.fileId));
+    // Only a result note can be the odd one out: an MIS restating earlier ones is the company's own correction and wins
+    // by the rule (the older MISes agreeing with each other doesn't make it wrong), and a financial statement comes
+    // first (2026-12-09: Kimbal's Q3 FY26 Ind AS statement was outvoted for Q2 FY26 by five monthly MISes repeating one
+    // management figure). A statement column read for the wrong period is caught by the misdated checks below.
+    const notMis = new Set(lists.flat().filter((r) => r.source === "RESULT").map((r) => r.fileId));
     const odd = new Set([...oddFiles(lists, (i) => unitOf.get(want.get(ks[i] ?? "")?.lineId ?? "") ?? "INR_CR")].filter((f) => notMis.has(f)));
     if (!odd.size) continue;
     ks.forEach((k, i) => {
@@ -295,6 +383,96 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
       if (hit.length && hit.length < list.length) ytdOut.set(k, new Set([...(ytdOut.get(k) ?? []), ...hit]));
     });
   }
+  // A half year or year to date read as a quarter or month, from any file (2026-12-04, the team: never shown as one):
+  // the reading is another file's figure plus the year's earlier periods. That file did so for the whole period.
+  const flowKeys = [...want].filter(([, p]) => kindOf.get(p.lineId) === "FLOW" && unitOf.get(p.lineId) === "INR_CR" && earlierInYear(p.period).length);
+  const cumFiles = new Map<string, Set<string>>(); // period → file ids
+  const twoFigures = flowKeys.filter(([k]) => new Set(toRs(k).map((r) => r.value)).size > 1);
+  if (twoFigures.length) {
+    const byLine = new Map<string, Map<string, number>>();
+    for (const v of await tx.misValue.findMany({ where: { lineId: { in: [...new Set(twoFigures.map(([, p]) => p.lineId))] } }, select: { lineId: true, period: true, value: true } }))
+      byLine.set(v.lineId, (byLine.get(v.lineId) ?? new Map<string, number>()).set(v.period, Number(v.value)));
+    const count = new Map<string, { cum: number; agree: number }>(); // file|period
+    for (const [k, p] of twoFigures) {
+      const rs = toRs(k).filter((r) => !ytdOut.get(k)?.has(r.fileId));
+      const vals = byLine.get(p.lineId) ?? new Map<string, number>();
+      const earlier = earlierInYear(p.period).map((q) => vals.get(q));
+      for (const r of rs) {
+        const others = rs.filter((o) => o.fileId !== r.fileId).map((o) => o.value);
+        const c = count.get(`${r.fileId}|${p.period}`) ?? { cum: 0, agree: 0 };
+        if (cumulativeRead(r.value, others, earlier, "INR_CR", cumulativeWindows(p.period))) c.cum++;
+        else if (others.some((o) => sameFigure(o, r.value, "INR_CR"))) c.agree++;
+        count.set(`${r.fileId}|${p.period}`, c);
+      }
+    }
+    for (const [fp, c] of count) {
+      if (!cumulativeColumn(c.cum, c.agree)) continue;
+      const [f = "", period = ""] = fp.split("|");
+      cumFiles.set(period, new Set([...(cumFiles.get(period) ?? []), f]));
+    }
+    for (const [k, p] of want) {
+      const files = cumFiles.get(p.period);
+      if (!files) continue;
+      const list = toRs(k);
+      const hit = list.filter((r) => files.has(r.fileId)).map((r) => r.fileId);
+      // Never leave a figure with nothing to show.
+      if (hit.length && hit.length < list.length) ytdOut.set(k, new Set([...(ytdOut.get(k) ?? []), ...hit]));
+    }
+  }
+
+  // A file's column dated to the wrong period (any kind of file, MIS included): left out of that period, with an issue.
+  const misdated: { fileId: string; period: string; lineId: string }[] = [];
+  const moneyByPeriod = new Map<string, Map<string, { fileId: string; value: number }[]>>();
+  for (const [k, p] of want)
+    if (unitOf.get(p.lineId) === "INR_CR")
+      moneyByPeriod.set(p.period, (moneyByPeriod.get(p.period) ?? new Map()).set(p.lineId, toRs(k).filter((r) => !ytdOut.get(k)?.has(r.fileId))));
+  for (const fp of shiftedColumns(moneyByPeriod)) {
+    const [f = "", period = ""] = fp.split("|");
+    const hit = (byPeriod.get(period) ?? []).filter((k) => toRs(k).some((r) => r.fileId === f) && toRs(k).some((r) => r.fileId !== f));
+    for (const k of hit) ytdOut.set(k, new Set([...(ytdOut.get(k) ?? []), f]));
+    if (hit.length) misdated.push({ fileId: f, period, lineId: want.get(hit[0] ?? "")?.lineId ?? "" });
+  }
+  for (const [period, ks] of byPeriod) {
+    const money = ks.filter((k) => unitOf.get(want.get(k)?.lineId ?? "") === "INR_CR");
+    const bad = misdatedFiles(money.map((k) => toRs(k).filter((r) => !ytdOut.get(k)?.has(r.fileId))));
+    for (const f of bad) {
+      const hit = money.filter((k) => toRs(k).some((r) => r.fileId === f));
+      for (const k of hit) ytdOut.set(k, new Set([...(ytdOut.get(k) ?? []), f]));
+      misdated.push({ fileId: f, period, lineId: want.get(hit[0] ?? "")?.lineId ?? "" });
+    }
+  }
+
+  // B1: one file per statement block and period (entity, block, period → the block's file).
+  const groupOf = (k: string): string | null => {
+    const p = want.get(k);
+    const l = p ? blockLineOf.get(p.lineId) : undefined;
+    const b = l ? blockOf(l.std) : null;
+    return p && l && b ? `${l.entity}|${b}|${p.period}` : null;
+  };
+  const groups = new Map<string, string[]>();
+  for (const k of want.keys()) {
+    const g = groupOf(k);
+    if (g) groups.set(g, [...(groups.get(g) ?? []), k]);
+  }
+  const blockFileOf = new Map<string, string | null>();
+  const profitKey = (k: string) => {
+    const l = blockLineOf.get(want.get(k)?.lineId ?? "");
+    return !!l && isProfitLine(l.std, l.label);
+  };
+  for (const [g, ks] of groups) blockFileOf.set(g, blockFile(new Map(ks.map((k) => [k, toRs(k).filter((r) => !ytdOut.get(k)?.has(r.fileId))])), profitKey).fileId);
+  // B5: readings a power of ten apart are settled by the quarter's own P&L equations (the block's other figures), never
+  // by other quarters (2026-12-04).
+  const othersOf = new Map<string, Map<string, number>>(); // group → std code → the block's figure
+  for (const [g, ks] of groups) {
+    const m = new Map<string, number>();
+    for (const k of ks) {
+      const code = blockLineOf.get(want.get(k)?.lineId ?? "")?.std;
+      const best = pickReading(fromBlock(toRs(k).filter((r) => !ytdOut.get(k)?.has(r.fileId)), blockFileOf.get(g) ?? null));
+      if (code && best) m.set(code, best.value);
+    }
+    othersOf.set(g, m);
+  }
+  const pickedFile = new Map<string, string | null>(); // key → the file shown (null when held)
 
   const createValues: Prisma.MisValueCreateManyInput[] = [];
   const deleteValues: string[] = [];
@@ -302,11 +480,16 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   const resolve: string[] = [];
   let open = 0;
   for (const [k, { lineId, period }] of want) {
+    if (!settle.has(k)) continue;
     const left = ytdOut.get(k);
     const rs = toRs(k).filter((r) => !left?.has(r.fileId));
     const current = valueAt.get(k);
-    const held = current && (current.pinned || current.source === "MANUAL" || current.source === "IMPORT");
-    const best = pickReading(rs, { exact: unitOf.get(lineId) === "NUM" });
+    const held = current && (current.pinned || HELD_SOURCES.includes(current.source));
+    const g = groupOf(k);
+    const code = blockLineOf.get(lineId)?.std;
+    const fit = g ? tieChoice(rs, code, new Map([...(othersOf.get(g) ?? [])].filter(([c]) => c !== code))) : null;
+    const pool = fromBlock(fit ?? rs, g ? (blockFileOf.get(g) ?? null) : null);
+    const best = pickReading(pool, { exact: unitOf.get(lineId) === "NUM" });    pickedFile.set(k, held ? null : (best?.fileId ?? null));
     if (!held) {
       if (best && !current) {
         createValues.push({ lineId, period, value: best.value, source: best.source, sourceFileId: best.fileId, updatedById: userId });
@@ -329,7 +512,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
     if (shown && others.length) {
       open++;
       const detail = { shown, others: others.map((o) => ({ value: o.value, source: o.source, fileName: o.fileName, fileId: o.fileId })) };
-      const same = existing && JSON.stringify(existing.detail) === JSON.stringify(detail);
+      const same = existing && sameDetail(existing.detail, detail);
       // As upsertIssue: a dismissed issue stays dismissed unless what it is about changed; an open one is refreshed.
       if (!existing) createIssues.push({ companyId, key, kind: "CONFLICT", lineId, period, detail: detail as Prisma.InputJsonValue });
       else if (!(existing.status === "DISMISSED" && same) && !(existing.status === "OPEN" && same)) {
@@ -344,6 +527,89 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   if (deleteValues.length) await tx.misValue.deleteMany({ where: { id: { in: deleteValues } } });
   if (createIssues.length) await tx.misIssue.createMany({ data: createIssues });
   if (resolve.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: resolve }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  open += await blockIssues(tx, companyId, groups);
+  open += await misdatedIssues(tx, companyId, periods, misdated, readings);
+  open += await stepIssues(tx, companyId, [...new Set([...settle].map((k) => want.get(k)?.lineId ?? ""))].filter(Boolean));
+  return open;
+}
+
+/**
+ * B1: a statement column whose lines come from more than one file. Never an issue since 2026-12-06 (the team: only our
+ * own reading errors are flagged; the latest MIS winning on its lines mixes files on purpose): open ones are resolved.
+ */
+async function blockIssues(tx: Tx, companyId: string, groups: Map<string, string[]>): Promise<number> {
+  const keyOf = (g: string) => `MIXED:${g.replace(/\|/g, ":")}`;
+  const keys = [...groups.keys()].map(keyOf);
+  if (keys.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: keys }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  return 0;
+}
+
+/** A file's column dated to the wrong period (left out of it): an issue until the file no longer gives such figures. */
+async function misdatedIssues(
+  tx: Tx,
+  companyId: string,
+  periods: string[],
+  found: { fileId: string; period: string; lineId: string }[],
+  readings: { fileId: string; file: { originalName: string } }[],
+): Promise<number> {
+  const nameOf = new Map(readings.map((r) => [r.fileId, r.file.originalName]));
+  const keyOf = (f: string, p: string) => `PERIOD:${f}:${p}`;
+  found = [...new Map(found.map((x) => [keyOf(x.fileId, x.period), x])).values()];
+  const now = new Set(found.map((x) => keyOf(x.fileId, x.period)));
+  for (const x of found)
+    await upsertIssue(tx, companyId, keyOf(x.fileId, x.period), {
+      kind: "SUM",
+      lineId: x.lineId || null,
+      period: x.period,
+      detail: {
+        periods: [x.period],
+        text: `${nameOf.get(x.fileId) ?? "A file"} gives figures for ${periodLabel(x.period)} that differ from the other files on every line: likely another period's, read under the wrong date. They are left out of ${periodLabel(x.period)}.`,
+      },
+    });
+  const stale = (await tx.misIssue.findMany({ where: { companyId, status: "OPEN", period: { in: periods }, key: { startsWith: "PERIOD:" } }, select: { key: true } }))
+    .map((i) => i.key)
+    .filter((k) => !now.has(k));
+  if (stale.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: stale }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  return found.length;
+}
+
+/**
+ * B3–B4: a line whose figures step 10×, 100× or 1,000× between periods carries a UNIT issue until they don't. Not profit
+ * lines: they swing and cross breakeven (2026-12-04, the team); their quarters are checked by their own equations.
+ */
+async function stepIssues(tx: Tx, companyId: string, lineIds: string[]): Promise<number> {
+  if (!lineIds.length) return 0;
+  const all = await tx.misLine.findMany({
+    where: { id: { in: lineIds }, unit: { not: "PCT" }, kind: { not: "RATIO" } },
+    select: { id: true, label: true, std: true, unit: true, values: { select: { period: true, value: true } } },
+  });
+  const lines = all.filter((l) => !isProfitLine(l.std, l.label));
+  // A profit line flagged before this rule: its step issue is cleared.
+  const drop = all.filter((l) => isProfitLine(l.std, l.label)).map((l) => `UNIT:STEP:${l.id}`);
+  if (drop.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: drop }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  const keyOf = (id: string) => `UNIT:STEP:${id}`;
+  const existing = new Set((await tx.misIssue.findMany({ where: { companyId, key: { in: lines.map((l) => keyOf(l.id)) }, status: "OPEN" }, select: { key: true } })).map((i) => i.key));
+  let open = 0;
+  const clear: string[] = [];
+  for (const l of lines) {
+    const steps = tenSteps(Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])), l.unit);
+    const key = keyOf(l.id);
+    if (steps.length) {
+      open++;
+      const words = steps.map((s) => `${s.factor >= 1 ? `${s.factor}×` : `1/${Math.round(1 / s.factor)}`} from ${periodLabel(s.from)} to ${periodLabel(s.to)}`);
+      await upsertIssue(tx, companyId, key, {
+        kind: "UNIT",
+        lineId: l.id,
+        period: steps[steps.length - 1]?.to ?? null,
+        detail: {
+          row: l.label,
+          periods: steps.map((s) => s.to),
+          text: `${l.label}: the figures step ${words.slice(0, 4).join("; ")}${words.length > 4 ? `; and ${words.length - 4} more` : ""}. Likely a unit read wrongly: check which periods are right.`,
+        },
+      });
+    } else if (existing.has(key)) clear.push(key);
+  }
+  if (clear.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: clear }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
   return open;
 }
 
@@ -370,7 +636,8 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
 
   // Ask the model only about rows that don't place by name, before the transaction (it takes seconds).
   const before = (await loadLines(db, companyId)).map(toRef);
-  const unplaced = rows.filter((r) => !placeRow(r, before));
+  // A later block's row (keyed by block + name) is placed by its block, never by name alone, and never asked about.
+  const unplaced = rows.filter((r) => !r.block && !placeRow(r, before));
   let proposals = new Map<string, string>();
   // One retry: an empty or failed answer is usually a passing provider hiccup, and without the mapping a row named
   // differently becomes a second line for a figure the company already has.
@@ -427,10 +694,38 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
       const fileFactor = fileVote && fileVote.n >= 3 && fileVote.n >= 0.6 * votes.length ? fileVote.f : null;
       if (fileFactor) {
         rows.forEach((r, i) => {
-          if (r.unit !== "INR_CR" || evidence[i]?.same) return;
+          // A unit the company's reading profile gives is final (SPEC §15.19).
+          if (r.unit !== "INR_CR" || evidence[i]?.same || r.scaleBy === "profile") return;
           r.values = r.values.map((v) => ({ ...v, value: v.value / fileFactor }));
           r.flags = [...r.flags, `Converted: the file's money figures were ${fileFactor >= 1 ? `${fileFactor}x` : `1/${Math.round(1 / fileFactor)}`} the other files', in another unit.`];
         });
+      }
+
+      // What the other files gave each line (the latest file per period; this file's readings were deleted above): what
+      // a row is checked against, never the figures shown, which this file's last read may have set.
+      const history = new Map<string, Record<string, number>>();
+      for (const x of await tx.misReading.findMany({ where: { line: { companyId } }, select: { lineId: true, period: true, value: true, file: { select: { uploadedAt: true } } }, orderBy: { file: { uploadedAt: "asc" } } })) {
+        const h = history.get(x.lineId) ?? {};
+        h[x.period] = Number(x.value);
+        history.set(x.lineId, h);
+      }
+      const existing = new Set(lines.map((l) => l.id));
+      const asHistory = () => lines.map((l) => (existing.has(l.id) ? { ...l, values: history.get(l.id) ?? {} } : l));
+      // Two rows of this file reaching one line by name with other figures: the one the other files agree with keeps it,
+      // whatever order the model listed them in; the other is keyed by its own section (SPEC §15.17, 2026-12-04).
+      const off = offTheirLine(
+        rows.map((r) => {
+          const p = r.block ? null : placeRow(r, lines);
+          // Placed by name, else where the model's mapping sends it (an existing line).
+          const proposed = proposals.get(r.ref);
+          const target = p && "lineId" in p ? p.lineId : !p && !r.block && proposed?.startsWith("line:") ? proposed.slice(5) : null;
+          return { ref: r.ref, section: r.section, target, unit: r.unit, values: r.values };
+        }),
+        (id) => history.get(id) ?? {},
+      );
+      for (const r of rows) {
+        const b = off.get(r.ref);
+        if (b) r.block = b;
       }
 
       // The line each row of this file went to, and what this file wrote where (two rows, one line).
@@ -439,8 +734,18 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
       const newReadings: Prisma.MisReadingCreateManyInput[] = [];
       for (const r of rows) {
         let line: LineRef | undefined;
-        const placed = placeRow(r, lines);
-        if (placed && "lineId" in placed) line = lines.find((l) => l.id === placed.lineId);
+        // A later block's row (SPEC §15.17, 2026-12-04: smallcase's AMC under CASE): the block's line by name, or the line
+        // its figures agree with, else a new line in the block's section; never the first block's line by name.
+        const block = r.block;
+        const placed = block ? null : placeRow(r, lines);
+        if (block) {
+          const found = blockLine({ ...r, block }, asHistory(), (id, period, value) => {
+            const w = written.get(`${id}|${period}`);
+            return !!w && !sameFigure(w.value, value, r.unit);
+          });
+          line = (found && lines.find((l) => l.id === found.id)) || (await newLine({ ...r, label: blockLabel({ ...r, block }, lines) }));
+        }
+        else if (placed && "lineId" in placed) line = lines.find((l) => l.id === placed.lineId);
         else if (placed && placed.adopt) {
           line = lines.find((l) => l.id === placed.adopt);
           if (line) {
@@ -460,7 +765,8 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
                 : undefined;
           const why = proposed ? joinProblem(r, proposed) : null;
           if (proposed && !why) line = proposed;
-          else if (std && !proposed && std.unit === r.unit && (std.kind === r.kind || r.unit === "PCT")) line = await newLine(r, std);
+          // A part's row (SPEC §15.19: "UAE …") never becomes a standard line of the company.
+          else if (std && !proposed && !r.own && std.unit === r.unit && (std.kind === r.kind || r.unit === "PCT")) line = await newLine(r, std);
           else {
             line = await newLine(r);
             // Another entity's line is kept apart by design (consolidated main, the rest separate): not a question.
@@ -483,7 +789,9 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           await tx.misLine.update({ where: { id: line.id }, data: { aliases: line.aliases } });
         }
         // A money figure off by 10x, 100x, 1000x from what the line shows: a unit read wrongly. Flagged, not saved.
-        if (r.unit === "INR_CR") {
+        // Profit lines swing and cross breakeven (a month near zero restated tenfold): never judged a unit slip
+        // row by row (SPEC §15.19); a whole file in another unit is still caught above.
+        if (r.unit === "INR_CR" && !isProfitLine(line.std, line.label)) {
           const known = r.values.filter((v) => line?.values[v.period] !== undefined);
           const off = r.values.map((v) => ({ v, f: line?.values[v.period] !== undefined ? unitFactor(v.value, line.values[v.period] ?? 0) : null })).filter((x) => x.f);
           // Clear-cut (SPEC §15.17 issue rules): every figure the line already has is off by the same power of ten
@@ -495,13 +803,35 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
           // figures is kept as read and the disagreement goes to a person: a correct file is never bent to match an
           // earlier wrong one (Theater: one misread statement made every MIS cash figure 1,000x too big).
           const guessed = !r.scaleBy || r.scaleBy === "model";
-          if (f && !guessed) {
+          // A stated unit 1,000x or more off (2026-12-03, the reader no longer second-guesses a stated unit): a
+          // heading that names the wrong unit ("Lakhs" over rupees at Theater and Cimcon, "Mn" at Kimbal). Converted
+          // when two or more other files agree on the line's figures (never bent to one file's misread); else nothing
+          // saved, and the issue goes to a person. 10x or 100x apart: saved as stated, the issue raised, and the
+          // business map's equations decide (smallcase's ₹ Cr assets).
+          const big = !!f && Math.abs(Math.log10(f)) >= 3;
+          const backed = big ? await agreeingFiles(tx, line.id, line.values, known.map((v) => v.period), fileId) : 0;
+          const median = [...r.values.map((v) => Math.abs(v.value))].sort((a, b) => a - b)[Math.floor(r.values.length / 2)] ?? 0;
+          if (!guessed && !known.length && median > MAX_PLAUSIBLE_CR) {
+            await upsertIssue(tx, companyId, `UNIT:${line.id}:${fileId}`, {
+              kind: "UNIT",
+              lineId: line.id,
+              detail: { fileName: file.originalName, row: r.label, periods: r.values.map((v) => v.period), text: `${r.label} in ${file.originalName}: the unit the file states makes these figures over ₹1 lakh Cr. Not saved: check the file's unit.` },
+            });
+            sum.issues++;
+            continue;
+          }
+          // A unit the company's reading profile gives (SPEC §15.19) is final: never bent to other files.
+          if (f && !guessed && big && backed >= 2 && r.scaleBy !== "profile") {
+            r.values = r.values.map((v) => ({ ...v, value: v.value / f }));
+            r.flags = [...r.flags, `Converted: the file states a unit its figures don't fit; they were ${f >= 1 ? `${f}x` : `1/${Math.round(1 / f)}`} what ${backed} other files give.`];
+          } else if (f && !guessed) {
             await upsertIssue(tx, companyId, `UNIT:${line.id}:${fileId}`, {
               kind: "UNIT",
               lineId: line.id,
               detail: { fileName: file.originalName, row: r.label, factor: f, periods: off.map((x) => x.v.period) },
             });
             sum.issues++;
+            if (big && r.scaleBy !== "profile") continue;
           } else if (f) {
             r.values = r.values.map((v) => ({ ...v, value: v.value / f }));
             r.flags = [...r.flags, `Converted: the file's figures were ${f >= 1 ? `${f}x` : `1/${Math.round(1 / f)}`} the other files', in another unit.`];

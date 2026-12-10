@@ -3,9 +3,11 @@
 //
 // Two files giving one figure ten, a hundred or a thousand times apart is a unit read wrongly, not a restatement. The
 // figure that ties with its parts or its formula is shown, whatever the source rules say; the other reading stays in
-// the history. Where no equation decides, a money figure shows the larger reading (the reader's known slip cuts a row
-// above ₹10,000 Cr by ten, 2026-12-03), a count the one its own other periods agree with. A line whose shown figure has
+// the history. Where no equation decides, a count shows the one its own other periods agree with; a money figure is left
+// to a person, except where the team checked the larger-reading rule against the workbook (smallcase, 2026-12-03: the
+// reader's old ₹10,000 Cr cap had cut its rows by ten). A line whose shown figure has
 // no other reading is converted when its equation ties only that way, and so is the rest of the same file's row.
+import { SPLIT_AT } from "./figures";
 import { lineCountScale } from "./lineLinks";
 import type { LineKind, LineUnit } from "./misHistory";
 
@@ -61,6 +63,24 @@ export function otherBasis(a: string, b: string): boolean {
   return isGross(a) !== isGross(b) || (isGross(a) && isNet(b)) || (isNet(a) && isGross(b)) || isCash(a) !== isCash(b) || (isAccrued(a) && isCash(b)) || (isCash(a) && isAccrued(b));
 }
 
+/** More than SPLIT_AT (25%) apart and not a power of ten: two different figures, never one line's. */
+const isFar = (x: number, y: number) => !tenFactor(x, y) && Math.abs(x - y) > 0.05 && Math.abs(x - y) > SPLIT_AT * Math.max(Math.abs(x), Math.abs(y));
+
+/**
+ * The periods where two lines are more than 25% apart (counts compared in their own units, powers of ten allowed): a
+ * join the team asks for is not made while there is one (2026-12-03).
+ */
+export function farPeriods(a: ScaleLine, b: ScaleLine): string[] {
+  const sa = a.unit === "NUM" ? lineCountScale(a) : 1;
+  const sb = b.unit === "NUM" ? lineCountScale(b) : 1;
+  return Object.entries(a.values)
+    .filter(([p, x]) => {
+      const y = b.values[p];
+      return y !== undefined && !!x && !!y && !sameValue(x * sa, y * sb, a.unit) && isFar(x * sa, y * sb);
+    })
+    .map(([p]) => p);
+}
+
 export interface TwinPair {
   a: string;
   b: string;
@@ -76,9 +96,12 @@ export interface TwinPair {
  * Two lines that are one (2026-12-03): same entity, unit and kind (flows or balances, never ratios), not two standard
  * lines, not a different basis by name, not in one equation, and figures that are the same (counts compared in their
  * own units: lakhs against thousands) or exactly ten, a hundred or a thousand times apart in at least two periods both
- * have, three in four of them at least, none of the rest more than 25% apart (one may be, once four agree). Names may differ.
+ * have, three in four of them at least, none of the rest more than 25% apart (SPLIT_AT, the yardstick that splits a
+ * row from a same-named line; 2026-12-03: one far period used to be let through once four agreed, which joined
+ * Tickertape's 57k subscriptions to smallcase's 206k). Names may differ. `oneFar` is that old rule, only for the dry
+ * run's list of joins it would have made.
  */
-export function twinPairs(lines: readonly ScaleLine[], together: (a: string, b: string) => boolean = () => false): TwinPair[] {
+export function twinPairs(lines: readonly ScaleLine[], together: (a: string, b: string) => boolean = () => false, o: { oneFar?: boolean } = {}): TwinPair[] {
   const out: TwinPair[] = [];
   const usable = lines.filter((l) => l.kind !== "RATIO" && l.unit !== "PCT");
   for (let i = 0; i < usable.length; i++) {
@@ -110,7 +133,7 @@ export function twinPairs(lines: readonly ScaleLine[], together: (a: string, b: 
         else if (f) {
           scaled++;
           factors.add(f);
-        } else if (Math.abs(xa - yb) > 0.25 * Math.max(Math.abs(xa), Math.abs(yb))) far++;
+        } else if (isFar(xa, yb)) far++;
         if (f) g.matched++;
       }
       const matched = equal + scaled;
@@ -118,8 +141,7 @@ export function twinPairs(lines: readonly ScaleLine[], together: (a: string, b: 
       const grainsAgree = [...byGrain.values()].every((g) => g.shared < 2 || g.matched >= 0.75 * g.shared);
       // Never equal anywhere: only one factor, in three periods at least (two can be a coincidence).
       const scaledOnly = equal > 0 || (scaled >= 3 && factors.size === 1);
-      // One period far apart is a file's slip (kept as a conflict in the history) once four or more agree.
-      const farOk = far === 0 || (far === 1 && matched >= 4);
+      const farOk = far === 0 || (!!o.oneFar && far === 1 && matched >= 4);
       if (farOk && matched >= 2 && grainsAgree && scaledOnly) out.push({ a: a.id, b: b.id, shared, equal, scaled });
     }
   }
@@ -176,7 +198,15 @@ export interface Repair {
   by?: string;
 }
 
-const grainOfPeriod = (p: string) => (/^\d{4}-\d{2}$/.test(p) ? "M" : /^FY\d{2}-Q\d$/.test(p) ? "Q" : /^FY\d{2}-H\d$/.test(p) ? "H" : /^FY\d{2}$/.test(p) ? "Y" : "X");
+/** A money figure files give a power of ten apart that no rule decided: the options, shown first. */
+export interface Asked {
+  lineId: string;
+  period: string;
+  values: number[];
+  fileIds: (string | null)[];
+}
+
+const grainOfPeriod =(p: string) => (/^\d{4}-\d{2}$/.test(p) ? "M" : /^FY\d{2}-Q\d$/.test(p) ? "Q" : /^FY\d{2}-H\d$/.test(p) ? "H" : /^FY\d{2}$/.test(p) ? "Y" : "X");
 /** Allowed only with this many of a line's own periods of the same grain to compare with. */
 const NEIGHBOURS = 3;
 /** The plausible top of a money figure in ₹ Cr: one lakh crore. */
@@ -226,7 +256,15 @@ function ties(eq: SumEq, vals: (id: string) => number | undefined, unit: string)
  * The figures to show instead (see the header): readings first, then conversions an equation proves, then the rest of
  * a converted file row. Runs until nothing changes (at most five rounds). Every repair says why.
  */
-export function scaleRepairs(lines: readonly RepairLine[], sums: readonly SumEq[]): Repair[] {
+export function scaleRepairs(
+  lines: readonly RepairLine[],
+  sums: readonly SumEq[],
+  /**
+   * larger: false (2026-12-03, every company but smallcase, whose larger readings were checked against its workbook): a
+   * money figure no equation decides is not repaired; it is listed in `asked`, for a data issue.
+   */
+  o: { larger?: boolean; asked?: Asked[] } = {},
+): Repair[] {
   const byId = new Map(lines.map((l) => [l.id, l]));
   const cur = new Map(lines.map((l) => [l.id, { ...l.values }]));
   const fileOf = new Map(lines.map((l) => [l.id, { ...l.fileOf }]));
@@ -328,7 +366,10 @@ export function scaleRepairs(lines: readonly RepairLine[], sums: readonly SumEq[
         let why: RepairWhy = "EQUATION";
         if (tying.length === 1) pick = tying[0];
         else if (tying.length === 0) {
-          if (l.unit === "INR_CR") {
+          if (l.unit === "INR_CR" && o.larger === false) {
+            if (!o.asked?.some((x) => x.lineId === l.id && x.period === p))
+              o.asked?.push({ lineId: l.id, period: p, values: options.map((x) => x.value), fileIds: options.map((x) => x.fileId) });
+          } else if (l.unit === "INR_CR") {
             why = "LARGER";
             pick = [...options].filter((o) => Math.abs(o.value) <= MAX_CR).sort((a, b) => Math.abs(b.value) - Math.abs(a.value))[0];
           } else {
@@ -395,6 +436,11 @@ export function scaleRepairs(lines: readonly RepairLine[], sums: readonly SumEq[
       }
     }
     if (!changed) break;
+  }
+  // A figure asked about that a later round decided after all (an equation that tied once another slip was fixed).
+  if (o.asked) {
+    const left = o.asked.filter((x) => !done.has(`${x.lineId}|${x.period}`));
+    o.asked.splice(0, o.asked.length, ...left);
   }
   return [...done.values()].filter((r) => r.value !== r.from);
 }

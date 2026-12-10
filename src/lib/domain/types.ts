@@ -173,7 +173,7 @@ export type LineKindKey = "FLOW" | "STOCK" | "RATIO";
 
 export interface MisCell {
   value: number;
-  source: "MIS" | "RESULT" | "STATEMENT" | "MANUAL" | "IMPORT";
+  source: "MIS" | "RESULT" | "STATEMENT" | "MANUAL" | "IMPORT" | "DERIVED";
   fileName: string | null;
   at: string;
 }

@@ -5,6 +5,23 @@ import { buildResult, changePct, columnHeader, recommendedFormat, refPeriod, res
 // Figures here are made up (tests are public; never use a portfolio company's real numbers).
 const m = (o: Record<string, number>) => new Map(Object.entries(o));
 
+describe("a difference only within one basis (SPEC §15.20, 2026-12-10)", () => {
+  const v = m({ FY24: 300, "YTD-2023-12": 280 });
+  it("works out Q4 = FY − 9M when both come from the same kind of file", () => {
+    expect(periodValue("FLOW", v, "FY24-Q4", new Map([["FY24", "RESULT"], ["YTD-2023-12", "RESULT"]]))?.value).toBe(20);
+  });
+  it("leaves Q4 blank when the year is an audited statement and the nine months a results note", () => {
+    expect(periodValue("FLOW", v, "FY24-Q4", new Map([["FY24", "STATEMENT"], ["YTD-2023-12", "RESULT"]]))).toBeNull();
+  });
+  it("still adds up months from different files", () => {
+    const s = new Map([["2024-04", "MIS"], ["2024-05", "MIS"], ["2024-06", "MANUAL"]]);
+    expect(periodValue("FLOW", m({ "2024-04": 1, "2024-05": 2, "2024-06": 3 }), "FY25-Q1", s)?.value).toBe(6);
+  });
+  it("works as before without sources", () => {
+    expect(periodValue("FLOW", v, "FY24-Q4")?.value).toBe(20);
+  });
+});
+
 describe("period calculator (SPEC §15.12)", () => {
   it("takes a saved figure as is", () => {
     expect(periodValue("FLOW", m({ "FY27-Q2": 250 }), "FY27-Q2")).toEqual({ value: 250, how: null });
@@ -23,9 +40,9 @@ describe("period calculator (SPEC §15.12)", () => {
     const ytd = m({ "YTD-2026-06": 70.5, "YTD-2026-09": 190 });
     const q2 = periodValue("FLOW", ytd, "FY27-Q2");
     expect(q2?.value).toBeCloseTo(119.5, 6);
-    expect(q2?.how).toBe("YTD Sep 2026 − YTD Jun 2026");
-    expect(periodValue("FLOW", ytd, "FY27-Q1")).toEqual({ value: 70.5, how: "as YTD Jun 2026" });
-    expect(periodValue("FLOW", ytd, "FY27-H1")).toEqual({ value: 190, how: "as YTD Sep 2026" });
+    expect(q2?.how).toBe("Apr–Sep 26 (6 months, YTD) − Apr–Jun 26 (3 months, YTD)");
+    expect(periodValue("FLOW", ytd, "FY27-Q1")).toEqual({ value: 70.5, how: "as Apr–Jun 26 (3 months, YTD)" });
+    expect(periodValue("FLOW", ytd, "FY27-H1")).toEqual({ value: 190, how: "as Apr–Sep 26 (6 months, YTD)" });
     const q4 = periodValue("FLOW", m({ FY26: 1000, "YTD-2025-12": 720 }), "FY26-Q4");
     expect(q4?.value).toBe(280);
   });

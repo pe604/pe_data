@@ -88,7 +88,10 @@ export const READ_SOURCES = ["STATEMENT", "RESULT", "MIS"] as const;
 export type ReadSource = (typeof READ_SOURCES)[number];
 /** Statements win, then result notes, then the MIS (SPEC §15.17, decided 2026-11-30). */
 export const SOURCE_RANK: Record<ReadSource, number> = { STATEMENT: 3, RESULT: 2, MIS: 1 };
-export const SOURCE_LABELS: Record<string, string> = { STATEMENT: "Statements", RESULT: "Result note", MIS: "MIS", MANUAL: "Typed by hand", IMPORT: "Pasted" };
+export const SOURCE_LABELS: Record<string, string> = { STATEMENT: "Statements", RESULT: "Result note", MIS: "MIS", MANUAL: "Typed by hand", IMPORT: "Pasted", DERIVED: "Derived" };
+
+/** Sources settle never replaces by reading: typed by hand, pasted, or derived by a stated rule (SPEC §15.20). */
+export const HELD_SOURCES: readonly string[] = ["MANUAL", "IMPORT", "DERIVED"];
 
 export interface Reading {
   value: number;
@@ -99,12 +102,27 @@ export interface Reading {
   uploadedAt: string;
   /** The last month the file has figures for ("2026-09"): among equals, the file that runs latest wins first */
   asOf?: string;
+  /** The period read ("FY26", "2026-03", "FY27-Q1"): an audited statement's figure is a full year to March */
+  period?: string;
+  /** A statement audited by its name whose figures don't match the company's audited files (unconfirmedAudits) */
+  unconfirmed?: boolean;
 }
 
 /** Figures that differ by more than 0.5% of the larger (and by more than 0.005 absolute, for rounding). */
 export function differs(a: number, b: number): boolean {
   const d = Math.abs(a - b);
   return d > 0.005 && d > 0.005 * Math.max(Math.abs(a), Math.abs(b));
+}
+
+/**
+ * The same issue detail, whatever the order of its keys (2026-12-09): Postgres jsonb stores keys reordered (shorter
+ * first), so comparing JSON.stringify of a stored detail with a fresh one always differed and every dismissed issue
+ * reopened on the next settle.
+ */
+export function sameDetail(a: unknown, b: unknown): boolean {
+  const canon = (x: unknown): unknown =>
+    Array.isArray(x) ? x.map(canon) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon((x as Record<string, unknown>)[k])])) : x;
+  return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 }
 
 /**
@@ -138,29 +156,16 @@ export function needsPerson(shown: { value: number; source: string }, other: { v
 
 /**
  * A reader's note that only says how sure the reading was ("read once only", "found in only one of two readings",
- * "taken from the file's text line", "not found in the file's text"): kept on the reading, never a data issue. A sum
- * that is off by less than rounding is quiet too.
+ * "taken from the file's text line", "not found in the file's text"): kept on the reading, never a data issue. Nor is
+ * the company's own sheet not adding up (its months against its quarter, a balance against its last month): the
+ * figures it printed are used and never questioned (2026-12-06: the files are the truth; only our own reading errors
+ * are issues).
  */
 export function quietFlag(flag: string): boolean {
   if (/^(read once only|found in only one of two readings|two readings of the image differ|taken from the file's text|not found in the file's text|converted:)/i.test(flag.trim())) return true;
   // The same row twice in one file: the first is kept, as a later file would settle it.
   if (/both look like this line/i.test(flag)) return true;
-  // Months that don't add up to the file's quarter, or a quarter's balance unlike its last month: only more than 10%
-  // out is worth a person's time.
-  const num = (s: string | undefined) => {
-    const t = (s ?? "").replace(/[,\s]/g, "");
-    const neg = /^\(.*\)$/.test(t);
-    const n = Number(t.replace(/[()]/g, ""));
-    return neg ? -n : n;
-  };
-  const m = /add up to\s*(\(?-?[\d.,]+\)?).*?shows\s*(\(?-?[\d.,]+\)?)/i.exec(flag) ?? /:\s*(\(?-?[\d.,]+\)?)\s+but\s+\w+\s+\d*\s*shows\s*(\(?-?[\d.,]+\)?)/i.exec(flag);
-  if (m) {
-    const a = num(m[1]);
-    const b = num(m[2]);
-    // The company's own sheet not adding up: the figure it printed is used; only a gross mismatch is worth asking.
-    if (Number.isFinite(a) && Number.isFinite(b)) return Math.abs(a - b) <= Math.max(0.5 * Math.max(Math.abs(a), Math.abs(b)), 0.05);
-  }
-  return false;
+  return /add up to\s*\(?-?[\d.,]+\)?.*?shows/i.test(flag) || /:\s*\(?-?[\d.,]+\)?\s+but\s+\w+\s+\d*\s*shows/i.test(flag);
 }
 
 /**
@@ -201,33 +206,94 @@ export function oddFiles(byLine: { fileId: string; value: number }[][], unit: (l
 }
 
 /**
- * The reading shown for a line and period: the best source, then the latest file. "Latest" is the file whose figures
- * run latest (its last month), then the last uploaded (2026-12-03): smallcase's files were uploaded together, and the
- * MIS till Sep 2025 and till Dec 2025, uploaded seconds after the MIS till Sep 2026, had won by upload time.
+ * An audited financial statement's reading (the team, 2026-12-09): a statement whose period is a full year to March (a
+ * year "FY26", or a balance at March "2026-03"), from a file whose name doesn't call it provisional, unaudited, draft,
+ * reviewed or an MIS, and doesn't name an interim period (a quarter, half year, nine months, a month, or a date other
+ * than 31 March). Any quarter or half year is interim. Annual statements, audit reports, annual reports and signed
+ * financials are audited; Kimbal's "Ind AS Financial Statements_Q3FY26" and Theater's "Provisional Financial Statements_Feb
+ * 2026" are not. Without a period (a file judged as a whole), the name decides.
+ */
+export function isAuditedStatement(r: { source: string; fileName: string; period?: string; unconfirmed?: boolean }): boolean {
+  if (r.source !== "STATEMENT" || r.unconfirmed) return false;
+  if (/tax[\s_-]*audit|(?<![a-z0-9])3cd(?![a-z0-9])/i.test(r.fileName)) return false;
+  if (r.period !== undefined && !/^FY\d{2}$|^\d{4}-03$/.test(r.period)) return false;
+  const n = r.fileName.replace(/\.[a-z0-9]+$/i, "");
+  if (/provisional|un-?audited|draft|limited[\s_-]*review|reviewed|(?<![a-z])mis(?![a-z])/i.test(n)) return false;
+  if (/(?<![a-z0-9])(q[1-4]|h[12]|9m)(?![0-9])|quarter|half[\s_-]*year|interim|month/i.test(n)) return false;
+  if (/\b(?:jan|feb|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s_'-]*\d{2,4}\b/i.test(n)) return false;
+  const date = /\b(\d{1,2})[./-](\d{1,2})[./-]\d{2,4}\b/.exec(n);
+  if (date && !(Number(date[1]) === 31 && Number(date[2]) === 3)) return false;
+  return true;
+}
+
+/** A file whose name says it is audited: an audit report, an annual report, or signed financials. */
+export const saysAudited = (fileName: string) => /audit|annual[\s_-]*report|signed/i.test(fileName) && !/tax[\s_-]*audit/i.test(fileName);
+
+/**
+ * Plainly named statements that don't match the audited ones (the team, 2026-12-09): a statement audited by its name
+ * alone ("KPL FY26 Consolidated Financials") counts as audited only if its revenue, PAT and total assets match, to the
+ * rupee as rounded (0.005 Cr), those of a file that says it is audited (an annual report, audit report or signed
+ * financials) for the same entity and period; one that differs is a pre-audit version. A plain file with no such file
+ * to compare stays audited by its name.
+ */
+export function unconfirmedAudits(rs: { fileId: string; fileName: string; source: string; key: string; period: string; value: number }[]): Set<string> {
+  const year = rs.filter((r) => isAuditedStatement(r));
+  const sure = new Map<string, number[]>();
+  for (const r of year) if (saysAudited(r.fileName)) sure.set(`${r.key}|${r.period}`, [...(sure.get(`${r.key}|${r.period}`) ?? []), r.value]);
+  const out = new Set<string>();
+  for (const r of year) {
+    if (saysAudited(r.fileName)) continue;
+    const ref = sure.get(`${r.key}|${r.period}`);
+    if (ref && !ref.some((v) => Math.abs(v - r.value) <= 0.005)) out.add(r.fileId);
+  }
+  return out;
+}
+
+/**
+ * The reading shown for a line and period (the team, 2026-12-09: only an audited statement beats the latest MIS):
+ * 1. an audited financial statement;
+ * 2. where an MIS gives the figure, among MIS and result notes the file that runs latest (its last month), an MIS before
+ *    a result note of the same month (2026-12-06: the latest MIS wins on every period it covers, not only its newest:
+ *    smallcase's MIS till Oct 2026 restates FY26-Q1 CASE EBITDA against the Q2 FY26 results note);
+ * 3. a provisional, unaudited or interim statement (below the MIS, above result notes);
+ * 4. result notes.
+ * Within a tier: the file that runs latest, then the last uploaded (2026-12-03: smallcase's files were uploaded
+ * together, and the MIS till Sep 2025 and till Dec 2025, uploaded seconds after the MIS till Sep 2026, had won by upload
+ * time).
  */
 export function pickReading<R extends Reading>(rs: R[], opts: { exact?: boolean } = {}): R | undefined {
-  const sorted = [...rs].sort(
-    (a, b) => SOURCE_RANK[b.source] - SOURCE_RANK[a.source] || (b.asOf ?? "").localeCompare(a.asOf ?? "") || b.uploadedAt.localeCompare(a.uploadedAt) || a.fileId.localeCompare(b.fileId),
-  );
+  const byDate = (xs: R[]) =>
+    [...xs].sort(
+      (a, b) =>
+        (b.asOf ?? "").localeCompare(a.asOf ?? "") ||
+        (a.source === "MIS" ? 0 : 1) - (b.source === "MIS" ? 0 : 1) ||
+        b.uploadedAt.localeCompare(a.uploadedAt) ||
+        a.fileId.localeCompare(b.fileId),
+    );
+  const audited = rs.filter((r) => isAuditedStatement(r));
+  const others = rs.filter((r) => r.source === "STATEMENT" && !isAuditedStatement(r));
+  const notes = rs.filter((r) => r.source !== "STATEMENT");
+  const tiers = audited.length ? [audited, others, notes] : notes.some((r) => r.source === "MIS") ? [notes, others] : [others, notes];
+  const sorted = tiers.flatMap(byDate);
   const top = sorted[0];
   // An audited statement's figure is never swapped.
-  if (!opts.exact || !top || top.source === "STATEMENT") return top;
-  // Counts (opts.exact): the same figure given more exactly wins (review of 2026-12-03): a results snapshot's 21.9 lakh
-  // investors (2,190 thousand) is the MIS's 2,186 thousand rounded, so the MIS's figure shows. Within half a step of the
+  if (!opts.exact || !top || isAuditedStatement(top)) return top;
+  // Counts (opts.exact): the same figure given more exactly wins (review of 2026-12-03): a results snapshot's 17.4 lakh
+  // investors (1,740 thousand) is an MIS's 1,742 thousand rounded (made-up figures), so the MIS's figure shows. Within half a step of the
   // rounded figure's last digit, and within 2%.
   const close = (r: R) => Math.abs(r.value - top.value) <= Math.min(halfStep(top.value), 0.02 * Math.abs(top.value));
   const exact = sorted.filter((r) => significant(r.value) > significant(top.value) && close(r));
   return exact.sort((a, b) => significant(b.value) - significant(a.value))[0] ?? top;
 }
 
-/** Significant digits a figure is given to (2,190 → 3; 2,186 → 4; 0.5629 → 4). */
+/** Significant digits a figure is given to (1,740 → 3; 1,742 → 4; 0.5629 → 4). */
 export function significant(x: number): number {
   if (!x || !Number.isFinite(x)) return 0;
   const s = Math.abs(x).toPrecision(12).replace(/e.*$/, "").replace(".", "").replace(/^0+/, "").replace(/0+$/, "");
   return s.length;
 }
 
-/** Half a unit of a figure's last significant digit (2,190 → 5; 21.9 → 0.05). */
+/** Half a unit of a figure's last significant digit (1,740 → 5; 17.4 → 0.05). */
 function halfStep(x: number): number {
   if (!x) return 0;
   return 0.5 * 10 ** (Math.floor(Math.log10(Math.abs(x))) - significant(x) + 1);
@@ -271,21 +337,32 @@ export interface RowRef {
   unit: LineUnit;
   kind: LineKind;
   values: { period: string; value: number }[];
+  /** A part of the company read into the main view under a label prefix ("UAE", SPEC §15.19): only its own lines */
+  own?: string;
 }
 
-const names = (l: Pick<LineRef, "label" | "aliases">) => [l.label, ...l.aliases].map(lineKey);
+/** Whether a line is a part's own (one of its names starts with the part's prefix). */
+const ownLine = (own: string, l: Pick<LineRef, "label" | "aliases">) => [l.label, ...l.aliases].some((n) => n.toLowerCase().startsWith(`${own.toLowerCase()} `));
+
+const names =(l: Pick<LineRef, "label" | "aliases">) => [l.label, ...l.aliases].map(lineKey);
 
 /**
  * Where a row goes without asking a model (SPEC §15.17), or null to ask:
- * 1. a line of the same entity and section with this name (or a name seen before);
+ * 1. a line of the same entity and section with this name (or a name seen before) and unit;
  * 2. a standard line by name, unit and kind: the company's line with that code, or an un-coded line of the entity whose
  *    name is that standard line (adopted), or a new standard line;
  * 3. the only line of the entity, in any section, with this name, unit and kind.
  */
 export function placeRow(row: RowRef, lines: LineRef[]): { lineId: string } | { std: StdLine; adopt?: string } | null {
   const k = lineKey(row.label);
-  const mine = lines.filter((l) => l.entity === row.entity);
-  const same = mine.find((l) => lineKey(l.section) === lineKey(row.section) && names(l).includes(k));
+  // A part's rows (SPEC §15.19) go to its own lines by name, else a new line: never a standard line of the company.
+  const mine = lines.filter((l) => l.entity === row.entity && (!row.own || ownLine(row.own, l)));
+  if (row.own) {
+    const own = mine.filter((l) => names(l).includes(k) && l.unit === row.unit);
+    return own.length === 1 ? { lineId: own[0].id } : null;
+  }
+  // Never a money row onto a percent line of the same name, or the other way (SPEC §15.19: Mokobara's "CM 1").
+  const same = mine.find((l) => lineKey(l.section) === lineKey(row.section) && names(l).includes(k) && l.unit === row.unit);
   if (same) return { lineId: same.id };
   const std = stdFor(row.label, row.unit, row.kind, row.section);
   if (std) {
@@ -305,6 +382,7 @@ export function placeRow(row: RowRef, lines: LineRef[]): { lineId: string } | { 
  */
 export function joinProblem(row: RowRef, line: LineRef): string | null {
   if (row.entity !== line.entity) return "a different entity";
+  if (row.own && !ownLine(row.own, line)) return `not a ${row.own} line`;
   if (row.unit !== line.unit) return "a different unit";
   if (row.kind !== line.kind) return "a different kind of figure";
   // The same name (once a money tag such as "(Rs. Cr)" is set aside: money is kept in ₹ Cr anyway): the same line,
@@ -412,12 +490,15 @@ export function mostlyAgree(a: Record<string, number>, b: Record<string, number>
  * Two lines that are one kept twice (2026-12-02): the same name, entity, unit and kind, standard codes that don't
  * clash, and figures that mostly agree wherever both have one, none of them half apart. Returns the first such pair.
  */
-export function sameNameTwin<T extends SeriesRef & { id: string }>(lines: T[]): [T, T] | null {
+export function sameNameTwin<T extends SeriesRef & { id: string }>(lines: T[], may: (a: T, b: T) => boolean = () => true): [T, T] | null {
   for (let i = 0; i < lines.length; i++) {
     for (let j = i + 1; j < lines.length; j++) {
       const a = lines[i] as T;
       const b = lines[j] as T;
       if (a.entity !== b.entity || a.unit !== b.unit || a.kind !== b.kind) continue;
+      // One file giving both lines other figures for a period: two measures, whatever the name (2026-12-04: smallcase's
+      // CASE gross revenues and the CASE + AMC total, 17% apart, were joined).
+      if (!may(a, b)) continue;
       if (!sameName(a.label, b.label)) continue;
       // Clashing standard codes (2026-12-03): one tag is wrong only when the figures are the same figure in at least
       // two periods (Insolare's "Total Expenses" read from the LODR P&L and the MIS P&L).

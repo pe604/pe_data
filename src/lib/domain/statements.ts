@@ -4,9 +4,10 @@
 // Unit-tested in tests/unit/statements.test.ts.
 import { isStatementSection, STD_LINES, stdByCode } from "./figures";
 import { lineKey, periodLabel, periodMonths, type LineKind, type LineUnit } from "./misHistory";
-import { breakdowns, driverRows, type LinkGroup, type LinkItem } from "./lineLinks";
+import { breakdowns, driverTag, type LinkGroup, type LinkItem } from "./lineLinks";
 import { findSplits } from "./numbers";
 import { periodValue, quarterKey, yearKey } from "./resultCalc";
+import { growthPct, marginPct, pctCell } from "./numbersRules";
 import type { LineData } from "./resultFormat";
 
 export type Grain = "M" | "Q" | "Y";
@@ -15,7 +16,7 @@ export const GRAIN_LABELS: Record<Grain, string> = { M: "Monthly", Q: "Quarterly
 export const DEFAULT_SPAN: Record<Grain, number> = { M: 12, Q: 12, Y: 10 };
 
 /** The sections of the one-scroll numbers page, in page order (SPEC §15.17, 2026-12-01). */
-export const TABS = ["summary", "pnl", "bs", "cf", "ratios", "ops", "charts", "issues", "files"] as const;
+export const TABS = ["summary", "pnl", "bs", "cf", "ratios", "ops", "charts", "compare", "issues", "files"] as const;
 export type Tab = (typeof TABS)[number];
 /** The sections that are statement tables built from lines (Ratios is worked out from them). */
 export type TableTab = "pnl" | "bs" | "cf" | "ops";
@@ -27,6 +28,7 @@ export const TAB_LABELS: Record<Tab, string> = {
   ratios: "Ratios",
   ops: "Business KPIs",
   charts: "Charts",
+  compare: "Compare",
   issues: "Data issues",
   files: "Files",
 };
@@ -37,6 +39,15 @@ export interface StatementLine extends LineData {
   entity: string;
   unitLabel: string | null;
   sortOrder: number;
+  /** The line's basis, shown as the row's tooltip (a worked-out EBITDA) */
+  note?: string;
+  /** period → id of the file the shown figure came from (the balance sheet never adds two files' figures in one part) */
+  files?: Record<string, string>;
+  /**
+   * period → file id → what that file gave (its source: STATEMENT, MIS, RESULT). Balance lines only: a balance sheet
+   * column is read from one file's own figures, not the one shown (which may be a later MIS's).
+   */
+  readings?: Record<string, Record<string, { v: number; s: string }>>;
 }
 
 // ─── Periods ────────────────────────────────────────────────────────────────
@@ -52,6 +63,8 @@ export function quarterOfMonth(m: string): string {
   const fy = (mo ?? 1) >= 4 ? (y ?? 0) - 1999 : (y ?? 0) - 2000;
   return quarterKey(fy, Math.floor((((mo ?? 1) + 8) % 12) / 3) + 1);
 }
+/** The latest quarter among the periods (a partial quarter's month column after it is skipped), or "". */
+export const lastQuarter = (periods: readonly string[]) => [...periods].reverse().find((p) => /^FY\d{2}-Q[1-4]$/.test(p)) ?? "";
 /** The FY a month falls in: 2026-07 → FY27. */
 export const yearOfMonth = (m: string) => yearKey(quarterKeyFy(quarterOfMonth(m)));
 const quarterKeyFy = (q: string) => Number(q.slice(2, 4));
@@ -60,7 +73,7 @@ const quarterKeyFy = (q: string) => Number(q.slice(2, 4));
 export function endMonth(p: string): string | null {
   let m = /^(\d{4})-(\d{2})$/.exec(p);
   if (m) return p;
-  m = /^YTD-(\d{4}-\d{2})$/.exec(p);
+  m = /^(?:YTD|QTD)-(\d{4}-\d{2})$/.exec(p);
   if (m) return m[1] ?? null;
   const q = /^FY(\d{2})-Q([1-4])$/.exec(p);
   if (q) return monthOf((2000 + Number(q[1]) - 1) * 12 + 3 + Number(q[2]) * 3 - 1);
@@ -75,7 +88,46 @@ const valueMap = (l: LineData) => new Map(Object.entries(l.values));
 
 /** A line's figure for a period, saved or worked out, with how ("Q1 FY27 + Q2 FY27") when worked out. */
 export function figure(l: LineData, period: string): { value: number; how: string | null } | null {
-  return periodValue(l.kind, valueMap(l), period);
+  const qtd = /^QTD-(\d{4}-\d{2})$/.exec(period);
+  if (qtd) return quarterToDate(l, qtd[1] ?? "");
+  return periodValue(l.kind, valueMap(l), period, l.sources ? new Map(Object.entries(l.sources)) : undefined);
+}
+
+/** A quarter's months so far ("QTD-2026-08": Jul and Aug 2026): flows add up, a balance is the last month's. */
+function quarterToDate(l: LineData, end: string): { value: number; how: string | null } | null {
+  const qEnd = endMonth(quarterOfMonth(end)) ?? end;
+  const months: string[] = [];
+  for (let i = monthIndex(qEnd) - 2; i <= monthIndex(end); i++) months.push(monthOf(i));
+  if (l.kind === "STOCK") return periodValue(l.kind, valueMap(l), end);
+  if (l.kind !== "FLOW") return null;
+  let sum = 0;
+  for (const m of months) {
+    const f = periodValue(l.kind, valueMap(l), m);
+    if (!f) return null;
+    sum += f.value;
+  }
+  return { value: sum, how: months.map(periodLabel).join(" + ") };
+}
+
+/**
+ * The months after the last whole quarter (2026-12-09, StayVista's MIS to Jul-26): one column of their own after the
+ * quarters, "Jul-26 (1 of 3 months)", never a quarter, and never in TTM or a change on a quarter. Null when the latest
+ * month ends a quarter, or the quarter has a figure of its own (a result note).
+ */
+export function partialQuarter(lines: LineData[], upTo?: string): { key: string; label: string } | null {
+  const money = lines.filter((l) => l.kind !== "RATIO");
+  const months = money.flatMap((l) => Object.keys(l.values).filter((k) => /^\d{4}-\d{2}$/.test(k) && (!upTo || k <= upTo)));
+  if (!months.length) return null;
+  const last = months.reduce((a, b) => (b > a ? b : a));
+  const q = quarterOfMonth(last);
+  const qEnd = endMonth(q) ?? last;
+  if (qEnd === last || money.some((l) => figure(l, q) !== null)) return null;
+  const first = monthOf(monthIndex(qEnd) - 2);
+  const n = monthIndex(last) - monthIndex(first) + 1;
+  const short = (m: string) => periodLabel(m).split(" ")[0] ?? m;
+  const yy = last.slice(2, 4);
+  const label = `${n > 1 ? `${short(first)}–${short(last)}` : short(last)}-${yy} (${n} of 3 months)`;
+  return { key: n === 1 ? last : `QTD-${last}`, label };
 }
 
 /**
@@ -96,7 +148,20 @@ export function periodsFor(grain: Grain, lines: LineData[], upTo?: string): stri
     if (all[all.length - 1] !== p && !all.includes(p)) all.push(p);
   }
   const money = lines.filter((l) => l.kind !== "RATIO");
-  return all.filter((p) => (!upTo || (endMonth(p) ?? "") <= upTo) && money.some((l) => figure(l, p) !== null));
+  return all.filter((p) => (!upTo || (endMonth(p) ?? "") <= upTo) && money.some((l) => (grain === "Y" ? figure(l, p) !== null : hasOwnFigure(l, p))));
+}
+
+/** A balance carried from a year to its last quarter or month ("as at FY24"): the year's figure, not the quarter's own. */
+export const isAnnualCarry = (f: { how: string | null } | null) => !!f && /^as at FY\d{2}$/.test(f.how ?? "");
+
+/**
+ * A figure that makes a quarter or month column exist (2026-12-10, a company's Q4 columns for years it has only annual statements for): saved
+ * for that period, or worked out from its own months, quarters or year-to-date figures. A year-end balance carried to
+ * Q4 from the annual statement does not (it still shows in a Q4 column that other figures create).
+ */
+export function hasOwnFigure(l: LineData, period: string): boolean {
+  const f = figure(l, period);
+  return f !== null && !isAnnualCarry(f);
 }
 
 /**
@@ -192,6 +257,10 @@ export interface Cell {
   how: string | null;
   /** An open data issue on this line and period */
   issue: boolean;
+  /** Shown as "n.m." (a growth from a zero or negative base, a margin that means nothing; SPEC §15.20) */
+  nm?: boolean;
+  /** The figure is a derived one (source DERIVED); `how` then holds the tooltip */
+  derived?: boolean;
 }
 
 /** A row of the plan's P&L layout (statements can't import the plan: same shape as dashPlan's PnlItem). */
@@ -227,6 +296,10 @@ export interface TableRow {
   line?: string;
   /** On view whenever the table is (a business unit's main rows, SPEC §15.18), whatever its depth */
   pinned?: boolean;
+  /** What drives it, as a tag beside its name ("= Orders × AOV", SPEC §15.18); never part of its drill-down */
+  tag?: string;
+  /** The row's basis, as its tooltip ("Excl. other income; Ind AS 116"), SPEC §15.20 */
+  note?: string;
 }
 
 const KEY_STD = new Set(["REV_OPS", "GROSS_PROFIT", "EBITDA", "PBT", "PAT", "NET_WORTH", "DEBT", "CASH", "CFO"]);
@@ -295,6 +368,59 @@ export function partsTree(lines: StatementLine[], periods: string[]): Map<string
   return kids;
 }
 
+/** How far (in percentage points) a file's margin may be from the one worked out from the lines shown. */
+export const MARGIN_AGREE_POINTS = 1;
+
+/**
+ * A margin row as shown (review of 2026-12-04, B2): worked out from the two lines on the page wherever both have a
+ * figure. The file's own margin shows only where it agrees within a point; where it doesn't (smallcase's MIS margin is
+ * on gross revenue, the page's revenue is net), the worked-out one shows and the hover gives the file's. Where a line is
+ * missing the file's margin stays (a margin the files give only for some quarters is worked out for the rest).
+ */
+export function reconcileMargin(cells: Cell[], periods: string[], amount: LineData, base: LineData | undefined): Cell[] {
+  return cells.map((c, i) => {
+    if (!base) return c;
+    const p = periods[i] ?? "";
+    const a = figure(amount, p)?.value;
+    const r = figure(base, p)?.value;
+    if (a == null || !r) return c;
+    const m = marginPct(a, r);
+    if (m === "nm") return pctCell("nm", "Worked out from the two lines");
+    const worked = m ?? (a / r) * 100;
+    if (c.value === null) return { value: worked, how: "Worked out from the two lines", issue: false };
+    if (Math.abs(c.value - worked) <= MARGIN_AGREE_POINTS) return c;
+    return { value: worked, how: `Worked out from the two lines; the file gives ${c.value.toFixed(1)}%, on another base`, issue: c.issue };
+  });
+}
+
+/** The id of an EBITDA worked out from the statements (no line in the database: nothing to edit on it). */
+export const WORKED_EBITDA_ID = "worked-ebitda";
+
+/**
+ * EBITDA for a company whose files give none (audited statements don't: WESS, Ekkaa), as Screener works out
+ * operating profit: profit before tax + finance cost + depreciation − other income, in each period the files give
+ * PBT, finance cost and depreciation (other income counted as nil where the files give none). Null when the files
+ * give an EBITDA or nothing to work it from. SPEC §15.17.
+ */
+export function workedEbitda(lines: readonly StatementLine[], entity = ""): StatementLine | null {
+  const mine = lines.filter((l) => l.entity === entity);
+  if (mine.some((l) => l.std === "EBITDA")) return null;
+  const by = (code: string) => mine.find((l) => l.std === code)?.values;
+  const pbt = by("PBT");
+  const fin = by("FIN_COST");
+  const dep = by("DEP");
+  const oi = by("OTHER_INC") ?? {};
+  if (!pbt || !fin || !dep) return null;
+  const values: Record<string, number> = {};
+  for (const [p, v] of Object.entries(pbt)) {
+    const f = fin[p];
+    const d = dep[p];
+    if (f !== undefined && d !== undefined) values[p] = +(v + f + d - (oi[p] ?? 0)).toFixed(6);
+  }
+  if (!Object.keys(values).length) return null;
+  return { id: entity ? `${WORKED_EBITDA_ID}:${entity}` : WORKED_EBITDA_ID, section: "P&L", label: "EBITDA", note: "Worked out from the statement", unit: "INR_CR", unitLabel: null, kind: "FLOW", std: "EBITDA", entity, sortOrder: 0, values };
+}
+
 /**
  * The rows of one tab for the chosen periods (SPEC §15.17): standard lines first in statement order, then the
  * company's own lines in figures-history order; parts under their totals (collapsed until opened); a margin row under
@@ -348,7 +474,10 @@ export function buildTable(
   const here = new Set(lines.map((l) => l.id));
   const stdLine = new Set(all.filter((l) => l.std).map((l) => l.id));
   const withStd = new Set(links.filter((x) => x.op === "SUM" && stdLine.has(x.childId)).map((x) => x.groupId));
-  const bd = breakdowns(links.filter((x) => (x.op === "SUM" || x.op === "DRIVER") && !withStd.has(x.groupId) && here.has(x.parentId) && ids.has(x.childId)));
+  const bd = breakdowns(
+    links.filter((x) => (x.op === "SUM" || x.op === "DRIVER") && !withStd.has(x.groupId) && here.has(x.parentId) && ids.has(x.childId)),
+    new Map(all.map((l) => [l.id, l])),
+  );
   {
     const stdOf = new Map(all.map((l) => [l.id, l.std]));
     const labelOf = new Map(all.map((l) => [l.id, l.label]));
@@ -366,7 +495,7 @@ export function buildTable(
       return above(p, seen);
     };
     const mains = [...bd.values()].flatMap((b) => (b.main ? [b.main] : []));
-    const rank: Record<string, number> = { MANUAL: 0, FORMULA: 1, LAYOUT: 2, AI: 3 };
+    const rank: Record<string, number> = { MANUAL: 0, FORMULA: 1, LAYOUT: 2, FIGURES: 3, AI: 4 };
     mains.sort((a, b) => (rank[a.source] ?? 9) - (rank[b.source] ?? 9) || b.verified - a.verified);
     const linked = new Set<string>();
     for (const g of mains) {
@@ -403,19 +532,11 @@ export function buildTable(
       return { value: f?.value ?? null, how: f?.how ?? null, issue: hasIssue(l.id, p) };
     });
   const hasAny = (l: LineData) => periods.some((p) => figure(l, p) !== null);
-  // A margin the files give only for some quarters is worked out for the rest (2026-12-03): Theater's gross margin %
-  // was blank wherever the quarter came from a statement rather than the MIS.
-  const fillMargin = (cells: Cell[], amount: LineData, base: LineData | undefined): Cell[] =>
-    cells.map((c, i) => {
-      if (c.value !== null || !base) return c;
-      const p = periods[i] ?? "";
-      const a = figure(amount, p)?.value;
-      const r = figure(base, p)?.value;
-      return a != null && r ? { value: (a / r) * 100, how: "Worked out from the two lines", issue: false } : c;
-    });
+  const fillMargin = (cells: Cell[], amount: LineData, base: LineData | undefined): Cell[] => reconcileMargin(cells, periods, amount, base);
   const ttmOf = (l: LineData): number | null => {
     if (!ttm || l.kind !== "FLOW" || !periods.length) return null;
-    const last = periods[periods.length - 1] ?? "";
+    // The latest whole quarter: a partial quarter's months after it are never in TTM.
+    const last = lastQuarter(periods);
     const q = /^FY(\d{2})-Q([1-4])$/.exec(last);
     if (!q) return null;
     const fy = Number(q[1]);
@@ -445,10 +566,11 @@ export function buildTable(
     if (!hasAny(l) || emitted.has(l.id)) return;
     emitted.add(l.id);
     const children = (kids.get(l.id) ?? []).map((id) => byIdAll.get(id)).filter((x): x is StatementLine => !!x && hasAny(x) && !emitted.has(x.id));
-    // The business map's rows under this line: its drivers with the rate each implies, then its other breakdowns.
+    // The business map's rows under this line: its other breakdowns only. Its drivers are a tag beside its name
+    // ("= Orders × AOV", 2026-12-04): the + opens to the breakup, never to the drivers.
     const b = bd.get(l.id);
     const extra: TableRow[] = [];
-    for (const g of b?.drivers ?? []) extra.push(...driverRows(l, g, byIdAll, periods, `${l.id}:`, depth + 1, l.id, cellsOf, issues));
+    const tag = driverTag(b?.drivers ?? [], byIdAll);
     // In the P&L, a breakdown that restates the waterfall (EBITDA = CM2 − fixed costs) is not another breakdown.
     const others = (b?.others ?? []).filter((g) => g.children.some((c) => byIdAll.has(c.id)) && !(tab === "pnl" && g.children.some((c) => isSubtotal(byIdAll.get(c.id)?.label ?? "", null))));
     if (others.length) {
@@ -482,6 +604,7 @@ export function buildTable(
       group: l.section,
       cells: cellsOf(l),
       ttm: ttmOf(l),
+      ...(tag ? { tag } : {}),
     });
     const tail = extra;
     // As Screener: growth on a year earlier under revenue, and Tax % under tax.
@@ -502,7 +625,7 @@ export function buildTable(
           const before = g ? periodBefore(p, YEAR_BACK[g]) : null;
           const a = figure(l, p)?.value;
           const b = before ? figure(l, before)?.value : undefined;
-          return { value: a != null && b != null && b > 0 && a >= 0 ? ((a - b) / b) * 100 : null, how: before ? `Against ${periodLabel(before)}` : null, issue: false };
+          return pctCell(a != null && a >= 0 ? growthPct(a, b) : null, before ? `Against ${periodLabel(before)}` : null);
         }),
         ttm: null,
       });
@@ -552,7 +675,7 @@ export function buildTable(
         cells: periods.map((p) => {
           const a = figure(l, p)?.value;
           const r = figure(revenue, p)?.value;
-          return { value: a != null && r ? (a / r) * 100 : null, how: "Worked out from the two lines", issue: false };
+          return pctCell(marginPct(a, r), "Worked out from the two lines");
         }),
         ttm: null,
       });
@@ -622,9 +745,11 @@ export function buildTable(
 
 /** An other breakdown's heading: where it came from and how many parts. */
 function breakdownLabel(g: LinkGroup): string {
-  const from = g.source === "FORMULA" ? "the workbook's formula" : g.source === "LAYOUT" ? "the labels" : g.source === "AI" ? "the AI" : "the team";
+  const from = g.source === "FORMULA" ? "the workbook's formula" : g.source === "LAYOUT" ? "the labels" : g.source === "FIGURES" ? "the figures" : g.source === "AI" ? "the AI" : "the team";
   const n = g.children.length;
-  return g.op === "RATIO" ? `As a ratio, from ${from}` : `${n} ${n === 1 ? "part" : "parts"}, from ${from}`;
+  if (g.op === "RATIO") return `As a ratio, from ${from}`;
+  const off = g.adds === false && g.proof ? `; doesn't add up (ties in ${g.proof.ties} of ${g.proof.shared} periods)` : "";
+  return `${n} ${n === 1 ? "part" : "parts"}, from ${from}${off}`;
 }
 
 /**

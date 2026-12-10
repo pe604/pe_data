@@ -26,7 +26,8 @@ describe("periods (SPEC §15.11)", () => {
   });
 
   it("labels them", () => {
-    expect(["2026-07", "FY27-Q2", "FY27-H1", "FY27", "YTD-2026-09"].map(periodLabel)).toEqual(["Jul 2026", "Q2 FY27", "H1 FY27", "FY27", "YTD Sep 2026"]);
+    expect(["2026-07", "FY27-Q2", "FY27-H1", "FY27", "YTD-2026-09"].map(periodLabel)).toEqual(["Jul 2026", "Q2 FY27", "H1 FY27", "FY27", "Apr–Sep 26 (6 months, YTD)"]);
+    expect(["YTD-2026-08", "YTD-2026-04", "YTD-2027-02", "YTD-2027-03"].map(periodLabel)).toEqual(["Apr–Aug 26 (5 months, YTD)", "Apr 26 (1 month, YTD)", "Apr 26–Feb 27 (11 months, YTD)", "Apr 26–Mar 27 (12 months, YTD)"]);
   });
 
   it("knows the months each covers (Indian financial year)", () => {
@@ -103,6 +104,20 @@ describe("checks", () => {
     expect(monthsVsTotals("STOCK", bad, fmt)).toEqual(["Q2 FY27: 250.00 but Sep 2026 shows 120.00"]);
     // A quarter without all its months isn't checked.
     expect(monthsVsTotals("FLOW", [v("2026-07", 1), v("FY27-Q2", 9)], fmt)).toEqual([]);
+  });
+
+  it("doesn't hold a balance's quarter to its last month when all its months add up to it (a flow read as a balance)", () => {
+    const r = (period: string, raw: string) => ({ period, value: Number(raw), raw });
+    // Made-up revenue row classed as a balance: Jul + Aug + Sep = 4.1 + 4.3 + 4.6 = 13.0, the quarter column 13.0.
+    const flowRow = [r("2026-07", "4.1"), r("2026-08", "4.3"), r("2026-09", "4.6"), r("FY27-Q2", "13.0")];
+    expect(monthsVsTotals("STOCK", flowRow, fmt)).toEqual([]);
+    // A real balance off its last month is still flagged: months present but not adding up to the quarter...
+    const balance = [r("2026-07", "50"), r("2026-08", "52"), r("2026-09", "55"), r("FY27-Q2", "60")];
+    expect(monthsVsTotals("STOCK", balance, fmt)).toEqual(["Q2 FY27: 60.00 but Sep 2026 shows 55.00"]);
+    // ...or only the last month printed.
+    expect(monthsVsTotals("STOCK", [r("2026-09", "55"), r("FY27-Q2", "60")], fmt)).toEqual(["Q2 FY27: 60.00 but Sep 2026 shows 55.00"]);
+    // Two of three months add up to nothing: still checked against the last month.
+    expect(monthsVsTotals("STOCK", [r("2026-08", "4.3"), r("2026-09", "4.6"), r("FY27-Q2", "13.0")], fmt)).toEqual(["Q2 FY27: 13.00 but Sep 2026 shows 4.60"]);
   });
 
   it("allows for figures rounded to the printed decimals", () => {

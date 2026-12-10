@@ -6,7 +6,7 @@ import { CODE_LENGTH, CODE_MINUTES, LOGIN_MESSAGES, SESSION_DAYS } from "@/lib/d
 
 // Two steps (SPEC §3.1): work email → the code from the email. Plain forms, so Enter works and the browser can offer
 // the code from the email (autocomplete="one-time-code").
-export function LoginForm({ mailReady }: { mailReady: boolean }) {
+export function LoginForm({ mailReady, next = "/" }: { mailReady: boolean; next?: string }) {
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -41,7 +41,7 @@ export function LoginForm({ mailReady }: { mailReady: boolean }) {
     setBusy(true);
     try {
       // On success the action redirects to the dashboard and this never returns.
-      const r = await signIn(email, code);
+      const r = await signIn(email, code, next);
       setNote({ text: r.message, bad: true });
     } catch (err) {
       // A redirect is thrown as a special error: let Next handle it.

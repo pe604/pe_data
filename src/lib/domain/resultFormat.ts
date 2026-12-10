@@ -102,6 +102,8 @@ export interface LineData {
   kind: LineKind;
   /** period → value, stored units */
   values: Record<string, number>;
+  /** period → where the shown figure came from (STATEMENT, RESULT, MIS, …): a difference is worked out only within one */
+  sources?: Record<string, string>;
 }
 
 export interface BuiltCell {

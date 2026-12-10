@@ -4,6 +4,9 @@ import { readMisHistory, type MisReadDraft } from "@/lib/ai/misRead";
 import { AiError, aiUsage } from "@/lib/ai/provider";
 import { storage } from "@/lib/storage";
 import { refreshBusinessMap } from "@/lib/numbers/businessMap";
+import { applyLatestFormat } from "@/lib/numbers/latestFormat";
+import { refreshMisLayout } from "@/lib/numbers/misLayout";
+import { loadReadingProfile } from "@/lib/numbers/readingProfile";
 import { saveRead, tidyLines, type SaveSummary } from "./store";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -48,7 +51,9 @@ async function runJob(jobId: string) {
     const job = await db.misReadJob.findUniqueOrThrow({ where: { id: jobId }, include: { file: true, company: { select: { name: true } } } });
     if (!job.file) throw new AiError("failed", "That file no longer exists. Upload it again.");
     const before = aiUsage.costUsd;
-    const draft = await readMisHistory(await storage().read(job.file.storageKey), job.file.originalName, job.company.name);
+    // The company's reading profile (SPEC §15.19), where the rules for every company can't decide.
+    const profile = await loadReadingProfile(job.companyId);
+    const draft = await readMisHistory(await storage().read(job.file.storageKey), job.file.originalName, job.company.name, { profile });
     if (!draft.rows.length) throw new AiError("failed", "No P&L or business figures found in this file.");
     // No review (SPEC §15.17): saved straight away; anything doubtful becomes a data issue.
     const saved = await saveRead(job.companyId, job.file.id, draft, job.createdById);
@@ -57,6 +62,10 @@ async function runJob(jobId: string) {
     // A new workbook's formulas rebuild the business map's links (SPEC §15.18, no AI); never loses the read.
     if (/\.(xlsx|xlsm)$/i.test(job.file.originalName))
       await refreshBusinessMap(job.companyId, job.createdById).catch((e) => console.error("[mis-read-job] business map failed", jobId, (e as { code?: string })?.code ?? (e as Error)?.name));
+    // The latest MIS's rows carried back to older quarters (SPEC §15.18): proved matches fill empty periods only.
+    await applyLatestFormat(job.companyId, job.createdById, { write: true }).catch((e) => console.error("[mis-read-job] latest format failed", jobId, (e as { code?: string })?.code ?? (e as Error)?.name));
+    // "As in the MIS" (SPEC §15.18): the newest Excel MIS's layout, tied to the lines after the figures above settle.
+    await refreshMisLayout(job.companyId).catch((e) => console.error("[mis-read-job] mis layout failed", jobId, (e as { code?: string })?.code ?? (e as Error)?.name));
     console.log("[mis-read-job] saved", jobId, saved.figures, "figures", saved.issues, "issues", `$${(aiUsage.costUsd - before).toFixed(4)}`);
     const result: SavedRead = { fileName: job.file.originalName, saved };
     await db.misReadJob.updateMany({

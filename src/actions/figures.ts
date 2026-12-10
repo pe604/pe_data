@@ -7,12 +7,19 @@ import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
 import { SOURCE_LABELS } from "@/lib/domain/figures";
+import { derivationZ, derivedTip } from "@/lib/domain/numbersRules";
 import { AiError } from "@/lib/ai/provider";
 import { defaultPlan, type DashPlan } from "@/lib/domain/dashPlan";
-import type { StatementLine } from "@/lib/domain/statements";
+import { workedEbitda, type StatementLine } from "@/lib/domain/statements";
 import type { LinkItem, UnitItem } from "@/lib/domain/lineLinks";
 import { aiConfigured } from "@/lib/env";
 import { mergeLineInto } from "@/lib/mis/store";
+import type { MisLayout } from "@/lib/domain/misLayout";
+import { autoPnl, pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
+import { loadReadingProfile } from "@/lib/numbers/readingProfile";
+import { loadMisLayout } from "@/lib/numbers/misLayout";
+import { loadBsSetting } from "@/lib/numbers/bsMap";
+import { withReadings, type BsSetting } from "@/lib/domain/balanceSheet";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
@@ -62,6 +69,8 @@ type Detail = {
 
 function titleOf(kind: string, d: Detail, line: string | null, period: string | null): string {
   const p = period ? periodLabel(period) : "";
+  // An issue worded for the company (2026-12-03: a power of ten no sum decides; a sheet that repeats a quarter).
+  if (d.text && kind !== "MAP") return d.text;
   switch (kind) {
     case "CONFLICT":
       return `${line ?? "A line"}, ${p}: ${(d.others?.length ?? 0) + 1} files give different figures.`;
@@ -93,9 +102,17 @@ export interface StatementsData {
   /** The business map (SPEC §15.18): links between lines, and the business units */
   links: LinkItem[];
   units: UnitItem[];
+  /** "As in the MIS" (SPEC §15.18): the latest Excel MIS's layout, tied to the lines; null when there is none */
+  misLayout: MisLayout | null;
+  /** The P&L as the team set it from the latest MIS (SPEC §15.18); null for the standard P&L */
+  pnlSpec: PnlSpec | null;
+  /** "<lineId>|<period>" of a derived figure → its tooltip ("Derived: …, from these files"), SPEC §15.20 */
+  derived: Record<string, string>;
+  /** The balance sheet setting (SPEC §15.17, 2026-12-11); null until one is stored: the balance sheet stays as it was */
+  bsSetting: BsSetting | null;
 }
 
-const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()) }).passthrough());
+const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
 
 /** Everything the full-page numbers view needs (SPEC §15.17): every entity's lines with the figures shown. */
 export async function getStatements(companyId: string) {
@@ -103,15 +120,28 @@ export async function getStatements(companyId: string) {
     await requireRole();
     const cid = id.parse(companyId);
     const c = await investedCompany(cid);
-    const [lines, issues, links, unitMap] = await Promise.all([
-      db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true } } } }),
+    const [lines, issues, links, unitMap, misLayout, specRow, bsSetting] = await Promise.all([
+      db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true, source: true, derivation: true, sourceFileId: true } } } }),
       loadIssues(cid, true),
       db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
       db.businessUnitMap.findUnique({ where: { companyId: cid }, select: { units: true } }),
+      loadMisLayout(cid),
+      db.appSetting.findUnique({ where: { key: `numbers:pnl-spec:${cid}` } }),
+      loadBsSetting(cid),
     ]);
+    let pnlSpec: PnlSpec | null = null;
+    try {
+      const p = specRow ? pnlSpecZ.safeParse(JSON.parse(specRow.value)) : null;
+      pnlSpec = p?.success ? p.data : null;
+    } catch {
+      pnlSpec = null;
+    }
     const units = unitsZ.safeParse(unitMap?.units ?? []);
     const entities = [...new Set(lines.map((l) => l.entity))].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-    const all: StatementLine[] = lines.map((l) => ({
+    // Every file's figure on the balance lines the setting maps: a balance sheet column is read from one file only.
+    const bsIds = bsSetting ? Object.entries(bsSetting.map).filter(([, v]) => v !== "skip").map(([k]) => k) : [];
+    const readingRows = bsIds.length ? await db.misReading.findMany({ where: { lineId: { in: bsIds }, line: { companyId: cid } }, select: { lineId: true, period: true, fileId: true, value: true, source: true } }) : [];
+    const plain: StatementLine[] = lines.map((l) => ({
         id: l.id,
         section: l.section,
         label: l.label,
@@ -122,8 +152,21 @@ export async function getStatements(companyId: string) {
         entity: l.entity,
         sortOrder: l.sortOrder,
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
+        sources: Object.fromEntries(l.values.map((v) => [v.period, v.source])),
+        files: Object.fromEntries(l.values.flatMap((v) => (v.sourceFileId ? [[v.period, v.sourceFileId] as const] : []))),
       }));
-    const main = all.filter((l) => l.entity === "" && Object.keys(l.values).length);
+    const read = withReadings(plain, readingRows.map((r) => ({ ...r, value: Number(r.value) })));
+    // Derived figures (SPEC §15.20): the tooltip names the files the inputs came from; a null derivation still says "Derived".
+    const derivedRows = lines.flatMap((l) => l.values.filter((v) => v.source === "DERIVED").map((v) => ({ key: `${l.id}|${v.period}`, d: v.derivation })));
+    const derivedIds = [...new Set(derivedRows.flatMap((r) => { const p = derivationZ.safeParse(r.d); return p.success ? p.data.inputFiles : []; }))];
+    const fileRows = derivedIds.length ? await db.file.findMany({ where: { id: { in: derivedIds }, companyId: cid }, select: { id: true, originalName: true } }) : [];
+    const fileNames = new Map(fileRows.map((f) => [f.id, f.originalName]));
+    const derived = Object.fromEntries(derivedRows.map((r) => [r.key, derivedTip(r.d, fileNames)]));
+    // EBITDA worked out where the files give none (audited statements only); not a stored line, so not in the plan's lines.
+    const all = [...read, ...entities.map((e) => workedEbitda(read, e)).filter((l): l is StatementLine => l !== null)];
+    const main = read.filter((l) => l.entity === "" && Object.keys(l.values).length);
+    // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's where set, else read from the layout.
+    if (!pnlSpec) pnlSpec = autoPnl(misLayout, all, await loadReadingProfile(cid)).spec;
     const plan = await storedPlan(cid, main);
     // Missing or out of date: re-planned in the background; the page shows the stored plan and never waits on the AI.
     if (main.length && (!plan || plan.stale)) replanIfStale(cid);
@@ -143,9 +186,13 @@ export async function getStatements(companyId: string) {
         driverKind: l.driverKind,
         verified: l.verifiedPeriods,
       })),
-      units: units.success ? units.data.map((u) => ({ name: u.name, revenue: u.revenue })) : [],
+      units: units.success ? units.data.map((u) => ({ name: u.name, revenue: u.revenue, ...(u.netOf ? { netOf: u.netOf } : {}) })) : [],
       issueKeys: issues.filter((i) => i.lineId && i.period).map((i) => `${i.lineId}|${i.period}`),
       openIssues: toItems(issues).length,
+      misLayout,
+      pnlSpec,
+      derived,
+      bsSetting,
     };
   });
 }
