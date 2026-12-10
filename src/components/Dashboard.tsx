@@ -29,6 +29,7 @@ import { StoreCtx, type DrawerTab, type Store } from "./store";
 import { DealTable } from "./table/DealTable";
 import { EventsView } from "./events/EventsView";
 import { FundingView } from "./funding/FundingView";
+import { periodFromQuery } from "@/lib/domain/fundingRange";
 import { fundingQuery, regionFromQuery, type Region } from "@/lib/domain/fundingTaxonomy";
 import { ThesisView } from "./thesis/ThesisView";
 import { NumbersPage, numbersFromQuery, numbersQuery, type NumbersState } from "./numbers/NumbersPage";
@@ -70,6 +71,8 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   const [numbers, setNumbers] = useState<NumbersState | null>(() => numbersFromQuery(query));
   // The Funding tab's region (SPEC §15.16.1): "?view=funding&region=us" keeps the US view on reload.
   const [fundingRegion, setFundingRegion] = useState<Region>(() => regionFromQuery(query));
+  // And its period (SPEC §15.16.2): "&period=L90"; none = Last 3 months.
+  const [fundingPeriod, setFundingPeriod] = useState<string | null>(() => periodFromQuery(query));
 
   const rowsRef = useRef(companies);
   useEffect(() => {
@@ -79,9 +82,9 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
 
   // Keep filters and sort (or the Thesis page) in the URL so a view can be shared.
   useEffect(() => {
-    const q = side === "thesis" ? thesisQuery(themePage) : side === "numbers" && numbers ? numbersQuery(numbers) : side === "funding" ? fundingQuery(fundingRegion) : viewToQuery(view);
+    const q = side === "thesis" ? thesisQuery(themePage) : side === "numbers" && numbers ? numbersQuery(numbers) : side === "funding" ? fundingQuery(fundingRegion, fundingPeriod) : viewToQuery(view);
     if (q !== window.location.search) window.history.replaceState(null, "", window.location.pathname + q);
-  }, [view, side, themePage, numbers, fundingRegion]);
+  }, [view, side, themePage, numbers, fundingRegion, fundingPeriod]);
 
   const syncRow = useCallback((row: CompanyRow) => {
     setCompanies((list) => {
@@ -264,7 +267,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         {side === "events" ? (
           <EventsView />
         ) : side === "funding" ? (
-          <FundingView region={fundingRegion} setRegion={setFundingRegion} />
+          <FundingView region={fundingRegion} setRegion={setFundingRegion} period={fundingPeriod} setPeriod={setFundingPeriod} />
         ) : side === "thesis" ? (
           <ThesisView theme={themePage} setTheme={setThemePage} />
         ) : side === "numbers" && numbers ? (

@@ -1,5 +1,6 @@
 import { Dashboard } from "@/components/Dashboard";
 import { FundingApp } from "@/components/funding/FundingApp";
+import { periodFromQuery } from "@/lib/domain/fundingRange";
 import { fundingOnly } from "@/lib/env";
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth/session";
@@ -11,8 +12,13 @@ export const dynamic = "force-dynamic";
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[]>> }) {
   // The funding-only deployment shows the funding tracker and nothing else (no dashboard data is loaded).
   if (fundingOnly) {
-    const region = (await searchParams).region;
-    return <FundingApp initialRegion={typeof region === "string" && region.toLowerCase() === "us" ? "US" : "IN"} />;
+    const { region, period } = await searchParams;
+    return (
+      <FundingApp
+        initialRegion={typeof region === "string" && region.toLowerCase() === "us" ? "US" : "IN"}
+        initialPeriod={typeof period === "string" ? periodFromQuery(`period=${encodeURIComponent(period)}`) : null}
+      />
+    );
   }
   // Not signed in (or the 10 days are up): the sign-in page (SPEC §3.1).
   const me = await currentUser();

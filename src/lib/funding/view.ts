@@ -17,17 +17,19 @@ import {
   type FundingWeekNote,
 } from "@/lib/domain/funding";
 import { echoCounts, RADAR_HISTORY, type RadarDeal } from "@/lib/domain/fundingRadar";
+import { DEFAULT_RANGE, prevRangeLabel, prevRangeOf, rangeLabel, rangeOf, windowsBefore } from "@/lib/domain/fundingRange";
 import { activeSectors, liveSubs, resolveSector, resolveSub, subStatus, type Region, type Taxonomy } from "@/lib/domain/fundingTaxonomy";
 import { dealsBetween } from "./data";
 import { loadTaxonomy } from "./taxonomy";
 
-// What the Funding tab shows for a period and region (SPEC §15.16, §15.16.1). Server-only: the actions call it after
+// What the Funding tab shows for a period and region (SPEC §15.16, §15.16.1, §15.16.2). Server-only: the actions call it after
 // checking who is asking.
 
 export interface FundingPeriod {
   key: string;
   label: string;
-  kind: "MONTH" | "WEEK";
+  /** RANGE: a rolling range, year to date or custom dates (SPEC §15.16.2); its key is the range key */
+  kind: "MONTH" | "WEEK" | "RANGE";
 }
 export interface SectorOption {
   id: string;
@@ -65,6 +67,10 @@ export interface FundingView {
   bench: Benchmark | null;
   /** First month with deals in this region; nothing before it has been read */
   since: string | null;
+  /** The period on screen as [from, to): `to` is the day after its last day */
+  range: [string, string];
+  /** Date of the earliest stored round in this region (the "Data from" note, SPEC §15.16.2) */
+  dataFrom: string | null;
   /** The funding-only deployment: no edits, nothing from our own pipeline */
   readOnly: boolean;
   /** The current sectors and sub-sectors (colours, icons, the edit lists) */
@@ -98,6 +104,13 @@ function sectorOptions(t: Taxonomy, today: string): SectorOption[] {
   }));
 }
 
+/** A range key's [from, to); the default range when the key can't be used (rangeOf always accepts DEFAULT_RANGE). */
+function rangeOrDefault(key: string, today: string): [string, string] {
+  const r = rangeOf(key, today) ?? rangeOf(DEFAULT_RANGE, today);
+  if (!r) throw new Error("funding_default_range");
+  return r;
+}
+
 const lite = (d: FundingDealItem): RadarDeal => ({ sector: d.sector, subSector: d.subSector, amountUsdM: d.amountUsdM, lead: d.lead, date: d.date, kind: d.kind, hidden: d.hidden, origin: d.origin, indiaPull: d.indiaPull, indiaNote: d.indiaNote });
 
 export async function buildView(want: string | null, region: Region, opts: { shareable: boolean; isAdmin: boolean }): Promise<FundingView> {
@@ -112,21 +125,29 @@ export async function buildView(want: string | null, region: Region, opts: { sha
   const weeks: FundingPeriod[] = [];
   for (let w = lastFullWeek(today), i = 0; i < 4; w = weekOf(dayBefore(weekRange(w)[0])), i++) weeks.push({ key: w, label: weekLabel(w), kind: "WEEK" });
   const periods = [...months, ...weeks];
-  const fallback = months.find((m) => m.key === addMonths(month, -1)) ?? months[0];
-  const period = periods.find((p) => p.key === want) ?? fallback;
+  const dataFrom = first ? first.date.toISOString().slice(0, 10) : null;
 
-  const [from, to] = periodRange(period.key);
-  const prevKey = prevPeriod(period);
-  // The 3 periods before, for momentum.
+  // A listed month or week, else a range (SPEC §15.16.2): the one asked for, or Last 3 months by default and for
+  // anything unknown or unusable.
+  const listed = want ? periods.find((p) => p.key === want) : undefined;
+  const rangeKey = want && !listed && rangeOf(want, today) ? want : DEFAULT_RANGE;
+  const period: FundingPeriod = listed ?? { key: rangeKey, label: rangeLabel(rangeKey), kind: "RANGE" };
+  const ranged = period.kind === "RANGE";
+  const span: [string, string] = ranged ? rangeOrDefault(rangeKey, today) : periodRange(period.key);
+  const [from, to] = span;
+  // What change figures compare with, and the 3 periods before for momentum.
+  const prevKey = ranged ? null : prevPeriod(period);
   const histKeys: string[] = [];
-  for (let k = prevKey, i = 0; i < RADAR_HISTORY; i++, k = prevPeriod({ ...period, key: k })) histKeys.push(k);
+  if (prevKey) for (let k = prevKey, i = 0; i < RADAR_HISTORY; i++, k = prevPeriod({ ...period, key: k })) histKeys.push(k);
+  const prevSpan: [string, string] = prevKey ? periodRange(prevKey) : prevRangeOf(rangeKey, span);
+  const histSpans: [string, string][] = ranged ? windowsBefore(span, RADAR_HISTORY) : histKeys.map((k) => periodRange(k));
   const india = region === "IN";
   const [deals, prevDeals, history, note, bench, other] = await Promise.all([
     dealsBetween(from, to, { withHidden: true, region, taxonomy: t }),
-    dealsBetween(...periodRange(prevKey), { region, taxonomy: t }),
-    Promise.all(histKeys.map((k) => dealsBetween(...periodRange(k), { region, taxonomy: t }))),
-    // The letter column and notes are India-only (SPEC §15.16.1).
-    india ? db.fundingNote.findUnique({ where: { period: period.key } }) : null,
+    dealsBetween(...prevSpan, { region, taxonomy: t }),
+    Promise.all(histSpans.map((s) => dealsBetween(...s, { region, taxonomy: t }))),
+    // The letter column and notes are India-only (SPEC §15.16.1), and belong to a month or week, never a range (§15.16.2).
+    india && !ranged ? db.fundingNote.findUnique({ where: { period: period.key } }) : null,
     india && period.kind === "MONTH" ? db.appSetting.findUnique({ where: { key: `funding:benchmark:${period.key}` } }) : null,
     db.fundingDeal.findMany({
       // The other region's rounds over the last 6 months, for the echo lines.
@@ -141,8 +162,11 @@ export async function buildView(want: string | null, region: Region, opts: { sha
   const text = found ? (shareable ? found.publicData : found.data) : null;
   const shown = found && text ? found : null;
   const ps = periodStats(prevDeals);
-  const prevEnough = ps.count >= (period.kind === "MONTH" ? 10 : 3) && (!since || prevKey.slice(0, 7) >= since);
-  const oldest = periodRange(histKeys[histKeys.length - 1])[0];
+  // A range's earlier window must lie wholly within the stored data, or the change figure would mislead ("–" instead).
+  const prevEnough = ranged
+    ? ps.count >= 10 && !!dataFrom && prevSpan[0] >= dataFrom
+    : ps.count >= (period.kind === "MONTH" ? 10 : 3) && (!since || (prevKey ?? "").slice(0, 7) >= since);
+  const oldest = histSpans[histSpans.length - 1][0];
   const firstSeen: Record<string, string> = {};
   for (const s of t.subs) {
     if (s.createdBy === "SEED") continue;
@@ -180,12 +204,16 @@ export async function buildView(want: string | null, region: Region, opts: { sha
     unchecked: (shareable ? shown?.publicUnchecked : shown?.unchecked) ?? [],
     writtenAt: shown ? shown.createdAt.toISOString() : null,
     writer: shown?.model ?? null,
-    prev: prevEnough ? { label: period.kind === "MONTH" ? monthLabel(prevKey) : "the week before", total: ps.total, count: ps.count } : null,
+    prev: prevEnough
+      ? { label: ranged || !prevKey ? prevRangeLabel(rangeKey, span) : period.kind === "MONTH" ? monthLabel(prevKey) : "the week before", total: ps.total, count: ps.count }
+      : null,
     bench: bench ? (JSON.parse(bench.value) as Benchmark) : null,
     since,
+    range: span,
+    dataFrom,
     sectors: sectorOptions(t, today),
     history: history.map((h) => h.map(lite)),
-    historyEnough: !!first && first.date.toISOString().slice(0, 10) <= oldest,
+    historyEnough: !!dataFrom && dataFrom <= oldest,
     firstSeen,
     echo: echoCounts(other.map((o) => {
       const sector = resolveSector(o.sector, t);

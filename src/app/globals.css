@@ -1680,3 +1680,9 @@ table.grid{min-width:1240px}
   .fd-chg-k{min-width:0;width:100%}
   .fd-rt{padding:14px 16px}
 }
+/* Funding over a period (SPEC §15.16.2): custom dates and the "Data from" note */
+.fd-custom{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin:-4px 0 12px}
+.fd-custom .field{display:flex;flex-direction:column;gap:4px}
+.fd-custom .inp{min-width:150px}
+.fd-data-from{display:block;margin:-4px 0 12px;color:var(--muted)}
+@media (max-width:760px){.fd-custom .field{flex:1 1 140px}.fd-custom .inp{min-width:0;width:100%}}

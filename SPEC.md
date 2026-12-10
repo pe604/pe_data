@@ -671,6 +671,25 @@ Rounds stored under the old sector names (AI and software, Consumer, Healthcare,
 
 **Cost.** US headlines with the same cheap model, the monthly review and the one-off retag stay well under US$5 a month together; stop and look if a month goes higher.
 
+#### 15.16.2 Funding over a period (2026-12-10)
+**Why.** Month chips and a week picker answer "what happened in November", not "where has money gone lately". The team wants a rolling view, the last 3 months by default, with a choice of period. Where this section and §15.16 or §15.16.1 disagree, this section wins.
+
+**Periods.** Ranges sit beside the month chips and the week picker; all three stay.
+- Quick ranges: **Last 30 days**, **Last 3 months** (the default), **Last 6 months**, **Year to date** (from 1 January of the current year), and **Custom** (a from date and a to date).
+- Every range ends today and counts calendar days in Asia/Kolkata, like every day count in the app. Last 3 months = today and the 89 days before it; Last 30 days and Last 6 months likewise (30 and 182 days).
+- Custom: both dates required, from ≤ to, to ≤ today, at most 730 days. A bad pair keeps the previous period and says why ("Pick a from date on or before the to date.").
+- URL: `?view=funding&period=…` with `L30`, `L90`, `L180`, `YTD`, or `YYYY-MM-DD..YYYY-MM-DD`; kept on reload, together with `region`. A month (`YYYY-MM`) or week (`YYYY-Www`) works as before. An unknown value falls back to Last 3 months. Parsed with zod on the server.
+- The tab opens on Last 3 months for both India and the US (it opened on this month so far before).
+
+**What a range shows.** Everything that works on a list of rounds works on a range: key figures, theme radar, sectors and sector tiles, charts, "Companies we have seen" and all rounds, with the region toggle and search as before.
+- Change figures compare with the same number of days just before the range ("+12% on the 3 months before"; "on the 30 days before"; for a custom range "on the 45 days before"). Year to date compares with the same dates last year, shown only when that year has data.
+- Theme radar: the trailing average uses the 3 windows of the same length before the range. With under 3 such windows of data, the existing "Building history" line and the largest sub-sectors show instead.
+- Not shown for a range: the editor's column, the letter and note PDFs, the Entrackr benchmark and "Changed this month". They belong to a month or week. In their place, one line: "The column is written for each month and week. Pick a month or week above to read it."
+
+**Where the data starts.** Rounds are stored from 1 September 2026 (India and US). When a range starts before the earliest stored round of its region, a note sits under the period picker: "Data from 1 Sep 2026: earlier rounds aren't in the tracker." The date comes from the data, never typed in code. A change figure whose earlier window starts before that date shows "–" instead of a percentage, since part of it was never read. No backfill of earlier months (decided 2026-12-10): year to date is complete from 1 January 2027.
+
+**Same everywhere.** The funding-only deployment (APP_MODE=funding) gets the same picker, read-only. The WhatsApp posts, the letter, the weekly note and the jobs are unchanged: they stay monthly and weekly.
+
 ### 15.17 Company numbers, version 2 (2026-11-30)
 **Why.** With version 1 (§15.11, §15.13) only 5 of 28 portfolio companies had figures: of 196 uploaded MIS and result files most were read but never saved, because every read waited for a review. And each file's own row names became separate lines ("Revenue from operations", "Total revenue", "Revenue"; "WC Debt", "Working capital debt"), so one company had 177 lines with the same figure split across several of them, and the dashboard showed a gap where the figure sat in another line. Version 2 keeps the figures history, periods and period calculator of §15.11–15.12 and changes how figures get in, how they are kept and how they are shown.
 

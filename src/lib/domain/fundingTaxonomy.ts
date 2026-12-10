@@ -9,8 +9,9 @@ export const OTHER = "Other";
 
 /** The Funding tab's region from a query string ("?view=funding&region=us"); India is the default. */
 export const regionFromQuery = (query: string): Region => (new URLSearchParams(query).get("region")?.toLowerCase() === "us" ? "US" : "IN");
-/** The query string for the Funding tab in a region. */
-export const fundingQuery = (region: Region) => (region === "US" ? "?view=funding&region=us" : "?view=funding");
+/** The query string for the Funding tab in a region, with its period when one was picked (SPEC §15.16.2). */
+export const fundingQuery = (region: Region, period: string | null = null) =>
+  `?view=funding${region === "US" ? "&region=us" : ""}${period ? `&period=${encodeURIComponent(period)}` : ""}`;
 
 /** Colour tokens (globals.css --fs-<slug>). Seeded sectors take the first 15; a new sector takes the next free one. */
 export const FS_TOKENS = ["con", "med", "fin", "ai", "hc", "mfg", "en", "def", "ev", "dt", "log", "agri", "edu", "re", "oth", "x1", "x2", "x3", "x4"] as const;
