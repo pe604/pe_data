@@ -6,7 +6,7 @@ import { requireRole } from "@/lib/auth/session";
 import { db, type Tx } from "@/lib/db";
 import { dateToISO, fmtDate, isISODate, todayISO } from "@/lib/domain/dates";
 import { fmtCr } from "@/lib/domain/money";
-import { FUNDS, INSTRUMENTS } from "@/lib/domain/portfolio";
+import { checkRound, FUNDS, INSTRUMENTS, ROUND_TYPES } from "@/lib/domain/portfolio";
 import type { CompanyRow, ContactItem } from "@/lib/domain/types";
 import { run, UserError } from "@/lib/server/action";
 import { audit, getRow } from "@/lib/server/company";
@@ -27,6 +27,10 @@ const roundSchema = z.object({
   amount: crore.gt(0, "Enter the amount invested"),
   preMoney: crore.min(0).nullable(),
   stakePct: pct.nullable(),
+  type: z.enum(ROUND_TYPES, { message: "Choose primary or secondary" }),
+  postMoney: crore.min(0).nullable(),
+  roundSize: crore.min(0).nullable(),
+  valuation: crore.min(0).nullable(),
 });
 
 
@@ -53,6 +57,9 @@ export async function saveRound(companyId: string, roundId: string | null, input
     const cid = id.parse(companyId);
     const rid = roundId === null ? null : id.parse(roundId);
     const p = roundSchema.parse(input);
+    const check = checkRound(p);
+    if (check.problems.length) throw new UserError(check.problems[0]);
+    const money = (n: number | null) => (n === null ? null : r2(n));
     const data = {
       fund: p.fund,
       date: day(p.date),
@@ -61,6 +68,13 @@ export async function saveRound(companyId: string, roundId: string | null, input
       amount: r2(p.amount),
       preMoney: p.preMoney === null ? null : r2(p.preMoney),
       stakePct: p.stakePct === null ? null : r4(p.stakePct),
+      type: p.type,
+      // Saving from the form is a person confirming the type (SPEC §15.1).
+      typeChecked: true,
+      // A primary's post-money auto-fills as pre-money + round size unless one was entered.
+      postMoney: p.type === "PRIMARY" ? money(check.postMoney) : null,
+      roundSize: p.type === "PRIMARY" ? money(p.roundSize) : null,
+      valuation: p.type === "SECONDARY" ? money(p.valuation) : null,
     };
     return db.$transaction(async (tx) => {
       await investedCompany(tx, cid);

@@ -26,8 +26,11 @@ export function PortfolioBar({
   // The fund buttons always show every fund's share, from the same filters without the fund choice.
   const allFunds = useMemo(() => portfolioSummary(applyFilters(rows, { ...view.f, fund: "" })), [rows, view.f]);
   const s = useMemo(() => portfolioSummary(shown), [shown]);
+  // "N rounds to confirm" counts with the other filters but without itself, so it doesn't change when tapped.
+  const toConfirm = useMemo(() => portfolioSummary(applyFilters(rows, { ...view.f, toConfirm: false })).unconfirmed, [rows, view.f]);
   const [chart, setChart] = useState(false);
   const pct = (n: number) => (allFunds.invested ? Math.round((n / allFunds.invested) * 100) : 0);
+  const flipConfirm = () => setView((v) => ({ ...v, f: { ...v.f, toConfirm: !v.f.toConfirm } }));
   const pick = (f: string) => setView((v) => ({ ...v, f: { ...v.f, fund: v.f.fund === f ? "" : f } }));
   return (
     <section className="pf-line" aria-label="Portfolio summary">
@@ -57,6 +60,26 @@ export function PortfolioBar({
           <span className="warn-text" title="Edit those rounds to choose Hedgehogs, Sambhav or Other">
             <span className="pf-sep" aria-hidden="true" />
             {fmtCr(allFunds.byFund.unset)} without a fund
+          </span>
+        )}
+        {s.byType.SECONDARY > 0 && (
+          <span className="pf-type">
+            <span className="pf-sep" aria-hidden="true" />
+            Primary <strong>{fmtCr(s.byType.PRIMARY) ?? "–"}</strong> · Secondary <strong>{fmtCr(s.byType.SECONDARY)}</strong>
+          </span>
+        )}
+        {(toConfirm > 0 || view.f.toConfirm) && (
+          <span>
+            <span className="pf-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="pf-confirm"
+              aria-pressed={view.f.toConfirm}
+              title={view.f.toConfirm ? "Show every company" : "Show only companies with rounds whose type isn't confirmed"}
+              onClick={flipConfirm}
+            >
+              {toConfirm} round{toConfirm === 1 ? "" : "s"} to confirm
+            </button>
           </span>
         )}
       </div>

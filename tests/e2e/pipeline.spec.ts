@@ -222,10 +222,12 @@ test("Invested tab: rounds with fund give total invested with a Hedgehogs / Samb
   await form.getByLabel("Date").fill("2024-06-10");
   await form.getByLabel("Round", { exact: true }).fill("Seed");
   await form.getByLabel("Amount invested (₹ Cr)").fill("10");
-  await form.getByLabel("Pre-money valuation (₹ Cr)").fill("190");
+  await form.getByLabel("Pre-money (₹ Cr)").fill("190");
+  await form.getByLabel("Round size (₹ Cr)").fill("10");
   await expect(form.getByRole("button", { name: "Add round" })).toBeDisabled();
   await form.getByLabel("Fund").selectOption("Hedgehogs");
-  await form.getByRole("button", { name: /Use 5% \(amount ÷ post-money\)/ }).click();
+  await expect(form.locator(".implied-stake")).toContainText("Implied 5% (amount ÷ post-money)");
+  await form.locator(".implied-stake").getByRole("button", { name: "Use it" }).click();
   await form.getByRole("button", { name: "Add round" }).click();
   await expect(page.getByRole("status")).toContainText("Round added.");
 
@@ -247,7 +249,8 @@ test("Invested tab: rounds with fund give total invested with a Hedgehogs / Samb
   await expect(r.locator("td.c-amt")).toContainText("₹ 15 Cr");
   await expect(r.locator("td.c-amt")).toContainText("Hedgehogs ₹ 10 Cr · Sambhav ₹ 5 Cr");
   await expect(page.locator(".pf-line")).toContainText("Hedgehogs");
-  await expect(page.locator("tfoot .total-row")).toContainText("₹ 15 Cr");
+  // ₹ 15 Cr here plus the seeded Orrin Looms round (₹ 3 Cr, Hedgehogs; auth.setup.ts).
+  await expect(page.locator("tfoot .total-row")).toContainText("₹ 18 Cr");
 
   // Removing a round updates the totals.
   await r.locator("td.c-amt").first().click();
@@ -256,6 +259,113 @@ test("Invested tab: rounds with fund give total invested with a Hedgehogs / Samb
   await expect(drawer.locator(".inv-sum")).toContainText("₹ 10 Cr");
   await expect(drawer.locator(".inv-sum")).not.toContainText("Sambhav");
 });
+test("rounds: a primary with post-money filled, a secondary with valuation, type not confirmed, export", async ({ page }) => {
+  const a = uniq("Roundco");
+  await page.goto("/");
+  await openTab(page, "Invested");
+  await page.getByRole("button", { name: "Add company" }).first().click();
+  const dlg = page.getByRole("dialog");
+  await dlg.getByText("Add several portfolio companies at once").click();
+  await dlg.locator("textarea").fill(a);
+  await dlg.locator("details").getByRole("button", { name: "Add to Invested" }).click();
+  await row(page, a).locator("td.c-amt").first().click();
+  const drawer = page.locator(".drawer.open");
+
+  // Primary: type toggle first; post-money fills from pre-money + round size and can be overridden.
+  let form = drawer.getByRole("form", { name: "Add round" });
+  await expect(form.getByRole("button", { name: "Primary" })).toHaveAttribute("aria-pressed", "true");
+  await expect(form.getByLabel("Valuation (₹ Cr)")).toHaveCount(0);
+  await form.getByLabel("Fund").selectOption("Hedgehogs");
+  await form.getByLabel("Date").fill("2024-06-10");
+  await form.getByLabel("Round", { exact: true }).fill("Series A");
+  await form.getByLabel("Amount invested (₹ Cr)").fill("10");
+  await form.getByLabel("Pre-money (₹ Cr)").fill("90");
+  await form.getByLabel("Round size (₹ Cr)").fill("10");
+  await expect(form.getByLabel("Post-money (₹ Cr)")).toHaveAttribute("placeholder", "100");
+  await expect(form).toContainText("Filled as pre-money + round size");
+  await expect(form.locator(".implied-stake")).toContainText("Implied 10% (amount ÷ post-money)");
+  await form.getByLabel("Post-money (₹ Cr)").fill("105");
+  await expect(form).toContainText("Post-money differs from pre-money + round size (100) by more than 1%.");
+  await form.getByLabel("Post-money (₹ Cr)").fill("");
+  await form.getByLabel("Stake bought (%)").fill("12");
+  await expect(form).toContainText("Stake differs from the implied 10% by more than 0.5 points.");
+  await form.locator(".implied-stake").getByRole("button", { name: "Use it" }).click();
+  await expect(form.locator(".hint.warn")).toHaveCount(0);
+  await form.getByRole("button", { name: "Add round" }).click();
+  await expect(page.getByRole("status")).toContainText("Round added.");
+
+  // Secondary: valuation only; implied stake = amount ÷ valuation.
+  await drawer.getByRole("button", { name: "Add round", exact: true }).click();
+  form = drawer.getByRole("form", { name: "Add round" });
+  await form.getByRole("button", { name: "Secondary" }).click();
+  await expect(form.getByLabel("Pre-money (₹ Cr)")).toHaveCount(0);
+  await expect(form.getByLabel("Round size (₹ Cr)")).toHaveCount(0);
+  await form.getByLabel("Fund").selectOption("Sambhav");
+  await form.getByLabel("Date").fill("2025-03-01");
+  await form.getByLabel("Amount invested (₹ Cr)").fill("5");
+  await expect(form.getByRole("button", { name: "Add round" })).toBeDisabled();
+  await form.getByLabel("Valuation (₹ Cr)").fill("250");
+  await expect(form.locator(".implied-stake")).toContainText("Implied 2% (amount ÷ valuation)");
+  await form.getByRole("button", { name: "Add round" }).click();
+  await expect(page.getByRole("status")).toContainText("Round added.");
+
+  // Table: the field order, a Secondary chip, "–" for empty cells; totals count both; latest valuation is the newer secondary.
+  const table = drawer.locator(".inv-table");
+  const heads = await table.locator("thead th").allTextContents();
+  expect(heads.slice(0, 11)).toEqual(["Date", "Fund", "Round", "Type", "Instrument", "Amount", "Pre-money", "Post-money", "Round size", "Valuation", "Stake"]);
+  const prim = table.getByRole("row", { name: /10 Jun 2024/ });
+  await expect(prim.locator("td").nth(7)).toHaveText("₹ 100 Cr");
+  await expect(prim.locator("td").nth(9)).toHaveText("–");
+  const sec = table.getByRole("row", { name: /1 Mar 2025/ });
+  await expect(sec.locator(".tag")).toHaveText("Secondary");
+  await expect(sec.locator("td").nth(6)).toHaveText("–");
+  await expect(sec.locator("td").nth(9)).toHaveText("₹ 250 Cr");
+  await expect(table).not.toContainText("Type not confirmed");
+  await expect(drawer.locator(".inv-sum")).toContainText("₹ 15 Cr");
+  await expect(drawer.locator(".inv-sum")).toContainText("Primary ₹ 10 Cr · Secondary ₹ 5 Cr");
+  await expect(drawer.locator(".inv-sum")).toContainText("Latest valuation ₹ 250 Cr (secondary, 1 Mar 2025)");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".pf-line")).toContainText("Secondary");
+
+  // "N rounds to confirm" (the seeded older round) filters to those companies, in the URL.
+  const confirm = page.locator(".pf-confirm");
+  await expect(confirm).toHaveText("1 round to confirm");
+  await confirm.click();
+  await expect(page).toHaveURL(/confirm=1/);
+  await expect(row(page, "Orrin Looms")).toHaveCount(1);
+  await expect(row(page, a)).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".pf-confirm")).toHaveAttribute("aria-pressed", "true");
+  await row(page, "Orrin Looms").locator("td.c-amt").first().click();
+  await expect(drawer.locator(".inv-table")).toContainText("Type not confirmed");
+  // Saving the round from the form confirms its type.
+  await drawer.locator(".inv-table").getByRole("button", { name: "Edit" }).click();
+  await drawer.getByRole("form", { name: "Edit round" }).getByRole("button", { name: "Save round" }).click();
+  await expect(page.getByRole("status")).toContainText("Round updated.");
+  await expect(drawer.locator(".inv-table")).not.toContainText("Type not confirmed");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".pf-confirm")).toHaveText("0 rounds to confirm");
+  await page.locator(".pf-confirm").click();
+  await expect(page.locator(".pf-confirm")).toHaveCount(0);
+
+  // Excel: a Rounds sheet with the same columns plus "Type confirmed".
+  const res = await page.request.get("/api/export");
+  expect(res.status()).toBe(200);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await res.body()) as unknown as ArrayBuffer);
+  const ws = wb.getWorksheet("Rounds");
+  expect(ws).toBeTruthy();
+  const h = (ws?.getRow(3).values as unknown[]).slice(1);
+  expect(h).toEqual(["Sr. No.", "Company", "Date", "Fund", "Round", "Type", "Instrument", "Amount (₹ Cr)", "Pre-money (₹ Cr)", "Post-money (₹ Cr)", "Round size (₹ Cr)", "Valuation (₹ Cr)", "Stake (%)", "Type confirmed"]);
+  const mine: unknown[][] = [];
+  ws?.eachRow((r, i) => {
+    if (i > 3 && r.getCell(2).value === a) mine.push((r.values as unknown[]).slice(1));
+  });
+  expect(mine).toHaveLength(2);
+  expect(mine[0].slice(5, 14)).toEqual(["Primary", "", 10, 90, 100, 10, "", 10, "Yes"]);
+  expect(mine[1].slice(5, 14)).toEqual(["Secondary", "", 5, "", "", "", 250, "", "Yes"]);
+});
+
 test("bulk add to Rejected with one reason and date, skipping duplicates", async ({ page }) => {
   const a = uniq("Rejone");
   const b = uniq("Rejtwo");

@@ -672,6 +672,16 @@ model InvestmentRound {
   preMoney    Decimal? @db.Decimal(16, 2)
   /// Stake bought in this round, %.
   stakePct    Decimal? @db.Decimal(7, 4)
+  /// PRIMARY or SECONDARY (SPEC §15.1, decided 2026-12-04).
+  type        String   @default("PRIMARY")
+  /// True once a person (the round form) or the fill of past rounds has confirmed the type. Older rows start false.
+  typeChecked Boolean  @default(false)
+  /// Post-money valuation, INR crore (primaries; filled as pre-money + round size unless a person overrides it).
+  postMoney   Decimal? @db.Decimal(16, 2)
+  /// The whole round, all investors, INR crore (primaries).
+  roundSize   Decimal? @db.Decimal(14, 2)
+  /// Valuation the shares changed hands at, INR crore (secondaries only).
+  valuation   Decimal? @db.Decimal(16, 2)
   createdById String
   createdBy   User     @relation(fields: [createdById], references: [id])
   createdAt   DateTime @default(now())

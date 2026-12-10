@@ -1,7 +1,7 @@
 // Filtering, sorting and URL state for the dashboard (SPEC §5, §6.2). Pure and client-safe.
 import { STAGES, stageIndex, type Stage, type Status } from "./constants";
 import { daysFor, todayISO } from "./dates";
-import { FUNDS, type Fund } from "./portfolio";
+import { emptyTypeByFund, FUNDS, type Fund } from "./portfolio";
 import { viewHidden } from "./read";
 import type { CompanyRow } from "./types";
 
@@ -35,6 +35,8 @@ export interface Filters {
   onedrive: string[]; // "linked" | "missing"
   /** Invested tab: one fund's view ("" = all funds). SPEC §15.1, 2026-12-02 */
   fund: string;
+  /** Invested tab: only companies with rounds whose type isn't confirmed ("N rounds to confirm", SPEC §15.1). */
+  toConfirm: boolean;
 }
 
 export const emptyFilters = (): Filters => ({
@@ -52,6 +54,7 @@ export const emptyFilters = (): Filters => ({
   via: [],
   onedrive: [],
   fund: "",
+  toConfirm: false,
 });
 
 /**
@@ -66,7 +69,8 @@ export function inFund(c: CompanyRow, fund: string): CompanyRow | null {
   const amount = c.holding?.byFund[f] ?? 0;
   if (!c.holding || amount <= 0) return null;
   const byFund = { Hedgehogs: 0, Sambhav: 0, Other: 0, unset: 0, [f]: amount };
-  return { ...c, holding: { ...c.holding, invested: amount, byFund } };
+  const typeByFund = { ...emptyTypeByFund(), [f]: c.holding.typeByFund[f] };
+  return { ...c, holding: { ...c.holding, invested: amount, byFund, byType: c.holding.typeByFund[f], typeByFund, unconfirmed: c.holding.unconfirmedByFund[f] } };
 }
 
 export const SORTS = [
@@ -139,6 +143,7 @@ export function activeFilterCount(f: Filters): number {
 /** Apply every filter except `skip` (for cross-filtered bar counts). */
 export function applyFilters(list: CompanyRow[], f: Filters, skip?: "stage" | "pe"): CompanyRow[] {
   let out = f.fund ? list.map((c) => inFund(c, f.fund)).filter((c): c is CompanyRow => c !== null) : list;
+  if (f.toConfirm) out = out.filter((c) => c.status !== "INVESTED" || (c.holding?.unconfirmed ?? 0) > 0);
   if (f.q) {
     const q = f.q.toLowerCase();
     out = out.filter(
@@ -263,6 +268,7 @@ export function viewToQuery(v: ViewState): string {
   if (v.f.from) p.set("from", v.f.from);
   if (v.f.to) p.set("to", v.f.to);
   if (v.f.fund) p.set("fund", v.f.fund);
+  if (v.f.toConfirm) p.set("confirm", "1");
   for (const k of SET_KEYS) for (const x of v.f[k]) p.append(k, x);
   const s = p.toString();
   return s ? "?" + s : "";
@@ -278,6 +284,7 @@ export function queryToView(search: string | URLSearchParams): ViewState {
   f.from = p.get("from") ?? "";
   f.to = p.get("to") ?? "";
   f.fund = (FUNDS as readonly string[]).find((x) => x === p.get("fund")) ?? "";
+  f.toConfirm = p.get("confirm") === "1";
   for (const k of SET_KEYS) f[k] = p.getAll(k);
   f.stage = f.stage.filter((s) => (STAGES as readonly string[]).includes(s)) as Stage[];
   return { tab, sort, f };

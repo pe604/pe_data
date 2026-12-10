@@ -1,5 +1,5 @@
 import type { FileKind, Stage, Status } from "./constants";
-import type { Fund, Holding } from "./portfolio";
+import type { Fund, Holding, RoundType } from "./portfolio";
 import type { ThemeOption } from "./thesis";
 import type { HighlightRow, StaleReason, ViewStage } from "./read";
 
@@ -239,6 +239,13 @@ export interface RoundItem {
   amount: number;
   preMoney: number | null;
   stakePct: number | null;
+  /** SPEC §15.1: primary (new shares) or secondary (existing shares); typeChecked once a person or the fill confirmed it. */
+  type: RoundType;
+  typeChecked: boolean;
+  postMoney: number | null;
+  roundSize: number | null;
+  /** Secondaries only: the valuation the shares changed hands at. */
+  valuation: number | null;
 }
 
 /** Quarterly tracker (SPEC §15): one row per Invested company for a quarter. Tick fields are the date done. */

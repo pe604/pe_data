@@ -2,19 +2,23 @@ import "server-only";
 import ExcelJS from "exceljs";
 import { STAGE_LABELS, type Status } from "@/lib/domain/constants";
 import { daysFor, fmtTime, todayISO } from "@/lib/domain/dates";
-import type { CompanyRow } from "@/lib/domain/types";
+import { ROUND_TYPE_LABEL } from "@/lib/domain/portfolio";
+import type { CompanyRow, RoundItem } from "@/lib/domain/types";
 
 // Export to Excel (SPEC §12). Always everything, ignoring filters.
 
-type Col = {
+type Col<T = CompanyRow> = {
   h: string;
   w: number;
   t?: "num" | "date" | "c";
   bold?: boolean;
   wrap?: boolean;
   link?: boolean;
-  v: (c: CompanyRow, i: number) => string | number | Date | null;
+  v: (c: T, i: number) => string | number | Date | null;
 };
+
+/** One round on the Rounds sheet (SPEC §15.1): the round with its company's name. */
+export type ExportRound = RoundItem & { company: string };
 
 const FONT = "Times New Roman";
 const DARK_GREEN = "FF004800";
@@ -93,7 +97,39 @@ function addSheet(wb: ExcelJS.Workbook, all: CompanyRow[], status: Status, title
   const rows = all
     .filter((c) => c.status === status)
     .sort((a, b) => pr(a) - pr(b) || (b.dateReceived ?? "").localeCompare(a.dateReceived ?? ""));
-  const cols = columns(status, today);
+  writeSheet(wb, title, rows, columns(status, today), ["company", "companies"], "No companies in this list.", (c) => c.oneDriveUrl);
+}
+
+/** Rounds sheet (SPEC §15.1): one row per round, the drawer's columns in field order, plus "Type confirmed". */
+function roundColumns(): Col<ExportRound>[] {
+  const cr = (n: number | null) => n ?? "";
+  return [
+    { h: "Sr. No.", w: 7, t: "c", v: (_, i) => i + 1 },
+    { h: "Company", w: 28, bold: true, v: (r) => r.company },
+    { h: "Date", w: 14, t: "date", v: (r) => xDate(r.date) },
+    { h: "Fund", w: 12, v: (r) => r.fund ?? "" },
+    { h: "Round", w: 14, v: (r) => r.round ?? "" },
+    { h: "Type", w: 11, v: (r) => ROUND_TYPE_LABEL[r.type] },
+    { h: "Instrument", w: 14, v: (r) => r.instrument ?? "" },
+    { h: "Amount (₹ Cr)", w: 12, t: "num", v: (r) => r.amount },
+    { h: "Pre-money (₹ Cr)", w: 13, t: "num", v: (r) => cr(r.preMoney) },
+    { h: "Post-money (₹ Cr)", w: 13, t: "num", v: (r) => cr(r.postMoney) },
+    { h: "Round size (₹ Cr)", w: 13, t: "num", v: (r) => cr(r.roundSize) },
+    { h: "Valuation (₹ Cr)", w: 13, t: "num", v: (r) => cr(r.valuation) },
+    { h: "Stake (%)", w: 10, t: "num", v: (r) => cr(r.stakePct) },
+    { h: "Type confirmed", w: 11, t: "c", v: (r) => (r.typeChecked ? "Yes" : "No") },
+  ];
+}
+
+function writeSheet<T>(
+  wb: ExcelJS.Workbook,
+  title: string,
+  rows: T[],
+  cols: Col<T>[],
+  noun: [string, string],
+  empty: string,
+  href: (c: T) => string | null,
+) {
   const ws = wb.addWorksheet(title, { views: [{ state: "frozen", xSplit: 2, ySplit: 3, showGridLines: false }] });
   ws.columns = cols.map((c) => ({ width: c.w }));
   ws.mergeCells(1, 1, 1, cols.length);
@@ -106,7 +142,7 @@ function addSheet(wb: ExcelJS.Workbook, all: CompanyRow[], status: Status, title
   ws.getRow(1).height = 26;
 
   const sub = ws.getCell(2, 1);
-  sub.value = `${rows.length} ${rows.length === 1 ? "company" : "companies"}. Exported on ${fmtTime(new Date())}.`;
+  sub.value = `${rows.length} ${rows.length === 1 ? noun[0] : noun[1]}. Exported on ${fmtTime(new Date())}.`;
   sub.font = { name: FONT, size: 10, italic: true, color: { argb: "FF595959" } };
   ws.getRow(2).height = 18;
 
@@ -141,15 +177,16 @@ function addSheet(wb: ExcelJS.Workbook, all: CompanyRow[], status: Status, title
       cell.border = border;
       if (i % 2) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: ZEBRA } };
       if (d.t === "date" && cell.value) cell.numFmt = "dd-mmm-yyyy";
-      if (d.link && c.oneDriveUrl) {
-        cell.value = { text: "Open folder", hyperlink: c.oneDriveUrl };
+      const url = d.link ? href(c) : null;
+      if (url) {
+        cell.value = { text: "Open folder", hyperlink: url };
         cell.font = { name: FONT, size: 11, color: { argb: "FF0563C1" }, underline: true };
       }
     });
   });
 
   if (!rows.length) {
-    const r = ws.addRow(["No companies in this list."]);
+    const r = ws.addRow([empty]);
     r.getCell(1).font = { name: FONT, size: 11, italic: true, color: { argb: "FF595959" } };
     ws.mergeCells(4, 1, 4, cols.length);
   } else {
@@ -157,7 +194,7 @@ function addSheet(wb: ExcelJS.Workbook, all: CompanyRow[], status: Status, title
   }
 }
 
-export async function buildWorkbook(all: CompanyRow[]): Promise<Buffer> {
+export async function buildWorkbook(all: CompanyRow[], rounds: ExportRound[] = []): Promise<Buffer> {
   const today = todayISO();
   const wb = new ExcelJS.Workbook();
   wb.creator = "Niveshaay PE Desk";
@@ -165,5 +202,7 @@ export async function buildWorkbook(all: CompanyRow[]): Promise<Buffer> {
   addSheet(wb, all, "PIPELINE", "Pipeline", today);
   addSheet(wb, all, "REJECTED", "Rejected", today);
   addSheet(wb, all, "INVESTED", "Invested", today);
+  const sorted = [...rounds].sort((a, b) => a.company.localeCompare(b.company) || a.date.localeCompare(b.date));
+  writeSheet(wb, "Rounds", sorted, roundColumns(), ["round", "rounds"], "No rounds yet.", () => null);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

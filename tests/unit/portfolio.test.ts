@@ -9,7 +9,7 @@ const rounds = [
 
 describe("holdings", () => {
   it("totals rounds and splits by fund", () => {
-    expect(holdingOf(rounds)).toEqual({
+    expect(holdingOf(rounds)).toMatchObject({
       invested: 17.5,
       byFund: { Hedgehogs: 12.5, Sambhav: 5, Other: 0, unset: 0 },
       rounds: 3,

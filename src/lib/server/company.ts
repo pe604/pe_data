@@ -5,7 +5,7 @@ import { dateToISO } from "@/lib/domain/dates";
 import { nameKey, titleCase } from "@/lib/domain/names";
 import type { CompanyRow, DashboardData, FileItem, Me, TeamMemberOption } from "@/lib/domain/types";
 import { safeHref } from "@/lib/domain/onedrive";
-import { FUNDS, holdingOf, type Fund } from "@/lib/domain/portfolio";
+import { FUNDS, holdingOf, type Fund, type RoundType } from "@/lib/domain/portfolio";
 import { themeOptions } from "@/lib/domain/thesis";
 import { highlightsOf, isViewStage, plainWords, readStale, rowReadBodyZ, viewHidden } from "@/lib/domain/read";
 import { todayISO } from "@/lib/domain/dates";
@@ -13,6 +13,8 @@ import { currentThesis } from "@/lib/server/thesis";
 
 /** DB text → Fund (null for rounds entered before funds existed). */
 export const asFund = (f: string | null): Fund | null => (FUNDS as readonly string[]).includes(f ?? "") ? (f as Fund) : null;
+/** Stored round type; anything unexpected reads as a primary (the column has a CHECK, so this is belt and braces). */
+export const asRoundType = (t: string): RoundType => (t === "SECONDARY" ? "SECONDARY" : "PRIMARY");
 import { aiConfigured, env } from "@/lib/env";
 import { Prisma } from "@/generated/prisma/client";
 
@@ -25,7 +27,7 @@ export const rowInclude = {
     orderBy: { createdAt: "desc" },
   },
   _count: { select: { files: true } },
-  rounds: { select: { date: true, amount: true, fund: true } },
+  rounds: { select: { date: true, amount: true, fund: true, type: true, typeChecked: true } },
   // Newest first: the latest shows in the Invested table; all are searchable.
   updates: {
     select: { date: true, text: true, createdBy: { select: { name: true } } },
@@ -108,7 +110,15 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
     directInvested: c.directInvested,
     holding:
       c.status === "INVESTED"
-        ? holdingOf(c.rounds.map((r) => ({ date: dateToISO(r.date) ?? "", amount: Number(r.amount), fund: asFund(r.fund) })))
+        ? holdingOf(
+            c.rounds.map((r) => ({
+              date: dateToISO(r.date) ?? "",
+              amount: Number(r.amount),
+              fund: asFund(r.fund),
+              type: asRoundType(r.type),
+              typeChecked: r.typeChecked,
+            })),
+          )
         : null,
     rejectReason: c.rejectReason,
     oneDriveUrl: safeHref(c.oneDriveUrl),
