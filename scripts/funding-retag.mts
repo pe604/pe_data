@@ -15,11 +15,14 @@ import { todayISO } from "../src/lib/domain/dates";
 import { activeSectors, BUSINESS_MODELS, cleanTags } from "../src/lib/domain/fundingTaxonomy";
 import { ensureFundingTaxonomy, loadTaxonomy } from "../src/lib/funding/taxonomy";
 
-const BATCH = 40;
+// --batch N: rounds per call (default 40). Smaller batches retry the few a long reply cut off (2026-12-04: 3 of 11
+// batches of 40 came back as unfinished JSON).
+const batchArg = Number(process.argv[process.argv.indexOf("--batch") + 1]);
+const BATCH = process.argv.includes("--batch") && batchArg >= 1 && batchArg <= 40 ? Math.floor(batchArg) : 40;
 const LIMIT_USD = 2;
-// A cautious estimate for a cheap model: about 4,000 tokens in and 1,500 out a batch of 40, at US$0.50 and US$3 per
-// million tokens (above the funding model's list prices, so the real cost should come in lower).
-const EST_PER_BATCH = (4000 * 0.5 + 1500 * 3) / 1_000_000;
+// About 10,000 tokens in and 6,000 out for a batch of 40 (the first full run: 97k tokens and US$0.71 for 11 calls),
+// at US$0.50 and US$3 per million tokens, scaled to the batch size.
+const EST_PER_BATCH = ((10_000 * 0.5 + 6_000 * 3) / 1_000_000) * (BATCH / 40);
 
 const write = process.argv.includes("--write");
 const today = todayISO();

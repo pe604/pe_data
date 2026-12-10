@@ -10,8 +10,8 @@ import { addDaysISO, day, errCode, headlines, readAndStore } from "./collect";
 // US rounds (SPEC §15.16.1): Google News for US outlets twice a day, and SEC Form D filings once a day. Free sources
 // only. Logs counts, ids, tokens and cost only: never headlines, filings or AI output.
 
-/** Weeks of US news read back on first start, one a tick. */
-const BACKFILL_WEEKS = 8;
+/** Weeks of US news and Form D filings read back, one week (or day) a tick; 13 = about 3 months (the team, 2026-12-04). */
+export const BACKFILL_WEEKS = 13;
 /** Form D filings read in one tick (the rest wait for the next; each is marked seen once read). */
 const FORM_D_PER_TICK = 400;
 /** Under 2 requests a second to sec.gov. */
@@ -27,10 +27,10 @@ const has = async (key: string) => !!(await db.appSetting.findUnique({ where: { 
 export async function collectUsRecent(now: Date, t: Taxonomy): Promise<void> {
   const today = todayISO(now);
   const r = await readAndStore(await headlines([{ days: 3 }], addDaysISO(today, -4), addDaysISO(today, 1), "US"), "US", t);
-  console.log(`[funding] us recent: ${r.read} read, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
+  console.log(`[funding] us recent: ${r.read} read, ${r.filtered} filtered out, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
 }
 
-/** One unread week of the last 8, newest first. True when a week was read (so the tick does nothing else heavy). */
+/** One unread week of the last 13, newest first. True when a week was read (so the tick does nothing else heavy). */
 export async function backfillUsWeek(today: string, t: Taxonomy): Promise<boolean> {
   let w = lastFullWeek(today);
   for (let i = 0; i < BACKFILL_WEEKS; i++, w = weekOf(addDaysISO(weekRange(w)[0], -1))) {
@@ -38,7 +38,7 @@ export async function backfillUsWeek(today: string, t: Taxonomy): Promise<boolea
     if (await has(key)) continue;
     const [from, to] = weekRange(w);
     const r = await readAndStore(await headlines([{ after: addDaysISO(from, -1), before: to }], from, to, "US"), "US", t);
-    console.log(`[funding] us backfill ${w}: ${r.read} read, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
+    console.log(`[funding] us backfill ${w}: ${r.read} read, ${r.filtered} filtered out, ${r.added} added, ${r.merged} merged, ${r.dropped} dropped, ${r.tokens} tokens, US$${r.cost.toFixed(3)}`);
     await claim(key);
     return true;
   }
@@ -62,17 +62,18 @@ const isWeekday = (iso: string) => {
 };
 
 /**
- * Form D, after 09:00 IST: the newest unread US business day of the last 8 weeks (yesterday or earlier), one a tick.
- * Nothing runs without SEC_USER_AGENT.
+ * Form D, after 09:00 IST: the newest unread US business day of the last 13 weeks (yesterday or earlier), one a tick.
+ * Nothing runs without SEC_USER_AGENT. True when a day was worked on (scripts/funding-us-backfill.mts loops on it).
  */
-export async function readFormD(today: string, hour: number, t: Taxonomy): Promise<void> {
-  if (!secUserAgent || hour < 9) return;
+export async function readFormD(today: string, hour: number, t: Taxonomy): Promise<boolean> {
+  if (!secUserAgent || hour < 9) return false;
   for (let d = addDaysISO(today, -1); d >= addDaysISO(today, -BACKFILL_WEEKS * 7); d = addDaysISO(d, -1)) {
     if (!isWeekday(d) || (await has(`funding:formd:${d}`))) continue;
     const finished = await readFormDDay(d, today, t);
     if (finished) await claim(`funding:formd:${d}`);
-    return;
+    return true;
   }
+  return false;
 }
 
 /** One day's Form D filings. True when the whole day is done (or has no index, e.g. a US holiday). */
@@ -101,6 +102,14 @@ async function readFormDDay(date: string, today: string, t: Taxonomy): Promise<b
       if (!res.ok) throw Object.assign(new Error("sec_http"), { status: res.status });
       xml = await res.text();
     } catch (e) {
+      // 404/410: the SEC has no such document, and never will. Marked seen, or its day never finishes and every older
+      // day waits behind it (2026-12-04: one missing filing on 25 Nov held the whole window for 264 tries).
+      const status = (e as { status?: unknown }).status;
+      if (status === 404 || status === 410) {
+        dropped++;
+        await db.fundingSeen.createMany({ data: [{ url: `sec:${f.accession}` }], skipDuplicates: true });
+        continue;
+      }
       failed++;
       if (failed <= 3) console.error("[funding] form d doc failed", f.accession, errCode(e));
       continue; // not marked seen: tried again next tick

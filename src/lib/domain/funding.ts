@@ -392,6 +392,17 @@ export const FUNDING_TERMS = ["raises", "funding round", "secures OR bags Series
 export const US_FUNDING_SITES = ["axios.com", "news.crunchbase.com", "techcrunch.com", "fortune.com", "finsmes.com", "businesswire.com", "prnewswire.com", "geekwire.com"];
 export const US_FUNDING_TERMS = ["raises", "funding round", '"Series A" OR "Series B" OR "seed round"', "growth equity"];
 
+/**
+ * Whether a US headline could report a round, checked in code before the model reads it (SPEC §15.16.1): about four
+ * in five of the headlines the searches return are not rounds. Wide on purpose: a miss loses a round, a false hit
+ * only costs a few tokens.
+ */
+const ROUND_WORDS =
+  /\b(rais(e|es|ed|ing)|fund(ing|ed|s)?|financ(ing|ed)|series\s+[a-h]\b|(pre-?)?seed|round|invest(s|ed|ment|ments|or|ors)?|back(s|ed|ing)?|led\s+by|secur(e|es|ed)|clos(e|es|ed|ing)|lands?|nabs?|bags?|snags?|grabs?|scores?|pulls?\s+in|valuation|valued|venture|capital|growth\s+equity|debt|acquir(e|es|ed)|stake)\b|[$€£]\s?\d/i;
+export function looksLikeRound(title: string): boolean {
+  return ROUND_WORDS.test(title);
+}
+
 const NEWS_LOCALE: Record<Region, string> = { IN: "hl=en-IN&gl=IN&ceid=IN:en", US: "hl=en-US&gl=US&ceid=US:en" };
 /** Google News search for one outlet and term, either the last `days` or a date window. */
 export function fundingNewsUrl(site: string, term: string, w: { days: number } | { after: string; before: string }, region: Region = "IN"): string {
