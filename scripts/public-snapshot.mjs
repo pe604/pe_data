@@ -15,6 +15,8 @@ const EXCLUDED = [
   "docs/recipes/",
   "docs/business-map-spec.md",
   "docs/numbers-reader-plan.md",
+  "docs/numbers-fixes-2026-12-10.md",
+  "docs/HANDOVER.md",
   "HANDOVER.md",
   "scripts/public-snapshot.mjs",
   "thesis/",
