@@ -15,19 +15,20 @@ const problems = [];
 const check = (cond, msg) => cond || problems.push(msg);
 
 check(/Niveshaay PE Desk \d{4}-\d{2}-\d{2}\.xlsx/.test(decodeURIComponent(cd)), "filename: " + cd);
-check(wb.worksheets.map((w) => w.name).join(",") === "Pipeline,Rejected,Invested", "sheet names");
+check(wb.worksheets.map((w) => w.name).join(",") === "Pipeline,Rejected,Invested,Rounds", "sheet names");
 
 const expectHeaders = {
   Pipeline: ["Sr. No.", "Company", "Sector", "Sub-sector", "Stage", "Priority", "Assigned PE", "Assigned Research", "Latest comment", "Comments", "Via", "Date received", "Days", "OneDrive", "Files"],
   Rejected: ["Sr. No.", "Company", "Sector", "Sub-sector", "Stage at exit", "Priority", "Assigned PE", "Assigned Research", "Rejection reason", "Rejected on", "Via", "Date received", "Days in pipeline", "OneDrive"],
   Invested: ["Sr. No.", "Company", "Sector", "Sub-sector", "Invested (₹ Cr)", "Hedgehogs (₹ Cr)", "Sambhav (₹ Cr)", "Other (₹ Cr)", "Rounds", "Assigned PE", "Assigned Research", "Latest update", "Update date", "Date received", "Invested on", "Days in pipeline", "OneDrive"],
+  Rounds: ["Sr. No.", "Company", "Date", "Fund", "Round", "Type", "Instrument", "Amount (₹ Cr)", "Pre-money (₹ Cr)", "Post-money (₹ Cr)", "Round size (₹ Cr)", "Valuation (₹ Cr)", "Stake (%)", "Type confirmed"],
 };
 
 for (const ws of wb.worksheets) {
   const t = ws.getCell("A1");
   check(t.value === "Niveshaay PE Desk: " + ws.name, `${ws.name} title`);
   check(t.font?.name === "Times New Roman" && t.font?.size === 14 && t.font?.bold && t.font?.color?.argb === "FF004800", `${ws.name} title font`);
-  check(/compan(y|ies)\. Exported on /.test(String(ws.getCell("A2").value)) && ws.getCell("A2").font?.italic, `${ws.name} subtitle`);
+  check(/(compan(y|ies)|rounds?)\. Exported on /.test(String(ws.getCell("A2").value)) && ws.getCell("A2").font?.italic, `${ws.name} subtitle`);
   const headers = ws.getRow(3).values.slice(1);
   check(JSON.stringify(headers) === JSON.stringify(expectHeaders[ws.name]), `${ws.name} headers: ${headers.join("|")}`);
   const h = ws.getCell("A3");
@@ -36,13 +37,13 @@ for (const ws of wb.worksheets) {
   check(view?.state === "frozen" && view.xSplit === 2 && view.ySplit === 3, `${ws.name} freeze panes at C4`);
   const body = ws.getRow(4);
   check(body.getCell(2).font?.name === "Times New Roman" && body.getCell(2).font?.size === 11, `${ws.name} body font`);
-  if (String(ws.getCell("A4").value) !== "No companies in this list.") {
+  if (!/^No (companies in this list|rounds yet)\.$/.test(String(ws.getCell("A4").value))) {
     check(!!ws.autoFilter, `${ws.name} autofilter`);
-    const odCol = expectHeaders[ws.name].indexOf("OneDrive") + 1;
+    const odCol = expectHeaders[ws.name].indexOf("OneDrive") + 1 || -1;
     for (let r = 4; r <= ws.rowCount; r++) {
-      const v = ws.getRow(r).getCell(odCol).value;
+      const v = odCol > 0 ? ws.getRow(r).getCell(odCol).value : null;
       if (v && typeof v === "object") check(v.text === "Open folder" && /^https?:/.test(v.hyperlink), `${ws.name} hyperlink row ${r}`);
-      const dcol = expectHeaders[ws.name].indexOf("Date received") + 1;
+      const dcol = (expectHeaders[ws.name].indexOf("Date received") + 1) || expectHeaders[ws.name].indexOf("Date") + 1;
       const dc = ws.getRow(r).getCell(dcol);
       if (dc.value) check(dc.numFmt === "dd-mmm-yyyy", `${ws.name} date format row ${r}`);
       if (r % 2 === 1 && r > 4) check(ws.getRow(r).getCell(1).fill?.fgColor?.argb === "FFF4F7F1", `${ws.name} zebra row ${r}`);

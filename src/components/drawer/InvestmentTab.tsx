@@ -4,7 +4,7 @@ import { useState } from "react";
 import { deleteContact, deleteRound, saveContact, saveRound } from "@/actions/portfolio";
 import { fmtDate, todayISO } from "@/lib/domain/dates";
 import { fmtCr, fmtCrNumber, parseCr } from "@/lib/domain/money";
-import { FUNDS, holdingOf, INSTRUMENTS, splitParts, suggestedStake, type Fund } from "@/lib/domain/portfolio";
+import { checkRound, FUNDS, holdingOf, INSTRUMENTS, latestValuation, ROUND_TYPE_LABEL, ROUND_TYPES, splitParts, type Fund, type RoundType } from "@/lib/domain/portfolio";
 import { NewsWatchCard } from "./NewsWatchCard";
 import { KeyNumbers } from "./NumbersTab";
 import type { CompanyDetail, ContactItem, RoundItem } from "@/lib/domain/types";
@@ -44,6 +44,7 @@ export function InvestmentTab({
   const h = c.holding ?? holdingOf([]);
   const [editing, setEditing] = useState<RoundItem | "new" | null>(detail.rounds.length ? null : "new");
   const [confirm, setConfirm] = useState<string | null>(null);
+  const latest = latestValuation(detail.rounds);
 
   const after = async (r: { ok: true; data: Parameters<typeof putRow>[0] } | { ok: false; error: string }, msg: string) => {
     if (!r.ok) {
@@ -72,6 +73,16 @@ export function InvestmentTab({
             {splitParts(h.byFund).map(([k, v]) => `${fundLabel(k)} ${fmtCr(v)}`).join(" · ") || "No rounds yet"}
             {h.rounds ? ` · ${h.rounds} round${h.rounds === 1 ? "" : "s"}` : ""}
           </span>
+          {h.byType.SECONDARY > 0 && (
+            <span className="sub">
+              Primary {fmtCr(h.byType.PRIMARY) ?? "–"} · Secondary {fmtCr(h.byType.SECONDARY)}
+            </span>
+          )}
+          {latest && (
+            <span className="sub">
+              Latest valuation {fmtCr(latest.value)} ({latest.type === "SECONDARY" ? "secondary" : "post-money"}, {fmtDate(latest.date)})
+            </span>
+          )}
         </div>
       </div>
 
@@ -115,9 +126,13 @@ export function InvestmentTab({
                   <th>Date</th>
                   <th>Fund</th>
                   <th>Round</th>
+                  <th>Type</th>
                   <th>Instrument</th>
                   <th className="num">Amount</th>
                   <th className="num">Pre-money</th>
+                  <th className="num">Post-money</th>
+                  <th className="num">Round size</th>
+                  <th className="num">Valuation</th>
                   <th className="num">Stake</th>
                   <th />
                 </tr>
@@ -128,9 +143,17 @@ export function InvestmentTab({
                     <td>{fmtDate(r.date)}</td>
                     <td>{r.fund ?? <span className="warn-text">Fund not set</span>}</td>
                     <td>{r.round ?? "–"}</td>
+                    <td>
+                      {ROUND_TYPE_LABEL[r.type]}
+                      {r.type === "SECONDARY" && <span className="tag">Secondary</span>}
+                      {!r.typeChecked && <span className="sub type-unconfirmed">Type not confirmed</span>}
+                    </td>
                     <td>{r.instrument ?? "–"}</td>
                     <td className="num">{fmtCr(r.amount)}</td>
                     <td className="num">{fmtCr(r.preMoney) ?? "–"}</td>
+                    <td className="num">{fmtCr(r.postMoney) ?? "–"}</td>
+                    <td className="num">{fmtCr(r.roundSize) ?? "–"}</td>
+                    <td className="num">{fmtCr(r.valuation) ?? "–"}</td>
                     <td className="num">{fmtPct(r.stakePct)}</td>
                     <td className="acts">
                       <button className="btn-ghost sm" type="button" onClick={() => setEditing(r)}>
@@ -180,22 +203,43 @@ function RoundForm({
   onCancel: () => void;
   onSave: (v: RoundInput) => Promise<boolean>;
 }) {
+  const crText = (n: number | null | undefined) => (n !== null && n !== undefined ? fmtCrNumber(n) : "");
   const [f, setF] = useState({
+    type: (initial?.type ?? "PRIMARY") as RoundType,
     fund: (initial?.fund ?? "") as Fund | "",
     date: initial?.date ?? todayISO(),
     round: initial?.round ?? "",
     instrument: initial?.instrument ?? "",
     amount: initial ? fmtCrNumber(initial.amount) : "",
-    preMoney: initial?.preMoney !== null && initial?.preMoney !== undefined ? fmtCrNumber(initial.preMoney) : "",
+    preMoney: crText(initial?.preMoney),
+    roundSize: crText(initial?.roundSize),
+    // Blank = auto-fill from pre-money + round size; a typed figure overrides it.
+    postMoney: crText(initial?.postMoney),
+    valuation: crText(initial?.valuation),
     stake: initial?.stakePct !== null && initial?.stakePct !== undefined ? String(initial.stakePct) : "",
   });
   const [saving, setSaving] = useState(false);
+  const primary = f.type === "PRIMARY";
   const amount = parseCr(f.amount);
-  const preMoney = parseCr(f.preMoney);
+  const preMoney = primary ? parseCr(f.preMoney) : null;
+  const roundSize = primary ? parseCr(f.roundSize) : null;
+  const postIn = primary ? parseCr(f.postMoney) : null;
+  const valuation = primary ? null : parseCr(f.valuation);
   const stake = parsePct(f.stake);
-  const suggestion = suggestedStake(amount ?? null, preMoney ?? null);
+  const figs = [amount, preMoney, roundSize, postIn, valuation];
+  const parsed = !figs.includes(undefined) && stake !== undefined;
+  const check = checkRound({
+    type: f.type,
+    amount: amount ?? null,
+    preMoney: preMoney ?? null,
+    roundSize: roundSize ?? null,
+    postMoney: postIn ?? null,
+    valuation: valuation ?? null,
+    stakePct: stake ?? null,
+  });
+  const postAuto = primary && postIn === null && check.autoPostMoney !== null;
   const valid =
-    !!f.fund && !!f.date && f.date <= todayISO() && typeof amount === "number" && amount > 0 && preMoney !== undefined && stake !== undefined;
+    !!f.fund && !!f.date && f.date <= todayISO() && typeof amount === "number" && amount > 0 && parsed && !check.problems.length;
   const set = (p: Partial<typeof f>) => setF((s) => ({ ...s, ...p }));
 
   return (
@@ -207,17 +251,32 @@ function RoundForm({
         if (!valid || typeof amount !== "number" || !f.fund) return;
         setSaving(true);
         await onSave({
+          type: f.type,
           fund: f.fund,
           date: f.date,
           round: f.round.trim() || null,
           instrument: (f.instrument || null) as RoundInput["instrument"],
           amount,
           preMoney: preMoney ?? null,
+          roundSize: roundSize ?? null,
+          postMoney: postIn ?? null,
+          valuation: valuation ?? null,
           stakePct: stake ?? null,
         });
         setSaving(false);
       }}
     >
+      <div className="field round-type">
+        <span id="round-type-lab">Type</span>
+        <div className="seg-toggle" role="group" aria-labelledby="round-type-lab">
+          {ROUND_TYPES.map((t) => (
+            <button key={t} type="button" aria-pressed={f.type === t} onClick={() => set({ type: t })}>
+              {ROUND_TYPE_LABEL[t]}
+            </button>
+          ))}
+        </div>
+        <span className="hint">{primary ? "New shares bought from the company." : "Existing shares bought from a shareholder."}</span>
+      </div>
       <div className="grid3">
         <label className="field">
           <span>Fund</span>
@@ -258,22 +317,65 @@ function RoundForm({
           <span>Amount invested (₹ Cr)</span>
           <input className="inp" type="text" inputMode="decimal" placeholder="e.g. 12.5" value={f.amount} onChange={(e) => set({ amount: e.target.value })} required />
         </label>
-        <label className="field">
-          <span>Pre-money valuation (₹ Cr)</span>
-          <input className="inp" type="text" inputMode="decimal" placeholder="optional" value={f.preMoney} onChange={(e) => set({ preMoney: e.target.value })} />
-        </label>
+        {primary ? (
+          <>
+            <label className="field">
+              <span>Pre-money (₹ Cr)</span>
+              <input className="inp" type="text" inputMode="decimal" placeholder="optional" value={f.preMoney} onChange={(e) => set({ preMoney: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>Round size (₹ Cr)</span>
+              <input className="inp" type="text" inputMode="decimal" placeholder="optional" value={f.roundSize} onChange={(e) => set({ roundSize: e.target.value })} />
+            </label>
+            <label className="field">
+              <span>Post-money (₹ Cr)</span>
+              <input
+                className="inp"
+                type="text"
+                inputMode="decimal"
+                placeholder={check.autoPostMoney !== null ? fmtCrNumber(check.autoPostMoney) : "pre-money + round size"}
+                value={f.postMoney}
+                onChange={(e) => set({ postMoney: e.target.value })}
+              />
+              {postAuto && <span className="hint">Filled as pre-money + round size. Type a figure to override.</span>}
+            </label>
+          </>
+        ) : (
+          <label className="field">
+            <span>Valuation (₹ Cr)</span>
+            <input className="inp" type="text" inputMode="decimal" placeholder="price the shares changed hands at" value={f.valuation} onChange={(e) => set({ valuation: e.target.value })} required />
+          </label>
+        )}
         <label className="field">
           <span>Stake bought (%)</span>
           <input className="inp" type="text" inputMode="decimal" placeholder="optional" value={f.stake} onChange={(e) => set({ stake: e.target.value })} />
-          {suggestion !== null && String(suggestion) !== f.stake && (
-            <button className="linkbtn" type="button" onClick={() => set({ stake: String(suggestion) })}>
-              Use {suggestion}% (amount ÷ post-money)
-            </button>
+          {check.impliedStake !== null && (
+            <span className="hint implied-stake">
+              Implied {check.impliedStake}% (amount ÷ {primary ? "post-money" : "valuation"})
+              {String(check.impliedStake) !== f.stake && (
+                <>
+                  {" "}
+                  <button className="linkbtn" type="button" onClick={() => set({ stake: String(check.impliedStake) })}>
+                    Use it
+                  </button>
+                </>
+              )}
+            </span>
           )}
         </label>
       </div>
+      {check.warnings.map((w) => (
+        <p key={w} className="hint warn" role="status">
+          {w}
+        </p>
+      ))}
+      {parsed && check.problems.map((p) => (
+        <p key={p} className="hint err">
+          {p}
+        </p>
+      ))}
       {!f.fund && <p className="hint">Choose the fund: Hedgehogs, Sambhav or Other.</p>}
-      {(amount === undefined || preMoney === undefined) && <p className="hint err">Enter amounts in ₹ Cr, like 12.5 or 1,250.</p>}
+      {figs.includes(undefined) && <p className="hint err">Enter amounts in ₹ Cr, like 12.5 or 1,250.</p>}
       {stake === undefined && <p className="hint err">Enter the stake as a percentage between 0 and 100.</p>}
       <div className="foot">
         <button className="btn-ghost sm" type="button" onClick={onCancel}>

@@ -1,8 +1,10 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { dateToISO } from "@/lib/domain/dates";
-import type { CompanyDetail, FileItem, HistoryItem } from "@/lib/domain/types";
-import { asFund, fileItemSelect, getRow, num, toFileItem } from "@/lib/server/company";
+import type { CompanyDetail, FileItem, HistoryItem, RoundItem } from "@/lib/domain/types";
+import type { ExportRound } from "@/lib/excel/export";
+import type { InvestmentRound } from "@/generated/prisma/client";
+import { asFund, asRoundType, fileItemSelect, getRow, num, toFileItem } from "@/lib/server/company";
 
 // The company file's loaders (the actions in src/actions check the role and the input, then call these).
 
@@ -64,16 +66,7 @@ export async function loadCompanyDetail(cid: string): Promise<CompanyDetail> {
           sourceFileName: job.sourceFile?.originalName ?? null,
         }
       : null,
-    rounds: rounds.map((r) => ({
-      id: r.id,
-      date: dateToISO(r.date) ?? "",
-      round: r.round,
-      instrument: r.instrument,
-      amount: Number(r.amount),
-      preMoney: num(r.preMoney),
-      stakePct: num(r.stakePct),
-      fund: asFund(r.fund),
-    })),
+    rounds: rounds.map(toRoundItem),
     contacts: contacts.map((x) => ({
       id: x.id,
       name: x.name,
@@ -83,6 +76,34 @@ export async function loadCompanyDetail(cid: string): Promise<CompanyDetail> {
       isPrimary: x.isPrimary,
     })),
   };
+}
+
+export function toRoundItem(r: InvestmentRound): RoundItem {
+  return {
+    id: r.id,
+    date: dateToISO(r.date) ?? "",
+    round: r.round,
+    instrument: r.instrument as RoundItem["instrument"],
+    amount: Number(r.amount),
+    preMoney: num(r.preMoney),
+    stakePct: num(r.stakePct),
+    fund: asFund(r.fund),
+    type: asRoundType(r.type),
+    typeChecked: r.typeChecked,
+    postMoney: num(r.postMoney),
+    roundSize: num(r.roundSize),
+    valuation: num(r.valuation),
+  };
+}
+
+/** Every round of an Invested company, for the Excel Rounds sheet (SPEC §15.1). */
+export async function loadExportRounds(): Promise<ExportRound[]> {
+  const rows = await db.investmentRound.findMany({
+    where: { company: { status: "INVESTED" } },
+    include: { company: { select: { name: true } } },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+  });
+  return rows.map((r) => ({ ...toRoundItem(r), company: r.company.name }));
 }
 
 /** A company's files only, newest first. */

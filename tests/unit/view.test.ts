@@ -18,6 +18,7 @@ describe("per-tab filters and sorts", () => {
   });
 });
 import { checkLink } from "@/lib/domain/onedrive";
+import { holdingOf } from "@/lib/domain/portfolio";
 
 const row = (p: Partial<CompanyRow>): CompanyRow => ({
   id: p.name ?? "x",
@@ -189,12 +190,11 @@ describe("the AI view: a filter, never a sort; and the highlights filter (SPEC ย
   });
 });
 describe("one fund's view of the Invested tab (SPEC ยง15.1, 2026-12-02)", () => {
-  const h = (hedgehogs: number, sambhav: number) => ({
-    invested: hedgehogs + sambhav,
-    byFund: { Hedgehogs: hedgehogs, Sambhav: sambhav, Other: 0, unset: 0 },
-    rounds: 2,
-    firstDate: "2025-04-01",
-  });
+  const h = (hedgehogs: number, sambhav: number) =>
+    holdingOf([
+      ...(hedgehogs ? [{ date: "2025-04-01", amount: hedgehogs, fund: "Hedgehogs" as const }] : []),
+      ...(sambhav ? [{ date: "2025-04-01", amount: sambhav, fund: "Sambhav" as const, type: "SECONDARY" as const, typeChecked: true }] : []),
+    ]);
   const inv = [
     row({ name: "W", status: "INVESTED", holding: h(37, 38) }),
     row({ name: "K", status: "INVESTED", holding: h(15, 54) }),

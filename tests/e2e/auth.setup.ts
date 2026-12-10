@@ -48,6 +48,17 @@ async function resetTestDb() {
     [power, user],
   );
   await db.query(`update "Company" set "directInvested" = true where id = 'e2e-mokobara'`);
+  // Rounds (SPEC §15.1): a made-up portfolio company with a round entered before types existed (type not confirmed).
+  await db.query(
+    `insert into "Company"(id, name, status, stage, "directInvested", "createdById", "updatedAt")
+     values ('e2e-orrin', 'Orrin Looms', 'INVESTED', 'NOT_ASSIGNED', true, $1, now())`,
+    [user],
+  );
+  await db.query(
+    `insert into "InvestmentRound"(id, "companyId", date, round, fund, amount, "preMoney", "createdById")
+     values ('e2e-orrin-r1', 'e2e-orrin', '2023-08-01', 'Seed', 'Hedgehogs', 3, 27, $1)`,
+    [user],
+  );
   // A news item with a short link code (SPEC §15.10), pointing at a local page so the redirect can be followed offline.
   await db.query(
     `insert into "NewsItem"(id, "companyId", source, url, title, verdict, code) values ('e2e-news', 'e2e-mokobara', 'NEWS', 'http://127.0.0.1:3100/robots.txt', 'Test', 'MATERIAL', 'E2eTst1')`,
