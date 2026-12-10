@@ -6,7 +6,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { checkCode, requestCode } from "@/lib/auth/otp";
 import { endSession, startSession } from "@/lib/auth/session";
-import { codeZ, emailZ, LOGIN_MESSAGES } from "@/lib/domain/login";
+import { codeZ, emailZ, LOGIN_MESSAGES, safeNext } from "@/lib/domain/login";
 
 export type LoginStep = { ok: boolean; message: string };
 
@@ -25,15 +25,15 @@ export async function sendCode(emailIn: string): Promise<LoginStep> {
   return { ok: r === "SENT", message: LOGIN_MESSAGES[r] };
 }
 
-/** Step 2: check the code; on success, start the 10-day session and go to the dashboard. */
-export async function signIn(emailIn: string, codeIn: string): Promise<LoginStep> {
+/** Step 2: check the code; on success, start the 10-day session and go on (the dashboard, or a news short link). */
+export async function signIn(emailIn: string, codeIn: string, nextIn?: unknown): Promise<LoginStep> {
   const email = emailZ.safeParse(emailIn);
   const code = codeZ.safeParse(codeIn);
   if (!email.success || !code.success) return { ok: false, message: LOGIN_MESSAGES.WRONG };
   const userId = await checkCode(email.data, code.data);
   if (!userId) return { ok: false, message: LOGIN_MESSAGES.WRONG };
   await startSession(userId);
-  redirect("/");
+  redirect(safeNext(nextIn)); // an allow-list: never another site
 }
 
 /** Sign out: ends this browser's session at once. */

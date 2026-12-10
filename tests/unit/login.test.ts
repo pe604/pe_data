@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canSend,
+  safeNext,
   CODE_GAP_MS,
   codeEmail,
   codeUsable,
@@ -68,5 +69,16 @@ describe("codes", () => {
     expect(touchedEnd(now + 2 * 86_400_000, now)).toBe(now + SESSION_MS); // used after 8 quiet days: back to 10
     expect(touchedEnd(now + SESSION_MS - SESSION_TOUCH_MS, now)).toBe(now + SESSION_MS); // exactly 10 minutes: moved
     expect(touchedEnd(now + SESSION_MS - 60_000, now)).toBeNull(); // moved a minute ago: no write
+  });
+});
+
+describe("safeNext (SPEC §15.10)", () => {
+  it("keeps a news short link", () => {
+    expect(safeNext("/n/Ab3x9Kq")).toBe("/n/Ab3x9Kq");
+  });
+  it("sends everything else to the dashboard, never off-site", () => {
+    for (const bad of [undefined, null, 7, ["/n/Ab3x9Kq"], "", "/", "/n/short", "/n/Ab3x9Kq/x", "//evil.example/n/Ab3x9Kq", "https://evil.example", "/\\evil.example", "/n/Ab3x9Kq?x=1", " /n/Ab3x9Kq", "/n/Ab3x9K%"]) {
+      expect(safeNext(bad)).toBe("/");
+    }
   });
 });
