@@ -341,7 +341,20 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
   };
 
   const F: Partial<Record<PlKey, Filled>> = {};
-  F.sales = headlineFill(headline.revenue, revSpecId);
+  const sales = headlineFill(headline.revenue, revSpecId);
+  // Where the headline revenue line (a layout line) has no figure for a period, the standard Revenue from operations
+  // line fills it: a company's months can carry only the standard line (found by the connector check, round 2).
+  const revStd = stdLine("REV_OPS");
+  if (revStd && revStd.id !== headline.revenue?.id) {
+    periods.forEach((p, i) => {
+      const g = sales.cells[i] ? null : lineGot(revStd, p);
+      if (!g) return;
+      sales.cells[i] = { ...g, how: `${revStd.label} (the headline revenue line has no figure for this period)${g.how ? `. ${g.how}` : ""}` };
+      sales.feeds[i] = true;
+      sales.reasons[i] = null;
+    });
+  }
+  F.sales = sales;
   for (const k of ["cogs", "emp", "oexp", "opinc", "oi", "int", "dep", "pbt", "tax", "pat", "oci", "tci"] as const) F[k] = fill(sourcesOf(k));
   // A period's files can name a row two ways (a statement's employee benefit expense, an MIS's direct and indirect
   // employee cost), and a line's shown figure can come from either. For each period the rows take the first choice of
