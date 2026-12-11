@@ -18,7 +18,7 @@ import type {
  * summary, comments and history in Files). "mis" and "meetings" are kept as aliases for links into those sections.
  * `normaliseTab` maps a tab to the equivalent one for the company's status.
  */
-export type DrawerTab = "summary" | "read" | "materials" | "comments" | "history" | "overview" | "numbers" | "mis" | "updates" | "meetings" | "files";
+export type DrawerTab = "summary" | "read" | "materials" | "comments" | "history" | "overview" | "numbers" | "analyse" | "mis" | "updates" | "meetings" | "files";
 
 export function normaliseTab(tab: DrawerTab, invested: boolean): DrawerTab {
   if (invested) {
@@ -29,7 +29,7 @@ export function normaliseTab(tab: DrawerTab, invested: boolean): DrawerTab {
     return tab;
   }
   if (tab === "files") return "materials";
-  if (tab === "overview" || tab === "numbers" || tab === "mis" || tab === "updates" || tab === "meetings") return "summary";
+  if (tab === "overview" || tab === "numbers" || tab === "analyse" || tab === "mis" || tab === "updates" || tab === "meetings") return "summary";
   return tab;
 }
 

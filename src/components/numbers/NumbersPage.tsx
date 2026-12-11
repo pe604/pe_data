@@ -43,6 +43,7 @@ import { MisSection } from "../drawer/MisSection";
 import { useStore } from "../store";
 import { KeyFigures, NumbersCharts } from "./Charts";
 import { Compare } from "./Compare";
+import { MoneyFlow } from "./MoneyFlow";
 
 /** The view's state, kept in the address (SPEC §15.17) so a link opens the same view. `tab` is the section to open at. */
 export interface NumbersState {
@@ -257,7 +258,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     if (t === "bs" && bsSetting) return periods.length > 0; // likewise, with a note (balanceSheetNote) when no column ties
     if (t === "pnl" || t === "bs" || t === "ratios" || t === "ops") return tables[t].length > 0;
     if (t === "issues") return (d?.openIssues ?? 0) > 0;
-    if (t === "compare") return periods.length > 0;
+    if (t === "compare" || t === "flow") return periods.length > 0;
     return true;
   });
 
@@ -396,6 +397,16 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
               <KeyFigures lines={figLines} periods={shown} grain={grain} kpis={kpis} headline={headlines ?? undefined} years={years} />
             )}
           </section>
+
+          {periods.length > 0 && (
+            <section id="np-flow" className="np-sec" aria-labelledby="np-flow-h">
+              <h3 id="np-flow-h" className="np-h">
+                {TAB_LABELS.flow}
+                <span className="np-h-sub">revenue to EBITDA, checked against the EBITDA line</span>
+              </h3>
+              <MoneyFlow company={d.company} ownMap={entity === "" ? d.flowMap : null} lines={lines} spec={entity === "" ? d.pnlSpec : null} headline={headlines} grain={grain} shown={shown} />
+            </section>
+          )}
 
           {(["pnl", "bs", "cf", "ratios", "ops"] as const).map((t) =>
             t === "bs" && bsSetting ? (

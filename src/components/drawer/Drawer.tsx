@@ -25,6 +25,7 @@ import { CompanyMeetings } from "../portfolio/MeetingsView";
 import { MaterialsTab } from "./MaterialsTab";
 import { SummaryTab } from "./SummaryTab";
 import { ReadTab } from "./ReadTab";
+import { AnalyseTab } from "../analyse/AnalyseTab";
 import { ThemePopover, themeLabel } from "../thesis/ThemePicker";
 
 type Props = { openId: string | null; tab: DrawerTab; setTab: (t: DrawerTab) => void; onClose: () => void };
@@ -193,6 +194,7 @@ function DrawerBody({
     ? [
         ["overview", "Overview", null],
         ["numbers", "Numbers", null],
+        ["analyse", "Analyse", null],
         ["updates", "Updates", c.updateCount || null],
         ["files", "Files", detail?.files.length ?? c.fileCount],
       ]
@@ -335,6 +337,8 @@ function DrawerBody({
               Open numbers
             </button>
           </div>
+        ) : current === "analyse" ? (
+          <AnalyseTab companyId={c.id} />
         ) : current === "files" ? (
           <>
             <MaterialsTab detail={detail} reload={reload} />

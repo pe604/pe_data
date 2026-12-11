@@ -1,0 +1,320 @@
+import { describe, expect, it } from "vitest";
+import { buildFlow, comparePeriod, flowGraph, flowHeadline, insights, makeResolver, tieText, tieTolerance, workedTolerance } from "@/lib/domain/moneyFlow";
+import { flowMapFor, normName, parseFlowMap, STANDARD_MAP, type FlowMap } from "@/lib/domain/moneyFlowMaps";
+import type { StatementLine } from "@/lib/domain/statements";
+import type { PnlSpec } from "@/lib/domain/pnlSpec";
+
+// Made-up company and figures (never a real one).
+let n = 0;
+const pl = (label: string, values: Record<string, number>, o: Partial<StatementLine> = {}): StatementLine => ({
+  id: `l${++n}`,
+  section: "P&L",
+  label,
+  unit: "INR_CR",
+  unitLabel: null,
+  kind: "FLOW",
+  std: null,
+  entity: "",
+  sortOrder: n,
+  values,
+  ...o,
+});
+
+const MAP: FlowMap = {
+  model: "manufacturer",
+  revenue: ["Net sales"],
+  splits: [{ kind: "line", label: "Revenue by line", parts: [{ name: "Widgets", lines: ["Widgets"] }], rest: "Others" }],
+  steps: [
+    { block: "Materials", after: "Gross profit", role: "variable", parts: [{ name: "Materials", lines: ["Materials used"] }] },
+    {
+      block: "Overheads",
+      after: "EBITDA",
+      role: "fixed",
+      parts: [
+        { name: "People", lines: ["Staff"] },
+        { name: "Staff and other, not split", lines: ["Total opex"], onlyWithout: ["Staff"] },
+        { name: "Other, worked out", restOf: "Overheads total" },
+      ],
+    },
+  ],
+  ebitda: "EBITDA",
+  ebitdaLabel: "EBITDA (MIS)",
+  below: ["Other income"],
+};
+
+const company = () => [
+  pl("Net sales", { "FY27-Q1": 100, "FY27-Q2": 120 }),
+  pl("Widgets", { "FY27-Q1": 70, "FY27-Q2": 80 }),
+  pl("Materials used", { "FY27-Q1": 60, "FY27-Q2": 66 }),
+  pl("Staff", { "FY27-Q2": 20 }),
+  pl("Total opex", { "FY27-Q1": 30 }),
+  pl("Overheads total", { "FY27-Q1": 30, "FY27-Q2": 34 }),
+  pl("EBITDA", { "FY27-Q1": 10, "FY27-Q2": 20 }, { std: "EBITDA" }),
+  pl("Other income", { "FY27-Q1": 5, "FY27-Q2": 5 }, { std: "OTHER_INC" }),
+  pl("Widgets", { "FY27-Q1": 99 }, { section: "Key metrics", unit: "NUM" }),
+];
+
+describe("money flow", () => {
+  it("names match without case, spaces or punctuation", () => {
+    expect(normName("Other expenses (direct  indirect, quarterly)")).toBe(normName("Other expenses (direct + indirect, quarterly)"));
+    expect(normName("A/ B parts")).toBe(normName("A/B parts"));
+    expect(flowMapFor(null).map).toBe(STANDARD_MAP);
+    const own: FlowMap = { ...STANDARD_MAP, ebitdaLabel: "EBITDA (MIS)" };
+    expect(flowMapFor(own)).toEqual({ map: own, standard: false });
+  });
+
+  it("reads a stored map: none, one that reads, and one that doesn't", () => {
+    expect(parseFlowMap(null)).toBeNull();
+    const own: FlowMap = { ...STANDARD_MAP, steps: [{ block: "Costs", after: "EBITDA", role: "fixed", parts: [{ name: "Other, worked out", gap: true, orElse: { name: "Other", lines: ["Other costs"] } }] }] };
+    expect(parseFlowMap(JSON.stringify(own))).toEqual(own);
+    expect(parseFlowMap("{not json")).toBe("unreadable");
+    expect(parseFlowMap(JSON.stringify({ ...own, steps: [] }))).toBe("unreadable");
+  });
+
+  it("rebuilds EBITDA from the lines and ties it; other income stays out", () => {
+    const get = makeResolver(company(), null);
+    const f = buildFlow(MAP, get, "FY27-Q2");
+    expect(f).not.toBeNull();
+    if (!f) return;
+    expect(f.revenue).toBe(120);
+    expect(f.steps.map((s) => s.total)).toEqual([66, 34]);
+    expect(f.steps[1]?.parts.map((p) => [p.name, p.value])).toEqual([
+      ["People", 20],
+      ["Other, worked out", 14],
+    ]);
+    expect(f.ebitda).toBe(20);
+    expect(f.tie.status).toBe("ok");
+    expect(f.split?.parts).toEqual([
+      { name: "Widgets", value: 80 },
+      { name: "Others", value: 40 },
+    ]);
+  });
+
+  it("uses the unsplit line only where the split is missing, and prefers the P&L money line", () => {
+    const f = buildFlow(MAP, makeResolver(company(), null), "FY27-Q1");
+    expect(f?.steps[1]?.parts.map((p) => p.name)).toEqual(["Staff and other, not split", "Other, worked out"]);
+    expect(f?.split?.parts[0]).toEqual({ name: "Widgets", value: 70 });
+    expect(f?.tie.status).toBe("ok");
+  });
+
+  it("shows a data issue, still drawing the flow, when the lines miss EBITDA", () => {
+    const lines = company().map((l) => (l.label === "EBITDA" ? { ...l, values: { ...l.values, "FY27-Q2": 25 } } : l));
+    const f = buildFlow(MAP, makeResolver(lines, null), "FY27-Q2");
+    expect(f?.tie.status).toBe("issue");
+    expect(f?.tie.miss).toBeCloseTo(-5);
+    expect(f?.issues.some((x) => x.includes("misses EBITDA (MIS)"))).toBe(true);
+    expect(f?.steps).toHaveLength(2);
+  });
+
+  it("a worked-out gap draws the flow to EBITDA but earns no tick beyond the tolerance", () => {
+    const map: FlowMap = { ...MAP, steps: [MAP.steps[0]!, { ...MAP.steps[1]!, parts: [...MAP.steps[1]!.parts, { name: "Stock change, worked out", gap: true }] }] };
+    const lines = company().map((l) => (l.label === "EBITDA" ? { ...l, values: { ...l.values, "FY27-Q2": 25 } } : l));
+    const f = buildFlow(map, makeResolver(lines, null), "FY27-Q2");
+    expect(f?.ebitda).toBeCloseTo(25);
+    expect(f?.tie.worked).toBeCloseTo(-5);
+    expect(f?.tie.status).toBe("issue");
+    const small = company().map((l) => (l.label === "EBITDA" ? { ...l, values: { ...l.values, "FY27-Q2": 20.05 } } : l));
+    expect(buildFlow(map, makeResolver(small, null), "FY27-Q2")?.tie.status).toBe("ok");
+  });
+
+  it("tolerance is ₹0.06 Cr or 0.2% of revenue, whichever is more", () => {
+    expect(tieTolerance(10)).toBe(0.06);
+    expect(tieTolerance(300)).toBeCloseTo(0.6);
+  });
+
+  it("falls back to the standard lines by code", () => {
+    const lines = [
+      pl("Revenue from operations", { "FY27-Q1": 50 }, { std: "REV_OPS" }),
+      pl("Cost of materials consumed", { "FY27-Q1": 30 }, { std: "COGS" }),
+      pl("Employee benefit expense", { "FY27-Q1": 10 }, { std: "EMPLOYEE" }),
+      pl("Other expenses", { "FY27-Q1": 15 }, { std: "OTHER_EXP" }),
+      pl("EBITDA", { "FY27-Q1": -5 }, { std: "EBITDA" }),
+    ];
+    const rev = lines[0];
+    const ebitda = lines[4];
+    const f = buildFlow(STANDARD_MAP, makeResolver(lines, null, rev && ebitda ? { revenue: rev, ebitda } : null), "FY27-Q1");
+    expect(f?.ebitda).toBe(-5);
+    expect(f?.tie.status).toBe("ok");
+    expect(flowHeadline(f!, "Q1 FY27")).toBe("Q1 FY27: ₹50.0 Cr in, ₹5.0 Cr of it lost");
+    // The loss node feeds the costs revenue couldn't cover.
+    const g = flowGraph(f!, new Set());
+    const loss = g.nodes.find((x) => x.kind === "loss");
+    expect(loss?.value).toBeCloseTo(5);
+    expect(g.links.filter((l) => l.source === loss?.name).reduce((a, l) => a + l.value, 0)).toBeCloseTo(5);
+  });
+
+  it("resolves P&L rows the team set before lines, sums included", () => {
+    const a = pl("Product A", { "FY27-Q1": 30 });
+    const b = pl("Product B", { "FY27-Q1": 20 });
+    const spec: PnlSpec = { fileName: "x.xlsx", setAt: "2026-12-01", rows: [{ id: "rev", label: "Total revenue", sum: [{ id: "a", sign: 1 }, { id: "b", sign: 1 }], children: [{ id: "a", label: "A", line: a.id }, { id: "b", label: "B", line: b.id }] }] };
+    expect(makeResolver([a, b], spec)("Total revenue")?.("FY27-Q1")).toBe(50);
+  });
+
+  it("opens a block into its parts, nets a part below zero, and compares seasonal quarters with last year", () => {
+    const f = buildFlow(MAP, makeResolver(company(), null), "FY27-Q2")!;
+    const g = flowGraph(f, new Set(["s1", "rev"]));
+    expect(g.nodes.filter((x) => x.kind === "part").map((x) => x.name)).toEqual(["People", "Other, worked out"]);
+    expect(g.nodes.filter((x) => x.kind === "split")).toHaveLength(2);
+    expect(comparePeriod(["FY26-Q2", "FY27-Q1", "FY27-Q2"], "FY27-Q2", "d2c_brand")).toBe("FY26-Q2");
+    expect(comparePeriod(["FY26-Q2", "FY27-Q1", "FY27-Q2"], "FY27-Q2", "manufacturer")).toBe("FY27-Q1");
+  });
+
+  it("reads what moved, at most five, EBITDA reminder included", () => {
+    const get = makeResolver(company(), null);
+    const a = buildFlow(MAP, get, "FY27-Q1")!;
+    const b = buildFlow(MAP, get, "FY27-Q2")!;
+    const r = insights(a, b, { a: "Q1 FY27", b: "Q2 FY27" }, "Acme");
+    expect(r.length).toBeLessThanOrEqual(5);
+    expect(r.map((x) => x.c)).toContain("variable");
+    expect(r.find((x) => x.c === "margin_pct")?.t).toMatch(/^Net effect: EBITDA margin improved 6.7 pts/);
+    expect(r[r.length - 1]?.c).toBe("ebitda");
+  });
+
+  it("a worked-out line closing a small gap is amber; whole-crore sources say so", () => {
+    const map: FlowMap = { ...MAP, steps: [MAP.steps[0]!, { ...MAP.steps[1]!, parts: [{ name: "People", lines: ["Staff"] }, { name: "Stock change, worked out", gap: true }] }] };
+    // Q2: 120 − 66 − 20 = 34 against an EBITDA of 33: a ₹1 Cr gap on whole-crore figures, within ₹1.2 Cr (1% of revenue)
+    const lines = company().map((l) => (l.label === "EBITDA" ? { ...l, values: { ...l.values, "FY27-Q2": 33 } } : l));
+    const f = buildFlow(map, makeResolver(lines, null), "FY27-Q2")!;
+    expect(f.tie.status).toBe("worked");
+    expect(f.tie.rounded).toBe(true);
+    expect(tieText(f.tie, "EBITDA (MIS)")).toBe("Ties to EBITDA (MIS), ₹33.00 Cr, with a ₹1.00 Cr worked-out line; source figures rounded to whole crores.");
+    expect(f.issues).toEqual([]);
+    expect(workedTolerance(10)).toBe(0.5);
+    // Beyond the amber band: coral, the amount stated
+    const far = company().map((l) => (l.label === "EBITDA" ? { ...l, values: { ...l.values, "FY27-Q2": 30 } } : l));
+    const g = buildFlow(map, makeResolver(far, null), "FY27-Q2")!;
+    expect(g.tie.status).toBe("issue");
+    expect(g.issues.join()).toContain(
+      "miss EBITDA (MIS) by ₹4.00 Cr, carried as \"Stock change, worked out\". That is more than the ₹1.20 Cr a worked-out line may close (the larger of ₹0.50 Cr or 1% of revenue), so it stays a data issue; source figures rounded to whole crores",
+    );
+  });
+
+  it("a year is the sum of its four quarters for every line, else the year's own figures with a note", () => {
+    const q = (a: number[]) => Object.fromEntries(a.map((v, i) => [`FY26-Q${i + 1}`, v]));
+    const lines = [
+      pl("Net sales", { ...q([10, 10, 10, 10]), FY26: 50 }),
+      pl("Materials used", { ...q([6, 6, 6, 6]), FY26: 25 }),
+      pl("Staff", { ...q([2, 2, 2, 2]), FY26: 8 }),
+      pl("Overheads total", { ...q([2, 2, 2, 2]), FY26: 8 }),
+      pl("EBITDA", { ...q([2, 2, 2, 2]), FY26: 17 }, { std: "EBITDA" }),
+    ];
+    const f = buildFlow(MAP, makeResolver(lines, null), "FY26")!;
+    expect(f.basis).toBe("quarters");
+    expect(f.revenue).toBe(40);
+    expect(f.tie.status).toBe("ok");
+    const own = lines.map((l) => (l.label === "Net sales" ? { ...l, values: { "FY26-Q1": 10, FY26: 50 } } : l));
+    const g = buildFlow(MAP, makeResolver(own, null), "FY26")!;
+    expect(g.basis).toBe("year");
+    expect(g.notes[0]).toBe("FY26 isn't four quarters in PE Desk, so it uses the year's own figures");
+    expect(f.notes[0]).toBe("FY26 is the sum of its four quarters");
+  });
+
+  it("names: line: skips the P&L rows, Parent › Label picks a row under a parent or a line in a section, same-label lines fill each other", () => {
+    const india = pl("Performance Marketing", { "FY27-Q1": 9 });
+    const old = pl("Performance Marketing", { "FY25-Q1": 5 }, { section: "Financials" });
+    const cat = pl("Skincare", { "FY27-Q1": 45 }, { section: "Revenue by category" });
+    const mix = pl("Skincare", { "FY27-Q1": 13 }, { section: "Category Mix" });
+    const a = pl("Platform people", { "FY27-Q1": 26 });
+    const b = pl("AMC people", { "FY27-Q1": 4 });
+    const spec: PnlSpec = {
+      fileName: "x.xlsx",
+      setAt: "2026-12-01",
+      rows: [
+        { id: "pm", label: "Performance marketing", sum: [{ id: "pmi", sign: 1 }, { id: "pmu", sign: 1 }], children: [{ id: "pmi", label: "India", line: india.id }, { id: "pmu", label: "UAE", line: india.id }] },
+        { id: "plat", label: "Platform EBITDA", children: [{ id: "cp", label: "People", line: a.id }] },
+        { id: "amc", label: "AMC EBITDA", children: [{ id: "ap", label: "People", line: b.id }] },
+      ],
+    };
+    const get = makeResolver([india, old, cat, mix, a, b], spec);
+    expect(get("Performance marketing")?.("FY27-Q1")).toBe(18);
+    expect(get("line:Performance Marketing")?.("FY27-Q1")).toBe(9);
+    expect(get("line:Performance Marketing")?.("FY25-Q1")).toBe(5);
+    expect(get("Revenue by category › Skincare")?.("FY27-Q1")).toBe(45);
+    expect(get("AMC EBITDA › People")?.("FY27-Q1")).toBe(4);
+    expect(get("Platform EBITDA › People")?.("FY27-Q1")).toBe(26);
+  });
+
+  it("a part falls back to another way of working it out, and a difference is worked out", () => {
+    const map: FlowMap = {
+      ...MAP,
+      steps: [
+        { block: "Owner share", after: "Gross margin", role: "revenue_share", parts: [{ name: "Owner share, worked out", diff: ["Net sales", "GM"] }] },
+        { block: "Brand", after: "EBITDA", role: "acquisition", parts: [{ name: "Brand content", lines: ["Content"], orElse: { name: "Brand, not split", lines: ["Brand Expenses"] } }] },
+      ],
+    };
+    const lines = [pl("Net sales", { "FY27-Q1": 100 }), pl("GM", { "FY27-Q1": 30 }), pl("Brand Expenses", { "FY27-Q1": 5 }), pl("Content", {}), pl("EBITDA", { "FY27-Q1": 25 }, { std: "EBITDA" })];
+    const f = buildFlow(map, makeResolver(lines, null), "FY27-Q1")!;
+    expect(f.steps.map((s) => s.parts.map((p) => [p.name, p.value, p.worked]))).toEqual([[["Owner share, worked out", 70, true]], [["Brand, not split", 5, false]]]);
+    expect(f.tie.status).toBe("ok");
+  });
+
+  it("a period the map says has no EBITDA line is unchecked, not an issue; a revenue of 0 draws nothing", () => {
+    const lines = company().map((l) => (l.label === "EBITDA" ? { ...l, values: {} } : l));
+    const f = buildFlow({ ...MAP, noEbitdaLine: "No EBITDA line before Apr 2026" }, makeResolver(lines, null), "FY27-Q2")!;
+    expect(f.tie.status).toBe("unchecked");
+    expect(f.issues).toEqual([]);
+    expect(tieText(f.tie, "EBITDA")).toBe("Not checked: no reported EBITDA for this period. No EBITDA line before Apr 2026.");
+    expect(flowHeadline(f, "Q2 FY27")).toBe("Q2 FY27: ₹120.0 Cr in, ₹20.0 Cr EBITDA");
+    const zero = company().map((l) => (l.label === "Net sales" ? { ...l, values: { "FY27-Q1": 0 } } : l));
+    expect(buildFlow(MAP, makeResolver(zero, null), "FY27-Q1")).toBeNull();
+  });
+
+  it("no reported EBITDA for a period is not checked, grey, and the flow still draws; a map naming a line PE Desk lacks is an issue", () => {
+    const lines = company().map((l) => (l.label === "EBITDA" ? { ...l, values: { "FY27-Q1": 10 } } : l));
+    const f = buildFlow(MAP, makeResolver(lines, null), "FY27-Q2")!;
+    expect(f.tie.status).toBe("unchecked");
+    expect(f.issues).toEqual([]);
+    expect(f.steps.length).toBe(2);
+    expect(tieText(f.tie, "EBITDA (MIS)")).toBe("Not checked: no reported EBITDA for this period.");
+    expect(flowHeadline(f, "Q2 FY27")).toBe("Q2 FY27: ₹120.0 Cr in");
+    const none = company().filter((l) => l.label !== "EBITDA");
+    const g = buildFlow(MAP, makeResolver(none, null), "FY27-Q2")!;
+    expect(g.tie.status).toBe("issue");
+    expect(g.issues.join()).toContain('No line called "EBITDA"');
+  });
+
+  it("a part only on quarters falls back on a year's own figures; a result note's rounded quarter gives way to the months where the map says so", () => {
+    const map: FlowMap = {
+      ...MAP,
+      splits: [],
+      steps: [
+        {
+          block: "Materials",
+          after: "EBITDA",
+          role: "variable",
+          parts: [
+            { name: "Materials", onlyIn: "quarters", diff: ["Net sales", "GP"], orElse: { name: "Materials", lines: ["Materials used"] } },
+            { name: "Stock change", onlyIn: "years", lines: ["Stock"] },
+          ],
+        },
+      ],
+    };
+    const lines = [
+      pl("Net sales", { "FY27-Q1": 100, FY26: 300 }),
+      pl("GP", { "FY27-Q1": 20, FY26: 99 }),
+      pl("Materials used", { "FY27-Q1": 77, FY26: 250 }),
+      pl("Stock", { FY26: 5 }),
+      pl("EBITDA", { "FY27-Q1": 20, FY26: 45 }, { std: "EBITDA" }),
+    ];
+    const q = buildFlow(map, makeResolver(lines, null), "FY27-Q1")!;
+    expect(q.steps[0]!.parts.map((p) => [p.name, p.value])).toEqual([["Materials", 80]]);
+    const y = buildFlow({ ...map, yearsFromQuarters: false }, makeResolver(lines, null), "FY26")!;
+    expect(y.steps[0]!.parts.map((p) => [p.name, p.value])).toEqual([["Materials", 250], ["Stock change", 5]]);
+    expect(y.tie.status).toBe("ok");
+
+    const src = (o: Record<string, string>) => ({ sources: o });
+    const months = [
+      pl("Net sales", { "2026-04": 10.01, "2026-05": 10.02, "2026-06": 10.03, "FY27-Q1": 30.1 }, src({ "FY27-Q1": "RESULT", "2026-04": "MIS", "2026-05": "MIS", "2026-06": "MIS" })),
+      pl("Materials used", { "2026-04": 6, "2026-05": 6, "2026-06": 6, "FY27-Q1": 18 }, src({ "FY27-Q1": "RESULT" })),
+      pl("EBITDA", { "2026-04": 4.01, "2026-05": 4.02, "2026-06": 4.03, "FY27-Q1": 12.1 }, { std: "EBITDA", ...src({ "FY27-Q1": "RESULT" }) }),
+    ];
+    const simple: FlowMap = { ...MAP, splits: [], steps: [MAP.steps[0]!] };
+    const off = buildFlow(simple, makeResolver(months, null), "FY27-Q1")!;
+    expect(off.revenue).toBeCloseTo(30.1);
+    const on = buildFlow({ ...simple, monthsOverResults: true }, makeResolver(months, null, null, { monthsOverResults: true }), "FY27-Q1")!;
+    expect(on.revenue).toBeCloseTo(30.06);
+    expect(on.tie.reported).toBeCloseTo(12.06);
+    expect(on.tie.status).toBe("ok");
+    expect(on.notes.join()).toContain("Q1 FY27 adds up the MIS months");
+  });
+});

@@ -1,0 +1,542 @@
+// Numbers → Money flow (2026-12-11): one period's revenue flowing through each cost block to EBITDA, rebuilt from PE
+// Desk's own lines through the company's map (moneyFlowMaps.ts) and checked against its EBITDA line every period.
+// Other income, interest, depreciation and tax are never in it. Pure: no React, no Prisma. Behaviour follows the
+// handoff prototype (reference/app.js flowData/flow, finance.js insights).
+
+import { figure, periodsFor, type Grain, type StatementLine } from "./statements";
+import { specRows, specValue, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
+import type { Headline } from "./headline";
+import { isQuarterKey, quarterLabel, quarterRange } from "./quarters";
+import { flowMapFor, normName, SEASONAL, STANDARD_MAP, type BusinessModel, type CostRole, type FlowMap, type FlowPartMap } from "./moneyFlowMaps";
+
+export type Getter = (period: string) => number | null;
+
+/**
+ * Finds a name among the company's P&L rows (the team's layout) and then its lines: money lines first, those in a
+ * P&L section first. "line:Label" skips the rows; "Parent › Label" is the row under that parent, else the line in that
+ * section. "std:CODE" is the line with that standard code; "headline:revenue" / "headline:ebitda" the page's own.
+ * Null when nothing has that name.
+ */
+/** The three month keys of a quarter key ("FY26-Q2" → 2025-07, 2025-08, 2025-09). */
+function monthsOf(q: string): string[] {
+  const [y, m] = quarterRange(q).start.split("-").map(Number);
+  return [0, 1, 2].map((i) => {
+    const k = (m ?? 1) - 1 + i;
+    return `${(y ?? 0) + Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, "0")}`;
+  });
+}
+
+/**
+ * One basis per quarter (a map's monthsOverResults): a result note's quarter figure is rounded (₹45.6 Cr) while the
+ * MIS months beside it are exact (₹45.61 Cr). Where a line's quarter came from a result note and the line has all
+ * three months, the months stand. Returns the lines and the quarters where that happened.
+ */
+export function monthsOverResults(lines: readonly StatementLine[]): { lines: StatementLine[]; quarters: Set<string> } {
+  const quarters = new Set<string>();
+  const out = lines.map((l) => {
+    if (l.kind !== "FLOW" || !l.sources) return l;
+    const drop = Object.keys(l.values).filter((k) => isQuarterKey(k) && l.sources?.[k] === "RESULT" && monthsOf(k).every((m) => typeof l.values[m] === "number"));
+    if (drop.length === 0) return l;
+    const values = { ...l.values };
+    const sources = { ...l.sources };
+    for (const k of drop) {
+      delete values[k];
+      delete sources[k];
+      quarters.add(k);
+    }
+    return { ...l, values, sources };
+  });
+  return { lines: out, quarters };
+}
+
+/** Finds a name (see makeResolver); monthsFor: the quarters read from the MIS months instead of a result note. */
+export type Resolver = ((name: string) => Getter | null) & { monthsFor?: ReadonlySet<string> };
+
+export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | null, headline?: Headline | null, opts?: { monthsOverResults?: boolean }): Resolver {
+  const swapped = opts?.monthsOverResults ? monthsOverResults(source) : null;
+  const lines = swapped ? swapped.lines : [...source];
+  const swap = new Map(lines.map((l) => [l.id, l]));
+  const rows = spec ? specRows(spec.rows) : [];
+  const byRow = new Map<string, PnlSpecRow>(rows.map((r) => [r.id, r]));
+  const byLine = new Map(lines.map((l) => [l.id, l]));
+  const parent = new Map<string, PnlSpecRow>();
+  const link = (rs: readonly PnlSpecRow[], up: PnlSpecRow | null) => {
+    for (const r of rs) {
+      if (up) parent.set(r.id, up);
+      link([...(r.children ?? []), ...(r.other ?? [])], r);
+    }
+  };
+  if (spec) link(spec.rows, null);
+  const under = (r: PnlSpecRow, a: string) => {
+    for (let u = parent.get(r.id); u; u = parent.get(u.id)) if (normName(u.label) === a) return true;
+    return false;
+  };
+  const money = rows.filter((r) => !r.ratio);
+  const rank = (l: StatementLine) => (l.unit === "INR_CR" ? 0 : 4) + (normName(l.section) === "pandl" ? 0 : 2) + (l.kind === "RATIO" ? 8 : 0);
+  const sorted = [...lines].sort((a, b) => rank(a) - rank(b) || a.sortOrder - b.sortOrder);
+  const ofLine = (l: StatementLine | undefined): Getter | null => (l ? (p) => figure(l, p)?.value ?? null : null);
+  // Lines sharing a label (an older MIS's section and the current one's): the first, in rank, with a figure.
+  const ofLines = (ls: StatementLine[]): Getter | null => (ls.length ? (p) => ls.reduce<number | null>((v, l) => v ?? figure(l, p)?.value ?? null, null) : null);
+  const ofRow = (r: PnlSpecRow | undefined): Getter | null => (r ? (p) => specValue(r.id, p, byRow, byLine)?.value ?? null : null);
+  const resolve: Resolver = (name) => {
+    if (name.startsWith("std:")) return ofLine(lines.find((l) => l.std === name.slice(4) && l.kind !== "RATIO"));
+    if (name === "headline:revenue") return ofLine(headline?.revenue && (swap.get(headline.revenue.id) ?? headline.revenue));
+    if (name === "headline:ebitda") return ofLine(headline?.ebitda && (swap.get(headline.ebitda.id) ?? headline.ebitda));
+    if (name.startsWith("line:")) {
+      const k = normName(name.slice(5));
+      return ofLines(sorted.filter((l) => normName(l.label) === k));
+    }
+    const q = name.split(" › ");
+    if (q.length === 2) {
+      const a = normName(q[0] ?? "");
+      const k = normName(q[1] ?? "");
+      return ofRow(money.find((r) => normName(r.label) === k && under(r, a))) ?? ofLines(sorted.filter((l) => normName(l.section) === a && normName(l.label) === k));
+    }
+    const k = normName(name);
+    return ofRow(money.find((r) => normName(r.label) === k)) ?? ofLines(sorted.filter((l) => normName(l.label) === k));
+  };
+  if (swapped) resolve.monthsFor = swapped.quarters;
+  return resolve;
+}
+
+export interface FlowPart {
+  name: string;
+  value: number;
+  /** Worked out (a rest, a difference or a gap), not a line's own figure */
+  worked: boolean;
+}
+export interface FlowStep {
+  block: string;
+  after: string;
+  role: CostRole;
+  parts: FlowPart[];
+  total: number;
+  /** What is left after this block */
+  sub: number;
+}
+export interface FlowSplit {
+  kind: "category" | "line" | "mix";
+  label: string;
+  parts: { name: string; value: number }[];
+}
+/**
+ * ok: the lines alone tie. worked: a worked-out line closes a small gap (amber). unchecked: the map says the period has
+ * no EBITDA line to check against. issue: anything else (coral).
+ */
+export type TieStatus = "ok" | "worked" | "unchecked" | "issue";
+export interface Tie {
+  status: TieStatus;
+  /** The EBITDA line's own figure, null when it has none for the period */
+  reported: number | null;
+  /** The flow's EBITDA less the EBITDA line's, before any gap worked out by the map */
+  miss: number;
+  /** How far the flow may miss for a tick */
+  tolerance: number;
+  /** A gap the map works out to EBITDA ("Stock change and other, worked out"), 0 without one */
+  worked: number;
+  workedName: string | null;
+  /** Every source figure of the period is a whole crore, so a small miss is rounding */
+  rounded: boolean;
+  /** No reported EBITDA by design (the map's noEbitdaLine): EBITDA is the flow's own, and the headline may say so */
+  byDesign: boolean;
+  /** Why an unchecked period has nothing to check against */
+  note: string | null;
+}
+export interface Flow {
+  period: string;
+  /** A year: the sum of its four quarters, or the year's own figures (where the quarters aren't all there) */
+  basis: "period" | "quarters" | "year";
+  revenue: number;
+  split: FlowSplit | null;
+  steps: FlowStep[];
+  /** The flow's EBITDA (with any worked-out gap) */
+  ebitda: number;
+  tie: Tie;
+  /** What the map could not find or fill this period (a data issue, never a blank page) */
+  issues: string[];
+  /** Context, not a problem ("FY24 isn't four quarters in PE Desk, …") */
+  notes: string[];
+}
+
+/** The tie tolerance: ₹0.06 Cr, or 0.2% of revenue where that is more. */
+export const tieTolerance = (revenue: number) => Math.max(0.06, Math.abs(revenue) * 0.002);
+/** How far a worked-out line may close the gap and still tie (amber): ₹0.5 Cr, or 1% of revenue where that is more. */
+export const workedTolerance = (revenue: number) => Math.max(0.5, Math.abs(revenue) * 0.01);
+const SPECK = 0.004;
+/** A part's name and its fallbacks' names. */
+const namesOf = (x: FlowPartMap): string[] => [x.name, ...(x.orElse ? namesOf(x.orElse) : [])];
+const quartersOf = (fy: string) => [1, 2, 3, 4].map((q) => `${fy}-Q${q}`);
+
+/** The flow for one period, or null when the period has no revenue. */
+export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | null {
+  const issues: string[] = [];
+  const missing = new Set<string>();
+  const seen: number[] = [];
+  // A year from its four quarters, every line on the one basis, where revenue and EBITDA have all four.
+  const yearly = /^FY\d{2}$/.test(period);
+  const all4 = (n: string) => {
+    const g = get(n);
+    return !!g && quartersOf(period).every((q) => g(q) !== null);
+  };
+  const fromQuarters = yearly && map.yearsFromQuarters !== false && map.revenue.every(all4) && all4(map.ebitda);
+  const basis: Flow["basis"] = !yearly ? "period" : fromQuarters ? "quarters" : "year";
+  const at = (g: Getter): number | null => {
+    if (!fromQuarters) return g(period);
+    const xs = quartersOf(period).map(g);
+    return xs.some((x) => x === null) ? null : xs.reduce<number>((a, x) => a + (x ?? 0), 0);
+  };
+  const val = (name: string): number | null => {
+    const g = get(name);
+    if (!g) {
+      missing.add(name);
+      return null;
+    }
+    const v = at(g);
+    if (v !== null) seen.push(v);
+    return v;
+  };
+  const revParts = map.revenue.map(val);
+  if (revParts.every((v) => v === null)) return null;
+  if (revParts.some((v) => v === null)) issues.push(`Revenue is missing ${map.revenue.filter((_, i) => revParts[i] === null).join(", ")}`);
+  const revenue = revParts.reduce<number>((s, v) => s + (v ?? 0), 0);
+  if (Math.abs(revenue) < SPECK) return null; // a revenue of 0 is no period to draw
+  const tol = tieTolerance(revenue);
+  const notes: string[] = [];
+  if (basis === "quarters") notes.push(`${period} is the sum of its four quarters`);
+  if (basis === "period" && get.monthsFor?.has(period)) notes.push(`${quarterLabel(period)} adds up the MIS months; Profit & loss shows the result note's rounded quarter`);
+  if (basis === "year" && map.yearsFromQuarters !== false) notes.push(`${period} isn't four quarters in PE Desk, so it uses the year's own figures`);
+
+  // Revenue split: the first way whose parts all have a figure and add up to revenue (or leave a rest it names).
+  let split: FlowSplit | null = null;
+  for (const s of map.splits) {
+    const vs = s.parts.map((p) => {
+      const xs = p.lines.map(val);
+      return xs.some((x) => x === null) ? null : xs.reduce<number>((a, x) => a + (x ?? 0), 0);
+    });
+    if (vs.some((v) => v === null)) continue;
+    const parts = s.parts.map((p, i) => ({ name: p.name, value: vs[i] ?? 0 }));
+    const rest = revenue - parts.reduce((a, p) => a + p.value, 0);
+    if (rest < -tol || (!s.rest && Math.abs(rest) > tol)) continue;
+    if (s.rest && rest > tol) parts.push({ name: s.rest, value: rest });
+    split = { kind: s.kind, label: s.label, parts: parts.filter((p) => Math.abs(p.value) > SPECK) };
+    break;
+  }
+
+  const has = (names: readonly string[]) => names.some((n) => val(n) !== null);
+  const total = (t: string | string[]) => {
+    const [first, ...less] = (Array.isArray(t) ? t : [t]).map(val);
+    return first === null || first === undefined || less.some((x) => x === null) ? null : first - less.reduce<number>((a, x) => a + (x ?? 0), 0);
+  };
+  let gapAt: { step: number; name: string } | null = null;
+  const steps: FlowStep[] = [];
+  map.steps.forEach((s, si) => {
+    const parts: FlowPart[] = [];
+    const names = (upTo: number) => new Set(s.parts.slice(0, upTo).flatMap(namesOf));
+    // A part's figure, its fallback's where it can't be worked out; a rest waits for the parts before it.
+    const evaluate = (p: FlowPartMap, idx: number, late: boolean): FlowPart | "late" | null => {
+      const fallback = () => (p.orElse ? evaluate(p.orElse, idx, late) : null);
+      if (p.onlyIn && (p.onlyIn === "years") !== (basis === "year")) return fallback();
+      if (p.restOf !== undefined) {
+        if (!late) return "late";
+        const t = total(p.restOf);
+        if (t === null) return fallback();
+        const before = names(idx);
+        return { name: p.name, value: t - parts.filter((x) => before.has(x.name)).reduce((a, x) => a + x.value, 0), worked: true };
+      }
+      if (p.diff) {
+        const v = total(p.diff);
+        return v === null ? fallback() : { name: p.name, value: v, worked: true };
+      }
+      const xs = (p.lines ?? []).map(val);
+      const present = xs.filter((x): x is number => x !== null);
+      if (present.length < xs.length && p.orElse) return fallback();
+      if (!present.length) return null;
+      if (present.length < xs.length) issues.push(`${p.name}: part of it has no figure`);
+      return { name: p.name, value: present.reduce((a, x) => a + x, 0), worked: false };
+    };
+    const late: [FlowPartMap, number][] = [];
+    s.parts.forEach((p, idx) => {
+      if (p.gap) {
+        gapAt = { step: si, name: p.name };
+        return;
+      }
+      if (p.onlyWithout && has(p.onlyWithout)) return;
+      if (p.onlyIn && !p.orElse && (p.onlyIn === "years") !== (basis === "year")) return;
+      const r = evaluate(p, idx, false);
+      if (r === "late") late.push([p, idx]);
+      else if (r) parts.push(r);
+    });
+    for (const [p, idx] of late) {
+      const r = evaluate(p, idx, true);
+      if (r && r !== "late") parts.push(r);
+      else if (!r) issues.push(`${p.name}: its total has no figure`);
+    }
+    steps.push({ block: s.block, after: s.after, role: s.role, parts, total: parts.reduce((a, x) => a + x.value, 0), sub: 0 });
+  });
+
+  const before = revenue - steps.reduce((a, s) => a + s.total, 0);
+  const reported = val(map.ebitda);
+  const miss = reported === null ? 0 : before - reported;
+  let worked = 0;
+  const gap = gapAt as { step: number; name: string } | null;
+  if (gap && reported !== null && Math.abs(miss) > SPECK) {
+    const st = steps[gap.step];
+    if (st) {
+      st.parts.push({ name: gap.name, value: miss, worked: true });
+      st.total += miss;
+      worked = miss;
+    }
+  }
+  let run = revenue;
+  for (const s of steps) {
+    run -= s.total;
+    s.sub = run;
+  }
+  const kept = steps.filter((s) => s.parts.length > 0);
+  // The last block's subtotal is EBITDA whatever blocks are empty this period.
+  if (kept.length && map.steps.length) {
+    const last = kept[kept.length - 1];
+    const lastMap = map.steps[map.steps.length - 1];
+    if (last && lastMap) last.after = lastMap.after;
+  }
+  const rounded = seen.length > 0 && seen.every((v) => Math.abs(v - Math.round(v)) < 1e-6);
+  // No reported EBITDA for the period (the line exists, or the MIS has none) is not a data issue: the flow draws,
+  // with a grey "not checked" note. A map naming an EBITDA line PE Desk doesn't hold is one.
+  const unchecked = reported === null && (!missing.has(map.ebitda) || !!map.noEbitdaLine);
+  if (!kept.length) (unchecked ? notes : issues).push(unchecked ? "No cost lines have a figure for this period, so only revenue is shown" : "No cost lines have a figure for this period");
+  for (const n of missing) issues.push(`No line called "${n.replace(/^line:/, "")}"`);
+  if (reported === null && !unchecked) issues.push(`${map.ebitdaLabel} has no figure, so the flow can't be checked`);
+  // The tick is earned by the mapped lines alone. A worked-out line may close a small gap (amber); beyond that the
+  // flow still draws, the gap named, but it is a data issue, never hidden behind the tick.
+  const status: TieStatus = reported === null ? (unchecked ? "unchecked" : "issue") : Math.abs(miss) <= tol ? "ok" : worked && Math.abs(miss) <= workedTolerance(revenue) ? "worked" : "issue";
+  const why = rounded ? "; source figures rounded to whole crores" : "";
+  if (reported !== null && status === "issue")
+    issues.push((worked
+      ? `The lines miss ${map.ebitdaLabel} by ${signedCr(miss)}, carried as "${gap?.name ?? ""}". That is more than the ${signedCr(workedTolerance(revenue))} a worked-out line may close (the larger of ₹0.50 Cr or 1% of revenue), so it stays a data issue`
+      : `The flow misses ${map.ebitdaLabel} by ${signedCr(miss)}`) + why);
+  return { period, basis, revenue, split, steps: kept, ebitda: run, tie: { status, reported, miss, tolerance: tol, worked, workedName: gap?.name ?? null, rounded, byDesign: reported === null && !!map.noEbitdaLine, note: status === "unchecked" ? ["Not checked: no reported EBITDA for this period", map.noEbitdaLine].filter(Boolean).join(". ") : null }, issues, notes };
+}
+
+/** The tie line's text after its mark: "Ties to EBITDA (MIS), −₹1.23 Cr, within ₹0.00 Cr." and the amber form. */
+export function tieText(t: Tie, label: string): string {
+  if (t.status === "ok") return `Ties to ${label}, ${signedCr(t.reported ?? 0)}, within ${signedCr(Math.abs(t.miss))}.`;
+  if (t.status === "worked") return `Ties to ${label}, ${signedCr(t.reported ?? 0)}, with a ${signedCr(Math.abs(t.worked))} worked-out line${t.rounded ? "; source figures rounded to whole crores" : ""}.`;
+  if (t.status === "unchecked") return `${t.note ?? "Nothing to check against"}.`;
+  return "Data issue";
+}
+
+/** The period to compare with: the same quarter last year for a seasonal business, else the one before. */
+export function comparePeriod(periods: readonly string[], at: string, model: BusinessModel): string | null {
+  const i = periods.indexOf(at);
+  if (i < 0) return null;
+  const q = /^FY(\d{2})-Q([1-4])$/.exec(at);
+  if (q && SEASONAL.has(model)) {
+    const ly = `FY${String(Number(q[1]) - 1).padStart(2, "0")}-Q${q[2]}`;
+    if (periods.includes(ly)) return ly;
+  }
+  return i > 0 ? (periods[i - 1] ?? null) : null;
+}
+
+// ─── "What it means": the prototype's finance reads (finance.js insights), on two flows ─────────────────────────
+
+const pct = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(0)}%`;
+const pts = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(1)} pts`;
+const cr = (x: number) => `${x >= 0 ? "+" : "−"}₹${Math.abs(x).toFixed(1)} Cr`;
+const p1 = (x: number) => `${x.toFixed(1)}%`;
+const gr = (x: number) => `${x >= 0 ? "grew " : "fell "}${Math.abs(x * 100).toFixed(0)}%`;
+
+export type Concept = "acquisition" | "variable" | "fixed" | "revenue_share" | "margin_pct" | "ebitda";
+export const CONCEPT_NAMES: Record<Concept, string> = {
+  acquisition: "Customer acquisition spend",
+  variable: "Variable cost",
+  fixed: "Fixed cost (overheads)",
+  revenue_share: "Revenue share paid out",
+  margin_pct: "Margin",
+  ebitda: "EBITDA",
+};
+
+/** Up to five plain reads of what moved between two periods (a → b). */
+export function insights(a: Flow, b: Flow, labels: { a: string; b: string }, company: string): { c: Concept; t: string }[] {
+  const out: { c: Concept; t: string }[] = [];
+  const g = b.revenue / a.revenue - 1;
+  const lbl = `${labels.a} to ${labels.b}`;
+  const blocks = (f: Flow, role: CostRole) => f.steps.filter((s) => s.role === role);
+  const total = (f: Flow, block: string) => f.steps.find((s) => s.block === block)?.total ?? 0;
+  const share = (v: number, f: Flow) => (v / f.revenue) * 100;
+  const lower = (s: string) => (/^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
+  if (a.revenue <= 0 || b.revenue <= 0) return out;
+
+  for (const s of blocks(b, "acquisition")) {
+    const ta = total(a, s.block);
+    if (ta <= 0) continue;
+    const ga = s.total / ta - 1;
+    if (ga > g + 0.1) out.push({ c: "acquisition", t: `${s.block} ${gr(ga)} while revenue ${gr(g)} (${lbl}): growth is being bought. That is fine only if the customers it buys keep paying; watch revenue per user and repeat behaviour next.` });
+    else if (ga < g - 0.1) out.push({ c: "acquisition", t: `Revenue ${gr(g)} with ${s.block.toLowerCase()} up only ${Math.abs(ga * 100).toFixed(0)}%: more growth per rupee of acquisition spend.` });
+  }
+  for (const s of blocks(b, "variable")) {
+    const sa = share(total(a, s.block), a);
+    const sb = share(s.total, b);
+    const d = sb - sa;
+    if (Math.abs(d) < 1) continue;
+    const partA = new Map(a.steps.find((x) => x.block === s.block)?.parts.map((p) => [p.name, p.value]) ?? []);
+    const top = s.parts.map((p) => [p.name, share(p.value, b) - share(partA.get(p.name) ?? 0, a)] as const).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0];
+    out.push({ c: "variable", t: `${s.block} went from ${p1(sa)} to ${p1(sb)} of revenue: each rupee of revenue now costs ${d > 0 ? "more" : "less"} to serve` + (s.parts.length > 1 && top ? `, mostly ${lower(top[0])} (${pts(top[1])}).` : ".") });
+  }
+  {
+    const fx = (f: Flow) => f.steps.filter((s) => s.role === "fixed" || s.role === "semi_fixed").reduce((t, s) => t + s.total, 0);
+    if (b.steps.some((s) => s.role === "fixed" || s.role === "semi_fixed")) {
+      const fa = fx(a);
+      const fb = fx(b);
+      const sa = share(fa, a);
+      const sb = share(fb, b);
+      const gf = fa ? fb / fa - 1 : 0;
+      out.push({
+        c: "fixed",
+        t: sb < sa - 1 ? `Overheads fell from ${p1(sa)} to ${p1(sb)} of revenue (revenue ${pct(g)}, overheads ${pct(gf)}): operating leverage is starting to show.` : sb > sa + 1 ? `Overheads rose from ${p1(sa)} to ${p1(sb)} of revenue (overheads ${pct(gf)} vs revenue ${pct(g)}): no operating leverage yet.` : `Overheads held at about ${p1(sb)} of revenue: no operating leverage yet, and none lost.`,
+      });
+    }
+  }
+  for (const s of blocks(b, "revenue_share")) {
+    const ka = 100 - share(total(a, s.block), a);
+    const kb = 100 - share(s.total, b);
+    if (Math.abs(kb - ka) >= 0.8) out.push({ c: "revenue_share", t: `${company} kept ${p1(kb)} of booking value in ${labels.b} against ${p1(ka)} in ${labels.a} (${pts(kb - ka)}). On ₹${b.revenue.toFixed(1)} Cr of bookings that is worth ${cr(((kb - ka) / 100) * b.revenue)}.` });
+  }
+  {
+    const em = (f: Flow) => (f.ebitda / f.revenue) * 100;
+    const d = em(b) - em(a);
+    const fxShare = (f: Flow) => f.steps.filter((s) => s.role === "fixed" || s.role === "semi_fixed").reduce((t, s) => t + share(s.total, f), 0);
+    const fxd = -(fxShare(b) - fxShare(a));
+    const cd = d - fxd;
+    if (Math.abs(d) >= 1) out.push({ c: "margin_pct", t: `Net effect: EBITDA margin ${d > 0 ? "improved" : "fell"} ${Math.abs(d).toFixed(1)} pts. Costs that move with sales ${cd >= 0 ? "added" : "took away"} ${pts(cd).replace(/^[+−]/, "")}, overheads ${fxd >= 0 ? "gave back" : "took away"} ${pts(fxd).replace(/^[+−]/, "")}.` });
+  }
+  out.push({ c: "ebitda", t: "EBITDA here is before depreciation, interest and tax. It is not cash: capital spending, working capital and lease payments sit outside it." });
+  return out.slice(0, 5);
+}
+
+// ─── The Sankey's nodes and links (prototype flowData), colours left to the component ──────────────────────────
+
+export type NodeKind = "revenue" | "split" | "cost" | "part" | "sub" | "ebitda" | "loss";
+export interface FlowNode {
+  name: string;
+  depth: number;
+  kind: NodeKind;
+  /** The block a cost or part belongs to; the split part's place */
+  index?: number;
+  value: number;
+}
+export interface FlowLink {
+  source: string;
+  target: string;
+  value: number;
+}
+export const LOSS_NAME = "Loss, funded by investors";
+
+/**
+ * Revenue on the left (opened into its split when "rev" is open), each block peeling off (opened into its parts when
+ * "s<k>" is open), the subtotal after each block flowing on, and a loss node feeding the costs revenue couldn't cover.
+ * A part below zero (stock built) is netted: the block's other parts are drawn scaled to the block's total.
+ */
+export function flowGraph(f: Flow, open: ReadonlySet<string>): { nodes: FlowNode[]; links: FlowLink[] } {
+  const nodes: FlowNode[] = [];
+  const links: FlowLink[] = [];
+  const used = new Set<string>();
+  const uniq = (n: string) => {
+    let s = n;
+    while (used.has(s)) s += "​";
+    used.add(s);
+    return s;
+  };
+  const link = (source: string, target: string, value: number) => {
+    if (value > SPECK) links.push({ source, target, value: Math.round(value * 1000) / 1000 });
+  };
+  const d0 = open.has("rev") && f.split ? 1 : 0;
+  const rev = uniq("Revenue");
+  if (d0 && f.split) f.split.parts.forEach((p, k) => {
+    if (p.value <= SPECK) return;
+    const n = uniq(p.name);
+    nodes.push({ name: n, depth: 0, kind: "split", index: k, value: p.value });
+    link(n, rev, p.value);
+  });
+  nodes.push({ name: rev, depth: d0, kind: "revenue", value: f.revenue });
+  let avail = f.revenue;
+  let src = rev;
+  let loss = 0;
+  let lossDepth: number | null = null;
+  const lossName = uniq(LOSS_NAME);
+  f.steps.forEach((s, k) => {
+    const depth = d0 + k + 1;
+    const cost = s.total;
+    const fromAvail = Math.min(Math.max(avail, 0), Math.max(cost, 0));
+    const deficit = Math.max(cost, 0) - fromAvail;
+    const exp = open.has(`s${k}`) && s.parts.length > 1;
+    const positive = s.parts.filter((p) => p.value > SPECK);
+    const posSum = positive.reduce((a, p) => a + p.value, 0);
+    const targets = exp ? positive.map((p) => ({ name: p.name, v: p.value, draw: posSum > 0 ? (p.value / posSum) * Math.max(cost, 0) : 0 })) : [{ name: s.block, v: cost, draw: Math.max(cost, 0) }];
+    for (const t of targets) {
+      if (t.draw <= SPECK) continue;
+      const n = uniq(t.name);
+      nodes.push({ name: n, depth, kind: exp ? "part" : "cost", index: k, value: t.v });
+      const sh = cost > 0 ? t.draw / cost : 0;
+      if (fromAvail > 0) link(src, n, fromAvail * sh);
+      if (deficit > SPECK) link(lossName, n, deficit * sh);
+    }
+    if (deficit > SPECK) {
+      loss += deficit;
+      if (lossDepth === null) lossDepth = depth - 1;
+    }
+    const sub = avail - cost;
+    if (sub > SPECK) {
+      const last = k === f.steps.length - 1;
+      const n = uniq(s.after);
+      nodes.push({ name: n, depth, kind: last ? "ebitda" : "sub", index: k, value: sub });
+      link(src, n, sub);
+      src = n;
+    }
+    avail = sub;
+  });
+  if (loss > SPECK) nodes.push({ name: lossName, depth: lossDepth ?? d0, kind: "loss", value: loss });
+  return { nodes, links };
+}
+
+/** The flow's headline: "Q2 FY27: ₹123.4 Cr in, ₹5.6 Cr of it lost" or "…, ₹7.8 Cr EBITDA". */
+export function flowHeadline(f: Flow, label: string): string {
+  // The EBITDA line's own figure where it has one (the same as the flow's when it ties), never a flow that missed it.
+  // EBITDA only from the EBITDA line, or where the map says it is worked out by design; else nothing to claim.
+  if (f.tie.reported === null && !f.tie.byDesign) return `${label}: ${fCr(f.revenue)} in`;
+  const e = f.tie.reported ?? f.ebitda;
+  return `${label}: ${fCr(f.revenue)} in, ${e < 0 ? `${fCr(-e)} of it lost` : `${fCr(e)} EBITDA`}`;
+}
+
+/** "−₹1.23 Cr": two decimals with a sign, for the tie line. */
+export const signedCr = (v: number) => `${v < -0.0049 ? "−" : ""}₹${Math.abs(v).toFixed(2)} Cr`;
+
+/** ₹ Cr as the prototype writes it: one decimal (two under ₹1 Cr), Indian grouping from 1,000, negatives in brackets. */
+export function fCr(v: number, d = 1): string {
+  const a = Math.abs(v);
+  const s = a >= 1000 ? Math.round(a).toLocaleString("en-IN") : a.toFixed(a < 1 && d < 2 ? 2 : d);
+  return `${v < 0 ? "(" : ""}₹${s} Cr${v < 0 ? ")" : ""}`;
+}
+
+/**
+ * A company's flows, as Numbers draws them: quarters (years on Annual, or where it has only years) through its own
+ * map; a map whose lines PE Desk doesn't hold yet falls back to the standard lines, so every company gets one.
+ */
+export function companyFlows(
+  own: FlowMap | null,
+  lines: readonly StatementLine[],
+  spec: PnlSpec | null,
+  headline: Headline | null,
+  grain: Grain,
+  upTo: string,
+): { flows: Flow[]; map: FlowMap; standard: boolean; unmapped: boolean } {
+  const run = (m: FlowMap) => {
+    const get = makeResolver(lines, spec, headline, { monthsOverResults: m.monthsOverResults });
+    const build = (ps: string[]) => ps.map((p) => buildFlow(m, get, p)).filter((f): f is Flow => f !== null);
+    const q = grain === "Y" ? [] : build(periodsFor("Q", [...lines], upTo));
+    return q.length ? q : build(periodsFor("Y", [...lines], upTo));
+  };
+  const m = flowMapFor(own);
+  const fs = run(m.map);
+  if (fs.length || m.standard) return { flows: fs, map: m.map, standard: m.standard, unmapped: false };
+  return { flows: run(STANDARD_MAP), map: STANDARD_MAP, standard: true, unmapped: true };
+}
