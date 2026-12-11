@@ -1,4 +1,5 @@
 import "server-only";
+import { aiModel } from "@/lib/env";
 import { z } from "zod";
 import { buildMarkdown } from "@/lib/summary/markdown";
 import { cleanFinancials, pagesWithFigures, unverifiedFigures } from "@/lib/summary/verify";
@@ -14,7 +15,8 @@ export interface SummaryResult {
 }
 
 /** A yes/no question on a few pages of text: the cheaper model is enough. */
-const CHECK_MODEL = "google/gemini-3.5-flash";
+// The ownership check is part of the summary, so it runs on the summary model too (SPEC §15.22).
+const CHECK_MODEL = aiModel;
 
 /**
  * Deck → validated summary (SPEC §9).

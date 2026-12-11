@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { MODELS } from "./models";
 import type { ListingItem } from "@/lib/domain/eventListings";
 import { keepFound, SECTOR_FOCUS } from "@/lib/domain/eventSectors";
 import { EVENT_KINDS, EVENT_TIERS } from "@/lib/domain/events";
@@ -9,7 +10,7 @@ import { aiProvider } from "./provider";
 // The events scan's AI filter (SPEC §15.14). Text only, cheap model, data_collection deny (set by the provider).
 // Never log the items or the model's output.
 
-export const MODEL = "google/gemini-3.5-flash";
+export const MODEL = MODELS.basic; // SPEC §15.22 (was Gemini 3.5 Flash)
 
 export type EventCandidate = RawItem & { key: string; source: "NEWS" | "LINKEDIN" | "LISTING"; listing?: ListingItem };
 

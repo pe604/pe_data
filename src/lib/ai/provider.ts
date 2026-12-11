@@ -1,6 +1,7 @@
 import "server-only";
 import { aiConfigured, aiModel, env } from "@/lib/env";
 import type { AiPurpose } from "@/lib/domain/costs";
+import { fallbacksFor, reasoningParam, thinkingFor } from "./models";
 
 /** Deck content ready for the model. `text` is the deck's own text (PDF text layer or slide text). */
 export type DeckInput =
@@ -29,7 +30,8 @@ export interface GenerateRequest {
 
 /** Models whose OpenRouter endpoints refuse `temperature` (with require_parameters they return "No endpoints found"). */
 // Claude 5 Sonnet takes no temperature either (OpenRouter lists none for it, and require_parameters then finds no endpoint).
-export const rejectsTemperature = (model: string) => /^anthropic\/claude-(opus|sonnet)-5/.test(model);
+// Nor does Haiku 5.5 (the reader tier, SPEC §15.22): checked in OpenRouter's model list on 2026-12-11.
+export const rejectsTemperature = (model: string) => /^anthropic\/claude-(opus|sonnet|haiku)-5/.test(model);
 
 // ─── Chat with tools (Ask, SPEC §18.5) ──────────────────────────────────────
 
@@ -103,12 +105,8 @@ export class AiError extends Error {
   }
 }
 
-/**
- * Models that read PDFs natively and keep figures straight, tried in turn when the asked-for one is no longer served.
- * The asked-for model is left out of its own list.
- */
-export const FALLBACK_MODELS = ["google/gemini-3.1-pro-preview", "anthropic/claude-opus-5.5", "google/gemini-3.5-flash"];
-export const fallbacksFor = (model: string) => FALLBACK_MODELS.filter((m) => m !== model);
+// Which model a call falls back to when its model is no longer served, and how much it may think: src/lib/ai/models.ts
+// (SPEC §15.22).
 
 /** Running totals of AI use in this process (counts and cost only, never content), for logs and checks. */
 export const aiUsage = { calls: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 };
@@ -177,6 +175,7 @@ class OpenRouterProvider implements AiProvider {
             model: m,
             ...(rejectsTemperature(m) ? {} : { temperature }),
             ...(maxTokens ? { max_tokens: maxTokens } : {}),
+            ...reasoningParam(thinkingFor(purpose)),
             messages: [
               { role: "system", content: system },
               { role: "user", content },
@@ -400,6 +399,7 @@ export async function webSearchJson(req: { purpose: AiPurpose; system: string; p
         { role: "user", content: req.prompt },
       ],
       plugins: [{ id: "web", engine: "exa", max_results: req.maxResults ?? 5 }],
+      ...reasoningParam(thinkingFor(req.purpose)),
       response_format: { type: "json_schema", json_schema: { name: "answer", strict: true, schema: req.jsonSchema } },
       provider: { data_collection: "deny" },
       usage: { include: true },

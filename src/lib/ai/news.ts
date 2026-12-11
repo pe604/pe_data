@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { MODELS } from "./models";
 import { IMPORTANCE, NEWS_CATEGORIES, type RawItem } from "@/lib/domain/news";
 import { aiProvider } from "./provider";
 
@@ -7,10 +8,10 @@ import { aiProvider } from "./provider";
 // Never log the items or the model's output.
 
 /** The cheap check model, also used by the theme backfill (SPEC §17.2). */
-export const CHECK_MODEL = "google/gemini-3.5-flash";
+export const CHECK_MODEL = MODELS.basic; // SPEC §15.22 (was Gemini 3.5 Flash)
 const MODEL = CHECK_MODEL;
 /** Used once for a batch the cheaper model fails on (it occasionally loops and its JSON comes back cut off). */
-export const FALLBACK_MODEL = "google/gemini-3.1-pro-preview";
+export const FALLBACK_MODEL = MODELS.reader; // SPEC §15.22 (was Gemini 3.1 Pro)
 
 export interface CompanyProfile {
   name: string;
