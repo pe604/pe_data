@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseEventbrite, parseEventsEye, parseTradeIndia, usableListings, type ListingItem } from "@/lib/domain/eventListings";
-import { fundingText, keepFound, PRIORITY_SECTORS, rankSectors, sectorRegex, STARTER_SECTORS, updatedSector, vetProposals } from "@/lib/domain/eventSectors";
+import { eventSectorFor, fundingText, hotThemes, keepFound, planHot, PRIORITY_SECTORS, rankSectors, sectorRegex, STARTER_SECTORS, updatedSector, vetProposals } from "@/lib/domain/eventSectors";
 import { eventDateLabel, eventDigestText, eventReminderDue, eventReminderText, isSoon, eventNewsUrl, eventText, EVENT_KINDS, EVENT_SECTORS, groupEvents, isScanDue, looksLikeEvent, mentionsTracked, notOver, organiserSite, siteDateText, roundRobin, safeEventUrl, sameEvent, type EventItem } from "@/lib/domain/events";
 import { EVENT_SEEDS } from "@/lib/domain/eventSeeds";
 
@@ -341,5 +341,63 @@ describe("events under way, organiser sites (SPEC §15.14, 2026-12-11)", () => {
 
   it("spends nothing on a page with no date", () => {
     expect(siteDateText("<html><title>Home</title><body>Investment banking and advisory</body></html>")).toBe("");
+  });
+});
+
+describe("cyber security sector (SPEC §15.15, 2026-12-11)", () => {
+  const cyber = STARTER_SECTORS.filter((s) => s.name === "Cybersecurity");
+  it("is a priority sector with its own search", () => {
+    expect(cyber).toHaveLength(1);
+    expect(PRIORITY_SECTORS.has("Cybersecurity")).toBe(true);
+    expect(cyber[0].query).toMatch(/cybersecurity/i);
+  });
+  it("lets cyber events through the free check, not fire safety fairs", () => {
+    const re = sectorRegex(cyber);
+    expect(re.test("Nullcon Goa 2027")).toBe(true);
+    expect(re.test("CyberSec India Expo and Conference")).toBe(true);
+    expect(re.test("HOMELAND SECURITY EXPO - INDIA")).toBe(true);
+    expect(re.test("Fire Safety Security Expo 2026")).toBe(false);
+  });
+});
+
+describe("hot funding themes on the events radar (SPEC §15.15, 2026-12-11)", () => {
+  it("maps Funding tab sectors and sub-sectors to events sectors", () => {
+    expect(eventSectorFor("AI and enterprise software", "Cybersecurity")).toBe("Cybersecurity");
+    expect(eventSectorFor("Defence and aerospace", "Space and satellites")).toBe("Space");
+    expect(eventSectorFor("Deep tech and semiconductors", "Robotics and physical AI")).toBe("Robotics and deep tech");
+    expect(eventSectorFor("Energy and power", "Batteries and storage")).toBe("Batteries and storage");
+    expect(eventSectorFor("Consumer tech and commerce", "Consumer apps and media")).toBe("Consumer");
+    expect(eventSectorFor("Real estate and construction", "Proptech")).toBeNull();
+    expect(eventSectorFor("Climate adaptation", null)).toBe("Climate adaptation"); // a new funding sector counts by its own name
+  });
+
+  it("calls a theme hot on deals or on money", () => {
+    const hot = hotThemes([
+      { sector: "Fintech", subSector: "Lending", deals: 6, usdM: 100 },
+      { sector: "Fintech", subSector: "Payments", deals: 5, usdM: 20 },
+      { sector: "Mobility and EV", subSector: "EV makers", deals: 3, usdM: 400 },
+      { sector: "Logistics and B2B commerce", subSector: null, deals: 4, usdM: 20 },
+      { sector: "Real estate and construction", subSector: null, deals: 40, usdM: 900 },
+    ]);
+    expect(hot.map((h) => h.name)).toEqual(["Fintech", "Mobility and auto components"]);
+    expect(hot[0]).toEqual({ name: "Fintech", deals: 11, usdM: 120 });
+  });
+
+  it("sets priority, takes back only its own, and never undoes the team", () => {
+    const hot = [{ name: "Fintech", deals: 30, usdM: 500 }, { name: "Education and skilling", deals: 12, usdM: 80 }, { name: "Water", deals: 10, usdM: 10 }, { name: "Space", deals: 10, usdM: 10 }];
+    const rows = [
+      { name: "Fintech", enabled: true, priority: false },
+      { name: "Water", enabled: false, priority: false }, // switched off by the team
+      { name: "Space", enabled: true, priority: true }, // already priority
+      { name: "Consumer", enabled: true, priority: true }, // set by the tracker, now cooled
+      { name: "Logistics", enabled: true, priority: false }, // set by the tracker, then switched off by the team
+    ];
+    const p = planHot(hot, rows, { auto: ["Consumer", "Logistics"], off: [] });
+    expect(p.on).toEqual(["Fintech", "Education and skilling"]);
+    expect(p.create).toEqual(["Education and skilling"]);
+    expect(p.cool).toEqual(["Consumer"]);
+    expect(p.auto).toEqual(["Fintech", "Education and skilling"]);
+    expect(p.off).toEqual(["Logistics"]);
+    expect(planHot([{ name: "Logistics", deals: 50, usdM: 0 }], rows, p).on).toEqual([]);
   });
 });
