@@ -38,7 +38,7 @@ npm run verify:export         # downloads the Excel export from the running dev 
 | `DB_SSL_CA` | CA bundle for `verify-full`. Default `certs/rds-ap-south-1-bundle.pem` (public AWS RDS Mumbai CA, shipped in the repo and image) |
 | `DB_SCHEMA` | Optional Postgres schema (default `public`) |
 | `OPENROUTER_API_KEY` | Paid OpenRouter key with credits (see below). Leave blank to run without AI summaries |
-| `OPENROUTER_MODEL` | Must read PDFs. Default `google/gemini-2.5-pro` (about ₹5 and one minute per deck). `google/gemini-2.5-flash` is cheaper and faster but misplaced figures across years in testing |
+| `OPENROUTER_SUMMARY_MODEL` | Deck summaries; must read PDFs. Default `anthropic/claude-sonnet-5.5` (about US$0.13 a deck). Every other feature's model is set in `src/lib/ai/models.ts` (SPEC §15.22). `OPENROUTER_MODEL` is no longer read |
 | `AWS_S3_ENDPOINT_URL`, `AWS_S3_BUCKET_NAME`, `AWS_S3_FOLDER`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3-compatible bucket for uploaded files (`AWS_REGION` optional, default `us-east-1`) |
 | `STORAGE_ENCRYPTION_KEY` | 32 random bytes, base64 (`openssl rand -base64 32`). Every file is encrypted with it before upload. **Back it up**: without it, stored decks can't be read |
 | `STORAGE_NAMESPACE` | Optional sub-folder inside `AWS_S3_FOLDER` (default `files`; E2E tests use `e2e-tests`) |

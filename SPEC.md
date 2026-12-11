@@ -860,6 +860,20 @@ Rules for every company, applied by code after the model maps an Excel MIS (`src
   - **By month:** calls and logged cost for each of the 12 months. For the current month, what OpenRouter billed beyond the log shows as "Not split by feature" (calls before logging began, or the same key used by something other than this app).
 - **Not in this version.** Apify per feature or per past month (Apify's cost per run isn't in the run's answer); the server's, database's and bucket's own bills; currencies other than US$.
 
+### 15.22 Model tiers: cheaper running (the team, 2026-12-11)
+
+**Why.** In December the daily jobs alone ran at about US$48 a month against the key's US$50 limit. OpenRouter's activity export showed why: the funding, news and events jobs used Gemini 3.5 Flash (US$1.50 / US$9 per million tokens in / out), the numbers plan and funding column used Opus 5.5 (US$4 / US$20), and hidden thinking was 78% of the funding model's output and 89% of the MIS model's (it also cut 99 MIS answers off). Where this section names a different model from an earlier one (§15.10, §15.11, §15.14–15.17), this section wins.
+
+- **Three tiers** (`src/lib/ai/models.ts`):
+  - **Basic: DeepSeek 4.1 Flash, 17 Oct version** (US$0.045 / US$0.25): funding news reads, sectors and sub-sectors, the monthly sector check, gap fill by web search, portfolio news, events, the thesis theme check, and MIS from Excel. Falls back to the reader tier.
+  - **Reader: Claude Haiku 5.5** (US$0.10 / US$0.50): MIS and results from PDFs and images; the news filter's second try. Falls back to Gemini 3 Flash.
+  - **Top: Claude Sonnet 5.5** (US$2 / US$10): deck summaries and their ownership check (summaries are sensitive), the numbers plan, format map and business map, the funding column and weekly note, and Ask. Falls back to Gemini 3.1 Pro.
+  - Opus 5.5 and Gemini 3.5 Flash are no longer used.
+- **Thinking.** Each request says how much hidden thinking it may do (OpenRouter `reasoning`): off for sorting and tagging (funding, news, events, themes), low for MIS reading; the top tier as it needs.
+- **Confidentiality is unchanged.** Every request still sends `data_collection: "deny"`, so a Chinese open model is served only by a host that keeps no prompts and trains on none; with no such host the request fails over, never to a host that keeps data.
+- **Settings.** `OPENROUTER_SUMMARY_MODEL` overrides the deck summary model (`OPENROUTER_MODEL` is no longer read: it still named the retired Gemini 2.5 Pro). `OPENROUTER_MIS_MODEL`, `OPENROUTER_MIS_PDF_MODEL`, `OPENROUTER_FUNDING_MODEL`, `OPENROUTER_NUMBERS_MODEL` and `OPENROUTER_ASK_MODEL` still override their feature. The Costs panel (§15.21) lists what each feature is set to use.
+- **Expected.** The daily jobs from about US$48 a month to about US$9–14; a bulk read of past files about a fifth of its December cost. Switched without a side-by-side test (the team's call); the Costs panel shows the real figures.
+
 ## 16. Non-goals (for now)
 
 - Email ingestion

@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { MODELS } from "./models";
 import { DEAL_KINDS, type ExtractedDeal } from "@/lib/domain/funding";
 import { activeSectors, BUSINESS_MODELS, cleanTags, INDIA_PULL, isOtherSub, liveSubs, type Region, type Taxonomy } from "@/lib/domain/fundingTaxonomy";
 import { aiProvider } from "./provider";
@@ -7,7 +8,7 @@ import { aiProvider } from "./provider";
 // Reads funding deals from news headlines (SPEC §15.16, §15.16.1). Headlines only, a cheap model, data_collection deny
 // (set by the provider). Never log the headlines or the output.
 
-export const FUNDING_DEALS_MODEL = "google/gemini-3.5-flash";
+export const FUNDING_DEALS_MODEL = MODELS.basic; // SPEC §15.22 (was Gemini 3.5 Flash)
 
 // A value outside its list is refused and the field dropped (null), never guessed. Sector and sub-sector are checked
 // against the current list by cleanTags.

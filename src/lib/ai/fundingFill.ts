@@ -1,12 +1,13 @@
 import "server-only";
 import { z } from "zod";
+import { MODELS } from "./models";
 import { unnamedCompany, type FillAnswer, type FillResult } from "@/lib/domain/funding";
 import { webSearchJson } from "./provider";
 
 // Fills a funding round's gaps from a web search (SPEC §15.16): public news only, the cheap model, about US$0.01 a
 // round. Code checks every field against the results (fillPatch). Never log the results or the answer.
 
-export const MODEL = "google/gemini-3.5-flash";
+export const MODEL = MODELS.basic; // SPEC §15.22 (was Gemini 3.5 Flash)
 
 const answer = z.object({
   company: z.string(),

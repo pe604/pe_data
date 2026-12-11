@@ -1,12 +1,13 @@
 import "server-only";
 import { z } from "zod";
+import { MODELS } from "./models";
 import type { SectorProposal } from "@/lib/domain/eventSectors";
 import { aiProvider } from "./provider";
 
 // The monthly funding check's AI step (SPEC §15.15). Headlines only, cheap model, data_collection deny (set by the
 // provider). Our own deck flow goes in as sector counts, never company names. Never log the items or the output.
 
-export const MODEL = "google/gemini-3.5-flash";
+export const MODEL = MODELS.basic; // SPEC §15.22 (was Gemini 3.5 Flash)
 
 const answer = z.object({
   summary: z.string(),

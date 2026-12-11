@@ -15,7 +15,8 @@ const schema = z.object({
   DB_SCHEMA: z.string().regex(/^[A-Za-z0-9_-]+$/).optional(),
   DATABASE_URL: z.string().optional(),
   OPENROUTER_API_KEY: z.string().optional().default(""),
-  OPENROUTER_MODEL: z.string().optional().default(""),
+  OPENROUTER_MODEL: z.string().optional().default(""), // no longer read (SPEC §15.22); OPENROUTER_SUMMARY_MODEL instead
+  OPENROUTER_SUMMARY_MODEL: z.string().optional().default(""),
   // Optional OpenRouter management key: only to read the account's last 30 days by model for the Costs panel (SPEC §15.21)
   OPENROUTER_MANAGEMENT_KEY: z.string().optional().default(""),
   // Reading MIS figures (SPEC §15.11): cheaper models; PDFs need one that reads PDFs
@@ -130,26 +131,27 @@ export const mailFrom = env.MAIL_DEFAULT_SENDER || env.MAIL_USERNAME;
 export const aiConfigured = Boolean(env.OPENROUTER_API_KEY);
 
 /**
- * Default model when OPENROUTER_MODEL is unset (reads PDFs natively). Pro, not Flash: in testing Flash put
- * correct figures under the wrong years, which no automatic check can catch.
+ * Deck summaries (SPEC §15.22): Claude Sonnet 5.5, the top tier, because summaries are sensitive. Reads PDFs natively.
+ * OPENROUTER_SUMMARY_MODEL overrides it. OPENROUTER_MODEL is no longer read: it still named the retired
+ * google/gemini-2.5-pro in places.
  */
-// gemini-2.5-pro was retired by OpenRouter (2026-12-02): its successor. A retired model falls back (ai/provider.ts).
-export const aiModel = env.OPENROUTER_MODEL || "google/gemini-3.1-pro-preview";
+export const aiModel = env.OPENROUTER_SUMMARY_MODEL || "anthropic/claude-sonnet-5.5";
 
 /**
  * Reading MIS figures (SPEC §15.11): a cheap, fast model for Excel (it only maps the layout; figures come from the
  * cells) and images, and one that reads PDFs natively for PDFs. Both checked against real MIS files.
  */
-export const misModel = env.OPENROUTER_MIS_MODEL || "deepseek/deepseek-v4.1-flash";
-// Flash, not Flash-Lite: in testing Lite read only the first summary table and missed the operating metrics.
-export const misPdfModel = env.OPENROUTER_MIS_PDF_MODEL || "google/gemini-3-flash-preview";
-/** The funding column and weekly note (SPEC §15.16): the strongest writer; about $0.20 a month plus $0.05 a week. */
-export const fundingModel = env.OPENROUTER_FUNDING_MODEL || "anthropic/claude-opus-5.5";
+// SPEC §15.22: the basic tier for Excel (DeepSeek 4.1 Flash, 17 Oct version), the reader tier for PDFs and images
+// (Claude Haiku 5.5; Gemini 3 Flash, the model it replaced, is its fallback).
+export const misModel = env.OPENROUTER_MIS_MODEL || "deepseek/deepseek-v4.1-flash-1017";
+export const misPdfModel = env.OPENROUTER_MIS_PDF_MODEL || "anthropic/claude-haiku-5.5";
+/** The funding column and weekly note (SPEC §15.16, §15.22): the top tier, Sonnet 5.5 (was Opus 5.5, twice the price). */
+export const fundingModel = env.OPENROUTER_FUNDING_MODEL || "anthropic/claude-sonnet-5.5";
 /**
  * The dashboard plan (SPEC §15.17 phase 3): how a company makes money and how its numbers should be shown. A strong
  * model, once per company and when its lines change; it reads line names only, never figures.
  */
-export const numbersModel = env.OPENROUTER_NUMBERS_MODEL || "anthropic/claude-opus-5.5";
+export const numbersModel = env.OPENROUTER_NUMBERS_MODEL || "anthropic/claude-sonnet-5.5"; // SPEC §15.22 (was Opus 5.5)
 
 /** The connector's token must be at least this long (SPEC §18.4). */
 export const MCP_TOKEN_MIN = 32;
