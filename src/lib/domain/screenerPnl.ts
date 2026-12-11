@@ -378,6 +378,8 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
     }),
     feeds: periods.map((_, i) => parts.some((k) => F[k]?.feeds[i])),
     reasons: periods.map((_, i) => {
+      // No cost line at all: the files give the profit lines without the costs behind them.
+      if (!parts.length) return "The files don't break out costs (cost of materials, employee cost, other expenses)";
       const miss = parts.filter((k) => !F[k]?.cells[i]);
       return miss.length ? `Needs ${miss.map((k) => PL_LABELS[k].toLowerCase()).join(", ")} for this period` : null;
     }),
