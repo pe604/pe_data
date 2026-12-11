@@ -15,9 +15,10 @@ export type Getter = (period: string) => number | null;
  * Finds a name among the company's P&L rows (the team's layout) and then its lines: money lines first, those in a
  * P&L section first. "line:Label" skips the rows; "Parent › Label" is the row under that parent, else the line in that
  * section. "std:CODE" is the line with that standard code; "headline:revenue" / "headline:ebitda" the page's own.
- * "ind:PURCHASES" / "ind:STOCK_CHANGE" are the Ind AS rows "Purchases of stock-in-trade" and "Changes in inventories of
- * finished goods, work-in-progress and stock-in-trade", found by name among the P&L's money lines that carry no
- * standard code of their own (a line read as std COGS is that line, never these).
+ * "ind:PURCHASES" / "ind:STOCK_CHANGE" / "ind:DIRECT" are the rows "Purchases of stock-in-trade", "Changes in
+ * inventories of finished goods, work-in-progress and stock-in-trade" (and its other wordings) and "Direct expenses",
+ * found by name among the P&L's money lines that carry no standard code of their own (a line read as std COGS is that
+ * line, never these).
  * Null when nothing has that name.
  */
 /** The three month keys of a quarter key ("FY26-Q2" → 2025-07, 2025-08, 2025-09). */
@@ -63,10 +64,19 @@ export type Resolver = ((name: string) => Getter | null) & {
   all?: readonly StatementLine[];
 };
 
-/** The Ind AS expense rows the standard map nets into Materials, by their normalised name (normName). */
-const IND_ROWS: Record<string, (n: string) => boolean> = {
+/**
+ * The expense rows the standard map nets into Materials, by their normalised name (normName) and, where brackets carry
+ * the sign, their label as written. The stock change is matched only in its expense-side wording ("(Increase)/decrease",
+ * "Decrease/(increase)", "Change in …"), where a positive figure is stock run down; "Increase/(decrease) in stock" is
+ * the income-side sign and isn't matched.
+ */
+const IND_ROWS: Record<string, (n: string, label: string) => boolean> = {
   PURCHASES: (n) => n.startsWith("purchase") && /stockintrade|tradedgoods|tradinggoods/.test(n),
-  STOCK_CHANGE: (n) => /^changes?ininventor/.test(n),
+  STOCK_CHANGE: (n, label) =>
+    /^changes?in(inventor|stock|finishedgoods)/.test(n) ||
+    /^\s*\(\s*increase\s*\)\s*\/?\s*decrease\s+in\s+(inventor|stock|finished goods)/i.test(label) ||
+    /^\s*decrease\s*\/?\s*\(\s*increase\s*\)\s+in\s+(inventor|stock|finished goods)/i.test(label),
+  DIRECT: (n) => /^(less)?(other)?direct(expense|cost)s?$/.test(n),
 };
 
 export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | null, headline?: Headline | null, opts?: { monthsOverResults?: boolean }): Resolver {
@@ -97,7 +107,7 @@ export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | n
   const ofRow = (r: PnlSpecRow | undefined): Getter | null => (r ? (p) => specValue(r.id, p, byRow, byLine)?.value ?? null : null);
   const indLines = (code: string) => {
     const is = IND_ROWS[code];
-    return is ? sorted.filter((l) => !l.std && l.kind === "FLOW" && l.unit === "INR_CR" && normName(l.section) === "pandl" && is(normName(l.label))) : [];
+    return is ? sorted.filter((l) => !l.std && l.kind === "FLOW" && l.unit === "INR_CR" && normName(l.section) === "pandl" && is(normName(l.label), l.label)) : [];
   };
   const resolve: Resolver = (name) => {
     if (name.startsWith("std:")) return ofLine(lines.find((l) => l.std === name.slice(4) && l.kind !== "RATIO"));
@@ -220,8 +230,18 @@ export const tieTolerance = (revenue: number) => Math.max(0.06, Math.abs(revenue
 /** How far a worked-out line may close the gap and still tie (amber): ₹0.5 Cr, or 1% of revenue where that is more. */
 export const workedTolerance = (revenue: number) => Math.max(0.5, Math.abs(revenue) * 0.01);
 const SPECK = 0.004;
-/** A part's name and its fallbacks' names. */
-const namesOf = (x: FlowPartMap): string[] => [x.name, ...(x.netOf ?? []).flatMap((n) => (n.name ? [n.name] : [])), ...(x.orElse ? namesOf(x.orElse) : [])];
+/**
+ * What a part is called given the names of its netted lines that have a figure: where each starts with the part's own
+ * name, the endings join ("Materials" + " and direct expenses" + ", net of stock change"); otherwise the last one.
+ */
+const netName = (base: string, named: readonly string[]): string =>
+  named.every((x) => x.startsWith(base)) ? base + named.map((x) => x.slice(base.length)).join("") : (named.at(-1) ?? base);
+/** A part's names (each mix of its netted lines' names, in order) and its fallbacks' names. */
+const namesOf = (x: FlowPartMap): string[] => {
+  const ns = (x.netOf ?? []).flatMap((n) => (n.name ? [n.name] : []));
+  const mixes = Array.from({ length: 2 ** Math.min(ns.length, 6) }, (_, m) => netName(x.name, ns.filter((_n, i) => m & (1 << i))));
+  return [...new Set(mixes), ...(x.orElse ? namesOf(x.orElse) : [])];
+};
 const quartersOf = (fy: string) => [1, 2, 3, 4].map((q) => `${fy}-Q${q}`);
 
 /** What a figure's source is called in a data issue */
@@ -374,7 +394,7 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
       if (!present.length) return null;
       if (present.length < xs.length) issues.push(`${p.name}: part of it has no figure`);
       let value = present.reduce((a, x) => a + x, 0);
-      let shown = p.name;
+      const named: string[] = [];
       // A netted line counts only where it has its own saved figure from the same kind of source as the part's own line
       // (a result note's COGS is often already net of the stock change; a quarter worked out from a half year isn't).
       const base = p.lines?.[0];
@@ -388,9 +408,9 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
         const v = optional(n.line);
         if (v === null) continue;
         value += v;
-        if (n.name && Math.abs(v) > SPECK) shown = n.name;
+        if (n.name && Math.abs(v) > SPECK) named.push(n.name);
       }
-      return { name: shown, value, worked: false };
+      return { name: netName(p.name, named), value, worked: false };
     };
     const late: [FlowPartMap, number][] = [];
     s.parts.forEach((p, idx) => {
