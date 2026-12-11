@@ -153,3 +153,26 @@ describe("autoPnl: the P&L from the latest MIS (made-up layout)", () => {
     expect(specTableRows(s, [short], ["FY27-Q1", "FY27-Q2"], new Set(), true)[0]?.ttm).toBeNull();
   });
 });
+describe("a sum blank for want of a part (2026-12-11)", () => {
+  const home = line("home", { "FY27-Q1": 10, "FY27-Q2": 11 });
+  const abroad = line("abroad", { "FY27-Q2": 2 });
+  const rows = (gapNote?: string) =>
+    pnlSpecZ.parse({ fileName: "x.xlsx", setAt: "2026-12-11", rows: [
+      { id: "rev", label: "Group revenue", sum: [{ id: "h", sign: 1 }, { id: "a", sign: 1 }], ...(gapNote ? { gapNote } : {}), children: [{ id: "h", label: "Home", line: "home" }, { id: "a", label: "Abroad", line: "abroad" }] },
+      { id: "pct", label: "Home share %", ratio: { num: "h", den: "rev" } },
+    ] });
+  const P = ["FY26-Q4", "FY27-Q1", "FY27-Q2"];
+  it("stays blank, says which part is missing, and the part shows", () => {
+    const t = specTableRows(rows(), [home, abroad], P, new Set());
+    const rev = t.find((r) => r.id === "rev")!; // in the spec above
+    expect(rev.cells.map((c) => c.value)).toEqual([null, null, 13]);
+    expect(rev.cells[1]!.how).toBe("Needs Abroad for this period"); // three periods above
+    expect(rev.cells[0]!.how).toBeNull(); // no part has FY26-Q4: no note
+    expect(t.find((r) => r.id === "h")!.cells[1]!.value).toBe(10); // in the spec above
+    expect(t.find((r) => r.id === "pct")!.cells[1]!.how).toBe("Needs Abroad for this period"); // in the spec above
+  });
+  it("uses the row's own note where it has one", () => {
+    const t = specTableRows(rows("Group needs Abroad before Jul-26"), [home, abroad], P, new Set());
+    expect(t.find((r) => r.id === "rev")!.cells[1]!.how).toBe("Group needs Abroad before Jul-26"); // in the spec above
+  });
+});

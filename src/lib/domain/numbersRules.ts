@@ -78,9 +78,29 @@ export function dropEmptyColumns(rows: TableRow[], periods: string[]): { rows: T
   return { rows: rows.map((r) => ({ ...r, cells: keepIdx.map((i) => r.cells[i] as Cell) })), periods: keepIdx.map((i) => periods[i] as string) };
 }
 
-/** The quarterly view starts at the first quarter with revenue (periods before it are cut; all kept if none has). */
-export function startAtRevenue(periods: string[], hasRevenue: (p: string) => boolean): string[] {
-  const i = periods.findIndex(hasRevenue);
+/**
+ * The quarterly view starts at the first quarter where revenue, or any of its parts as the P&L shows them (segments,
+ * an entity's revenue, channels; under + and Other breakdowns), has a figure (2026-12-11: a group revenue that is blank
+ * for want of one part no longer hides the quarters another part has). `rows` are the P&L rows built over `periods`;
+ * `revenue` is the headline revenue line. A quarter with costs but no revenue doesn't open the view. Without a revenue
+ * row every non-margin row counts; all periods kept if none has a figure.
+ */
+export function startAtFirstData(periods: string[], rows: readonly TableRow[], revenue?: { id: string } | null): string[] {
+  const specId = revenue?.id.startsWith("spec:") ? revenue.id.slice(5) : null;
+  const root = revenue ? rows.find((r) => r.id === specId || (r.line !== undefined && r.line === revenue.id)) : undefined;
+  let pool: readonly TableRow[] = rows;
+  if (root) {
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const ids = new Set<string>();
+    const walk = (id: string) => {
+      if (ids.has(id)) return;
+      ids.add(id);
+      for (const c of byId.get(id)?.children ?? []) walk(c);
+    };
+    walk(root.id);
+    pool = rows.filter((r) => ids.has(r.id));
+  }
+  const i = periods.findIndex((_, k) => pool.some((r) => r.kind !== "MARGIN" && r.kind !== "RATIO" && hasFigure(r.cells[k])));
   return i < 0 ? periods : periods.slice(i);
 }
 

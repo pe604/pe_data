@@ -30,6 +30,11 @@ export interface PnlSpecRow {
   key?: boolean;
   /** The row's basis, shown as its tooltip ("Excl. other income; Ind AS 116"), at most 160 characters (SPEC §15.20) */
   note?: string;
+  /**
+   * A sum row's note for a period where some parts have a figure and others don't, so the sum stays blank (at most 160
+   * characters): "Group needs the second entity before Jan-26". Without it the cell says which parts are missing.
+   */
+  gapNote?: string;
   /** Shown under it when opened (+) */
   children?: PnlSpecRow[];
   /** Shown under it when opened, behind an "Other breakdowns" row */
@@ -45,6 +50,7 @@ const rowZ: z.ZodType<PnlSpecRow> = z.lazy(() =>
     ratio: z.object({ num: idZ, den: idZ }).nullable().optional(),
     key: z.boolean().optional(),
     note: z.string().trim().min(1).max(160).optional(),
+    gapNote: z.string().trim().min(1).max(160).optional(),
     children: z.array(rowZ).max(60).optional(),
     other: z.array(rowZ).max(10).optional(),
   }),
@@ -115,6 +121,25 @@ export function specValue(id: string, period: string, byRow: ReadonlyMap<string,
     if (!n || !d || d.value === 0) return null;
     return { value: (n.value / d.value) * 100, how: `${byRow.get(r.ratio.num)?.label ?? ""} ÷ ${byRow.get(r.ratio.den)?.label ?? ""}` };
   }
+  return null;
+}
+
+/**
+ * Why a sum row is blank in a period where some of its parts have a figure (the others don't, so the sum isn't shown):
+ * the row's gap note, else the parts missing. A ratio over such a row says the same. Null where the row has a figure or
+ * none of its parts has one.
+ */
+export function specGap(id: string, period: string, byRow: ReadonlyMap<string, PnlSpecRow>, byLine: ReadonlyMap<string, StatementLine>, seen: Set<string> = new Set()): string | null {
+  const r = byRow.get(id);
+  if (!r || seen.has(id) || specValue(id, period, byRow, byLine)) return null;
+  seen.add(id);
+  if (r.sum) {
+    const has = r.sum.map((x) => specValue(x.id, period, byRow, byLine) !== null);
+    if (!has.some(Boolean)) return null;
+    const missing = r.sum.filter((_, i) => !has[i]).map((x) => byRow.get(x.id)?.label ?? x.id);
+    return r.gapNote ?? `Needs ${missing.join(", ")} for this period`;
+  }
+  if (r.ratio) return r.gapNote ?? specGap(r.ratio.num, period, byRow, byLine, seen) ?? specGap(r.ratio.den, period, byRow, byLine, seen);
   return null;
 }
 
@@ -203,7 +228,7 @@ export function specTableRows(spec: PnlSpec, lines: readonly StatementLine[], pe
       ...(r.note ? { note: r.note } : {}),
       cells: periods.map((p) => {
         const f = specValue(r.id, p, byRow, byLine) ?? worked(r.id, p);
-        if (!f) return { value: null, how: null, issue: false };
+        if (!f) return { value: null, how: specGap(r.id, p, byRow, byLine), issue: false };
         // A margin or rate over a money row: n.m. where it means nothing (SPEC §15.20).
         const m = r.ratio ? marginOver(r.ratio.num, r.ratio.den, p, byRow, byLine) : null;
         if (m === "nm") return { value: null, how: f.how, issue: false, nm: true };

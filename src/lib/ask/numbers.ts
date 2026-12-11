@@ -6,9 +6,9 @@ import { headlineLines } from "@/lib/domain/headline";
 import type { LinkItem } from "@/lib/domain/lineLinks";
 import { compareBuild, compareSeries, type ComparePick } from "@/lib/domain/metrics";
 import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
-import { startAtRevenue } from "@/lib/domain/numbersRules";
-import { autoPnl, pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
-import { defaultGrain, endMonth, figure, inRange, periodsFor, workedEbitda, type Grain, type StatementLine } from "@/lib/domain/statements";
+import { startAtFirstData } from "@/lib/domain/numbersRules";
+import { autoPnl, pnlSpecZ, specTableRows, type PnlSpec } from "@/lib/domain/pnlSpec";
+import { buildTable, defaultGrain, endMonth, inRange, periodsFor, workedEbitda, type Grain, type StatementLine } from "@/lib/domain/statements";
 import { loadBsSetting } from "@/lib/numbers/bsMap";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { loadReadingProfile } from "@/lib/numbers/readingProfile";
@@ -147,7 +147,7 @@ export type CompareMetric = { line: string } | { numerator: string; denominator:
 
 /**
  * compare_metrics: the Compare view's series for the consolidated lines, on the view's period grid (the grain the page
- * opens on unless one is given; quarters start at the first with revenue; the last 12 periods unless from/to say).
+ * opens on unless one is given; quarters start at the first where revenue or a part of it has a figure; the last 12 periods unless from/to say).
  */
 export function compareOf(loaded: Loaded, metrics: readonly CompareMetric[], opts: { from?: string; to?: string; grain?: Grain }) {
   const entity = "";
@@ -162,8 +162,8 @@ export function compareOf(loaded: Loaded, metrics: readonly CompareMetric[], opt
   const pick = (p: string | undefined) => (p && periods.includes(p) ? p : p ? (periods.filter((x) => periodIn(x, undefined, p)).pop() ?? null) : null);
   const pickFrom = (p: string | undefined) => (p && periods.includes(p) ? p : p ? (periods.find((x) => periodIn(x, p, undefined)) ?? null) : null);
   const inView = inRange(periods, pickFrom(opts.from), pick(opts.to), grain);
-  const rev = headline.revenue;
-  const shown = grain === "Q" && rev ? startAtRevenue(inView, (p) => figure(rev, p) !== null) : inView;
+  // As the page: quarters start at the first where revenue or any of its parts has a figure.
+  const shown = grain === "Q" ? startAtFirstData(inView, loaded.pnlSpec ? specTableRows(loaded.pnlSpec, lines, inView, new Set()) : buildTable(lines, "pnl", inView, new Set(), false, { keep: new Set() }), headline.revenue) : inView;
   const picks: ComparePick[] = metrics.map((m) => ("line" in m ? { kind: "line", id: m.line } : { kind: "ratio", num: m.numerator, den: m.denominator }));
   const missing = picks.flatMap((p) => (p.kind === "line" ? [p.id] : [p.num, p.den])).filter((id) => !byId.has(id));
   const built = compareBuild(picks, byId, shown);
