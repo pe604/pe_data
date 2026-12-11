@@ -232,6 +232,8 @@ export const PRIORITY_QUERIES = [
   'Raksha Expo OR "defence expo" India',
   "DRDO OR iDEX OR DPSU OR HAL conclave OR expo OR exhibition India",
   "ISRO OR IN-SPACe space conclave OR expo OR summit India",
+  // 2026-12-11: cyber security, tracked closely by the team.
+  'nullcon OR c0c0n OR "Information Security Summit" OR "CyberSec India" India',
 ] as const;
 
 /** Organisers whose LinkedIn pages are worth a look each week. Each slug was checked against a live page. */

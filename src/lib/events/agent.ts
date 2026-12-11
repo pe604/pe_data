@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { datesFromSite, judgeEvents, type EventCandidate, type JudgeSector } from "@/lib/ai/events";
 import { todayISO } from "@/lib/domain/dates";
 import { usableListings, type ListingItem } from "@/lib/domain/eventListings";
-import { LISTINGS_READ, NO_VC_TRACTION, PRIORITY_SECTORS, sectorRegex, STARTER_SECTORS, updatedSector } from "@/lib/domain/eventSectors";
+import { HOT_DAYS, hotThemes, LISTINGS_READ, NO_VC_TRACTION, planHot, PRIORITY_SECTORS, sectorRegex, STARTER_SECTORS, THEME_SETUPS, updatedSector, type HotState } from "@/lib/domain/eventSectors";
 import { EVENT_LINKEDIN_PAGES, INVESTOR_QUERIES, PRIORITY_QUERIES, eventReminderDue, eventReminderText, eventNewsUrl, eventText, isScanDue, isSoon, looksLikeEvent, mentionsTracked, notOver, organiserSite, roundRobin, safeEventUrl, sameEvent, siteDateText, type EventKind, type EventTier } from "@/lib/domain/events";
 import { EVENT_SEEDS } from "@/lib/domain/eventSeeds";
 import { parseGoogleNewsRss, type RawItem } from "@/lib/domain/news";
@@ -115,15 +115,16 @@ export async function scanEvents(opts: { backfill?: boolean } = {}): Promise<{ i
 }
 
 /** One read of the listing sites. Free up to the AI step; `cap` limits what reaches it, soonest events first. */
-export async function scanListings(opts: { quiet: boolean; cap: number }): Promise<{ listed: number; items: number; judged: number; added: Added[] }> {
+export async function scanListings(opts: { quiet: boolean; cap: number; rejudge?: RegExp }): Promise<{ listed: number; items: number; judged: number; added: Added[] }> {
   const listed = await fetchListings();
   const same = (a: { name: string; startDate: string | null }, b: { name: string; startDate: string | null }) => sameEvent({ name: a.name, startDate: a.startDate }, { name: b.name, startDate: b.startDate });
   const sectors = await liveSectors();
   const usable = usableListings(listed, todayISO(), sectorRegex(sectors), same);
   const seen = new Set((await db.eventSeen.findMany({ where: { url: { in: usable.map((u) => u.url) } }, select: { url: true } })).map((s) => s.url));
-  const fresh = usable.filter((u) => !seen.has(u.url));
+  // A sector that just turned hot (followFunding) has its listings judged again, even ones judged before.
+  const fresh = usable.filter((u) => !seen.has(u.url) || !!opts.rejudge?.test(`${u.name} ${u.description}`));
   const known = await loadKnown();
-  const isTracked = (l: ListingItem) => known.some((k) => k.startDate && same({ name: k.name, startDate: asISO(k.startDate) }, l));
+  const isTracked = (l: ListingItem) => known.some((k) => k.url === l.url || (k.startDate && same({ name: k.name, startDate: asISO(k.startDate) }, l)));
   const skip = fresh.filter(isTracked);
   if (skip.length) await db.eventSeen.createMany({ data: skip.map((s) => ({ url: s.url })), skipDuplicates: true });
   const todo = fresh
@@ -380,12 +381,48 @@ async function weeklyScan(now: Date): Promise<void> {
   const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
   if (!isScanDue(weekday, hour)) return;
   if (!(await claim(`events:scan:${todayISO(now)}`))) return;
+  const newlyHot = await followFunding(now);
   const r = await scanEvents();
-  const l = await scanListings({ quiet: false, cap: SCAN_LISTINGS });
+  const l = await scanListings(newlyHot.length ? { quiet: false, cap: REJUDGE_LISTINGS, rejudge: sectorRegex(newlyHot) } : { quiet: false, cap: SCAN_LISTINGS });
   const dated = await checkOrganiserSites(now);
   const sum = { items: r.items + l.items, judged: r.judged + l.judged, added: r.added + l.added.length };
   await saveLastScan(now, sum);
   console.log(`[events] scan: ${r.items} new links, ${l.items} new listings, ${sum.judged} judged, ${sum.added} added, ${dated} dated from organiser sites`);
+}
+
+const HOT = "events:hot-sectors";
+const REJUDGE_LISTINGS = 160;
+
+/**
+ * Hot funding themes go on the radar (SPEC §15.15, 2026-12-11): from the Funding tab's Indian equity rounds over the
+ * last 90 days, a theme with enough deals or money becomes a priority events sector (added if missing). When it cools,
+ * only the priority the tracker gave is taken back; the team's own switches are never undone. Free: a database count.
+ * Returns the sectors that just turned priority, whose listings are then judged again.
+ */
+export async function followFunding(now = new Date()): Promise<{ name: string; keywords: string[] }[]> {
+  const since = day(addDaysISO(todayISO(now), -HOT_DAYS));
+  const rows = await db.fundingDeal.groupBy({ by: ["sector", "subSector"], where: { region: "IN", kind: "EQUITY", hidden: false, date: { gte: since } }, _count: true, _sum: { amountUsdM: true } });
+  const hot = hotThemes(rows.map((r) => ({ sector: r.sector, subSector: r.subSector, deals: r._count, usdM: r._sum.amountUsdM ?? 0 })));
+  const saved = await db.appSetting.findUnique({ where: { key: HOT } });
+  const prev: HotState = saved ? (JSON.parse(saved.value) as HotState) : { at: null, auto: [], off: [], hot: [] };
+  const sectors = await db.eventSector.findMany();
+  const plan = planHot(hot, sectors, prev);
+  const whyOf = (name: string) => {
+    const h = hot.find((x) => x.name === name);
+    return h ? `Hot in Indian funding: ${h.deals} equity rounds, about US$${h.usdM}M in the last 90 days (Funding tab).` : null;
+  };
+  for (const name of plan.create) {
+    const setup = STARTER_SECTORS.find((x) => x.name === name) ?? THEME_SETUPS.find((x) => x.name === name) ?? { name, keywords: [name.toLowerCase()], query: `India ${name} summit OR expo OR conclave` };
+    await db.eventSector.createMany({ data: [{ ...setup, priority: false, source: "FUNDING", why: whyOf(name) }], skipDuplicates: true });
+  }
+  if (plan.on.length) await db.eventSector.updateMany({ where: { name: { in: plan.on } }, data: { priority: true } });
+  for (const name of plan.on) await db.eventSector.updateMany({ where: { name, source: "FUNDING" }, data: { why: whyOf(name) } });
+  if (plan.cool.length) await db.eventSector.updateMany({ where: { name: { in: plan.cool } }, data: { priority: false } });
+  const state: HotState = { at: now.toISOString(), auto: plan.auto, off: plan.off, hot };
+  await db.appSetting.upsert({ where: { key: HOT }, create: { key: HOT, value: JSON.stringify(state) }, update: { value: JSON.stringify(state) } });
+  if (plan.on.length || plan.cool.length) console.log(`[events] funding themes: ${plan.on.length} now priority, ${plan.cool.length} cooled`);
+  const fresh = await db.eventSector.findMany({ where: { name: { in: plan.on } }, select: { name: true, keywords: true } });
+  return fresh;
 }
 
 const saveLastScan = async (now: Date, r: { items: number; judged: number; added: number }) => {
@@ -427,6 +464,14 @@ export async function eventsTick(now = new Date()): Promise<void> {
   await firstListingRead(now);
   await priorityBackfill(now);
   await weeklyScan(now);
+  // Once, straight after the hot-themes deploy: funding themes go on the radar, and their listings (and the new
+  // Cybersecurity sector's) are judged again. Quiet: the team gets a list in the report, not a message per event.
+  if (aiConfigured && (await claim("events:hot-themes:v1"))) {
+    const newlyHot = await followFunding(now);
+    const cyber = await db.eventSector.findMany({ where: { name: "Cybersecurity" }, select: { name: true, keywords: true } });
+    const l = await scanListings({ quiet: true, cap: REJUDGE_LISTINGS, rejudge: sectorRegex([...newlyHot, ...cyber]) });
+    console.log(`[events] hot themes: ${newlyHot.length} now priority; ${l.judged} listings judged again, ${l.added.length} added`);
+  }
   // Once, straight after the 2026-12-11 deploy: undated events get their dates from their organiser sites.
   if (aiConfigured && (await claim("events:organiser-sites:v1"))) {
     const n = await checkOrganiserSites(now);
