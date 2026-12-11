@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+import { basisOf, parseBasis } from "@/lib/domain/basis";
+import { chartSet, keyFigures, sameBasis } from "@/lib/domain/dashPlan";
+import { headlineLines } from "@/lib/domain/headline";
+import { pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
+import { preferFileFigures } from "@/lib/domain/resultFigures";
+import { buildScreenerPnl, plFigures, type PlRecipe } from "@/lib/domain/screenerPnl";
+import type { StatementLine, TableRow } from "@/lib/domain/statements";
+
+// The P&L in Screener's layout (SPEC §15.20, 2026-12-12). Made-up names and figures only.
+const line = (id: string, values: Record<string, number>, std: string | null = null, label = id, sources: Record<string, string> = {}): StatementLine => ({
+  id, section: "P&L", label, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values, sources,
+});
+const build = (lines: StatementLine[], periods: string[], spec: PnlSpec | null = null, recipe: PlRecipe | null = null) =>
+  buildScreenerPnl({ lines, spec, headline: headlineLines(lines, spec), periods, issues: new Set(), recipe });
+const row = (rows: TableRow[], id: string) => rows.find((r) => r.id === id);
+const vals = (rows: TableRow[], id: string) => row(rows, id)?.cells.map((c) => c.value);
+
+describe("standard rows from a statement", () => {
+  const P = ["FY27-Q1"];
+  const lines = [
+    line("rev", { "FY27-Q1": 100 }, "REV_OPS", "Revenue from operations"),
+    line("cogs", { "FY27-Q1": 50 }, "COGS", "Cost of materials consumed"),
+    line("inv", { "FY27-Q1": -5 }, null, "(Increase)/ decrease in inventories of finished goods"),
+    line("emp", { "FY27-Q1": 10 }, "EMPLOYEE", "Employee benefit expense"),
+    line("oth", { "FY27-Q1": 15 }, "OTHER_EXP", "Other expenses"),
+    line("oi", { "FY27-Q1": 2 }, "OTHER_INC", "Other income"),
+    line("fin", { "FY27-Q1": 3 }, "FIN_COST", "Finance cost"),
+    line("dep", { "FY27-Q1": 4 }, "DEP", "Depreciation"),
+    line("pbt", { "FY27-Q1": 25 }, "PBT", "Profit before tax"),
+    line("pat", { "FY27-Q1": 19 }, "PAT", "Profit after tax"),
+  ];
+  const { rows } = build(lines, P);
+  const f = plFigures(rows, 0);
+
+  it("lays out Screener's rows in order", () => {
+    const top = rows.filter((r) => r.id.startsWith("sc:") && r.depth === 0).map((r) => r.label);
+    expect(top).toEqual(["Sales", "Expenses", "Operating profit", "OPM %", "Other income", "Interest", "Depreciation", "Profit before tax", "Tax %", "Net profit", "Other comprehensive income", "Total comprehensive income"]);
+  });
+  it("adds the change in inventories to cost of materials, and Expenses is its parts", () => {
+    expect(f.cogs).toBe(45);
+    expect(f.exp).toBe(70);
+    expect(row(rows, "sc:exp")?.cells[0]?.derived).toBe(true);
+  });
+  it("works out EBITDA from PBT where the files give none, and tax as PBT − PAT", () => {
+    expect(f.op).toBe(30); // 25 + 3 + 4 − 2
+    expect(row(rows, "sc:op")?.cells[0]?.how).toMatch(/Derived/);
+    expect(f.tax).toBe(6);
+    expect(f.sales! - f.exp!).toBe(f.op);
+  });
+  it("shows the change in inventories under cost of materials, and no standard line twice", () => {
+    expect(rows.some((r) => r.parent?.startsWith("d:cogs") || r.parent === "sc:cogs")).toBe(true);
+    expect(rows.filter((r) => r.label === "Employee benefit expense")).toHaveLength(0);
+  });
+  it("gives a reason for a blank cell", () => {
+    expect(row(rows, "sc:tci")?.cells[0]?.value).toBeNull();
+    expect(row(rows, "sc:tci")?.cells[0]?.how).toBe("No line in the files for this period");
+  });
+});
+
+describe("a company that names a row two ways", () => {
+  // Q1 from statements (employee benefit expense), Q2 from an MIS (direct + indirect employee cost); the MIS's EBITDA.
+  const P = ["FY27-Q1", "FY27-Q2"];
+  const lines = [
+    line("rev", { "FY27-Q1": 100, "FY27-Q2": 120 }, "REV_OPS", "Revenue from operations"),
+    line("gp", { "FY27-Q1": 40, "FY27-Q2": 50 }, "GROSS_PROFIT", "Gross profit"),
+    line("emp", { "FY27-Q1": 13 }, "EMPLOYEE", "Employee benefit expense"),
+    line("de", { "FY27-Q1": 5, "FY27-Q2": 6 }, null, "Direct employee expenses"),
+    line("ie", { "FY27-Q1": 6, "FY27-Q2": 8 }, null, "Indirect employee expenses"),
+    line("oth", { "FY27-Q1": 9 }, "OTHER_EXP", "Other expenses"),
+    line("dx", { "FY27-Q1": 4, "FY27-Q2": 5 }, null, "Direct expenses"),
+    line("ix", { "FY27-Q1": 6, "FY27-Q2": 7 }, null, "Indirect expenses"),
+    line("ebitda", { "FY27-Q1": 19, "FY27-Q2": 24 }, "EBITDA", "EBITDA"),
+  ];
+  const { rows, feeds } = build(lines, P);
+
+  it("fills each period from whichever lines tie to that period's EBITDA", () => {
+    // Q1: 100 − 60 − 11 − 10 = 19 (the MIS lines tie; the statement's 13 + 9 would not)
+    expect(vals(rows, "sc:emp")).toEqual([11, 14]);
+    expect(vals(rows, "sc:oexp")).toEqual([10, 12]);
+    expect(vals(rows, "sc:cogs")).toEqual([60, 70]);
+    expect(row(rows, "sc:op:unrec")).toBeUndefined();
+  });
+  it("never leaves a row blank where a line feeding it has a figure (G1)", () => {
+    for (const [id, fed] of Object.entries(feeds)) fed.forEach((x, i) => x && expect(row(rows, id)?.cells[i]?.value, `${id} ${P[i]}`).not.toBeNull());
+  });
+});
+
+describe("figures that don't tie", () => {
+  const lines = [
+    line("rev", { "FY27-Q1": 100 }, "REV_OPS"),
+    line("cogs", { "FY27-Q1": 60 }, "COGS"),
+    line("emp", { "FY27-Q1": 10 }, "EMPLOYEE"),
+    line("oth", { "FY27-Q1": 10 }, "OTHER_EXP"),
+    line("ebitda", { "FY27-Q1": 18 }, "EBITDA"),
+  ];
+  it("shows the gap in an Unreconciled row and changes no figure", () => {
+    const { rows } = build(lines, ["FY27-Q1"]);
+    expect(vals(rows, "sc:op")).toEqual([18]);
+    expect(vals(rows, "sc:exp")).toEqual([80]);
+    expect(vals(rows, "sc:op:unrec")).toEqual([2]);
+  });
+});
+
+describe("a layout's own rows (MIS)", () => {
+  const P = ["FY27-Q1"];
+  const lines = [
+    line("rev", { "FY27-Q1": 100 }, "REV_OPS", "Net revenue"),
+    line("web", { "FY27-Q1": 70 }, null, "Website"),
+    line("mkt", { "FY27-Q1": 25 }, null, "Marketplaces"),
+    line("cogs", { "FY27-Q1": 40 }, "COGS", "COGS"),
+    line("ship", { "FY27-Q1": 8 }, null, "Shipping"),
+    line("ads", { "FY27-Q1": 20 }, null, "Performance marketing"),
+    line("emp", { "FY27-Q1": 12 }, "EMPLOYEE", "Employee cost"),
+    line("rent", { "FY27-Q1": 5 }, null, "Rent"),
+    line("ebitda", { "FY27-Q1": 15 }, "EBITDA", "EBITDA"),
+  ];
+  const spec: PnlSpec = pnlSpecZ.parse({
+    fileName: "Made up MIS.xlsx",
+    setAt: "2026-12-12",
+    rows: [
+      { id: "rev", label: "Net revenue", line: "rev", children: [{ id: "w", label: "Website", line: "web" }, { id: "m", label: "Marketplaces", line: "mkt" }] },
+      { id: "cogs", label: "COGS", line: "cogs" },
+      { id: "gm", label: "Gross margin", sum: [{ id: "rev", sign: 1 }, { id: "cogs", sign: -1 }] },
+      { id: "ship", label: "Shipping", line: "ship" },
+      { id: "cm1", label: "CM1", sum: [{ id: "gm", sign: 1 }, { id: "ship", sign: -1 }] },
+      { id: "ads", label: "Performance marketing", line: "ads" },
+      { id: "opex", label: "Operating costs", sum: [{ id: "e", sign: 1 }, { id: "r", sign: 1 }], children: [{ id: "e", label: "Employee cost", line: "emp" }, { id: "r", label: "Rent", line: "rent" }] },
+      { id: "ebitda", label: "EBITDA", line: "ebitda" },
+    ],
+  });
+  const { rows } = build(lines, P, spec);
+
+  it("reads other expenses from the layout's cost blocks, less the employee cost inside them", () => {
+    expect(vals(rows, "sc:emp")).toEqual([12]);
+    expect(vals(rows, "sc:oexp")).toEqual([33]); // 8 + 20 + 17 − 12
+    expect(vals(rows, "sc:op")).toEqual([15]);
+    expect(row(rows, "sc:op:unrec")).toBeUndefined();
+  });
+  it("puts the revenue split under Sales, and shows the gap where it doesn't add up (G3)", () => {
+    expect(rows.filter((r) => r.parent === "sc:sales").map((r) => r.label)).toEqual(["Website", "Marketplaces", "Unreconciled (rows under Sales vs Sales)"]);
+    expect(vals(rows, "sc:sales:unrec")).toEqual([5]);
+  });
+  it("a recipe's exclusive group row stays blank rather than show one entity's line", () => {
+    const own: PlRecipe = { exclusive: true, rows: { pbt: [{ spec: "missing" }] } };
+    const withPbt = [...lines, line("pbt", { "FY27-Q1": 9 }, "PBT")];
+    expect(vals(build(withPbt, P, spec, own).rows, "sc:pbt")).toEqual([null]);
+    expect(vals(build(withPbt, P, spec, null).rows, "sc:pbt")).toEqual([9]);
+  });
+});
+
+describe("a results note's figure gives way (G5)", () => {
+  it("shows the statement's or the latest MIS's figure, never over a pinned one", () => {
+    const l = line("rev", { "FY27-Q1": 374, "FY27-Q2": 400 }, "REV_OPS", "Revenue", { "FY27-Q1": "RESULT", "FY27-Q2": "RESULT" });
+    const readings = [
+      { lineId: "rev", period: "FY27-Q1", fileId: "f1", value: 373.62, source: "MIS", at: 1 },
+      { lineId: "rev", period: "FY27-Q1", fileId: "f2", value: 373.7, source: "MIS", at: 2 },
+      { lineId: "rev", period: "FY27-Q2", fileId: "f3", value: 399.8, source: "MIS", at: 1 },
+    ];
+    const [out] = preferFileFigures([l], readings, new Set(["rev|FY27-Q2"]));
+    expect(out?.values).toEqual({ "FY27-Q1": 373.7, "FY27-Q2": 400 });
+    expect(out?.sources?.["FY27-Q1"]).toBe("MIS");
+    expect(l.values["FY27-Q1"]).toBe(374); // the stored line is untouched
+  });
+});
+
+describe("no growth across a basis break (G6)", () => {
+  const basis = parseBasis(JSON.stringify({ rules: [{ to: "2027-03", label: "Old basis standalone" }, { from: "2027-04", label: "New basis consolidated" }] }));
+  const P = ["FY27-Q1", "FY27-Q2", "FY27-Q3", "FY27-Q4", "FY28-Q1", "FY28-Q2", "FY28-Q3", "FY28-Q4", "FY29-Q1", "FY29-Q2", "FY29-Q3"];
+  const lines = [line("rev", Object.fromEntries(P.map((p, i) => [p, 100 + i * 10])), "REV_OPS", "Revenue")];
+  it("says n.m. on the tile and leaves the chart's point out", () => {
+    expect(basis && basisOf(basis, "FY28-Q1")).not.toBe(basis && basisOf(basis, "FY27-Q1"));
+    expect(sameBasis(basis, "FY28-Q1", "FY27-Q1")).toBe(false);
+    const upTo = (p: string) => P.slice(0, P.indexOf(p) + 1);
+    const tile = keyFigures(lines, upTo("FY28-Q2"), "Q", [], {}, basis).find((f) => f.period === "FY28-Q2");
+    expect(tile?.yoy?.nm).toBe(true);
+    expect(tile?.yoy?.text).toBe("n.m.");
+    // a year later, both periods are on the new basis: the change shows
+    expect(keyFigures(lines, P, "Q", [], {}, basis).find((f) => f.period === "FY29-Q1")?.yoy?.nm).toBeFalsy();
+    const chart = chartSet(lines, P, [], {}, basis).find((c) => c.id === "revenue");
+    const g = chart?.kind === "pair" ? chart.bottom[0]?.values : undefined;
+    expect(g?.slice(4, 8)).toEqual([null, null, null, null]);
+    expect(g?.[8]).not.toBeNull();
+    // without a basis setting the change is shown
+    expect(keyFigures(lines, upTo("FY28-Q2"), "Q", [], {}).find((f) => f.period === "FY28-Q2")?.yoy?.nm).toBeFalsy();
+  });
+});

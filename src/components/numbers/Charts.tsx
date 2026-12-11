@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { chartSet, fmtMetric, keyFigures, monthsOf, type ChartDef, type KeyFigure, type Metric, type MetricUnit } from "@/lib/domain/dashPlan";
 import type { Headline } from "@/lib/domain/headline";
+import type { BasisSetting } from "@/lib/domain/basis";
 import { staleBalanceNote } from "@/lib/domain/numbersRules";
 import { periodLabel } from "@/lib/domain/misHistory";
 import { startOf, type Grain, type StatementLine } from "@/lib/domain/statements";
@@ -42,6 +43,7 @@ export function KeyFigures({
   kpis,
   headline,
   years,
+  basis = null,
 }: {
   lines: StatementLine[];
   periods: string[];
@@ -51,12 +53,14 @@ export function KeyFigures({
   headline?: Headline;
   /** The years the company has: the tiles fall back to the latest one where no quarter has a figure (SPEC §15.20) */
   years?: string[];
+  /** The columns' accounting basis: no growth across a basis break */
+  basis?: BasisSetting | null;
 }) {
   const figs: KeyFigure[] = useMemo(() => {
-    const f = keyFigures(lines, periods, grain, kpis, headline);
+    const f = keyFigures(lines, periods, grain, kpis, headline, basis);
     if (f.length || grain === "Y" || !years?.length) return f;
-    return keyFigures(lines, years, "Y", [], headline);
-  }, [lines, periods, grain, kpis, headline, years]);
+    return keyFigures(lines, years, "Y", [], headline, basis);
+  }, [lines, periods, grain, kpis, headline, years, basis]);
   if (!figs.length) return <p className="muted">No figures in this range.</p>;
   return (
     <div className="kf" role="group" aria-label="Key figures">
@@ -106,6 +110,7 @@ export function NumbersCharts({
   kpis,
   headline,
   onDrill,
+  basis = null,
 }: {
   lines: StatementLine[];
   periods: string[];
@@ -114,8 +119,10 @@ export function NumbersCharts({
   /** The one revenue and EBITDA the tiles and the P&L read (SPEC §15.20) */
   headline?: Headline;
   onDrill: (range: { from: string; to: string }) => void;
+  /** The columns' accounting basis: no growth across a basis break */
+  basis?: BasisSetting | null;
 }) {
-  const defs = useMemo(() => chartSet(lines, periods, kpis, headline), [lines, periods, kpis, headline]);
+  const defs = useMemo(() => chartSet(lines, periods, kpis, headline, basis), [lines, periods, kpis, headline, basis]);
   const headers = useMemo(() => periods.map(periodLabel), [periods]);
   if (!defs.length) return <p className="muted">No figures to chart in this range.</p>;
   const pick =
