@@ -31,6 +31,11 @@ export interface FlowPartMap {
   diff?: [string, string];
   /** Where this part can't be worked out for the period (its lines, total or difference missing): this instead */
   orElse?: FlowPartMap;
+  /**
+   * Lines netted into the part (a figure from `lines`) only where the company has a figure for them: a missing one is
+   * no issue. `name`: what the part is called in a period where that line's figure isn't zero.
+   */
+  netOf?: { line: string; name?: string }[];
 }
 
 export interface FlowStepMap {
@@ -91,7 +96,20 @@ export const STANDARD_MAP: FlowMap = {
   revenue: ["headline:revenue"],
   splits: [],
   steps: [
-    { block: "Materials", after: "Gross profit", role: "variable", parts: [{ name: "Materials", lines: ["std:COGS"] }] },
+    {
+      block: "Materials",
+      after: "Gross profit",
+      role: "variable",
+      // The Ind AS cost of goods: materials consumed, purchases of stock-in-trade and the change in inventories (negative
+      // where stock was built), netted into one part where the company has those lines.
+      parts: [
+        {
+          name: "Materials",
+          lines: ["std:COGS"],
+          netOf: [{ line: "ind:PURCHASES" }, { line: "ind:STOCK_CHANGE", name: "Materials, net of stock change" }],
+        },
+      ],
+    },
     {
       block: "People and other expenses",
       after: "EBITDA",
@@ -121,6 +139,7 @@ const partZ: z.ZodType<FlowPartMap> = z.lazy(() =>
     gap: z.literal(true).optional(),
     diff: z.tuple([z.string().max(200), z.string().max(200)]).optional(),
     orElse: partZ.optional(),
+    netOf: z.array(z.object({ line: z.string().max(200), name: z.string().min(1).max(120).optional() })).max(10).optional(),
   }),
 );
 /** A stored map, as Numbers and Analyse read it */
