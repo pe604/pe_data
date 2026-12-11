@@ -14,6 +14,9 @@ export const MODELS = {
   top: "anthropic/claude-sonnet-5.5",
 } as const;
 
+/** MIS and results from PDFs and images: Gemini 3 Flash reads more of a table than Haiku (SPEC §15.22). */
+export const MIS_PDF_MODEL = "google/gemini-3-flash-preview";
+
 /**
  * Tried in turn when a model is no longer served (404). Each tier falls back within its price range or to the model it
  * replaced, never silently to a dearer tier's top model.
@@ -21,6 +24,7 @@ export const MODELS = {
 const FALLBACKS: Record<string, string[]> = {
   [MODELS.basic]: [MODELS.reader],
   [MODELS.reader]: ["google/gemini-3-flash-preview"],
+  [MIS_PDF_MODEL]: [MODELS.reader],
   [MODELS.top]: ["google/gemini-3.1-pro-preview"],
 };
 const DEFAULT_FALLBACKS = [MODELS.top, "google/gemini-3.1-pro-preview"];

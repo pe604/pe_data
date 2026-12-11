@@ -867,7 +867,8 @@ Rules for every company, applied by code after the model maps an Excel MIS (`src
 
 - **Three tiers** (`src/lib/ai/models.ts`):
   - **Basic: DeepSeek 4.1 Flash, 17 Oct version** (US$0.045 / US$0.25): funding news reads, sectors and sub-sectors, the monthly sector check, gap fill by web search, portfolio news, events, the thesis theme check, and MIS from Excel. Falls back to the reader tier.
-  - **Reader: Claude Haiku 5.5** (US$0.10 / US$0.50): MIS and results from PDFs and images; the news filter's second try. Falls back to Gemini 3 Flash.
+  - **Reader: Claude Haiku 5.5** (US$0.10 / US$0.50): the news filter's second try; the backup for MIS PDFs.
+  - **MIS and results from PDFs and images: Gemini 3 Flash** (2026-12-11), falling back to Haiku 5.5. On 4 MIS PDFs with saved figures it reproduced 81% of them against Haiku's 62% (Haiku left about a third of the rows unread), for about US$0.06 more a file.
   - **Top: Claude Sonnet 5.5** (US$2 / US$10): deck summaries and their ownership check (summaries are sensitive), the numbers plan, format map and business map, the funding column and weekly note, and Ask. Falls back to Gemini 3.1 Pro.
   - Opus 5.5 and Gemini 3.5 Flash are no longer used.
 - **Thinking.** Each request says how much hidden thinking it may do (OpenRouter `reasoning`): off for sorting and tagging (funding, news, events, themes), low for MIS reading; the top tier as it needs.
