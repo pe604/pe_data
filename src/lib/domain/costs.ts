@@ -32,6 +32,9 @@ export const PURPOSE_LABELS: Record<AiPurpose, string> = {
   ask: "Ask",
 };
 
+/** AiCall ids of rows loaded from OpenRouter's activity export (1–11 Dec 2026), not logged by the dashboard itself. */
+export const IMPORTED_ID_PREFIX = "or-";
+
 /** A stored purpose that is no longer in the list still shows, under its own name. */
 export const purposeLabel = (p: string): string => (p in PURPOSE_LABELS ? PURPOSE_LABELS[p as AiPurpose] : p);
 

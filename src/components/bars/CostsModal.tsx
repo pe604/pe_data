@@ -18,10 +18,11 @@ export function CostsModal({ onClose }: { onClose: () => void }) {
   const { toast } = useStore();
   const [panel, setPanel] = useState<CostPanel | null>(null);
   const [month, setMonth] = useState<string | undefined>(undefined);
+  const [liveOnly, setLiveOnly] = useState(false);
 
   useEffect(() => {
     let live = true;
-    void getCostPanel(month).then((r) => {
+    void getCostPanel(month, liveOnly).then((r) => {
       if (!live) return;
       if (r.ok) setPanel(r.data);
       else toast(r.error);
@@ -29,7 +30,7 @@ export function CostsModal({ onClose }: { onClose: () => void }) {
     return () => {
       live = false;
     };
-  }, [month, toast]);
+  }, [month, liveOnly, toast]);
 
   const current = panel?.months[0]?.month;
   const isCurrent = panel ? panel.month === current : true;
@@ -94,6 +95,28 @@ export function CostsModal({ onClose }: { onClose: () => void }) {
               </section>
             )}
 
+            <div className="cost-tracked">
+              <div>
+                <span className="lab">Tracked live by the dashboard</span>
+                <strong>{fmtUsd(panel.live.costUsd)}</strong>
+                <span className="sub">
+                  {panel.live.since
+                    ? `${panel.live.calls.toLocaleString("en-IN")} ${panel.live.calls === 1 ? "call" : "calls"} since ${fmtTime(panel.live.since)}; today ${fmtUsd(panel.live.todayUsd)} (${panel.live.todayCalls.toLocaleString("en-IN")})`
+                    : "Nothing yet: every AI call from now on is counted here."}
+                </span>
+              </div>
+              {panel.imported.calls > 0 && (
+                <div>
+                  <span className="lab">Loaded from OpenRouter&rsquo;s record</span>
+                  <strong>{fmtUsd(panel.imported.costUsd)}</strong>
+                  <span className="sub">
+                    {panel.imported.calls.toLocaleString("en-IN")} {panel.imported.calls === 1 ? "call" : "calls"}
+                    {panel.imported.from && panel.imported.to ? `, ${fmtDate(panel.imported.from)} to ${fmtDate(panel.imported.to)}` : ""}; feature inferred from the model used then
+                  </span>
+                </div>
+              )}
+            </div>
+
             <div className="cost-month-pick">
               <label htmlFor="cost-month">Month</label>
               <select id="cost-month" className="sel" value={panel.month} onChange={(e) => setMonth(e.target.value)}>
@@ -104,11 +127,22 @@ export function CostsModal({ onClose }: { onClose: () => void }) {
                   </option>
                 ))}
               </select>
+              <div className="seg-toggle" role="group" aria-label="Which calls">
+                <button type="button" aria-pressed={!panel.liveOnly} onClick={() => setLiveOnly(false)}>
+                  All calls
+                </button>
+                <button type="button" aria-pressed={panel.liveOnly} onClick={() => setLiveOnly(true)}>
+                  Tracked live
+                </button>
+              </div>
             </div>
 
             <section>
               <h3 className="cost-h">Where it went, by feature</h3>
-              <p className="hint cost-note">Open a feature to see the models it used and its most expensive calls.</p>
+              <p className="hint cost-note">
+                Open a feature to see the models it used and its most expensive calls.
+                {!panel.liveOnly && panel.imported.calls > 0 && " Calls loaded from OpenRouter's record are under the feature their model was used for then."}
+              </p>
               {panel.byPurpose.length === 0 && !unlogged ? (
                 <Empty since={panel.since} />
               ) : (
