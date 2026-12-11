@@ -13,6 +13,13 @@ test("costs: drill down by feature and model, company, top calls, another month,
   await expect(panel.locator(".inv-sum")).toContainText("US$1.00");
   await expect(panel.locator(".inv-sum")).toContainText("AI isn't set up");
 
+  // Tracked live (this month's three calls) apart from the history loaded from OpenRouter (the older Ask call)
+  const tracked = panel.locator(".cost-tracked");
+  await expect(tracked.locator("> div").nth(0)).toContainText("Tracked live by the dashboard");
+  await expect(tracked.locator("> div").nth(0)).toContainText("US$1.00");
+  await expect(tracked.locator("> div").nth(0)).toContainText("3 calls since");
+  await expect(tracked.locator("> div").nth(1)).toContainText("US$2.00");
+
   // By feature, most expensive first, with tokens and the total
   const features = panel.locator(".cost-drill").first();
   const mains = features.locator("tbody tr.cost-main");
@@ -49,6 +56,10 @@ test("costs: drill down by feature and model, company, top calls, another month,
   await expect(panel.locator(".cost-drill").first().locator("tbody tr.cost-main").first()).toContainText("Ask");
   await expect(panel.locator(".cost-drill").first()).toContainText("3k cached");
   await expect(panel.locator(".inv-sum")).toHaveCount(0);
+  // Tracked live only: that month's only call was loaded from OpenRouter, so nothing is left
+  await panel.getByRole("button", { name: "Tracked live" }).click();
+  await expect(panel.getByRole("button", { name: "Tracked live" })).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.getByText("No AI calls logged this month.")).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();

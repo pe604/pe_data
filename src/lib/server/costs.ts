@@ -1,12 +1,13 @@
 import "server-only";
 import { z } from "zod";
+import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { MODEL as eventsModel } from "@/lib/ai/events";
 import { MODEL as fundingCheckModel } from "@/lib/ai/funding";
 import { FUNDING_DEALS_MODEL } from "@/lib/ai/fundingDeals";
 import { MODEL as fundingFillModel } from "@/lib/ai/fundingFill";
 import { CHECK_MODEL as newsModel } from "@/lib/ai/news";
-import { AI_PURPOSES, breakdown, lastMonths, monthTotals, unlogged, type AiPurpose, type CostLine, type CostRow, type MonthTotal } from "@/lib/domain/costs";
+import { AI_PURPOSES, IMPORTED_ID_PREFIX, breakdown, lastMonths, monthTotals, unlogged, type AiPurpose, type CostLine, type CostRow, type MonthTotal } from "@/lib/domain/costs";
 import { todayISO } from "@/lib/domain/dates";
 import { aiConfigured, aiModel, apifyConfigured, askModel, env, fundingModel, misModel, misPdfModel, numbersModel } from "@/lib/env";
 
@@ -79,6 +80,12 @@ export interface CostPanel {
   configured: { purpose: AiPurpose; models: string[] }[];
   activity: OpenRouterActivity | null;
   managementKey: boolean;
+  /** True when only calls the dashboard logged itself are counted (no loaded OpenRouter history) */
+  liveOnly: boolean;
+  /** Calls the dashboard logged itself, whatever the filter: since the first one, and today (IST) */
+  live: { since: string | null; calls: number; costUsd: number; todayCalls: number; todayUsd: number };
+  /** Rows loaded from OpenRouter's activity export (SPEC §15.21), whatever the filter */
+  imported: { calls: number; costUsd: number; from: string | null; to: string | null };
   /** The log's total for `month` */
   loggedUsd: number;
   /** First logged call, ISO date; null when nothing is logged yet */
@@ -155,12 +162,12 @@ async function apifyBill(): Promise<ApifyBill | null> {
 }
 
 /** The log summed by Kolkata calendar month, purpose and model, for the last 12 months. */
-async function loggedRows(oldest: string): Promise<CostRow[]> {
+async function loggedRows(oldest: string, only: Prisma.Sql): Promise<CostRow[]> {
   const rows = await db.$queryRaw<{ month: string; purpose: string; model: string; calls: bigint; tin: bigint | null; tout: bigint | null; tcache: bigint | null; cost: string | null }[]>`
     SELECT to_char(("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') AS month,
            "purpose", "model", count(*) AS calls, sum("tokensIn") AS tin, sum("tokensOut") AS tout, sum("cachedTokens") AS tcache, sum("costUsd")::text AS cost
     FROM "AiCall"
-    WHERE "createdAt" >= (${oldest + "-01"}::date::timestamp AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'UTC'
+    WHERE "createdAt" >= (${oldest + "-01"}::date::timestamp AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'UTC' ${only}
     GROUP BY 1, 2, 3`;
   return rows.map((r) => ({
     month: r.month,
@@ -181,19 +188,20 @@ function monthRange(month: string): { gte: Date; lt: Date } {
   return { gte: ist(y, m), lt: m === 12 ? ist(y + 1, 1) : ist(y, m + 1) };
 }
 
-async function monthDetail(month: string) {
+async function monthDetail(month: string, liveOnly: boolean, only: Prisma.Sql) {
   const range = monthRange(month);
+  const notImported = liveOnly ? { NOT: { id: { startsWith: IMPORTED_ID_PREFIX } } } : {};
   const [top, comp, days] = await Promise.all([
-    db.aiCall.findMany({ where: { createdAt: range }, orderBy: { costUsd: "desc" }, take: 25 }),
+    db.aiCall.findMany({ where: { createdAt: range, ...notImported }, orderBy: { costUsd: "desc" }, take: 25 }),
     db.aiCall.groupBy({
       by: ["companyId", "purpose"],
-      where: { createdAt: range, companyId: { not: null } },
+      where: { createdAt: range, companyId: { not: null }, ...notImported },
       _sum: { costUsd: true, tokensIn: true, tokensOut: true },
       _count: { _all: true },
     }),
     db.$queryRaw<{ day: string; calls: bigint; cost: string | null }[]>`
       SELECT to_char(("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day, count(*) AS calls, sum("costUsd")::text AS cost
-      FROM "AiCall" WHERE "createdAt" >= ${range.gte} AND "createdAt" < ${range.lt} GROUP BY 1 ORDER BY 1`,
+      FROM "AiCall" WHERE "createdAt" >= ${range.gte} AND "createdAt" < ${range.lt} ${only} GROUP BY 1 ORDER BY 1`,
   ]);
   const ids = [...new Set([...top.map((c) => c.companyId), ...comp.map((c) => c.companyId)].filter((x): x is string => Boolean(x)))];
   const names = new Map((await db.company.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
@@ -284,18 +292,47 @@ async function openRouterActivity(): Promise<OpenRouterActivity | null> {
 }
 
 /** Everything the Costs panel shows for `month` ("YYYY-MM"; the current month when omitted or out of range). */
-export async function loadCostPanel(month?: string): Promise<CostPanel> {
+/** Calls the dashboard logged itself, and the rows loaded from OpenRouter's export, whatever the filter. */
+async function sources() {
+  const dayStart = new Date(Date.parse(todayISO() + "T00:00:00+05:30"));
+  const live = { NOT: { id: { startsWith: IMPORTED_ID_PREFIX } } };
+  const [all, first, day, imp] = await Promise.all([
+    db.aiCall.aggregate({ where: live, _count: { _all: true }, _sum: { costUsd: true } }),
+    db.aiCall.findFirst({ where: live, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
+    db.aiCall.aggregate({ where: { ...live, createdAt: { gte: dayStart } }, _count: { _all: true }, _sum: { costUsd: true } }),
+    db.aiCall.aggregate({ where: { id: { startsWith: IMPORTED_ID_PREFIX } }, _count: { _all: true }, _sum: { costUsd: true }, _min: { createdAt: true }, _max: { createdAt: true } }),
+  ]);
+  return {
+    live: {
+      since: first ? first.createdAt.toISOString() : null,
+      calls: all._count._all,
+      costUsd: Number(all._sum.costUsd ?? 0),
+      todayCalls: day._count._all,
+      todayUsd: Number(day._sum.costUsd ?? 0),
+    },
+    imported: {
+      calls: imp._count._all,
+      costUsd: Number(imp._sum.costUsd ?? 0),
+      from: imp._min.createdAt ? todayISO(imp._min.createdAt) : null,
+      to: imp._max.createdAt ? todayISO(imp._max.createdAt) : null,
+    },
+  };
+}
+
+export async function loadCostPanel(month?: string, liveOnly = false): Promise<CostPanel> {
+  const only = liveOnly ? Prisma.sql`AND "id" NOT LIKE ${IMPORTED_ID_PREFIX + "%"}` : Prisma.empty;
   const current = todayISO().slice(0, 7);
   const months = lastMonths(current, MONTHS);
   const pick = month && months.includes(month) ? month : current;
   const isCurrent = pick === current;
-  const [rows, first, openRouter, apify, detail, activity] = await Promise.all([
-    loggedRows(months[months.length - 1] ?? current),
-    db.aiCall.findFirst({ orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
+  const [rows, first, openRouter, apify, detail, activity, src] = await Promise.all([
+    loggedRows(months[months.length - 1] ?? current, only),
+    db.aiCall.findFirst({ where: liveOnly ? { NOT: { id: { startsWith: IMPORTED_ID_PREFIX } } } : {}, orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
     isCurrent ? openRouterBill() : Promise.resolve(null),
     isCurrent ? apifyBill() : Promise.resolve(null),
-    monthDetail(pick),
+    monthDetail(pick, liveOnly, only),
     isCurrent ? openRouterActivity() : Promise.resolve(null),
+    sources(),
   ]);
   const totals = monthTotals(rows, months);
   const loggedUsd = totals.find((t) => t.month === pick)?.costUsd ?? 0;
@@ -308,6 +345,8 @@ export async function loadCostPanel(month?: string): Promise<CostPanel> {
     configured: configuredModels(),
     activity,
     managementKey: Boolean(env.OPENROUTER_MANAGEMENT_KEY),
+    liveOnly,
+    ...src,
     loggedUsd,
     since: first ? todayISO(first.createdAt) : null,
     openRouter,
