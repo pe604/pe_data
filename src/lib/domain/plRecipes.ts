@@ -10,8 +10,35 @@ const less = (xs: PlSource[]): PlSource[] => xs.map((x) => ({ ...x, sign: -1 as 
 
 // A group of two entities whose layout sums each row over both; the second's personnel cost sits in its corporate cost.
 const groupEmp: PlSource[] = [{ std: "EMPLOYEE" }, { label: "^uae personnel cost$" }];
+// The first entity alone, for the months before the second entity's files (each layout row read from its "-in" part):
+// its own employee cost, the same cost blocks, and its PAT where the MIS gives one.
+const firstEntity: PlRecipe = {
+  rows: {
+    emp: [{ std: "EMPLOYEE" }],
+    oexp: [
+      { all: [...spec("direct", "perf", "brand-c", "brand-d", "corp"), ...less([{ std: "EMPLOYEE" }])] },
+      // An older MIS names its costs by contribution level (direct, marketing, brand, corporate: the steps from gross
+      // profit to CM1, CM2, CM3 and EBITDA); together they are revenue less materials and EBITDA, less personnel.
+      { all: [{ std: "REV_OPS", ref: true }, { std: "COGS", sign: -1, ref: true }, { spec: "adj", sign: -1 }, { std: "EMPLOYEE", sign: -1, ref: true }] },
+    ],
+    oi: [{ all: [{ spec: "intinc" }, { spec: "exc", sign: -1 }] }],
+    pbt: spec("ebt"),
+    pat: [{ std: "PAT" }, ...spec("pat")],
+  },
+};
+const FIRST_ONLY = "India entity (UAE not in files)";
 const twoEntityGroup: PlRecipe = {
   exclusive: true,
+  // Decided by the team (2026-12-12): up to Dec-25 the first entity's figures, labelled so; the group from Jan-26; the
+  // years from the audited consolidated statements. No growth from the first entity's quarters into the group's.
+  part: { until: "2025-12", suffix: "-in", label: FIRST_ONLY, recipe: firstEntity },
+  basis: {
+    rules: [
+      { to: "2025-12", label: FIRST_ONLY, grains: ["M", "Q", "H"] },
+      { from: "2026-01", label: "Group (India + UAE)", grains: ["M", "Q", "H"] },
+      { label: "Group (India + UAE)", grains: ["Y"] },
+    ],
+  },
   rows: {
     emp: [{ all: groupEmp }],
     oexp: [{ all: [...spec("direct", "perf", "brand-c", "brand-d", "corp"), ...less(groupEmp)] }],
@@ -83,7 +110,12 @@ const staysMis: PlRecipe = {
 // A lender's MIS: its total expenses are the employee cost and the other operating costs its layout lists under them.
 const lenderMis: PlRecipe = { nil: ["cogs"], rows: { oexp: [{ std: "OTHER_EXP" }, { all: [{ spec: "exp" }, { std: "EMPLOYEE", sign: -1, ref: true }] }] } };
 
+// A maker whose older MIS gives employee, admin and selling costs as one line, and an EBITDA without the indirect
+// income its later layout adds (taken where it ties to Sales − Expenses).
+const olderMisTogether: PlRecipe = { together: "^employee general admin (and )?selling exp", opTies: [{ std: "EBITDA" }] };
+
 export const PL_RECIPES: Readonly<Record<string, PlRecipe>> = {
+  cmv6jr952002801qis05papmk: olderMisTogether,
   cmv6jr8l5001g01qi7h334ls3: twoEntityGroup,
   cmv6jr8fi001801qiooa63p9s: platformGroup,
   cmv6jr8xz001y01qi4mviby9m: d2cOpexEmp,

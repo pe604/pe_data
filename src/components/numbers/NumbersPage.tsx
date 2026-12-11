@@ -122,6 +122,8 @@ function screenerRows(
     segments: group && d.plan ? d.plan.plan.segments : [],
     layout: group && d.plan ? (d.plan.plan.pnl ?? []) : [],
     links: d.links ?? [],
+    allLines: d.lines,
+    basis: d.basis,
   }).rows;
 }
 

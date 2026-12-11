@@ -7,10 +7,12 @@
 // A figure worked out here (a sum of parts, tax = PBT − PAT, TCI = PAT + OCI, EBITDA from PBT) carries the "d" marker
 // and names its inputs; a blank cell says why. Pure: no React, no Prisma.
 
+import { basisOf, grainOf, type BasisSetting } from "./basis";
+import { headlineLines } from "./headline";
 import { lineKey } from "./misHistory";
 import { marginPct } from "./numbersRules";
 import { specGap, specRows, specTableRows, specValue, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
-import { buildTable, figure, type Cell, type LayoutItem, type StatementLine, type TableRow } from "./statements";
+import { buildTable, endMonth, figure, periodBefore, type Cell, type LayoutItem, type StatementLine, type TableRow } from "./statements";
 import type { LinkItem } from "./lineLinks";
 
 /** The standard rows with an amount (OPM % and Tax % are worked out from them). */
@@ -62,6 +64,21 @@ export interface PlRecipe {
   exclusive?: boolean;
   /** Layout rows (by id) to show under a standard row's +, beyond those it reads */
   under?: Partial<Record<PlKey, string[]>>;
+  /**
+   * Months and quarters up to a month (never years) read from one entity's part of a group layout: each layout row that
+   * sums the entities is read from its part (the row's id + suffix), with this mapping. The cells say whose figures they
+   * are (label). A group whose second entity's figures start later (2026-12-12, decided by the team).
+   */
+  part?: { until: string; suffix: string; label: string; recipe: PlRecipe };
+  /** The columns' basis where the company has none stored (numbers:basis): no growth across it */
+  basis?: BasisSetting;
+  /**
+   * A line (pattern) an older MIS gives employee cost and other expenses in together: where neither has a figure, Expenses
+   * is the other parts and it, and the two rows say why they are blank
+   */
+  together?: string;
+  /** Operating profit where the layout's EBITDA has none: these sources, each only where it ties to Sales − Expenses */
+  opTies?: PlSource[];
 }
 
 /** Per standard row and period: whether a line feeding it has a figure (G1, scripts/pl-gates.mjs). */
@@ -70,7 +87,19 @@ export type PlFeeds = Record<string, boolean[]>;
 export interface ScreenerPnl {
   rows: TableRow[];
   feeds: PlFeeds;
+  /** Per standard row and period: the kind of file its figure came from (STATEMENT, MIS, RESULT, DERIVED, MIXED) */
+  srcs: Record<string, (string | null)[]>;
+  /** Layout rows read into a standard row (layout row id → the standard row's id), G12 */
+  claims: Record<string, string>;
 }
+
+/** The rows whose quarters should add up to the year (G9). */
+export const FLOW_KEYS = ["sales", "exp", "op", "oi", "int", "dep", "pbt", "tax", "pat"] as const;
+const SRC_NAME: Record<string, string> = { STATEMENT: "audited statement", MIS: "MIS", RESULT: "results note", DERIVED: "worked out", MIXED: "several files" };
+/** A kind of file in words. */
+export const srcWords = (s: string | null | undefined): string => (s ? (SRC_NAME[s] ?? "the files") : "the files");
+// An audited statement of the whole group: fills a year the group's own lines don't (G11).
+const STATUTORY = /^consolidated \(statutory\)$/i;
 
 // A layout row is read for a standard row when its name says so (the MIS calls interest "Finance cost", PBT "EBT").
 const SPEC_NAMES: Partial<Record<PlKey, RegExp>> = {
@@ -151,13 +180,17 @@ export interface ScreenerInput {
   segments?: readonly string[];
   layout?: readonly LayoutItem[];
   links?: readonly LinkItem[];
+  /** Every entity's lines (an audited consolidated statement fills a year the group's lines don't, G11) */
+  allLines?: readonly StatementLine[];
+  /** The columns' basis (the quarters-to-year check names it) */
+  basis?: BasisSetting | null;
 }
 
 /** A proof holds within this (two figures rounded to the paisa crore) */
 const TIE = 0.02;
 const money = (l: StatementLine) => l.unit === "INR_CR" && l.kind !== "RATIO";
 
-export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
+function buildCore(inp: ScreenerInput): ScreenerPnl {
   const { lines, spec, headline, periods, issues } = inp;
   const recipe = inp.recipe ?? null;
   const byLine = new Map(lines.map((l) => [l.id, l]));
@@ -201,6 +234,16 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
     const tip = inp.derivedTips?.[`${l.id}|${p}`];
     return { value: f.value, inputs: [l.id], derived: !!tip || l.sources?.[p] === "DERIVED", how: tip ?? f.how, src: l.sources?.[p] ?? "" };
   };
+  // The kind of file a set of lines' figures for a period came from: one kind, or MIXED.
+  const kindOf = (ids: readonly string[], p: string): string => {
+    const ks = new Set(ids.flatMap((id) => { const l = byLine.get(id); return l && figure(l, p) ? [l.sources?.[p] ?? ""] : []; }).filter(Boolean));
+    return ks.size === 1 ? ([...ks][0] ?? "") : ks.size ? "MIXED" : "";
+  };
+  // The kind of file a worked-out figure's inputs came from.
+  const mix = (...gs: (Got | null | undefined)[]): string => {
+    const ks = new Set(gs.flatMap((g) => (g?.src ? [g.src] : [])));
+    return ks.size === 1 ? ([...ks][0] ?? "") : ks.size ? "MIXED" : "";
+  };
   const get = (s: PlSource, p: string): Got | null => {
     const sign = s.sign ?? 1;
     let g: Got | null;
@@ -210,7 +253,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
       const v = byRow.has(s.spec) ? specValue(s.spec, p, byRow, byLine) : null;
       const r = byRow.get(s.spec);
       const one = r?.line && !r.sum ? lineGot(byLine.get(r.line), p) : null;
-      g = v ? (one ?? { value: v.value, inputs: specLines(s.spec), derived: !r?.line, how: v.how }) : null;
+      g = v ? (one ?? { value: v.value, inputs: specLines(s.spec), derived: !r?.line, how: v.how, src: kindOf(specLines(s.spec), p) }) : null;
     } else {
       const got = s.all.map((x) => [x, get(x, p)] as const);
       if (got.some(([x, v]) => !v && !x.opt)) return null;
@@ -342,7 +385,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
       if (c) return c;
       const [pbt, int, dep, oi] = (["pbt", "int", "dep", "oi"] as const).map((k) => F[k]?.cells[i] ?? null);
       if (!pbt || !int || !dep || !oi) return null;
-      return { value: pbt.value + int.value + dep.value - oi.value, inputs: [...pbt.inputs, ...int.inputs, ...dep.inputs, ...oi.inputs], derived: true, how: "Derived: Profit before tax + Interest + Depreciation − Other income" };
+      return { value: pbt.value + int.value + dep.value - oi.value, inputs: [...pbt.inputs, ...int.inputs, ...dep.inputs, ...oi.inputs], derived: true, how: "Derived: Profit before tax + Interest + Depreciation − Other income", src: mix(pbt, int, dep, oi) };
     }),
   };
   F.op.reasons = F.op.cells.map((c, i) => (c ? null : opH.reasons[i] ?? null));
@@ -359,9 +402,23 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
   });
   // Where a part is missing: a statement's total expenses less interest and depreciation (its own parts).
   const totalExp = recipe?.exclusive ? undefined : stdLine("TOTAL_EXP");
+  // An older MIS's one line for employee cost and other expenses together.
+  const both = recipe?.together ? labelLine(recipe.together) : undefined;
+  const bothAt = (i: number): Got | null => {
+    if (!both || F.emp?.cells[i] || F.oexp?.cells[i] || !parts.includes("emp") || !parts.includes("oexp")) return null;
+    return lineGot(both, periods[i] ?? "");
+  };
   F.exp = {
     cells: periods.map((p, i) => {
       const xs = parts.map((k) => F[k]?.cells[i] ?? null);
+      const b = bothAt(i);
+      if (b) {
+        const rest = parts.filter((k) => k !== "emp" && k !== "oexp").map((k) => F[k]?.cells[i] ?? null);
+        if (rest.every((x) => x)) {
+          const gs = [...(rest as Got[]), b];
+          return { value: gs.reduce((a, x) => a + x.value, 0), inputs: gs.flatMap((x) => x.inputs), derived: true, how: `Derived: ${[...parts.filter((k) => k !== "emp" && k !== "oexp").map((k) => PL_LABELS[k]), b && both ? both.label : ""].join(" + ")}`, src: mix(...gs) };
+        }
+      }
       if (parts.length && xs.some((x) => !x)) {
         const t = lineGot(totalExp, p), int = F.int?.cells[i] ?? null, dep = F.dep?.cells[i] ?? null;
         // Only where the total holds interest and depreciation: what it leaves for the missing parts is not negative
@@ -371,10 +428,10 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
         const sales = at("sales", i), op = at("op", i);
         if (t && sales !== null && op !== null && Math.abs(sales - t.value - op) <= TIE) return { ...t, how: `${totalExp?.label ?? "Total expenses"} (the results note's operating costs; it ties to Sales − Operating profit)` };
         if (t && int && dep && t.value - int.value - dep.value - known < -TIE) return null;
-        return t && int && dep ? { value: t.value - int.value - dep.value, inputs: [...t.inputs, ...int.inputs, ...dep.inputs], derived: true, how: `Derived: ${totalExp?.label ?? "Total expenses"} − Interest − Depreciation` } : null;
+        return t && int && dep ? { value: t.value - int.value - dep.value, inputs: [...t.inputs, ...int.inputs, ...dep.inputs], derived: true, how: `Derived: ${totalExp?.label ?? "Total expenses"} − Interest − Depreciation`, src: mix(t, int, dep) } : null;
       }
       if (!parts.length) return null;
-      return { value: xs.reduce((a, x) => a + (x as Got).value, 0), inputs: xs.flatMap((x) => (x as Got).inputs), derived: true, how: `Derived: ${parts.map((k) => PL_LABELS[k]).join(" + ")}` };
+      return { value: xs.reduce((a, x) => a + (x as Got).value, 0), inputs: xs.flatMap((x) => (x as Got).inputs), derived: true, how: `Derived: ${parts.map((k) => PL_LABELS[k]).join(" + ")}`, src: mix(...xs) };
     }),
     feeds: periods.map((_, i) => parts.some((k) => F[k]?.feeds[i])),
     reasons: periods.map((_, i) => {
@@ -386,13 +443,46 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
     claim: null,
   };
   F.exp.reasons = F.exp.reasons.map((r, i) => (F.exp?.cells[i] ? null : r));
+  // Employee cost and other expenses given together: each says so, and neither is a part the files lack (G1).
+  periods.forEach((_, i) => {
+    if (!bothAt(i) || !both) return;
+    for (const k of ["emp", "oexp"] as const) {
+      const f = F[k];
+      if (!f) continue;
+      f.reasons[i] = `The files for this period give employee cost and other expenses together: "${both.label}" (in Expenses)`;
+      f.feeds[i] = false;
+    }
+  });
+  // Operating profit where the files give none (no EBITDA, no PBT to work back from) and Expenses is its three parts:
+  // Sales − Expenses (+ other operating income), G10.
+  {
+    const opF = F.op as Filled;
+    opF.cells = opF.cells.map((c, i) => {
+      if (c) return c;
+      const sales = F.sales?.cells[i], exp = F.exp?.cells[i], opinc = F.opinc?.cells[i];
+      if (!sales || !exp || !parts.length || parts.some((k) => !F[k]?.cells[i])) return null;
+      return { value: sales.value - exp.value + (opinc?.value ?? 0), inputs: [...sales.inputs, ...exp.inputs, ...(opinc?.inputs ?? [])], derived: true, how: `Derived: Sales − Expenses${opinc ? " + Other operating income" : ""}`, src: mix(sales, exp, opinc) };
+    });
+    // A company's own EBITDA line where the layout's has none, taken only where it ties to Sales − Expenses.
+    opF.cells = opF.cells.map((c, i) => {
+      if (c) return c;
+      const sales = F.sales?.cells[i], exp = F.exp?.cells[i];
+      if (!sales || !exp) return null;
+      for (const s of recipe?.opTies ?? []) {
+        const g = get(s, periods[i] ?? "");
+        if (g && Math.abs(sales.value - exp.value + (F.opinc?.cells[i]?.value ?? 0) - g.value) <= TIE) return { ...g, how: `${srcName(s)} (the layout's EBITDA has no figure; this ties to Sales − Expenses)` };
+      }
+      return null;
+    });
+    opF.reasons = opF.reasons.map((r, i) => (opF.cells[i] ? null : r));
+  }
   // Tax = PBT − PAT, and TCI = PAT + OCI, where the files give none.
   const derive = (k: "tax" | "tci", a: PlKey, b: PlKey, sign: 1 | -1, how: string) => {
     const f = F[k] as Filled;
     f.cells = f.cells.map((c, i) => {
       if (c) return c;
       const x = F[a]?.cells[i], y = F[b]?.cells[i];
-      return x && y ? { value: x.value + sign * y.value, inputs: [...x.inputs, ...y.inputs], derived: true, how: `Derived: ${how}` } : null;
+      return x && y ? { value: x.value + sign * y.value, inputs: [...x.inputs, ...y.inputs], derived: true, how: `Derived: ${how}`, src: mix(x, y) } : null;
     });
     f.reasons = f.reasons.map((r, i) => (f.cells[i] ? null : r));
   };
@@ -402,6 +492,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
   // The rows.
   const out: TableRow[] = [];
   const feeds: PlFeeds = {};
+  const srcs: Record<string, (string | null)[]> = {};
   const issueAt = (g: Got | null, p: string) => !!g && g.inputs.some((id) => issues.has(`${id}|${p}`));
   const cellOf = (g: Got | null, why: string | null, p: string): Cell => {
     if (!g) return { value: null, how: why, issue: false };
@@ -433,15 +524,26 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
     };
     out.push(row);
     if (f) feeds[id] = f.feeds;
+    if (f) srcs[id] = f.cells.map((g) => g?.src ?? null);
     if (o.parent) out.find((r) => r.id === o.parent)?.children.push(id);
     return row;
   };
   // Where the company's own figures don't tie (Sales − Expenses against its EBITDA, say), the gap shows in a row of its
   // own under the row it is checked against: flagged, never corrected.
-  const gapRow = (parent: string, label: string, gap: (i: number) => number | null, how: string) => {
+  // Where the figures checked come from different kinds of file (a quarter's EBITDA from the MIS, its PBT from the
+  // audited statement), the gap says so: that is where it comes from.
+  const cause = (i: number, keys: readonly PlKey[]): string => {
+    const by = new Map<string, string[]>();
+    for (const k of keys) {
+      const src = F[k]?.cells[i]?.src;
+      if (src) by.set(src, [...(by.get(src) ?? []), PL_LABELS[k]]);
+    }
+    return by.size > 1 ? ` (the figures come from different files: ${[...by].map(([src, ks]) => `${ks.join(", ")} from the ${srcWords(src)}`).join("; ")})` : "";
+  };
+  const gapRow = (parent: string, label: string, gap: (i: number) => number | null, how: string, keys: readonly PlKey[] = []) => {
     const cells = periods.map((_, i) => {
       const g = gap(i);
-      return g !== null && Math.abs(g) > TIE ? { value: g, how, issue: false } : { value: null, how: null, issue: false };
+      return g !== null && Math.abs(g) > TIE ? { value: g, how: how + cause(i, keys), issue: false } : { value: null, how: null, issue: false };
     });
     if (!cells.some((c) => c.value !== null)) return;
     const id = `${parent}:unrec`;
@@ -496,7 +598,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
   let lastKey: PlKey | null = null;
   // Without a layout: the standard table's lines go by their code. A standard line is its standard row (its parts open
   // under it); Total income, Total expenses, Exceptional items, Gross profit and the files' own margins sit under the
-  // row they belong to; a worked-out margin is dropped (OPM % and Tax % stand for them); the files' other lines stay
+  // row they belong to, a worked-out margin too (nothing is dropped, G12); the files' other lines stay
   // where the standard table put them, or under "More lines from the files" at the end.
   const more: TableRow[] = [];
   if (!spec) {
@@ -513,7 +615,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
     };
     for (const r of detail) {
       const std = stdOf(r);
-      if ((r.parent && skip.has(r.parent)) || (r.kind === "MARGIN" && !std)) {
+      if (r.parent && skip.has(r.parent)) {
         skip.add(r.id);
         continue;
       }
@@ -569,7 +671,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
     if (isPbt(b)) zone = "after";
     // A margin row follows the row it is a margin of; other rows go by where they sit in the layout.
     if (head.unit === "PCT" || head.kind === "MARGIN") {
-      if (lastKey && lastKey !== "sales" && lastKey !== "op") add(lastKey, b);
+      add(lastKey ?? "sales", b);
       continue;
     }
     if (spec && ["REV_OPS", "EBITDA"].includes(stdOfBlock(b) ?? "")) continue;
@@ -603,7 +705,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
         const xs = kids.flatMap((r) => { const v = r.cells[i]?.value ?? null; return v === null ? [] : [(/^less\b/i.test(r.label) ? -1 : 1) * v]; });
         const sales = at("sales", i);
         return sales === null || !xs.length ? null : sales - xs.reduce((a, x) => a + x, 0);
-      }, "The company's figures don't tie: Sales − the rows under it");
+      }, "The company's figures don't tie: Sales − the rows under it", ["sales"]);
   }
   push("sc:exp", PL_LABELS.exp, F.exp ?? null, { depth: 0, parent: null });
   for (const k of ["cogs", "emp", "oexp"] as const) {
@@ -614,7 +716,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
   nest("exp", "sc:exp", 1);
   push("sc:op", PL_LABELS.op, F.op ?? null, { depth: 0, parent: null, key: true, ...(headline.ebitda?.id ? { note: "The one EBITDA (as the tiles and the chart)" } : {}) });
   if (F.opinc?.cells.some((c) => c)) push("sc:opinc", PL_LABELS.opinc, F.opinc, { depth: 1, parent: "sc:op" });
-  gapRow("sc:op", "Unreconciled (Sales − Expenses vs Operating profit)", (i) => { const x = v3(i, "sales", "exp", "op"); if (!x) return null; const [a = 0, b = 0, c = 0] = x; return a - b + (at("opinc", i) ?? 0) - c; }, "The company's figures don't tie: Sales − Expenses − Operating profit");
+  gapRow("sc:op", "Unreconciled (Sales − Expenses vs Operating profit)", (i) => { const x = v3(i, "sales", "exp", "op"); if (!x) return null; const [a = 0, b = 0, c = 0] = x; return a - b + (at("opinc", i) ?? 0) - c; }, "The company's figures don't tie: Sales − Expenses − Operating profit", ["sales", "exp", "op"]);
   nest("op", "sc:op", 1);
   pctRow("sc:opm", PL_LABELS.opm, "op", "sales", null, (n, d) => marginPct(n, d));
   push("sc:oi", PL_LABELS.oi, F.oi ?? null, { depth: 0, parent: null });
@@ -624,14 +726,14 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
   push("sc:dep", PL_LABELS.dep, F.dep ?? null, { depth: 0, parent: null });
   nest("dep", "sc:dep", 1);
   push("sc:pbt", PL_LABELS.pbt, F.pbt ?? null, { depth: 0, parent: null, key: true });
-  gapRow("sc:pbt", "Unreconciled (Operating profit to PBT)", (i) => { const x = v3(i, "op", "oi", "int", "dep", "pbt"); if (!x) return null; const [a = 0, b = 0, c = 0, d = 0, e = 0] = x; return a + b - c - d - e; }, "The company's figures don't tie: Operating profit + Other income − Interest − Depreciation − Profit before tax");
+  gapRow("sc:pbt", "Unreconciled (Operating profit to PBT)", (i) => { const x = v3(i, "op", "oi", "int", "dep", "pbt"); if (!x) return null; const [a = 0, b = 0, c = 0, d = 0, e = 0] = x; return a + b - c - d - e; }, "The company's figures don't tie: Operating profit + Other income − Interest − Depreciation − Profit before tax", ["op", "oi", "int", "dep", "pbt"]);
   nest("pbt", "sc:pbt", 1);
   pctRow("sc:taxpct", PL_LABELS.taxpct, "tax", "pbt", null, (n, d) => (d <= 0 ? "nm" : (n / d) * 100));
   push("sc:tax", PL_LABELS.tax, F.tax ?? null, { depth: 1, parent: "sc:taxpct" });
   out.find((r) => r.id === "sc:taxpct")?.children.push("sc:tax");
   nest("tax", "sc:tax", 2);
   push("sc:pat", PL_LABELS.pat, F.pat ?? null, { depth: 0, parent: null, key: true });
-  gapRow("sc:pat", "Unreconciled (PBT − Tax vs Net profit)", (i) => { const x = v3(i, "pbt", "tax", "pat"); if (!x) return null; const [a = 0, b = 0, c = 0] = x; return a - b - c; }, "The company's figures don't tie: Profit before tax − Tax − Net profit");
+  gapRow("sc:pat", "Unreconciled (PBT − Tax vs Net profit)", (i) => { const x = v3(i, "pbt", "tax", "pat"); if (!x) return null; const [a = 0, b = 0, c = 0] = x; return a - b - c; }, "The company's figures don't tie: Profit before tax − Tax − Net profit", ["pbt", "tax", "pat"]);
   nest("pat", "sc:pat", 1);
   push("sc:oci", PL_LABELS.oci, F.oci ?? null, { depth: 0, parent: null });
   nest("oci", "sc:oci", 1);
@@ -641,9 +743,252 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
       const id = `d:more:${r.id}`;
       out.push({ ...r, id, parent: r.parent ? `d:more:${r.parent}` : null, children: r.children.filter((c) => more.some((x) => x.id === c)).map((c) => `d:more:${c}`) });
     }
-  gapRow("sc:tci", "Unreconciled (Net profit + OCI vs TCI)", (i) => { const x = v3(i, "pat", "oci", "tci"); if (!x) return null; const [a = 0, b = 0, c = 0] = x; return a + b - c; }, "The company's figures don't tie: Net profit + Other comprehensive income − Total comprehensive income");
+  gapRow("sc:tci", "Unreconciled (Net profit + OCI vs TCI)", (i) => { const x = v3(i, "pat", "oci", "tci"); if (!x) return null; const [a = 0, b = 0, c = 0] = x; return a + b - c; }, "The company's figures don't tie: Net profit + Other comprehensive income − Total comprehensive income", ["pat", "oci", "tci"]);
   nest("tci", "sc:tci", 1);
-  return { rows: out, feeds };
+  const claims: Record<string, string> = {};
+  if (revSpecId) claims[revSpecId] = "sc:sales";
+  if (ebitdaSpecId) claims[ebitdaSpecId] = "sc:op";
+  for (const [id, k] of claimedBy) claims[id] = `sc:${k}`;
+  return { rows: out, feeds, srcs, claims };
+}
+
+/**
+ * The P&L in Screener's layout. Columns another source fills are built from it and put in place, each cell saying
+ * whose figures it holds: a group's months and quarters before its second entity's files (the first entity's part of
+ * the layout, PlRecipe.part), and a year the group's own lines don't give, from its audited consolidated statement (G11).
+ * Then each year is checked against its quarters (G9) and a negative worked-out other income shows as what it is (G13).
+ */
+export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
+  const main = buildCore(inp);
+  const { periods } = inp;
+  const recipe = inp.recipe ?? null;
+  const subs: Sub[] = [];
+  const taken = new Set<number>();
+  const part = recipe?.part;
+  if (part && inp.spec) {
+    const idx = periods.flatMap((p, i) => (grainOf(p) !== "Y" && (endMonth(p) ?? "9999") <= part.until ? [i] : []));
+    if (idx.length) {
+      const spec = partSpec(inp.spec, part.suffix);
+      const t = buildCore({ ...inp, spec, headline: headlineLines(inp.lines, spec, ""), recipe: part.recipe, periods: idx.map((i) => periods[i] ?? "") });
+      subs.push({ idx, t, label: part.label });
+      idx.forEach((i) => taken.add(i));
+    }
+  }
+  const stat = (inp.allLines ?? []).filter((l) => STATUTORY.test(l.entity));
+  const statEntity = stat[0]?.entity;
+  const statRev = stat.find((l) => l.std === "REV_OPS" && money(l));
+  if (statEntity && statRev) {
+    const sales = main.rows.find((r) => r.id === "sc:sales")?.cells ?? [];
+    const src = main.srcs["sc:sales"] ?? [];
+    // Audited > MIS > results note: the group's year stands where its lines give it from an MIS or a statement.
+    const idx = periods.flatMap((p, i) => (grainOf(p) === "Y" && !taken.has(i) && figure(statRev, p) && ((sales[i]?.value ?? null) === null || src[i] === "RESULT") ? [i] : []));
+    if (idx.length) {
+      const t = buildCore({ lines: stat, spec: null, headline: headlineLines(stat, null, statEntity), periods: idx.map((i) => periods[i] ?? ""), issues: inp.issues, recipe: null, derivedTips: inp.derivedTips, links: inp.links ?? [] });
+      subs.push({ idx, t, label: `${statEntity}, audited` });
+    }
+  }
+  const out = subs.length ? mergeColumns(periods, main, subs) : main;
+  if (subs.length) salesGap(out, subs.flatMap((x) => x.idx.map((i) => [i, x.label] as const)));
+  growthBasis(inp, out);
+  quarterCheck(inp, out);
+  otherItems(out);
+  return out;
+}
+
+/**
+ * In a column another source filled: the rows under Sales that are the group's own lines (an entity's segments) against
+ * that source's Sales; the gap shows in the Unreconciled row (G3), saying whose figures each side is.
+ */
+function salesGap(t: ScreenerPnl, cols: readonly (readonly [number, string])[]) {
+  const sales = t.rows.find((r) => r.id === "sc:sales");
+  if (!sales) return;
+  const kids = t.rows.filter((r) => r.parent === "sc:sales" && !r.id.startsWith("sc:") && r.unit === "INR_CR" && r.kind !== "MARGIN" && r.kind !== "RATIO");
+  if (!kids.length) return;
+  const id = "sc:sales:unrec";
+  let row = t.rows.find((r) => r.id === id);
+  for (const [i, label] of cols) {
+    const s = sales.cells[i]?.value ?? null;
+    const xs = kids.flatMap((r) => { const v = r.cells[i]?.value ?? null; return v === null ? [] : [(/^less\b/i.test(r.label) ? -1 : 1) * v]; });
+    if (s === null || !xs.length) continue;
+    const gap = s - xs.reduce((a, x) => a + x, 0);
+    if (Math.abs(gap) <= TIE) continue;
+    if (!row) {
+      row = { id, label: "Unreconciled (rows under Sales vs Sales)", unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 1, key: false, children: [], parent: "sc:sales", group: "", cells: sales.cells.map(() => ({ value: null, how: null, issue: false })), ttm: null, note: "Sales − the rows under it" };
+      let at = t.rows.indexOf(sales) + 1;
+      while (at < t.rows.length && (t.rows[at]?.depth ?? 0) > sales.depth) at++;
+      t.rows.splice(at, 0, row);
+      sales.children.push(id);
+    }
+    row.cells[i] = { value: gap, how: `Sales − the rows under it: Sales is ${label}; the rows under it are the group's own lines`, issue: false };
+  }
+}
+
+/** A growth row (YoY) across a change of basis: n.m., never a figure (no growth from one basis into another). */
+function growthBasis(inp: ScreenerInput, t: ScreenerPnl) {
+  if (!inp.basis) return;
+  const { periods } = inp;
+  for (const r of t.rows) {
+    if (r.unit !== "PCT" || !/\b(yoy|growth)\b/i.test(r.label)) continue;
+    r.cells = r.cells.map((c, i) => {
+      const p = periods[i] ?? "";
+      const g = grainOf(p);
+      const back = g === "Q" ? 4 : g === "M" ? 12 : g === "H" ? 2 : 1;
+      const prev = periodBefore(p, back);
+      return prev && basisOf(inp.basis ?? null, p) !== basisOf(inp.basis ?? null, prev) ? { value: null, how: "n.m.: the basis changes", issue: false, nm: true } : c;
+    });
+  }
+}
+
+interface Sub {
+  idx: number[];
+  t: ScreenerPnl;
+  label: string;
+}
+
+/** A group layout read for one entity: each row that sums the entities takes its part's line, sum and detail. */
+export function partSpec(spec: PnlSpec, suffix: string): PnlSpec {
+  const byId = new Map(specRows(spec.rows).map((r) => [r.id, r] as const));
+  const tx = (r: PnlSpecRow): PnlSpecRow => {
+    const pid = r.sum?.find((x) => x.id === r.id + suffix)?.id;
+    const p = pid ? byId.get(pid) : undefined;
+    let base = r;
+    if (p) {
+      const others = new Set((r.sum ?? []).map((x) => x.id));
+      // The group row's gap note ("needs the second entity") is not the part's.
+      const rest: PnlSpecRow = { ...r };
+      delete rest.gapNote;
+      base = {
+        ...rest,
+        line: p.line ?? null,
+        sum: p.sum ?? null,
+        children: [...(p.children ?? []), ...(r.children ?? []).filter((c) => !others.has(c.id))],
+        other: [...(p.other ?? []), ...(r.other ?? []).filter((c) => !others.has(c.id))],
+      };
+    }
+    return { ...base, ...(base.children ? { children: base.children.map(tx) } : {}), ...(base.other ? { other: base.other.map(tx) } : {}) };
+  };
+  return { ...spec, rows: spec.rows.map(tx) };
+}
+
+/** Puts the columns other sources built in place: their rows join (after the row before them), their cells fill. */
+function mergeColumns(periods: readonly string[], main: ScreenerPnl, subs: readonly Sub[]): ScreenerPnl {
+  const owner = periods.map((_, i) => {
+    const s = subs.find((x) => x.idx.includes(i));
+    return s ? { s, j: s.idx.indexOf(i) } : null;
+  });
+  const rows: TableRow[] = main.rows.map((r) => ({ ...r, children: [...r.children] }));
+  const byId = new Map(rows.map((r) => [r.id, r] as const));
+  for (const { t } of subs) {
+    let prev: TableRow | null = null;
+    for (const r of t.rows) {
+      let row = byId.get(r.id);
+      if (!row) {
+        row = { ...r, children: [...r.children] };
+        let at = prev ? rows.indexOf(prev) + 1 : rows.length;
+        // After the row before it and that row's own rows, unless it is the first of them.
+        if (prev && r.parent !== prev.id) while (at < rows.length && (rows[at]?.depth ?? 0) > prev.depth) at++;
+        rows.splice(at, 0, row);
+        byId.set(r.id, row);
+        const parent = r.parent ? byId.get(r.parent) : undefined;
+        if (parent && !parent.children.includes(r.id)) parent.children.push(r.id);
+      } else for (const c of r.children) if (!row.children.includes(c)) row.children.push(c);
+      prev = row;
+    }
+  }
+  const mainRows = new Map(main.rows.map((r) => [r.id, r] as const));
+  const subRows = subs.map((x) => new Map(x.t.rows.map((r) => [r.id, r] as const)));
+  const lastFour = owner.slice(-4).some(Boolean);
+  const merged = rows.map((r) => {
+    const std = r.id.startsWith("sc:") && !r.id.slice(3).includes(":");
+    const blank: Cell = { value: null, how: std ? "Not in this column's files" : null, issue: false };
+    const cells = periods.map((_, i): Cell => {
+      const o = owner[i];
+      if (!o) return mainRows.get(r.id)?.cells[i] ?? blank;
+      const c = subRows[subs.indexOf(o.s)]?.get(r.id)?.cells[o.j];
+      // A detail row the other source doesn't have keeps the group's figure (nothing is dropped, G12).
+      if (!c) return std || r.id.startsWith("sc:") ? blank : (mainRows.get(r.id)?.cells[i] ?? blank);
+      // Whose figures the cell holds, always said.
+      return r.id.startsWith("sc:") && (c.how || c.value !== null) ? { ...c, how: c.how ? `${o.s.label}: ${c.how}` : o.s.label } : c;
+    });
+    return { ...r, cells, ttm: lastFour ? null : r.ttm };
+  });
+  const per = <T,>(pick: (t: ScreenerPnl) => Record<string, T[]>, fill: T) => {
+    const out: Record<string, T[]> = {};
+    for (const id of new Set([...Object.keys(pick(main)), ...subs.flatMap((x) => Object.keys(pick(x.t)))]))
+      out[id] = periods.map((_, i) => {
+        const o = owner[i];
+        return o ? (pick(o.s.t)[id]?.[o.j] ?? fill) : (pick(main)[id]?.[i] ?? fill);
+      });
+    return out;
+  };
+  return { rows: merged, feeds: per<boolean>((t) => t.feeds, false), srcs: per<string | null>((t) => t.srcs, null), claims: Object.assign({}, ...subs.map((x) => x.t.claims), main.claims) };
+}
+
+/**
+ * G9: a year against its four quarters, row by row (sales to net profit). Where they don't add up (by more than
+ * ₹0.5 Cr), an "Unreconciled (quarters vs year)" row under the row shows the gap and where it comes from: the kinds of
+ * file and the basis of each quarter and of the year. The figures are never changed.
+ */
+function quarterCheck(inp: ScreenerInput, t: ScreenerPnl) {
+  const years = inp.periods.flatMap((p, i) => (grainOf(p) === "Y" ? [[p, i] as const] : []));
+  if (!years.length) return;
+  const qs = years.flatMap(([p]) => [1, 2, 3, 4].map((n) => `${p}-Q${n}`));
+  const q = buildScreenerPnl({ ...inp, periods: qs });
+  const desc = (p: string, src: string | null | undefined) => {
+    const b = basisOf(inp.basis ?? null, p);
+    return `${srcWords(src)}${b ? ` (${b})` : ""}`;
+  };
+  for (const k of FLOW_KEYS) {
+    const id = `sc:${k}`;
+    const row = t.rows.find((r) => r.id === id);
+    const qrow = q.rows.find((r) => r.id === id);
+    if (!row || !qrow) continue;
+    const cells: Cell[] = inp.periods.map(() => ({ value: null, how: null, issue: false }));
+    let any = false;
+    years.forEach(([p, i], n) => {
+      const fy = row.cells[i]?.value ?? null;
+      const qv = [0, 1, 2, 3].map((j) => qrow.cells[n * 4 + j]?.value ?? null);
+      if (fy === null || qv.some((x) => x === null)) return;
+      const sum = qv.reduce((a: number, x) => a + (x ?? 0), 0);
+      if (Math.abs(fy - sum) <= 0.5) return;
+      const qd = [0, 1, 2, 3].map((j) => desc(`${p}-Q${j + 1}`, q.srcs[id]?.[n * 4 + j]));
+      const yd = desc(p, t.srcs[id]?.[i]);
+      const runs: string[] = [];
+      for (let j = 0; j < 4; ) {
+        let e = j;
+        while (e + 1 < 4 && qd[e + 1] === qd[j]) e++;
+        runs.push(`${j === e ? `Q${j + 1}` : `Q${j + 1}–Q${e + 1}`} ${qd[j]}`);
+        j = e + 1;
+      }
+      const same = qd.every((x) => x === yd);
+      const why = same ? "Same kind of file and basis: the company's quarters don't add up to its year" : `Quarters: ${runs.join(", ")}; year: ${yd}`;
+      cells[i] = { value: fy - sum, how: `Year − the four quarters (${sum.toFixed(2)}). ${why}`, issue: false };
+      any = true;
+    });
+    if (!any) continue;
+    const qid = `${id}:qsum`;
+    t.rows.splice(t.rows.indexOf(row) + 1, 0, { id: qid, label: "Unreconciled (quarters vs year)", unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: row.depth + 1, key: false, children: [], parent: id, group: "", cells, ttm: null, note: "The year less its four quarters, and where the gap comes from" });
+    row.children.push(qid);
+  }
+}
+
+/**
+ * G13: other income worked out from other lines that comes out negative is no income the files name: it shows in a row
+ * of its own, "Other items (derived, unexplained)", with its inputs, and Other income stays blank for that period.
+ */
+function otherItems(t: ScreenerPnl) {
+  const oi = t.rows.find((r) => r.id === "sc:oi");
+  if (!oi) return;
+  const bad = oi.cells.map((c) => !!c.derived && c.value !== null && c.value < 0);
+  if (!bad.some(Boolean)) return;
+  const cells = oi.cells.map((c, i): Cell => (bad[i] ? { ...c, how: `Not explained by the files. ${c.how ?? ""}`.trim() } : { value: null, how: null, issue: false }));
+  oi.cells = oi.cells.map((c, i) => (bad[i] ? { value: null, how: "Worked out negative: shown in Other items (derived, unexplained)", issue: false } : c));
+  const fed = t.feeds["sc:oi"];
+  if (fed) t.feeds["sc:oi"] = fed.map((f, i) => f && !bad[i]);
+  let at = t.rows.indexOf(oi) + 1;
+  while (at < t.rows.length && (t.rows[at]?.depth ?? 0) > oi.depth) at++;
+  t.rows.splice(at, 0, { id: "sc:oi:other", label: "Other items (derived, unexplained)", unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 0, key: false, children: [], parent: null, group: "", cells, ttm: null, note: "Worked out from other lines; negative, so not other income" });
+  t.srcs["sc:oi:other"] = (t.srcs["sc:oi"] ?? []).map((x, i) => (bad[i] ? x : null));
 }
 
 /** The standard rows' figures for a period, by key (the gate script's and the connector's view of the table). */
