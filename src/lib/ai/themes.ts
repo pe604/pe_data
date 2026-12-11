@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { nullableEnum } from "./jsonSchema";
 import type { ThemeOption } from "@/lib/domain/thesis";
 import { aiProvider } from "./provider";
 import { CHECK_MODEL } from "./news";
@@ -34,7 +35,7 @@ export async function pickThemes(items: ThemeCandidate[], themes: (ThemeOption &
           type: "object",
           additionalProperties: false,
           required: ["key", "theme"],
-          properties: { key: { type: "string" }, theme: { type: ["string", "null"], enum: [...codes, null] } },
+          properties: { key: { type: "string" }, theme: nullableEnum(codes) },
         },
       },
     },
