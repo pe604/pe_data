@@ -144,7 +144,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
       d.pnlSpec && entity === ""
         ? specTableRows(d.pnlSpec, lines, inView, new Set())
         : buildTable(lines, "pnl", inView, new Set(), false, { keep: new Set() }, d.plan && entity === "" ? d.plan.plan.segments : [], d.plan && entity === "" ? (d.plan.plan.pnl ?? []) : [], d.links ?? []);
-    return startAtFirstData(inView, rows, headlines?.revenue);
+    return startAtFirstData(inView, rows, headlines?.revenue, (p) => lines.some((l) => (l.std === "PBT" || l.std === "PAT") && figure(l, p) !== null));
   }, [inView, grain, d, entity, lines, headlines]);
   // The months after the last whole quarter: one column of their own after the quarters in the tables, never a quarter,
   // and never in the key figures, charts or TTM (2026-12-09, StayVista's Jul-26).

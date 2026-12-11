@@ -8,7 +8,7 @@ import { compareBuild, compareSeries, type ComparePick } from "@/lib/domain/metr
 import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
 import { startAtFirstData } from "@/lib/domain/numbersRules";
 import { autoPnl, pnlSpecZ, specTableRows, type PnlSpec } from "@/lib/domain/pnlSpec";
-import { buildTable, defaultGrain, endMonth, inRange, periodsFor, workedEbitda, type Grain, type StatementLine } from "@/lib/domain/statements";
+import { buildTable, defaultGrain, endMonth, figure, inRange, periodsFor, workedEbitda, type Grain, type StatementLine } from "@/lib/domain/statements";
 import { loadBsSetting } from "@/lib/numbers/bsMap";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { loadReadingProfile } from "@/lib/numbers/readingProfile";
@@ -163,7 +163,7 @@ export function compareOf(loaded: Loaded, metrics: readonly CompareMetric[], opt
   const pickFrom = (p: string | undefined) => (p && periods.includes(p) ? p : p ? (periods.find((x) => periodIn(x, p, undefined)) ?? null) : null);
   const inView = inRange(periods, pickFrom(opts.from), pick(opts.to), grain);
   // As the page: quarters start at the first where revenue or any of its parts has a figure.
-  const shown = grain === "Q" ? startAtFirstData(inView, loaded.pnlSpec ? specTableRows(loaded.pnlSpec, lines, inView, new Set()) : buildTable(lines, "pnl", inView, new Set(), false, { keep: new Set() }), headline.revenue) : inView;
+  const shown = grain === "Q" ? startAtFirstData(inView, loaded.pnlSpec ? specTableRows(loaded.pnlSpec, lines, inView, new Set()) : buildTable(lines, "pnl", inView, new Set(), false, { keep: new Set() }), headline.revenue, (p) => lines.some((l) => (l.std === "PBT" || l.std === "PAT") && figure(l, p) !== null)) : inView;
   const picks: ComparePick[] = metrics.map((m) => ("line" in m ? { kind: "line", id: m.line } : { kind: "ratio", num: m.numerator, den: m.denominator }));
   const missing = picks.flatMap((p) => (p.kind === "line" ? [p.id] : [p.num, p.den])).filter((id) => !byId.has(id));
   const built = compareBuild(picks, byId, shown);
