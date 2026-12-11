@@ -34,13 +34,16 @@ npm run dev                     # http://localhost:3000, uses the RDS database
 npm run lint                    # ESLint
 npm run typecheck               # tsc --noEmit
 npm test                        # Vitest unit tests
-npm run test:e2e                # Playwright on :3100 against E2E_DATABASE_URL (a disposable *_test DB, wiped each run); never real data
+npm run test:e2e                # Playwright on :3100 (or this folder's E2E_PORT) against E2E_DATABASE_URL (a disposable *_test or *_test_<n> DB, wiped each run); never real data
+npx tsx scripts/e2e-slot.mts <n>   # e2e slot n for another working folder: creates halo_test_<n>, prints its .env lines
 npx tsx scripts/db-data.mts export|import <file.json>   # move rows between databases
 npx tsx --conditions=react-server scripts/users.mts list|add <email> "<Name>" [admin|editor]|remove <email>   # sign-in allow list
 npm run verify:export           # checks the Excel export formatting
 ```
 
 **Local test database (E2E).** The RDS user can't create databases, so `E2E_DATABASE_URL` points to a local Postgres (`embedded-postgres`, no admin rights) in `%LOCALAPPDATA%\halo-e2e-pg`, outside the repo. Start it before `npm run test:e2e` and leave it running: `node "$env:LOCALAPPDATA\halo-e2e-pg\start.mjs"` (Ctrl+C stops it). On first run it creates the UTF8 cluster, a random password in `password.txt` and `halo_test`. `.env` needs `E2E_DB_SSL=disable` for it.
+
+**Running e2e from several folders.** Each run wipes its database and uses its own app port, mail-catcher port and bucket folder, so two folders (Claude, Claude Code, Antigravity) running e2e at once need different ones. Slot 0 is the default: a folder with none of the settings below uses `halo_test`, port 3100, mail port 2526 and bucket folder `e2e-tests`, as before. For a second folder, with the local test Postgres running, run `npx tsx scripts/e2e-slot.mts 1` (then 2, 3 … for more) and paste the four lines it prints (`E2E_DATABASE_URL` for `halo_test_1`, `E2E_PORT=3200`, `E2E_MAIL_PORT=2626`, `E2E_STORAGE_NAMESPACE=e2e-tests-1`) into that folder's `.env`. A run locks its database and ports (files in the OS temp folder, `halo-e2e-locks`); a second run on the same slot stops at once and names who holds it. A lock left by a process that has gone is cleared by the next run. The database must be named `*_test` or `*_test_<n>` and the bucket folder must start with `e2e-tests`; anything else is refused. Unit tests (`npm test`) need none of this.
 
 On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Programs\nodejs` and `...\mingit\cmd`; prefix shell commands with `$env:Path="$env:LOCALAPPDATA\Programs\nodejs;$env:LOCALAPPDATA\Programs\mingit\cmd;$env:Path"` if they aren't found.
 
@@ -138,3 +141,4 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 **Process**
 - One phase per prompt, commit at the end of each phase. Don't start the next phase unasked.
 - If the spec is ambiguous, check the prototype. If still unclear, ask rather than guess.
+- Before npm run test:e2e, use this folder's own e2e slot (its own test database and ports, see 'Running e2e from several folders'). If the run says another one holds the lock, wait for it; never delete the lock by hand while that process is alive.
