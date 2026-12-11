@@ -19,7 +19,7 @@ import { loadReads } from "@/lib/server/read";
 import { currentThesis } from "@/lib/server/thesis";
 import { compareOf, investedOnly, loadStatementLines, numbersOf } from "./numbers";
 import { fileText } from "./fileText";
-import { capData, jsonBytes, MAX_RESULT_BYTES, pageOf, scrubDeep, trimToFit, wrap, type Wrapped } from "./result";
+import { capData, cursorOffset, jsonBytes, MAX_RESULT_BYTES, pageOf, scrubDeep, trimToFit, wrap, type Wrapped } from "./result";
 import {
   byPriorityThenDays,
   compactRow,
@@ -496,10 +496,18 @@ const numbers = tool({
     const n = numbersOf(loaded, input);
     const head = { company: { id: c.id, name: c.name }, entities: n.entities, openDataIssues: open };
     // Lines that have figures on this page, plus the lines they link to, so "revenue = A + B" can be explained.
-    const fig = pageOf(n.figures, input.cursor, 200, jsonBytes(head) + Math.min(jsonBytes(n.lines), MAX_RESULT_BYTES / 2));
+    // The first page carries the standard P&L: its room is kept for it.
+    const std = n.standardPnl && !input.cursor ? { standardPnl: n.standardPnl } : {};
+    const fig = pageOf(n.figures, input.cursor, 200, jsonBytes(head) + jsonBytes(std) + Math.min(jsonBytes(n.lines), MAX_RESULT_BYTES / 2));
     const onPage = new Set(fig.items.map((f) => f.lineId));
     const lines = n.lines.filter((l) => onPage.has(l.id) || l.partOf.some((p) => onPage.has(p.parentId)) || l.madeOf.some((m) => onPage.has(m.childId)));
-    return { data: capData({ ...head, ...(n.standardPnl && !input.cursor ? { standardPnl: n.standardPnl } : {}), lines: lines.length ? lines : n.lines.slice(0, 50), figures: fig.items, totalFigures: fig.total, nextCursor: fig.nextCursor }), companies: [c] };
+    // The standard P&L is never cut (at most about 20 KB): figures, then lines, give way to fit the rest of the page.
+    const rest = { ...head, lines: lines.length ? lines : n.lines.slice(0, 50), figures: fig.items, totalFigures: fig.total, nextCursor: fig.nextCursor };
+    const fit = trimToFit(rest, [{ key: "figures", label: "figures" }, { key: "lines", label: "lines" }], MAX_RESULT_BYTES - jsonBytes(std));
+    // Figures left out to fit come on the next page: the cursor follows the last one shown, so paging never skips any.
+    const shown = fit.value.figures.length;
+    const data = { ...fit.value, ...std, ...(shown < fig.items.length ? { nextCursor: String(cursorOffset(input.cursor) + shown) } : {}), ...(fit.trimmed.length ? { trimmed: fit.trimmed } : {}) };
+    return { data, companies: [c] };
   },
 });
 

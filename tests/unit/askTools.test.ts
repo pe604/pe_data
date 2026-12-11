@@ -462,6 +462,29 @@ describe("every tool on made-up data", () => {
     expect(d.indexed).toBe(true);
   });
 
+  it("numbers keeps the standard P&L whole and pages through every figure, even where a page has to give some up", async () => {
+    db.company.findUnique.mockResolvedValue({ id: "c-inv1", name: "Orrin Looms", status: "INVESTED" } as never);
+    const months = Array.from({ length: 30 }, (_, i) => `20${24 + Math.floor((i + 3) / 12)}-${String(((i + 3) % 12) + 1).padStart(2, "0")}`);
+    const line = (id: string, label: string, std: string | null, v: number) => ({ id, companyId: "c-inv1", label, key: label, section: "P&L", unit: "INR_CR", unitLabel: null, kind: "FLOW", sortOrder: 0, aliases: [], std, entity: "", values: months.map((p) => ({ period: p, value: v, source: "MIS", sourceFileId: null })) });
+    const long = (i: number) => `l-${"x".repeat(60)}-${i}`;
+    db.misLine.findMany.mockResolvedValue([line("l-rev", "Revenue from operations", "REV_OPS", 10), line("l-pbt", "Profit before tax", "PBT", 2), ...Array.from({ length: 30 }, (_, i) => line(long(i), `Other line ${i} ${"with a long name ".repeat(4)}`, null, 1))] as never);
+    db.lineLink.findMany.mockResolvedValue([] as never);
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    let first: Data | null = null;
+    let total = 0;
+    for (let n = 0; n < 40; n++) {
+      const d = await dataOf("numbers", { companyId: "c-inv1", section: "P&L", ...(cursor ? { cursor } : {}) });
+      first ??= d;
+      total = d.totalFigures as number;
+      for (const f of d.figures as Data[]) seen.add(`${f.lineId}|${f.period}`);
+      cursor = (d.nextCursor as string | null) ?? undefined;
+      if (!cursor) break;
+    }
+    expect(seen.size).toBe(total);
+    expect((first?.standardPnl as Data[]).map((g) => g.grain)).toEqual(["quarterly", "annual"]);
+  });
+
   it("search finds names, reasons, comments and reads (as the Read tab shows them), 200 characters at most", async () => {
     db.comment.findMany.mockResolvedValueOnce([{ text: `${"lead-in ".repeat(60)}battery tender next month ${"tail ".repeat(60)}`, company: { id: "c-aster", name: "Aster Ceramics" } }] as never);
     db.$queryRaw.mockResolvedValueOnce([{ companyId: "c-garnet", name: "Garnet Labs", body: { ...madeUpRead("Garnet Labs", { reason: "A battery maker that fits the sweet spot pattern." }), sweetCheck: null } }] as never);
