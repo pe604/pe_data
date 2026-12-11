@@ -91,6 +91,8 @@ export interface ScreenerPnl {
   srcs: Record<string, (string | null)[]>;
   /** Layout rows read into a standard row (layout row id → the standard row's id), G12 */
   claims: Record<string, string>;
+  /** Per period: Sales came from the standard Revenue from operations line, the layout's revenue line having none */
+  salesStd?: boolean[];
 }
 
 /** The rows whose quarters should add up to the year (G9). */
@@ -345,6 +347,7 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
   // Where the headline revenue line (a layout line) has no figure for a period, the standard Revenue from operations
   // line fills it: a company's months can carry only the standard line (found by the connector check, round 2).
   const revStd = stdLine("REV_OPS");
+  const salesStd = periods.map(() => false);
   if (revStd && revStd.id !== headline.revenue?.id) {
     periods.forEach((p, i) => {
       const g = sales.cells[i] ? null : lineGot(revStd, p);
@@ -352,6 +355,7 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
       sales.cells[i] = { ...g, how: `${revStd.label} (the headline revenue line has no figure for this period)${g.how ? `. ${g.how}` : ""}` };
       sales.feeds[i] = true;
       sales.reasons[i] = null;
+      salesStd[i] = true;
     });
   }
   F.sales = sales;
@@ -762,7 +766,7 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
   if (revSpecId) claims[revSpecId] = "sc:sales";
   if (ebitdaSpecId) claims[ebitdaSpecId] = "sc:op";
   for (const [id, k] of claimedBy) claims[id] = `sc:${k}`;
-  return { rows: out, feeds, srcs, claims };
+  return { rows: out, feeds, srcs, claims, salesStd };
 }
 
 /**
@@ -793,8 +797,9 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
   if (statEntity && statRev) {
     const sales = main.rows.find((r) => r.id === "sc:sales")?.cells ?? [];
     const src = main.srcs["sc:sales"] ?? [];
-    // Audited > MIS > results note: the group's year stands where its lines give it from an MIS or a statement.
-    const idx = periods.flatMap((p, i) => (grainOf(p) === "Y" && !taken.has(i) && figure(statRev, p) && ((sales[i]?.value ?? null) === null || src[i] === "RESULT") ? [i] : []));
+    // Audited > MIS > results note: the group's year stands where its layout's lines give it from an MIS or a
+    // statement; a year Sales took from the standard line alone (the layout's revenue line has none) gives way.
+    const idx = periods.flatMap((p, i) => (grainOf(p) === "Y" && !taken.has(i) && figure(statRev, p) && ((sales[i]?.value ?? null) === null || src[i] === "RESULT" || main.salesStd?.[i]) ? [i] : []));
     if (idx.length) {
       const t = buildCore({ lines: stat, spec: null, headline: headlineLines(stat, null, statEntity), periods: idx.map((i) => periods[i] ?? ""), issues: inp.issues, recipe: null, derivedTips: inp.derivedTips, links: inp.links ?? [] });
       subs.push({ idx, t, label: `${statEntity}, audited` });
@@ -934,7 +939,7 @@ function mergeColumns(periods: readonly string[], main: ScreenerPnl, subs: reado
       });
     return out;
   };
-  return { rows: merged, feeds: per<boolean>((t) => t.feeds, false), srcs: per<string | null>((t) => t.srcs, null), claims: Object.assign({}, ...subs.map((x) => x.t.claims), main.claims) };
+  return { rows: merged, feeds: per<boolean>((t) => t.feeds, false), srcs: per<string | null>((t) => t.srcs, null), claims: Object.assign({}, ...subs.map((x) => x.t.claims), main.claims), salesStd: per<boolean>((t) => ({ s: t.salesStd ?? [] }), false).s };
 }
 
 /**
