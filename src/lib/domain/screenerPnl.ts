@@ -9,7 +9,7 @@
 
 import { basisOf, grainOf, type BasisSetting } from "./basis";
 import { headlineLines } from "./headline";
-import { lineKey } from "./misHistory";
+import { lineKey, periodLabel } from "./misHistory";
 import { marginPct } from "./numbersRules";
 import { specGap, specRows, specTableRows, specValue, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
 import { buildTable, endMonth, figure, periodBefore, type Cell, type LayoutItem, type StatementLine, type TableRow } from "./statements";
@@ -186,6 +186,10 @@ export interface ScreenerInput {
   allLines?: readonly StatementLine[];
   /** The columns' basis (the quarters-to-year check names it) */
   basis?: BasisSetting | null;
+  /** Inner builds: no quarter worked out from its year (G16), which would build the year again */
+  noYearFill?: boolean;
+  /** Quarters worked out as the year less the other three (G16), by row key and period: they fill blank cells */
+  yearFills?: Readonly<Record<string, Readonly<Record<string, { value: number; how: string }>>>>;
 }
 
 /** A proof holds within this (two figures rounded to the paisa crore) */
@@ -360,6 +364,18 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
   }
   F.sales = sales;
   for (const k of ["cogs", "emp", "oexp", "opinc", "oi", "int", "dep", "pbt", "tax", "pat", "oci", "tci"] as const) F[k] = fill(sourcesOf(k));
+  // A quarter worked out from its year (G16) fills a blank cell; the checks below then treat it as any other figure.
+  const put = (k: PlKey, f: Filled | undefined) => {
+    const got = inp.yearFills?.[k];
+    if (!f || !got) return;
+    periods.forEach((p, i) => {
+      const y = got[p];
+      if (f.cells[i] || !y) return;
+      f.cells[i] = { value: y.value, inputs: [], derived: true, how: y.how, src: "DERIVED" };
+      f.reasons[i] = null;
+    });
+  };
+  for (const k of ["sales", "oi", "int", "dep", "pbt", "tax", "pat"] as const) put(k, F[k]);
   // A period's files can name a row two ways (a statement's employee benefit expense, an MIS's direct and indirect
   // employee cost), and a line's shown figure can come from either. For each period the rows take the first choice of
   // lines that ties to the figures the row is checked against (the one EBITDA, PBT, net profit); where no choice ties,
@@ -396,20 +412,23 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
     const pbt = at("pbt", i);
     if (op !== null && pbt !== null) choose(["oi", "int", "dep"], i, (v) => op + (v.oi ?? 0) - (v.int ?? 0) - (v.dep ?? 0) - pbt);
   });
+  // Expenses = the three cost rows; a part the files never give (any period) is nil, so a services company has no COGS.
+  const nil = new Set<string>(recipe?.nil ?? []);
+  for (const k of ["cogs", "emp", "oexp"] as const) if (!F[k]?.cells.some((c) => c) && !F[k]?.feeds.some(Boolean)) nil.add(k);
+  const parts = (["cogs", "emp", "oexp"] as const).filter((k) => !nil.has(k));
   F.op = {
     ...opH,
     cells: opH.cells.map((c, i) => {
       if (c) return c;
+      // Sales − Expenses where Sales and every cost part are there (below); PBT's route only where they are not.
+      if (F.sales?.cells[i] && parts.length && parts.every((k) => F[k]?.cells[i])) return null;
       const [pbt, int, dep, oi] = (["pbt", "int", "dep", "oi"] as const).map((k) => F[k]?.cells[i] ?? null);
       if (!pbt || !int || !dep || !oi) return null;
       return { value: pbt.value + int.value + dep.value - oi.value, inputs: [...pbt.inputs, ...int.inputs, ...dep.inputs, ...oi.inputs], derived: true, how: "Derived: Profit before tax + Interest + Depreciation − Other income", src: mix(pbt, int, dep, oi) };
     }),
   };
   F.op.reasons = F.op.cells.map((c, i) => (c ? null : opH.reasons[i] ?? null));
-  // Expenses = the three cost rows; a part the files never give (any period) is nil, so a services company has no COGS.
-  const nil = new Set<string>(recipe?.nil ?? []);
-  for (const k of ["cogs", "emp", "oexp"] as const) if (!F[k]?.cells.some((c) => c) && !F[k]?.feeds.some(Boolean)) nil.add(k);
-  const parts = (["cogs", "emp", "oexp"] as const).filter((k) => !nil.has(k));
+  put("op", F.op);
   periods.forEach((_, i) => {
     const sales = at("sales", i), op = at("op", i);
     const opinc = at("opinc", i) ?? 0;
@@ -460,6 +479,7 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
     claim: null,
   };
   F.exp.reasons = F.exp.reasons.map((r, i) => (F.exp?.cells[i] ? null : r));
+  put("exp", F.exp);
   // Employee cost and other expenses given together: each says so, and neither is a part the files lack (G1).
   periods.forEach((_, i) => {
     if (!bothAt(i) || !both) return;
@@ -776,7 +796,8 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
  * Then each year is checked against its quarters (G9) and a negative worked-out other income shows as what it is (G13).
  */
 export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
-  const main = buildCore(inp);
+  const fills = inp.noYearFill ? null : yearFills(inp);
+  const main = buildCore(fills ? { ...inp, yearFills: fills.values } : inp);
   const { periods } = inp;
   const recipe = inp.recipe ?? null;
   const subs: Sub[] = [];
@@ -805,9 +826,31 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
       subs.push({ idx, t, label: `${statEntity}, audited` });
     }
   }
+  // Audited > MIS (round 3): a year whose Sales came from an MIS (or a layout sum, a results note) while the group's own lines hold its audited statement
+  // (revenue, a cost line and PBT or PAT, all from the statement) is read from that statement alone, so a year never
+  // takes an MIS's revenue and EBITDA with a statement's costs.
+  {
+    const salesSrc = main.srcs["sc:sales"] ?? [];
+    const stmt = (l: StatementLine, p: string) => l.sources?.[p] === "STATEMENT" && l.values[p] !== undefined && l.values[p] !== null;
+    const has = (codes: string[], p: string) => inp.lines.some((l) => codes.includes(l.std ?? "") && stmt(l, p));
+    const idx = periods.flatMap((p, i) => (grainOf(p) === "Y" && !taken.has(i) && !subs.some((x) => x.idx.includes(i)) && salesSrc[i] !== "STATEMENT" && has(["REV_OPS"], p) && has(["COGS", "EMPLOYEE", "OTHER_EXP"], p) && has(["PBT", "PAT"], p) ? [i] : []));
+    if (idx.length) {
+      const keep = new Set(idx.map((i) => periods[i] ?? ""));
+      const lines = inp.lines.map((l) => ({ ...l, values: Object.fromEntries(Object.entries(l.values).filter(([p]) => keep.has(p) && stmt(l, p))) }));
+      const t = buildCore({ lines, spec: null, headline: headlineLines(lines, null, ""), periods: idx.map((i) => periods[i] ?? ""), issues: inp.issues, recipe: inp.recipe ?? null, derivedTips: inp.derivedTips, links: inp.links ?? [] });
+      subs.push({ idx, t, label: "Audited statement" });
+    }
+  }
   const out = subs.length ? mergeColumns(periods, main, subs) : main;
   if (subs.length) salesGap(out, subs.flatMap((x) => x.idx.map((i) => [i, x.label] as const)));
   growthBasis(inp, out);
+  if (fills) for (const [k, ps] of Object.entries(fills.whys)) {
+    const row = out.rows.find((r) => r.id === `sc:${k}`);
+    for (const [p, why] of Object.entries(ps)) {
+      const c = row?.cells[inp.periods.indexOf(p)];
+      if (c && c.value === null) c.how = c.how ? `${c.how}. ${why}` : why;
+    }
+  }
   quarterCheck(inp, out);
   otherItems(out);
   return out;
@@ -947,6 +990,50 @@ function mergeColumns(periods: readonly string[], main: ScreenerPnl, subs: reado
  * ₹0.5 Cr), an "Unreconciled (quarters vs year)" row under the row shows the gap and where it comes from: the kinds of
  * file and the basis of each quarter and of the year. The figures are never changed.
  */
+/**
+ * No holes (G16): a quarter blank in Sales, Expenses, Operating profit or Net profit is the year less its other three (Q4 = the year − Q1–Q3),
+ * where all five are on one basis. Built from the
+ * same rows with every quarter of those years (the period set decides which cost parts a company has, so the inner
+ * tables use the table's own periods too). Where a quarter can't be worked out, why: the quarters the files don't give,
+ * a basis change. Returns the fills (which go into the table's own build, so its checks see them) and the reasons.
+ */
+function yearFills(inp: ScreenerInput): { values: Record<string, Record<string, { value: number; how: string }>>; whys: Record<string, Record<string, string>> } | null {
+  const qp = inp.periods.filter((p) => /^FY\d\d-Q[1-4]$/.test(p));
+  if (!qp.length) return null;
+  const fys = [...new Set(qp.map((p) => p.slice(0, 4)))];
+  const allQ = [...new Set([...inp.periods, ...fys.flatMap((fy) => [1, 2, 3, 4].map((n) => `${fy}-Q${n}`))])].sort((a, b) => (endMonth(a) ?? "").localeCompare(endMonth(b) ?? ""));
+  const q = buildScreenerPnl({ ...inp, periods: allQ, noYearFill: true });
+  const y = buildScreenerPnl({ ...inp, periods: fys, noYearFill: true });
+  const val = (t: ScreenerPnl, ps: readonly string[], k: string, p: string) => t.rows.find((r) => r.id === `sc:${k}`)?.cells[ps.indexOf(p)]?.value ?? null;
+  const values: Record<string, Record<string, { value: number; how: string }>> = {};
+  const whys: Record<string, Record<string, string>> = {};
+  for (const p of qp) {
+    const fy = p.slice(0, 4);
+    const qs = [1, 2, 3, 4].map((n) => `${fy}-Q${n}`);
+    const me = qs.indexOf(p);
+    const one = new Set([fy, ...qs].map((x) => basisOf(inp.basis ?? null, x))).size === 1;
+    // The rows a hole is checked on (Sales, Operating profit, Net profit) and Expenses, which ties Sales to OP; never the
+    // lines between OP and Net profit, where a year less its quarters runs into the quarter's own figures.
+    for (const k of ["sales", "exp", "op", "pat"] as const) {
+      const qv = qs.map((x) => val(q, allQ, k, x));
+      const yv = val(y, fys, k, fy);
+      if (qv[me] !== null || yv === null) continue;
+      const word = srcWords(y.srcs[`sc:${k}`]?.[fys.indexOf(fy)]);
+      const gone = qs.filter((_, j) => j !== me && qv[j] === null);
+      const why = (w: string) => ((whys[k] ??= {})[p] = w);
+      if (!one) why(`Not worked out from ${periodLabel(fy)}: the year and its quarters are on different bases`);
+      else if (gone.length) why(`Not worked out from ${periodLabel(fy)} (${word}): ${[p, ...gone].sort().map(periodLabel).join(" and ")} are not in the files, so the year less the other quarters gives only their sum`);
+      else {
+        const rest = qs.filter((_, j) => j !== me);
+        const sum = rest.reduce<number>((a, x) => a + (qv[qs.indexOf(x)] ?? 0), 0);
+        const kinds = rest.map((x) => srcWords(q.srcs[`sc:${k}`]?.[allQ.indexOf(x)]));
+        (values[k] ??= {})[p] = { value: yv - sum, how: `Derived: ${periodLabel(fy)} (${word}) − ${rest.map((x) => x.slice(5)).join(", ")} (${[...new Set(kinds)].join(", ")}): ${yv.toFixed(2)} − ${sum.toFixed(2)}` };
+      }
+    }
+  }
+  return { values, whys };
+}
+
 function quarterCheck(inp: ScreenerInput, t: ScreenerPnl) {
   const years = inp.periods.flatMap((p, i) => (grainOf(p) === "Y" ? [[p, i] as const] : []));
   if (!years.length) return;

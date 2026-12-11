@@ -271,3 +271,38 @@ describe("a basis rule for some grains only", () => {
     expect(basisOf(b, "2026-01")).toBeNull();
   });
 });
+
+describe("round 3: audited years, Operating profit, holes (G14–G16)", () => {
+  it("reads a year from the group's own audited statement where Sales came from an MIS layout", () => {
+    const S = { FY27: "STATEMENT" };
+    const lines = [
+      line("mrev", { FY27: 110 }, null, "Net revenue (MIS)", { FY27: "MIS" }),
+      line("rev", { FY27: 100 }, "REV_OPS", "Revenue from operations", S), line("emp", { FY27: 60 }, "EMPLOYEE", "Employee benefit expense", S),
+      line("oexp", { FY27: 50 }, "OTHER_EXP", "Other expenses", S), line("pbt", { FY27: -12 }, "PBT", "Profit before tax", S),
+    ];
+    const spec: PnlSpec = pnlSpecZ.parse({ fileName: "Made up MIS.xlsx", setAt: "2026-12-12", rows: [{ id: "nr", label: "Net revenue (MIS)", line: "mrev" }] });
+    const { rows } = buildScreenerPnl({ lines, spec, headline: headlineLines(lines, spec), periods: ["FY27"], issues: new Set(), recipe: { nil: ["cogs"], rows: {} } });
+    expect(vals(rows, "sc:sales")).toEqual([100]);
+    expect(row(rows, "sc:sales")?.cells[0]?.how).toMatch(/^Audited statement/);
+    expect(vals(rows, "sc:op")).toEqual([-10]); // Sales − Expenses, not PBT + interest + depreciation − other income
+  });
+  it("works out Operating profit as Sales − Expenses before PBT's route, leaving the rest under PBT", () => {
+    const r = build([
+      line("rev", { FY27: 100 }, "REV_OPS"), line("cogs", { FY27: 50 }, "COGS"), line("emp", { FY27: 20 }, "EMPLOYEE"), line("oexp", { FY27: 20 }, "OTHER_EXP"),
+      line("oi", { FY27: 2 }, "OTHER_INC"), line("int", { FY27: 1 }, "FIN_COST"), line("dep", { FY27: 1 }, "DEP"), line("pbt", { FY27: 7 }, "PBT"),
+    ], ["FY27"]).rows;
+    expect(vals(r, "sc:op")).toEqual([10]);
+    expect(vals(r, "sc:pbt:unrec")).toEqual([3]);
+  });
+  it("works out a blank Q4 as the year less Q1–Q3, and says why another quarter can't be", () => {
+    const Q = ["FY27-Q1", "FY27-Q2", "FY27-Q3", "FY27-Q4"];
+    // quarters from an MIS, the year from a statement: the load's own Q4 rule (one kind of file) doesn't apply
+    const rev = line("rev", { "FY27-Q1": 10, "FY27-Q2": 20, "FY27-Q3": 30, FY27: 100 }, "REV_OPS", "Revenue from operations", { "FY27-Q1": "MIS", "FY27-Q2": "MIS", "FY27-Q3": "MIS", FY27: "STATEMENT" });
+    const r = build([rev], Q).rows;
+    expect(vals(r, "sc:sales")).toEqual([10, 20, 30, 40]);
+    expect(row(r, "sc:sales")?.cells[3]?.how).toMatch(/^Derived: FY27/);
+    const two = build([line("rev", { "FY27-Q1": 10, "FY27-Q4": 40, FY27: 100 }, "REV_OPS", "Revenue from operations")], Q).rows;
+    expect(vals(two, "sc:sales")).toEqual([10, null, null, 40]);
+    expect(row(two, "sc:sales")?.cells[1]?.how).toMatch(/Q2 FY27 and Q3 FY27 are not in the files/);
+  });
+});

@@ -114,6 +114,18 @@ const lenderMis: PlRecipe = { nil: ["cogs"], rows: { oexp: [{ std: "OTHER_EXP" }
 // income its later layout adds (taken where it ties to Sales − Expenses).
 const olderMisTogether: PlRecipe = { together: "^employee general admin (and )?selling exp", opTies: [{ std: "EBITDA" }] };
 
+// A maker's group MIS whose gross profit is after its direct expenses, and whose EBITDA is gross profit less admin and
+// selling, employee and other expenses: other expenses are the direct, admin and selling and other expenses (the
+// audited statement's: other manufacturing, admin and selling and other expenses). Never the bare other-expenses line.
+const directAdminOther: PlRecipe = {
+  rows: {
+    oexp: [
+      { all: [...spec("direct", "admin"), { spec: "opex", opt: true }] },
+      { all: [{ label: "^other manufacturing expenses$" }, { label: "^administrative and selling expenses$" }, { std: "OTHER_EXP", opt: true }] },
+    ],
+  },
+};
+
 export const PL_RECIPES: Readonly<Record<string, PlRecipe>> = {
   cmv6jr952002801qis05papmk: olderMisTogether,
   cmv6jr8l5001g01qi7h334ls3: twoEntityGroup,
@@ -125,6 +137,7 @@ export const PL_RECIPES: Readonly<Record<string, PlRecipe>> = {
   cmv6jr8b8001201qighcnu4mj: cogsHoldsDirect,
   cmupmy9qz001u01s41e40sjfl: staysMis,
   cmv6jr929002401qingm71i54: lenderMis,
+  cmv6jr805000w01qixvw4h3b8: directAdminOther,
 };
 
 export const recipeFor = (companyId: string): PlRecipe | null => PL_RECIPES[companyId] ?? null;
