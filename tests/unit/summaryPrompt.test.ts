@@ -26,8 +26,14 @@ describe("deck summary prompt (SPEC §9.3)", () => {
     expect(prompt).toMatch(/Keep each status with the product or business line the deck ties it to/);
   });
 
-  it("keeps the margin row also when the deck gives the margin in words, and sets hard word limits", () => {
-    expect(prompt).toMatch(/also when the deck gives it in words tied to named years/);
+  it("puts a margin in the table only where the deck prints it against a year; a worded one stays in the note", () => {
+    expect(prompt).toMatch(/only for margins the deck prints against a year label: in a table, on a chart axis, or as "FY25: 24\.1%"/);
+    expect(prompt).toMatch(/A margin stated only in words .* stays in financials\.note: never place it under a year by inference/);
+    expect(prompt).not.toMatch(/also when the deck gives it in words/);
+    expect(schema.properties.financials.properties?.rows.description).toMatch(/a margin stated only in words stays in note/);
+  });
+
+  it("sets hard word limits", () => {
     expect(prompt).toMatch(/Hard word limits/);
   });
 
