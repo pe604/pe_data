@@ -3,9 +3,17 @@ import { expect, test, type Page } from "@playwright/test";
 // Funding v2 (SPEC §15.16.1) on the made-up rounds from auth.setup.ts: the US view, India pull, the theme radar,
 // Form D filings, sub-sectors and this month's changes.
 
+// The seed's rounds, column and changes are last month's; the tab opens on the last 3 months (SPEC §15.16.2),
+// which has no column, no changes strip and too little history for heating or cooling, so open last month.
+function seedMonth() {
+  const last = new Date();
+  last.setUTCDate(1);
+  last.setUTCMonth(last.getUTCMonth() - 1);
+  return last.toISOString().slice(0, 7);
+}
+
 async function openFunding(page: Page, us = false) {
-  await page.goto(us ? "/?view=funding&region=us" : "/");
-  if (!us) await page.getByRole("tab", { name: "Funding" }).click();
+  await page.goto(`/?view=funding&period=${seedMonth()}${us ? "&region=us" : ""}`);
   await expect(page.getByRole("region", { name: "Key figures" })).toBeVisible();
 }
 
