@@ -1213,7 +1213,7 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 |---|---|---|
 | `overview` | none | Counts by tab and by stage, AI view counts by stage for Pipeline, the Second look count, the number waiting for a read, the thesis version, and the date of the latest funding note |
 | `list_companies` | `tab` (Pipeline, Rejected, Invested; default Pipeline), and optional `stage`, `sector`, `theme`, `priority` (1 to 5, or "none"), `person`, `hasRead`, `aiView` (a stage), `text`, `cursor` | Compact rows: id, name, sector and sub-sector, stage, team priority and `prioritySetBy`, AI view stage and its reason line, why it is on Second look if it is, highlights, theme, people assigned, date received and days. 50 a page |
-| `get_company` | `id`, or `name` (exact, ignoring case; several matches are listed, none is guessed) | The company file: its fields, stage, priority and `prioritySetBy`, people assigned, the active summary as markdown, the active read as the Read tab shows it (the AI view and the research; no score), comments, file names with kind and date, the last 30 history lines, the rejection reason and date if rejected. For an Invested company also its rounds (date, round, type, instrument, fund, amount, pre-money, post-money, round size, valuation for secondaries, stake), the holding by fund, quarterly tracker rows, meetings, company updates, and contacts by name and designation only |
+| `get_company` | `id`, or `name` (exact, ignoring case; several matches are listed, none is guessed) | The company file: its fields, stage, priority and `prioritySetBy`, people assigned, the active summary as markdown, the active read as the Read tab shows it (the AI view and the research; no score), comments, files (id, name, kind and date), the last 30 history lines, the rejection reason and date if rejected. For an Invested company also its rounds (date, round, type, instrument, fund, amount, pre-money, post-money, round size, valuation for secondaries, stake), the holding by fund, quarterly tracker rows, meetings, company updates, and contacts by name and designation only |
 | `search` | `text` (2 to 100 characters) | Up to 30 matches across company names, sub-sectors, active summaries, comments, rejection reasons and active reads: the company id and name, where it matched, and at most 200 characters around the match |
 | `get_thesis` | optional `kind` | The current thesis rows by kind (principles, themes, flags, highlights) with their evidence |
 | `get_theme` | `code` | The theme page of §17.4 as data: the theme, its holdings, pipeline deals and rejected companies, equity rounds in the last 90 days, and events in the next six months |
@@ -1226,6 +1226,7 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 | `waiting_for_read` | none | The waiting list of §17.3 |
 | `second_look` | none | The Second look list of §17.9: company, team priority and `prioritySetBy`, AI view, its reason line, and why it is listed |
 | `recent_activity` | `days` (1 to 30; default 7), optional `cursor` | History lines: what changed, on which company, by whom and when. 200 a page |
+| `get_file` | `companyId`, `file` (the file's id from `get_company`, or its exact name ignoring case; several matches are listed, none is guessed), optional `from` (the part to start at; default 1) | Connector only. One file on that company as text, in numbered parts: a page of a PDF, a slide of a PPTX, a block of rows of an Excel sheet (`R<row>: <column>=<value> (=<formula>)`, visible sheets), a part of a Word or text file. As many parts as fit in 40 KB from `from`, with `totalParts` and `nextFrom`. Old Office files (.ppt, .doc, .xls) are read through LibreOffice where it is installed. Images and zips have no text: the result says so. Never the file itself |
 | `load_read` | `read` (one read, as §17.5) | Connector only. Runs `loadReads` of §17.11 for that one read as the "Claude (connector)" user and returns ok with the company id, or the reasons. It never echoes the read back. It can set P1 through auto-P1 (never overwriting a person's priority) |
 
 - Every result carries company ids, so one tool's answer can feed the next.
@@ -1235,7 +1236,7 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 
 ### 18.3 What never leaves
 
-- Deck files and deck text. The summary is included; file bytes, the text layer, storage keys and OneDrive links are not.
+- File bytes, storage keys, bucket paths and OneDrive links. A file's text leaves only through the connector's `get_file` (the owner's decision, 2026-12-11); Ask never gets it, so deck text is never sent to OpenRouter.
 - Contact details of people: phone numbers and email addresses in contacts, users, the team list and WhatsApp records. Names, roles and designations are included.
 - Anything from the environment, bucket paths, WhatsApp, Apify, mail or OpenRouter credentials, and the connector token itself.
 - Sign-in records: sessions and codes.
@@ -1248,6 +1249,7 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 - **This route does not use the browser login of §3.1** (no cookie): Claude's servers call it with a bearer token. The person behind an OAuth token signed in with §3.1's email code when they allowed it.
 - **Identity:** an OAuth call acts as the signed-in person, with their role, so `ConnectorCall` and History show their name. Both roles see the same tools (there is no Viewer role, and no tool needs Admin). Someone taken off the sign-in list stops working at once.
 - **Tool annotations:** every tool has a title. Every read tool sets `readOnlyHint`. `load_read` does not, so Claude asks before using it unless the person has allowed it.
+- **`get_file`:** reads the file through `StorageDriver` and decrypts it in memory; a file staged in someone's Add company flow (no company yet) is never found. The parts of the last 6 files read are kept in memory for 10 minutes, so paging through a deck reads it from the bucket once; nothing is written to disk except LibreOffice's temp folder, deleted afterwards. Contact details inside the text are replaced as everywhere else in §18.3. A file that cannot be parsed (damaged, password-protected, scanned) gives a note, never a crash. Its text is never logged.
 - **Rate limit:** 120 tool calls a minute across the connector, counted from `ConnectorCall`. Over the limit the tool returns an error result ("Too many calls. Wait a minute."), writes no row and does not crash.
 - **Record:** one `ConnectorCall` row per tool call: the tool, the company id if any, the person (`userId`), the result size, the duration, and ok or an error code. No inputs and no outputs.
 - **Funding-only deployment:** the route answers 404.
@@ -1348,5 +1350,5 @@ model ConnectorCall {
 - A sign-in for each person on the connector: it is one shared token, and every connector change is recorded under "Claude (connector)".
 - Write tools beyond `load_read`: no comments, stage changes, priorities or edits through Claude.
 - Web search in Ask, and a keyboard shortcut for the panel.
-- Deck text or deck files through either door.
+- Deck text through Ask, and files themselves (bytes, page images) through either door. `get_file` gives text only, so charts and scanned pages are not read.
 - Limiting the connector to Anthropic's network addresses.
