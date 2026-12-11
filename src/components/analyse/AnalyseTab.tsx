@@ -76,12 +76,13 @@ const docName = (src: string) => src.replace(/^Niveshaay /, "");
 /** Which card is open: a story step ("s:plan"), the asks ("s:ask"), a standard question or Build your own */
 type Card = `s:${string}` | StandardCard | "own";
 
-export function AnalyseTab({ companyId }: { companyId: string }) {
+/** `page`: the full Numbers page's Analyse view, where a company without a story gets the standard charts it supports. */
+export function AnalyseTab({ companyId, page = false }: { companyId: string; page?: boolean }) {
   const { toast } = useStore();
   const [data, setData] = useState<AnalyseData | null>(null);
   useEffect(() => {
     let live = true;
-    void getAnalyse(companyId).then((r) => {
+    void getAnalyse(companyId, page).then((r) => {
       if (!live) return;
       if (r.ok) setData(r.data);
       else {
@@ -92,12 +93,12 @@ export function AnalyseTab({ companyId }: { companyId: string }) {
     return () => {
       live = false;
     };
-  }, [companyId, toast]);
+  }, [companyId, page, toast]);
   if (!data) return <p className="muted">Loading…</p>;
   if (!data.co)
     return (
       <div className="empty">
-        <p>{data.unreadable ? "This company's Analyse data doesn't read. Load it again." : "No Analyse story for this company yet. Its money flow is on Numbers."}</p>
+        <p>{data.unreadable ? "This company's Analyse data doesn't read. Load it again." : page ? "No story has been set up for this company yet." : "No Analyse story for this company yet. Its money flow is on Numbers."}</p>
       </div>
     );
   return <Analyse co={data.co} />;
