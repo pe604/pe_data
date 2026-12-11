@@ -20,6 +20,7 @@ import { loadReadingProfile } from "@/lib/numbers/readingProfile";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { loadBsSetting } from "@/lib/numbers/bsMap";
 import { proposeBsSetting, withReadings, type BsSetting } from "@/lib/domain/balanceSheet";
+import { parseBasis, type BasisSetting } from "@/lib/domain/basis";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
 import { run, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
@@ -115,6 +116,8 @@ export interface StatementsData {
   bsSetting: BsSetting | null;
   /** Whether bsSetting is proposed (not stored): it maps the lines only and never switches a tile */
   bsProposed: boolean;
+  /** The accounting basis of the columns (SPEC §15.20, 2026-12-11), shown under the headings; null when not set */
+  basis: BasisSetting | null;
 }
 
 const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
@@ -125,7 +128,7 @@ export async function getStatements(companyId: string) {
     await requireRole();
     const cid = id.parse(companyId);
     const c = await investedCompany(cid);
-    const [lines, issues, links, unitMap, misLayout, specRow, bsSetting] = await Promise.all([
+    const [lines, issues, links, unitMap, misLayout, specRow, bsSetting, basisRow] = await Promise.all([
       db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true, source: true, derivation: true, sourceFileId: true } } } }),
       loadIssues(cid, true),
       db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
@@ -133,6 +136,7 @@ export async function getStatements(companyId: string) {
       loadMisLayout(cid),
       db.appSetting.findUnique({ where: { key: `numbers:pnl-spec:${cid}` } }),
       loadBsSetting(cid),
+      db.appSetting.findUnique({ where: { key: `numbers:basis:${cid}` } }),
     ]);
     let pnlSpec: PnlSpec | null = null;
     try {
@@ -202,6 +206,7 @@ export async function getStatements(companyId: string) {
       derived,
       bsSetting: setting,
       bsProposed: !bsSetting && !!setting,
+      basis: parseBasis(basisRow?.value),
     };
   });
 }

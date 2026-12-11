@@ -26,8 +26,9 @@ const ORDER = [
   "AskThread", "AskLog", "ConnectorCall",
 ];
 // Sign-in (SPEC §3.1): sessions and codes are short-lived secrets, never copied between databases. After an import
-// everyone signs in again; the allow list (User.canLogin) travels with User.
-const SKIP = ["Session", "LoginCode"];
+// everyone signs in again; the allow list (User.canLogin) travels with User. The connector's OAuth rows (SPEC §18.4.1)
+// are tokens and grants of the same kind: after an import each person connects Claude again.
+const SKIP = ["Session", "LoginCode", "OAuthClient", "OAuthRequest", "OAuthGrant", "OAuthToken"];
 const ACTIVE = [
   ["activeSummaryId", "Summary"],
   ["activeFitId", "FitRating"],

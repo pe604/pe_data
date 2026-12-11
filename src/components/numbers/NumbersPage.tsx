@@ -5,6 +5,7 @@ import { getStatements, planDashboard, type StatementsData } from "@/actions/fig
 import { listCompanyFiles } from "@/actions/files";
 import { linkLine, unlinkLine } from "@/actions/links";
 import { businessKpis, kpiRows, kpiUsable, monthsOf } from "@/lib/domain/dashPlan";
+import { basisCaptions, type BasisSetting } from "@/lib/domain/basis";
 import { todayISO } from "@/lib/domain/dates";
 import { buildCashFlow, cashFlowEntity, cashFlowNote, ebitdaForCashFlow, hasCashFlow } from "@/lib/domain/cashFlow";
 import { balanceSheetNote, buildBalanceSheet, withBalanceMemo } from "@/lib/domain/balanceSheet";
@@ -126,6 +127,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
 
   const d = data?.id === state.companyId ? data.d : null;
   const entity = d?.entities.includes(state.entity) ? state.entity : "";
+  // The basis setting describes the group's columns, so it shows on the group view only.
+  const basis: BasisSetting | null = entity === "" ? (d?.basis ?? null) : null;
   const lines = useMemo(() => (d ? d.lines.filter((l) => l.entity === entity) : []), [d, entity]);
   // Nothing after this month: a projection a file carried is not a figure (Asia/Kolkata calendar).
   // Quarterly when the files cover most quarters, else Annual, until someone picks (2026-12-02).
@@ -400,6 +403,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                         key={`bs:${balance.entity}:${balance.columns.map((c) => c.key).join(",")}`}
                         id="bs"
                         title={TAB_LABELS.bs}
+                        basis={basis}
                         rows={balance.rows}
                         periods={balance.columns.map((c) => c.key)}
                         colLabel={(p) => balance.columns.find((c) => c.key === p)?.label ?? p}
@@ -462,6 +466,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   key={`cf:${cashFlow.columns.map((c) => c.key).join(",")}`}
                   id="cf"
                   title={TAB_LABELS.cf}
+                  basis={basis}
                   rows={cashFlow.rows}
                   periods={cashFlow.columns.map((c) => c.key)}
                   colLabel={(p) => cashFlow.columns.find((c) => c.key === p)?.label ?? p}
@@ -490,6 +495,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   key={`cf-lines:${cfShown}:${cfYears.join(",")}`}
                   id="cf"
                   title={TAB_LABELS.cf}
+                  basis={basis}
                   {...dropEmptyColumns(tables.cf, cfYears)}
                   colLabel={periodLabel}
                   grain="Y"
@@ -508,6 +514,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                   key={`${t}:${grain}:${shown[0] ?? ""}:${shown.length}`}
                   id={t}
                   title={TAB_LABELS[t]}
+                  basis={basis}
                   {...(() => {
                     const t1 = trimColumns(tables[t], t === "ratios" ? shown : cols);
                     return dropEmptyColumns(t1.rows, t1.periods);
@@ -601,6 +608,7 @@ function StatementTable({
   extra,
   menu,
   colLabel = periodLabel,
+  basis = null,
 }: {
   id: string;
   title: string;
@@ -617,6 +625,8 @@ function StatementTable({
   menu?: MenuProps;
   /** A column's heading (a partial quarter's months say so) */
   colLabel?: (p: string) => string;
+  /** The accounting basis under the headings, where it starts or changes (SPEC §15.20) */
+  basis?: BasisSetting | null;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [menuAt, setMenuAt] = useState<{ lineId: string; top: number; left: number } | null>(null);
@@ -650,6 +660,7 @@ function StatementTable({
   const cols = win.items;
   const cut = <T,>(xs: T[]) => xs.slice(win.start, win.start + cols.length);
   const showTtm = hasTtm && win.back === 0;
+  const captions = basisCaptions(basis, cols);
   const heads: (string | null)[] = [];
   let prev: string | null = null;
   for (const r of rows) {
@@ -718,8 +729,9 @@ function StatementTable({
               <th scope="col" className="np-label">
                 <span className="sr-only">Line</span>
               </th>
-              {cols.map((p) => {
+              {cols.map((p, ci) => {
                 const m = onDrill ? monthsOf(p) : null;
+                const cap = captions[ci] ?? null;
                 return (
                   <th key={p} scope="col">
                     {m && onDrill ? (
@@ -729,6 +741,7 @@ function StatementTable({
                     ) : (
                       colLabel(p)
                     )}
+                    {cap && <span className="np-basis">{cap}</span>}
                   </th>
                 );
               })}
