@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { datesFromSite, judgeEvents, type EventCandidate, type JudgeSector } from "@/lib/ai/events";
 import { todayISO } from "@/lib/domain/dates";
 import { usableListings, type ListingItem } from "@/lib/domain/eventListings";
-import { HOT_DAYS, hotThemes, LISTINGS_READ, NO_VC_TRACTION, planHot, PRIORITY_SECTORS, sectorRegex, STARTER_SECTORS, THEME_SETUPS, updatedSector, type HotState } from "@/lib/domain/eventSectors";
+import { heldByDeals, HOT_DAYS, hotThemes, LISTINGS_READ, NO_VC_TRACTION, planHot, PRIORITY_SECTORS, sectorRegex, STARTER_SECTORS, THEME_SETUPS, updatedSector, type HotState } from "@/lib/domain/eventSectors";
 import { EVENT_LINKEDIN_PAGES, INVESTOR_QUERIES, PRIORITY_QUERIES, eventReminderDue, eventReminderText, eventNewsUrl, eventText, isScanDue, isSoon, looksLikeEvent, mentionsTracked, notOver, organiserSite, roundRobin, safeEventUrl, sameEvent, siteDateText, type EventKind, type EventTier } from "@/lib/domain/events";
 import { EVENT_SEEDS } from "@/lib/domain/eventSeeds";
 import { parseGoogleNewsRss, type RawItem } from "@/lib/domain/news";
@@ -402,14 +402,26 @@ const REJUDGE_LISTINGS = 160;
 export async function followFunding(now = new Date()): Promise<{ name: string; keywords: string[] }[]> {
   const since = day(addDaysISO(todayISO(now), -HOT_DAYS));
   const rows = await db.fundingDeal.groupBy({ by: ["sector", "subSector"], where: { region: "IN", kind: "EQUITY", hidden: false, date: { gte: since } }, _count: true, _sum: { amountUsdM: true } });
-  const hot = hotThemes(rows.map((r) => ({ sector: r.sector, subSector: r.subSector, deals: r._count, usdM: r._sum.amountUsdM ?? 0 })));
+  const funded = hotThemes(rows.map((r) => ({ sector: r.sector, subSector: r.subSector, deals: r._count, usdM: r._sum.amountUsdM ?? 0 })));
+  // 2026-12-12: our own P1 deals and portfolio companies hold a sector too, whatever its funding does.
+  const deals = await db.company.findMany({
+    where: { OR: [{ status: "PIPELINE", priority: 1 }, { status: "INVESTED" }] },
+    select: { status: true, priority: true, subSector: true, sector: { select: { name: true } } },
+  });
+  const held = heldByDeals(deals.map((d) => ({ sector: d.sector?.name ?? null, subSector: d.subSector, p1: d.status === "PIPELINE" && d.priority === 1, invested: d.status === "INVESTED" })));
+  const hot = [...funded, ...held.filter((h) => !funded.some((f) => f.name === h.name)).map((h) => ({ name: h.name, deals: 0, usdM: 0 }))];
   const saved = await db.appSetting.findUnique({ where: { key: HOT } });
   const prev: HotState = saved ? (JSON.parse(saved.value) as HotState) : { at: null, auto: [], off: [], hot: [] };
   const sectors = await db.eventSector.findMany();
   const plan = planHot(hot, sectors, prev);
   const whyOf = (name: string) => {
-    const h = hot.find((x) => x.name === name);
-    return h ? `Hot in Indian funding: ${h.deals} equity rounds, about US$${h.usdM}M in the last 90 days (Funding tab).` : null;
+    const f = funded.find((x) => x.name === name);
+    const h = held.find((x) => x.name === name);
+    const parts = [
+      f ? `Hot in Indian funding: ${f.deals} equity rounds, about US$${f.usdM}M in the last 90 days (Funding tab).` : "",
+      h ? `Our deals: ${h.p1} P1 in the pipeline, ${h.invested} in the portfolio.` : "",
+    ];
+    return parts.filter(Boolean).join(" ") || null;
   };
   for (const name of plan.create) {
     const setup = STARTER_SECTORS.find((x) => x.name === name) ?? THEME_SETUPS.find((x) => x.name === name) ?? { name, keywords: [name.toLowerCase()], query: `India ${name} summit OR expo OR conclave` };
@@ -418,7 +430,7 @@ export async function followFunding(now = new Date()): Promise<{ name: string; k
   if (plan.on.length) await db.eventSector.updateMany({ where: { name: { in: plan.on } }, data: { priority: true } });
   for (const name of plan.on) await db.eventSector.updateMany({ where: { name, source: "FUNDING" }, data: { why: whyOf(name) } });
   if (plan.cool.length) await db.eventSector.updateMany({ where: { name: { in: plan.cool } }, data: { priority: false } });
-  const state: HotState = { at: now.toISOString(), auto: plan.auto, off: plan.off, hot };
+  const state: HotState = { at: now.toISOString(), auto: plan.auto, off: plan.off, hot, held };
   await db.appSetting.upsert({ where: { key: HOT }, create: { key: HOT, value: JSON.stringify(state) }, update: { value: JSON.stringify(state) } });
   if (plan.on.length || plan.cool.length) console.log(`[events] funding themes: ${plan.on.length} now priority, ${plan.cool.length} cooled`);
   const fresh = await db.eventSector.findMany({ where: { name: { in: plan.on } }, select: { name: true, keywords: true } });

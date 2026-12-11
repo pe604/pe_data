@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseEventbrite, parseEventsEye, parseTradeIndia, usableListings, type ListingItem } from "@/lib/domain/eventListings";
-import { eventSectorFor, fundingText, hotThemes, keepFound, planHot, PRIORITY_SECTORS, rankSectors, sectorRegex, STARTER_SECTORS, updatedSector, vetProposals } from "@/lib/domain/eventSectors";
+import { eventSectorFor, eventSectorForDeal, fundingText, heldByDeals, hotThemes, keepFound, planHot, PRIORITY_SECTORS, rankSectors, sectorRegex, STARTER_SECTORS, updatedSector, vetProposals } from "@/lib/domain/eventSectors";
 import { eventDateLabel, eventDigestText, eventReminderDue, eventReminderText, isSoon, eventNewsUrl, eventText, EVENT_KINDS, EVENT_SECTORS, groupEvents, isScanDue, looksLikeEvent, mentionsTracked, notOver, organiserSite, siteDateText, roundRobin, safeEventUrl, sameEvent, type EventItem } from "@/lib/domain/events";
 import { EVENT_SEEDS } from "@/lib/domain/eventSeeds";
 
@@ -399,5 +399,56 @@ describe("hot funding themes on the events radar (SPEC §15.15, 2026-12-11)", ()
     expect(p.auto).toEqual(["Fintech", "Education and skilling"]);
     expect(p.off).toEqual(["Logistics"]);
     expect(planHot([{ name: "Logistics", deals: 50, usdM: 0 }], rows, p).on).toEqual([]);
+  });
+});
+
+describe("advanced manufacturing sector (SPEC §15.15, 2026-12-11)", () => {
+  const adv = STARTER_SECTORS.filter((s) => s.name === "Advanced manufacturing");
+  it("is priority, and only its advanced parts pass the free check", () => {
+    expect(PRIORITY_SECTORS.has("Advanced manufacturing")).toBe(true);
+    expect(PRIORITY_SECTORS.has("Industrials and manufacturing")).toBe(false);
+    const re = sectorRegex(adv);
+    expect(re.test("India Additive Manufacturing Summit")).toBe(true);
+    expect(re.test("Specialty Chemicals World Expo")).toBe(true);
+    expect(re.test("Precision Engineering Expo")).toBe(true);
+    expect(re.test("ENGIEXPO Industrial Machinery & Engineering Expo")).toBe(false);
+    expect(re.test("Fastener Fair India")).toBe(false);
+  });
+  it("takes the advanced funding sub-sectors, leaves the rest to industrials", () => {
+    expect(eventSectorFor("Manufacturing and industrials", "Precision engineering and components")).toBe("Advanced manufacturing");
+    expect(eventSectorFor("Manufacturing and industrials", "Specialty chemicals and materials")).toBe("Advanced manufacturing");
+    expect(eventSectorFor("Manufacturing and industrials", "Industrial automation")).toBe("Advanced manufacturing");
+    expect(eventSectorFor("Deep tech and semiconductors", "Advanced materials")).toBe("Advanced manufacturing");
+    expect(eventSectorFor("Manufacturing and industrials", "Packaging and plastics")).toBe("Industrials and manufacturing");
+    expect(eventSectorFor("Deep tech and semiconductors", "Robotics and physical AI")).toBe("Robotics and deep tech");
+  });
+});
+
+describe("our own deals hold a sector (SPEC §15.15, 2026-12-12)", () => {
+  it("maps pipeline sectors, advanced industrial sub-sectors only", () => {
+    expect(eventSectorForDeal("EV & Charging", "Electric two-wheelers")).toBe("Mobility and auto components");
+    expect(eventSectorForDeal("Technology & SaaS", "Quantum-safe cybersecurity")).toBe("Cybersecurity");
+    expect(eventSectorForDeal("Technology & SaaS", "Data Centre Cooling Solutions")).toBe("Data centres and digital infrastructure");
+    expect(eventSectorForDeal("Industrial Products", "Water-positive industrial cooling")).toBe("Advanced manufacturing");
+    expect(eventSectorForDeal("Energy Transition", "Power quality equipment manufacturing")).toBe("Advanced manufacturing");
+    expect(eventSectorForDeal("Defence, Aerospace & Drones", "Precision components for defence & space")).toBe("Advanced manufacturing");
+    expect(eventSectorForDeal("Industrial Products", "Valves")).toBeNull();
+    expect(eventSectorForDeal("Real Estate & Hospitality", null)).toBeNull();
+    expect(eventSectorForDeal(null, null)).toBeNull();
+  });
+
+  it("holds a sector at 2 P1 deals or 2 portfolio companies", () => {
+    const held = heldByDeals([
+      { sector: "EV & Charging", subSector: null, p1: true, invested: false },
+      { sector: "EV & Charging", subSector: null, p1: true, invested: false },
+      { sector: "Space Tech", subSector: null, p1: false, invested: true },
+      { sector: "Space Tech", subSector: null, p1: false, invested: true },
+      { sector: "Recycling", subSector: null, p1: false, invested: true },
+      { sector: "Fintech", subSector: null, p1: true, invested: false },
+    ]);
+    expect(held).toEqual([
+      { name: "Mobility and auto components", p1: 2, invested: 0 },
+      { name: "Space", p1: 0, invested: 2 },
+    ]);
   });
 });
