@@ -16,7 +16,10 @@ test("numbers: key figures, tables with parts, months from a quarter, a range, c
   const kf = page.getByRole("group", { name: "Key figures" });
   await expect(kf).toContainText("36.00"); // Q2 FY27 revenue = 12 + 12 + 12
   await expect(kf).toContainText("+20.0% QoQ");
-  await expect(kf).toContainText("25.0%"); // EBITDA 9 over revenue 36
+  // No margin card (SPEC §15.17, 2026-12-02: revenue, EBITDA, PAT, net debt, then business KPIs); the margin, 25.0%
+  // (EBITDA 9 over revenue 36), is the P&L's "EBITDA margin %" row, checked below.
+  await expect(kf).toContainText("9.00");
+  await expect(kf).not.toContainText("EBITDA margin");
   await expect(kf).toContainText("Stores open");
   await expect(kf).toContainText("stores");
   await expect(kf).not.toContainText("PAT");
@@ -29,7 +32,8 @@ test("numbers: key figures, tables with parts, months from a quarter, a range, c
   await expect(rev).toContainText("36.00");
   await expect(pnl.locator("tr", { hasText: "EBITDA margin %" })).toContainText("25.0%");
   await expect(pnl.getByText("Sale of goods")).toHaveCount(0);
-  await rev.getByRole("button", { name: /Revenue from operations/ }).click();
+  // Exact: the row also has its line menu, "Links for Revenue from operations" (SPEC §15.18)
+  await rev.getByRole("button", { name: "Revenue from operations", exact: true }).click();
   await expect(pnl.getByText("Sale of goods")).toBeVisible();
 
   // Balance sheet and business KPIs on the same page
