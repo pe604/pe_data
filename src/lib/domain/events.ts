@@ -274,3 +274,51 @@ export function roundRobin<T>(lists: T[][]): T[] {
 
 /** The scan is due on Mondays and Thursdays from 09:00 IST. */
 export const isScanDue = (weekday: string, hour: number) => (weekday === "Mon" || weekday === "Thu") && hour >= 9;
+
+// ─── 2026-12-11: events under way, organiser sites, alerts on finding (SPEC §15.14) ─────────────────────────────
+
+/**
+ * Still worth adding: not over yet. An event under way counts (news mostly covers an expo while it runs). With no end
+ * date, a start up to 3 days ago still counts, since most shows run 2 to 4 days.
+ */
+export function notOver(startDate: string | null, endDate: string | null, today: string): boolean {
+  if (endDate) return endDate >= today;
+  if (!startDate) return true;
+  return addDaysISO(startDate, 3) >= today;
+}
+
+const addDaysISO = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
+
+/** Links that are not an organiser's own site: news redirects and listing pages say nothing more about the dates. */
+const NOT_ORGANISER = /(^|\.)(news\.google\.com|eventbrite\.[a-z.]+|tradeindia\.com|eventseye\.com|linkedin\.com|pib\.gov\.in)$/i;
+export function organiserSite(url: string | null): string | null {
+  const safe = safeEventUrl(url);
+  if (!safe) return null;
+  return NOT_ORGANISER.test(new URL(safe).hostname) ? null : safe;
+}
+
+const DATE_LIKE =
+  /\b\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:-|–|—|to|and|&)\s*\d{1,2}(?:st|nd|rd|th)?)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*20\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:-|–|—|to|and|&)\s*\d{1,2}(?:st|nd|rd|th)?)?,?\s*20\d{2}\b/gi;
+const ENT: Record<string, string> = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&apos;": "'", "&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&ndash;": "–", "&mdash;": "—", "&#x27;": "'" };
+
+/**
+ * What an organiser's page says about dates, for the AI to read: the page title and the text around each date.
+ * Empty when the page names no date at all, so no AI is spent on it. Kept short (cheap model, small prompt).
+ */
+export function siteDateText(html: string, max = 1500): string {
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "";
+  const body = html
+    .replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<[^>]+>/g, " ");
+  const text = (s: string) => s.replace(/&[a-z#0-9]+;/gi, (e) => ENT[e.toLowerCase()] ?? " ").replace(/\s+/g, " ").trim();
+  const flat = text(body);
+  const bits: string[] = [];
+  for (const m of flat.matchAll(DATE_LIKE)) {
+    const at = m.index ?? 0;
+    bits.push(flat.slice(Math.max(0, at - 120), at + m[0].length + 80));
+  }
+  const t = text(title);
+  if (!bits.length && !new RegExp(DATE_LIKE.source, "i").test(t)) return "";
+  return [`Page title: ${t}`, ...bits.map((b) => `… ${b} …`)].join("\n").slice(0, max);
+}

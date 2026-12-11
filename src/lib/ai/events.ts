@@ -77,7 +77,7 @@ const system = (all: JudgeSector[]) => {
   const rest = sectors.filter((s) => !s.priority);
   return [
     "You screen news, LinkedIn posts and event listings for a growth-stage private equity fund in India, looking for the events its deal team should attend. Be strict outside the TOP PRIORITY sectors: the team wants fewer, better events there. In TOP PRIORITY sectors, keep every major show.",
-    "Keep an item only if it announces a specific, named, in-person event that has not happened yet, in India or aimed at Indian investors, and that is one of:",
+    "Keep an item only if it is about a specific, named, in-person event that has not ended yet (one under way today counts, even when the item reports on its first days), in India or aimed at Indian investors, and that is one of:",
     "- a national flagship investor and founder event run by a recognised organiser: an industry body such as IVCA or TiE (its global summit or a major chapter's flagship TiEcon), a leading media house such as VCCircle, or a leading fund or bank (kind NETWORKING). Drop open ticketed mixers, happy hours, founder meetups and clubs, regional startup fairs and pay-to-pitch events;",
     "- a conference run by a recognised investment bank or broker for its clients, such as Avendus, Equirus, JM Financial, Motilal Oswal or Kotak (kind BANKER);",
     "- a family office forum by a recognised organiser (kind FAMILY_OFFICE);",
@@ -87,7 +87,7 @@ const system = (all: JudgeSector[]) => {
     `  OTHER sectors: only the one flagship national event of the sector.`,
     ...rest.map(sectorLine),
     "  Drop everything else: regional and city shows with only local exhibitors (Pune, Kolhapur, Vadodara, Ludhiana and so on), dealer and distributor shows, standalone award ceremonies, and shows in any other field such as agriculture, food, textiles, homeware or real estate. In OTHER sectors also drop second-tier or new trade fairs.",
-    "Drop reports on events already over, webinars, college fests, generic business summits, job fairs, state investor meets with no investor angle, and small local meetups. A TOP PRIORITY sector expo held inside a state summit is a sector expo, not a state investor meet: keep it.",
+    "Drop reports on events that have ended, webinars, college fests, generic business summits, job fairs, state investor meets with no investor angle, and small local meetups. A TOP PRIORITY sector expo held inside a state summit is a sector expo, not a state investor meet: keep it.",
     "tier: TOP only for the events above that are the flagship of their category: what the leading investors and the whole industry attend, such as Aero India, CPHI India, SEMICON India, IMTEX, The smarter E India, The Battery Show India, Global Fintech Fest, the IVCA Conclave or the TiE Global Summit. At most two or three events a year in any one sector are TOP. Investment bank and family office events may be WORTH_A_LOOK. Everything else you keep is WORTH_A_LOOK. The code keeps WORTH_A_LOOK sector expos only in TOP PRIORITY sectors, so set sector correctly.",
   "start_date and end_date: YYYY-MM-DD, only if the item states them. Never guess or work out a date; use null.",
   "city, organiser: as stated, else null. name: the event's proper name with its year if stated.",
@@ -149,4 +149,35 @@ async function judgeOnce(today: string, items: EventCandidate[], tracked: Tracke
   const parsed = z.object({ items: z.array(found) }).parse(JSON.parse(raw));
   const priority = new Set(sectors.filter((s) => s.priority).map((s) => s.name));
   return parsed.items.filter((v) => v.keep && items.some((i) => i.key === v.key) && keepFound(v, priority));
+}
+
+// ─── Dates from an organiser's own site (2026-12-11) ───────────────────────────────────────────────────────────
+
+const siteSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["start_date", "end_date", "city", "venue"],
+  properties: {
+    start_date: { type: ["string", "null"] },
+    end_date: { type: ["string", "null"] },
+    city: { type: ["string", "null"] },
+    venue: { type: ["string", "null"] },
+  },
+};
+const siteFound = z.object({ start_date: z.string().nullable(), end_date: z.string().nullable(), city: z.string().nullable(), venue: z.string().nullable() });
+export type SiteDates = z.infer<typeof siteFound>;
+
+/**
+ * Reads the dates of a tracked event's next edition from its organiser's page (text around each date, siteDateText).
+ * Only what the page states; the code then checks the dates are not over and match the year in the name.
+ */
+export async function datesFromSite(today: string, event: { name: string; city: string | null }, pageText: string, opts: { signal?: AbortSignal } = {}): Promise<SiteDates> {
+  const system = [
+    "You read an event organiser's web page and give the dates of the event's next edition: the one that has not ended on the given day.",
+    "start_date and end_date: YYYY-MM-DD, only if the page states them for that edition. Pages also show past editions: never give those. If the page states no date for the next edition, both null. Never guess or work out a date.",
+    "A single-day event: end_date null. city and venue: as stated for that edition, else null.",
+  ].join("\n");
+  const prompt = [`Today: ${today}`, `Event: ${event.name}${event.city ? ` (usually in ${event.city})` : ""}`, "", "From the organiser's page:", pageText].join("\n");
+  const raw = await aiProvider().generateJson({ purpose: "events", system, prompt, jsonSchema: siteSchema, model: MODEL, signal: opts.signal, maxTokens: 400 });
+  return siteFound.parse(JSON.parse(raw));
 }

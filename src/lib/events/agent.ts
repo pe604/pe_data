@@ -1,10 +1,10 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { judgeEvents, type EventCandidate, type JudgeSector } from "@/lib/ai/events";
+import { datesFromSite, judgeEvents, type EventCandidate, type JudgeSector } from "@/lib/ai/events";
 import { todayISO } from "@/lib/domain/dates";
 import { usableListings, type ListingItem } from "@/lib/domain/eventListings";
 import { LISTINGS_READ, NO_VC_TRACTION, PRIORITY_SECTORS, sectorRegex, STARTER_SECTORS, updatedSector } from "@/lib/domain/eventSectors";
-import { EVENT_LINKEDIN_PAGES, INVESTOR_QUERIES, PRIORITY_QUERIES, eventReminderDue, eventReminderText, eventNewsUrl, eventText, isScanDue, looksLikeEvent, mentionsTracked, roundRobin, safeEventUrl, sameEvent, type EventKind, type EventTier } from "@/lib/domain/events";
+import { EVENT_LINKEDIN_PAGES, INVESTOR_QUERIES, PRIORITY_QUERIES, eventReminderDue, eventReminderText, eventNewsUrl, eventText, isScanDue, isSoon, looksLikeEvent, mentionsTracked, notOver, organiserSite, roundRobin, safeEventUrl, sameEvent, siteDateText, type EventKind, type EventTier } from "@/lib/domain/events";
 import { EVENT_SEEDS } from "@/lib/domain/eventSeeds";
 import { parseGoogleNewsRss, type RawItem } from "@/lib/domain/news";
 import { aiConfigured, apifyConfigured, eventsWhatsappTo, whatsappConfigured } from "@/lib/env";
@@ -87,7 +87,7 @@ async function gather(queries: string[], days = NEWS_DAYS, linkedin = true): Pro
 }
 
 const asISO = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
-const loadKnown = () => db.event.findMany({ select: { id: true, name: true, startDate: true, endDate: true, city: true, venue: true, description: true, organiser: true, url: true } });
+const loadKnown = () => db.event.findMany({ select: { id: true, name: true, tier: true, status: true, startDate: true, endDate: true, city: true, venue: true, description: true, organiser: true, url: true } });
 
 /** One scan of news and LinkedIn: gather, drop what isn't worth paying for, judge, add what's new. */
 export async function scanEvents(opts: { backfill?: boolean } = {}): Promise<{ items: number; judged: number; added: number }> {
@@ -174,7 +174,7 @@ async function judgeAndAdd(todo: EventCandidate[], known: Awaited<ReturnType<typ
       // A listing's own dates and place, never the model's reading of them.
       const start = item.listing ? item.listing.startDate : isoOrNull(v.start_date);
       const end = item.listing ? item.listing.endDate : isoOrNull(v.end_date);
-      if ((end ?? start ?? today) < today) continue;
+      if (!notOver(start, end, today)) continue; // an event under way is still added (2026-12-11)
       const city = (item.listing?.city ?? v.city)?.trim().slice(0, 100) || null;
       const venue = (item.listing?.venue ?? v.venue)?.trim().slice(0, 200) || null;
       const description = v.description.trim().slice(0, 300) || null;
@@ -192,8 +192,10 @@ async function judgeAndAdd(todo: EventCandidate[], known: Awaited<ReturnType<typ
             organiser: match.organiser ?? v.organiser,
             url: match.url ?? safeEventUrl(item.url),
           };
-          // Dates found: the group hears 10 days before them, once they are confirmed.
-          await db.event.update({ where: { id: match.id }, data: { ...data, soonAlertedAt: null } });
+          // Dates found: a top event is posted now (sendFoundAlerts), and every event 10 days before (sendSoonAlerts).
+          // A listing site's dates count as confirmed (2026-12-11).
+          const tell = match.tier === "TOP" && match.status !== "SKIPPED";
+          await db.event.update({ where: { id: match.id }, data: { ...data, soonAlertedAt: null, ...(item.listing ? { datesConfirmed: true } : {}), ...(tell ? { alertPending: true } : {}) } });
           Object.assign(match, data);
         }
         continue;
@@ -213,9 +215,13 @@ async function judgeAndAdd(todo: EventCandidate[], known: Awaited<ReturnType<typ
           why: v.why.trim().slice(0, 300) || null,
           url: safeEventUrl(item.url),
           source: item.source,
+          // A listing site's own dates count as confirmed (2026-12-11); dates the AI read from news still need a check.
+          datesConfirmed: !!item.listing,
+          // A new top event is posted to the PE Events group at once (2026-12-11); a quiet read posts nothing.
+          alertPending: !opts.quiet && v.tier === "TOP",
         },
       });
-      known.push({ id: c.id, name, startDate: c.startDate, endDate: c.endDate, city, venue, description, organiser: c.organiser, url: c.url });
+      known.push({ id: c.id, name, tier: c.tier, status: c.status, startDate: c.startDate, endDate: c.endDate, city, venue, description, organiser: c.organiser, url: c.url });
       added.push({ name, tier: v.tier, city, startDate: start, endDate: end });
     }
   }
@@ -223,7 +229,84 @@ async function judgeAndAdd(todo: EventCandidate[], known: Awaited<ReturnType<typ
 }
 
 /**
- * The only message the PE Events group gets about an event (SPEC §15.14, 2026-11-17): 10 days before it starts, from
+ * A new top event, or dates found for a top event, goes to the PE Events group at once (SPEC §15.14, 2026-12-11).
+ * Marked told before the message goes; only a send that clearly failed is put back, so nobody hears it twice. One
+ * found inside the 10 days also counts as its 10-day message.
+ */
+export async function sendFoundAlerts(now = new Date()): Promise<number> {
+  if (!whatsappConfigured || !eventsWhatsappTo) return 0;
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false }).format(now)) % 24;
+  if (hour < 9 || hour >= 21) return 0; // waits for the morning, never a message at night
+  const today = todayISO(now);
+  const due = await db.event.findMany({ where: { alertPending: true }, orderBy: [{ startDate: { sort: "asc", nulls: "last" } }] });
+  let sent = 0;
+  for (const e of due) {
+    const startDate = asISO(e.startDate);
+    const endDate = asISO(e.endDate);
+    const confirmed = e.datesConfirmed || e.source === "LISTING";
+    const tell = e.status !== "SKIPPED" && e.tier === "TOP" && notOver(startDate, endDate, today);
+    const soon = tell && confirmed && isSoon(startDate, today);
+    const taken = await db.event.updateMany({ where: { id: e.id, alertPending: true }, data: { alertPending: false, ...(tell ? { alertedAt: now } : {}), ...(soon ? { soonAlertedAt: now } : {}) } });
+    if (!taken.count || !tell) continue;
+    const isNew = !e.alertedAt && now.getTime() - e.createdAt.getTime() < 7 * 86_400_000;
+    try {
+      await sendText(eventsWhatsappTo, eventText({ ...e, kind: e.kind as EventKind, tier: "TOP", startDate, endDate, datesConfirmed: confirmed, url: safeEventUrl(e.url) }, isNew, today));
+      sent++;
+      await new Promise((r) => setTimeout(r, 2000));
+    } catch (err) {
+      console.error("[events] found alert failed", e.id, errCode(err));
+      if ((err as Error).name !== "TimeoutError") await db.event.updateMany({ where: { id: e.id }, data: { alertPending: true, alertedAt: e.alertedAt, ...(soon ? { soonAlertedAt: null } : {}) } });
+    }
+  }
+  return sent;
+}
+
+/**
+ * Tracked events with no dates yet: their organiser's own page is read for the next edition's dates (2026-12-11).
+ * Free up to the AI step, which runs only on a page that names a date. Official dates count as confirmed.
+ */
+export async function checkOrganiserSites(now = new Date()): Promise<number> {
+  const today = todayISO(now);
+  const undated = await db.event.findMany({ where: { startDate: null, status: { not: "SKIPPED" }, url: { not: null } } });
+  let found = 0;
+  for (const e of undated) {
+    const site = organiserSite(e.url);
+    if (!site) continue;
+    try {
+      const res = await fetch(site, { headers: { "User-Agent": "Mozilla/5.0 (compatible; NiveshaayPipeline/1.0)", Accept: "text/html" }, signal: AbortSignal.timeout(20_000) });
+      const text = res.ok ? siteDateText(await res.text()) : "";
+      await new Promise((r) => setTimeout(r, 1000));
+      if (!text) continue;
+      const d = await datesFromSite(today, e, text);
+      const start = isoOrNull(d.start_date);
+      const end = isoOrNull(d.end_date);
+      const nameYear = /\b(20\d{2})\b/.exec(e.name)?.[1];
+      // Only the edition the row is about: not over, and the year in its name when it has one.
+      if (!start || (end && end < start) || !notOver(start, end, today) || (nameYear && start.slice(0, 4) !== nameYear)) continue;
+      const tell = e.tier === "TOP";
+      await db.event.update({
+        where: { id: e.id },
+        data: {
+          startDate: day(start),
+          endDate: end && end !== start ? day(end) : null,
+          dateNote: null,
+          datesConfirmed: true,
+          city: e.city ?? (d.city?.trim().slice(0, 100) || null),
+          venue: e.venue ?? (d.venue?.trim().slice(0, 200) || null),
+          soonAlertedAt: null,
+          ...(tell ? { alertPending: true } : {}),
+        },
+      });
+      found++;
+    } catch (err) {
+      console.error("[events] organiser site failed", e.id, errCode(err));
+    }
+  }
+  return found;
+}
+
+/**
+ * The 10-day message to the PE Events group (SPEC §15.14, 2026-11-17): 10 days before it starts, from
  * 09:00 IST, once per event and date, and only when its dates are confirmed. Skipped events are left out.
  */
 export async function sendSoonAlerts(now = new Date()): Promise<number> {
@@ -232,7 +315,8 @@ export async function sendSoonAlerts(now = new Date()): Promise<number> {
   if (hour < 9) return 0;
   const today = todayISO(now);
   const due = await db.event.findMany({
-    where: { soonAlertedAt: null, datesConfirmed: true, status: { not: "SKIPPED" }, startDate: { gte: day(today), lte: day(addDaysISO(today, 10)) } },
+    // A listing site's own dates count as confirmed (2026-12-11), so these don't wait for someone to click Check dates.
+    where: { soonAlertedAt: null, OR: [{ datesConfirmed: true }, { source: "LISTING" }], status: { not: "SKIPPED" }, startDate: { gte: day(today), lte: day(addDaysISO(today, 10)) } },
     orderBy: { startDate: "asc" },
   });
   let sent = 0;
@@ -298,9 +382,10 @@ async function weeklyScan(now: Date): Promise<void> {
   if (!(await claim(`events:scan:${todayISO(now)}`))) return;
   const r = await scanEvents();
   const l = await scanListings({ quiet: false, cap: SCAN_LISTINGS });
+  const dated = await checkOrganiserSites(now);
   const sum = { items: r.items + l.items, judged: r.judged + l.judged, added: r.added + l.added.length };
   await saveLastScan(now, sum);
-  console.log(`[events] scan: ${r.items} new links, ${l.items} new listings, ${sum.judged} judged, ${sum.added} added`);
+  console.log(`[events] scan: ${r.items} new links, ${l.items} new listings, ${sum.judged} judged, ${sum.added} added, ${dated} dated from organiser sites`);
 }
 
 const saveLastScan = async (now: Date, r: { items: number; judged: number; added: number }) => {
@@ -342,6 +427,13 @@ export async function eventsTick(now = new Date()): Promise<void> {
   await firstListingRead(now);
   await priorityBackfill(now);
   await weeklyScan(now);
+  // Once, straight after the 2026-12-11 deploy: undated events get their dates from their organiser sites.
+  if (aiConfigured && (await claim("events:organiser-sites:v1"))) {
+    const n = await checkOrganiserSites(now);
+    console.log(`[events] organiser sites: ${n} dated`);
+  }
+  const told = await sendFoundAlerts(now);
+  if (told) console.log(`[events] ${told} found-event messages sent`);
   const soon = await sendSoonAlerts(now);
   if (soon) console.log(`[events] ${soon} coming-up messages sent`);
   const reminded = await sendEventReminders(now);
