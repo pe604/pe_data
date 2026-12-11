@@ -1,5 +1,5 @@
 import "server-only";
-import { aiConfigured, aiModel, env } from "@/lib/env";
+import { aiConfigured, aiModel, aiRunCapUsd, env } from "@/lib/env";
 import type { AiPurpose } from "@/lib/domain/costs";
 import { fallbacksFor, reasoningParam, thinkingFor } from "./models";
 
@@ -26,6 +26,11 @@ export interface GenerateRequest {
   maxTokens?: number;
   /** Defaults to 0.2. Claude Opus models on OpenRouter reject the setting, so it is left out for them. */
   temperature?: number;
+  /**
+   * Text several calls share (a file's text layer): sent after the deck and before the prompt, and marked for prompt
+   * caching with the deck, so later calls on the same file pay about a tenth for both (SPEC §15.22).
+   */
+  shared?: string;
 }
 
 /** Models whose OpenRouter endpoints refuse `temperature` (with require_parameters they return "No endpoints found"). */
@@ -136,14 +141,24 @@ async function countUsage(purpose: AiPurpose, model: string, u: Usage | undefine
   });
 }
 
+/** A script run stops before a call once it has spent its limit (aiRunCapUsd, SPEC §15.21). The app's server has none. */
+function checkRunCap(): void {
+  if (aiRunCapUsd === null || aiUsage.costUsd < aiRunCapUsd) return;
+  throw new AiError(
+    "no_credits",
+    `This run has spent US$${aiUsage.costUsd.toFixed(2)}, its limit of US$${aiRunCapUsd}. Set AI_RUN_CAP_USD higher for this run if the rest is worth it.`,
+  );
+}
+
 type ContentPart =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; cache_control?: { type: "ephemeral" } }
   | { type: "file"; file: { filename: string; file_data: string } }
   | { type: "image_url"; image_url: { url: string } };
 
 /** OpenRouter chat completions (SPEC §2, §9, §13). Never logs deck content. */
 class OpenRouterProvider implements AiProvider {
-  async generateJson({ purpose, system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2 }: GenerateRequest): Promise<string> {
+  async generateJson({ purpose, system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2, shared }: GenerateRequest): Promise<string> {
+    checkRunCap();
     const useModel = model ?? aiModel;
     const content: ContentPart[] = [];
     if (deck?.kind === "pdf") {
@@ -153,6 +168,7 @@ class OpenRouterProvider implements AiProvider {
       });
     }
     if (deck?.kind === "image") content.push({ type: "image_url", image_url: { url: `data:${deck.mime};base64,${deck.data.toString("base64")}` } });
+    if (shared) content.push({ type: "text", text: shared, cache_control: { type: "ephemeral" } });
     content.push({ type: "text", text: prompt }); // includes the deck's text layer (see prompt.ts)
 
     type Body = {
@@ -225,6 +241,7 @@ class OpenRouterProvider implements AiProvider {
   }
 
   async chat(req: ChatRequest): Promise<ChatResponse> {
+    checkRunCap();
     const { purpose, messages, tools, model, fallbacks = [], maxTokens, temperature = 0.2, cache, signal, onText, toolChoice } = req;
     // Prompt caching: the system prompt carries cache_control (Anthropic caches the tools and system as one prefix);
     // the last tool is marked too. OpenRouter passes both to Anthropic. Text only, never logged.
@@ -389,6 +406,7 @@ export async function webSearchJson(req: { purpose: AiPurpose; system: string; p
   results: { url: string; title: string; content: string }[];
 }> {
   if (!aiConfigured) throw new AiError("not_configured", "AI is not set up.");
+  checkRunCap();
   const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.OPENROUTER_API_KEY}`, "Content-Type": "application/json", "X-Title": "Niveshaay PE Desk" },
