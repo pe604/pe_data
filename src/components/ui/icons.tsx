@@ -48,3 +48,11 @@ export const CloudFill = () => (
     <path d={CLOUD} fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
   </svg>
 );
+
+/** A coin, for the Running costs button (SPEC §15.21) */
+export const IconCoin = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+    <circle cx="8" cy="8" r="6.5" />
+    <path d="M10 5.6H7.2a1.2 1.2 0 0 0 0 2.4h1.6a1.2 1.2 0 0 1 0 2.4H6M8 4.3v1.3M8 10.4v1.3" strokeLinecap="round" />
+  </svg>
+);

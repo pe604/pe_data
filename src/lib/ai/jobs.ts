@@ -1,4 +1,5 @@
 import "server-only";
+import { forCompany } from "./costLog";
 import { db, type Tx } from "@/lib/db";
 import { norm } from "@/lib/domain/names";
 import { audit } from "@/lib/server/company";
@@ -144,7 +145,7 @@ async function processJob(jobId: string) {
 
     await db.summaryJob.update({ where: { id: jobId }, data: { step: "WRITING" } });
     const sectors = (await db.sector.findMany({ orderBy: { sortOrder: "asc" } })).map((s) => s.name);
-    const { parsed, markdown, unverified } = await summarise(deck, sectors, ctl.signal);
+    const { parsed, markdown, unverified } = await forCompany(job.companyId, () => summarise(deck, sectors, ctl.signal));
     if (!markdown) throw new Error("no_text");
     if (unverified.length) console.warn("[summary-job] figures not found in deck text", jobId, unverified.length);
 

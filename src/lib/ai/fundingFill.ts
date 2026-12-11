@@ -6,7 +6,7 @@ import { webSearchJson } from "./provider";
 // Fills a funding round's gaps from a web search (SPEC §15.16): public news only, the cheap model, about US$0.01 a
 // round. Code checks every field against the results (fillPatch). Never log the results or the answer.
 
-const MODEL = "google/gemini-3.5-flash";
+export const MODEL = "google/gemini-3.5-flash";
 
 const answer = z.object({
   company: z.string(),
@@ -55,6 +55,6 @@ export async function searchRound(d: { company: string; date: string; round: str
     d.investors.length ? `Investors: ${d.investors.join(", ")}` : null,
     "Find this funding round's company name if unknown, amount, round, lead investor and what the company does.",
   ].filter(Boolean);
-  const r = await webSearchJson({ system, prompt: known.join("\n"), jsonSchema: schema, model: MODEL, maxResults: 5 });
+  const r = await webSearchJson({ purpose: "funding_fill", system, prompt: known.join("\n"), jsonSchema: schema, model: MODEL, maxResults: 5 });
   return { answer: answer.parse(JSON.parse(r.text)), results: r.results };
 }

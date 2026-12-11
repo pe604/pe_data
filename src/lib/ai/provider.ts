@@ -1,5 +1,6 @@
 import "server-only";
 import { aiConfigured, aiModel, env } from "@/lib/env";
+import type { AiPurpose } from "@/lib/domain/costs";
 
 /** Deck content ready for the model. `text` is the deck's own text (PDF text layer or slide text). */
 export type DeckInput =
@@ -10,6 +11,8 @@ export type DeckInput =
 export type ImageInput = { kind: "image"; data: Buffer; mime: string; fileName: string };
 
 export interface GenerateRequest {
+  /** What the call is for, so its cost shows under the right line in the Costs panel (SPEC §15.21) */
+  purpose: AiPurpose;
   system: string;
   prompt: string;
   /** The deck to read; omitted for text-only requests (e.g. the news filter, SPEC §15.10). */
@@ -50,6 +53,8 @@ export interface ChatToolSpec {
 }
 
 export interface ChatRequest {
+  /** What the call is for (SPEC §15.21) */
+  purpose: AiPurpose;
   messages: ChatMessage[];
   tools?: ChatToolSpec[];
   model: string;
@@ -108,6 +113,31 @@ export const fallbacksFor = (model: string) => FALLBACK_MODELS.filter((m) => m !
 /** Running totals of AI use in this process (counts and cost only, never content), for logs and checks. */
 export const aiUsage = { calls: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 };
 
+type Usage = { prompt_tokens?: number; completion_tokens?: number; cost?: number; prompt_tokens_details?: { cached_tokens?: number } };
+
+/**
+ * Adds a call's usage to aiUsage and writes its AiCall row (SPEC §15.21). Called once per answer that carried usage,
+ * whether it succeeded or not (a failure after the usage arrived still cost money). Numbers only.
+ */
+async function countUsage(purpose: AiPurpose, model: string, u: Usage | undefined, ok: boolean): Promise<void> {
+  if (!u) return;
+  aiUsage.calls++;
+  aiUsage.tokensIn += u.prompt_tokens ?? 0;
+  aiUsage.tokensOut += u.completion_tokens ?? 0;
+  aiUsage.costUsd += u.cost ?? 0;
+  // Loaded on use: costLog imports the database, whose timing extension imports this file.
+  const { logAiCall } = await import("./costLog");
+  await logAiCall({
+    purpose,
+    model,
+    tokensIn: u.prompt_tokens ?? 0,
+    tokensOut: u.completion_tokens ?? 0,
+    cachedTokens: u.prompt_tokens_details?.cached_tokens ?? 0,
+    costUsd: u.cost ?? 0,
+    ok,
+  });
+}
+
 type ContentPart =
   | { type: "text"; text: string }
   | { type: "file"; file: { filename: string; file_data: string } }
@@ -115,7 +145,7 @@ type ContentPart =
 
 /** OpenRouter chat completions (SPEC §2, §9, §13). Never logs deck content. */
 class OpenRouterProvider implements AiProvider {
-  async generateJson({ system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2 }: GenerateRequest): Promise<string> {
+  async generateJson({ purpose, system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2 }: GenerateRequest): Promise<string> {
     const useModel = model ?? aiModel;
     const content: ContentPart[] = [];
     if (deck?.kind === "pdf") {
@@ -130,7 +160,7 @@ class OpenRouterProvider implements AiProvider {
     type Body = {
       choices?: { message?: { content?: string | null }; finish_reason?: string; native_finish_reason?: string }[];
       error?: { code?: number; metadata?: { scope?: string } };
-      usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+      usage?: Usage;
     } | null;
     const call = async (m: string): Promise<{ res: Response; body: Body }> => {
       let res: Response;
@@ -168,18 +198,15 @@ class OpenRouterProvider implements AiProvider {
 
     // A model OpenRouter no longer serves (404: retired, or no private provider left for it) moves on to the next one
     // (2026-12-02: google/gemini-2.5-pro was retired and every summary failed). Model names only in the log.
+    let used = useModel;
     let { res, body } = await call(useModel);
     for (const next of fallbacksFor(useModel)) {
       if (res.status !== 404) break;
-      console.warn("[ai] model unavailable, trying another", useModel, "->", next);
+      console.warn("[ai] model unavailable, trying another", used, "->", next);
+      used = next;
       ({ res, body } = await call(next));
     }
-    if (body?.usage) {
-      aiUsage.calls++;
-      aiUsage.tokensIn += body.usage.prompt_tokens ?? 0;
-      aiUsage.tokensOut += body.usage.completion_tokens ?? 0;
-      aiUsage.costUsd += body.usage.cost ?? 0;
-    }
+    await countUsage(purpose, used, body?.usage, res.ok && !body?.error && Boolean(body?.choices?.[0]?.message?.content));
     if (res.status === 402) throw new AiError("no_credits", "The AI account is out of credits. Top up OpenRouter and generate again.", 402);
     // The key's own monthly spending limit (set in OpenRouter) is reached: 403 with scope "key_limit".
     if (res.status === 403 && body?.error?.metadata?.scope === "key_limit") {
@@ -199,7 +226,7 @@ class OpenRouterProvider implements AiProvider {
   }
 
   async chat(req: ChatRequest): Promise<ChatResponse> {
-    const { messages, tools, model, fallbacks = [], maxTokens, temperature = 0.2, cache, signal, onText, toolChoice } = req;
+    const { purpose, messages, tools, model, fallbacks = [], maxTokens, temperature = 0.2, cache, signal, onText, toolChoice } = req;
     // Prompt caching: the system prompt carries cache_control (Anthropic caches the tools and system as one prefix);
     // the last tool is marked too. OpenRouter passes both to Anthropic. Text only, never logged.
     const wire = messages.map((m) =>
@@ -249,12 +276,7 @@ class OpenRouterProvider implements AiProvider {
       ({ res, body } = await call(next));
     }
     const u = body?.usage;
-    if (u) {
-      aiUsage.calls++;
-      aiUsage.tokensIn += u.prompt_tokens ?? 0;
-      aiUsage.tokensOut += u.completion_tokens ?? 0;
-      aiUsage.costUsd += u.cost ?? 0;
-    }
+    await countUsage(purpose, body?.model ?? used, u, res.ok && !body?.error && body?.choices?.[0]?.finish_reason !== "content_filter");
     // A failure after the usage arrived still cost money: the error carries it, so Ask's log and monthly cap count it.
     const spent = u?.cost ?? 0;
     if (res.status === 402) throw new AiError("no_credits", "The AI account is out of credits.", 402, spent);
@@ -363,7 +385,7 @@ async function readStream(
  * A JSON answer from a web search (OpenRouter's web plugin, Exa engine), with the results the model read, so code can
  * check every figure against them. For public facts only (funding news, SPEC §15.16): never send deck content here.
  */
-export async function webSearchJson(req: { system: string; prompt: string; jsonSchema: unknown; model: string; maxResults?: number }): Promise<{
+export async function webSearchJson(req: { purpose: AiPurpose; system: string; prompt: string; jsonSchema: unknown; model: string; maxResults?: number }): Promise<{
   text: string;
   results: { url: string; title: string; content: string }[];
 }> {
@@ -387,14 +409,9 @@ export async function webSearchJson(req: { system: string; prompt: string; jsonS
   const body = (await res.json().catch(() => null)) as {
     choices?: { message?: { content?: string | null; annotations?: { type?: string; url_citation?: { url?: string; title?: string; content?: string } }[] } }[];
     error?: { code?: number; metadata?: { scope?: string } };
-    usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+    usage?: Usage;
   } | null;
-  if (body?.usage) {
-    aiUsage.calls++;
-    aiUsage.tokensIn += body.usage.prompt_tokens ?? 0;
-    aiUsage.tokensOut += body.usage.completion_tokens ?? 0;
-    aiUsage.costUsd += body.usage.cost ?? 0;
-  }
+  await countUsage(req.purpose, req.model, body?.usage, res.ok && !body?.error && Boolean(body?.choices?.[0]?.message?.content));
   if (res.status === 402 || (res.status === 403 && body?.error?.metadata?.scope === "key_limit")) throw new AiError("no_credits", "The AI key is out of credit.", res.status);
   if (!res.ok || body?.error) throw new AiError("failed", "The search failed.", body?.error?.code ?? res.status);
   const msg = body?.choices?.[0]?.message;

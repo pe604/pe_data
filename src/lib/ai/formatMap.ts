@@ -60,7 +60,7 @@ export async function proposeFormatMap(company: { name: string; sector: string |
     "Older rows:",
     ...older.slice(0, 250).map(row("O")),
   ].join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: JSON_SCHEMA, model: numbersModel, maxTokens: 16_000 });
+  const raw = await aiProvider().generateJson({ purpose: "numbers", system, prompt, jsonSchema: JSON_SCHEMA, model: numbersModel, maxTokens: 16_000 });
   let parsed: z.infer<typeof answer>;
   try {
     const r = answer.safeParse(JSON.parse(raw));

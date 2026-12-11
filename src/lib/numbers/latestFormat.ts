@@ -1,4 +1,5 @@
 import "server-only";
+import { forCompany } from "@/lib/ai/costLog";
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
 import { proposeFormatMap, type FormatLine } from "@/lib/ai/formatMap";
@@ -74,7 +75,7 @@ export async function applyLatestFormat(companyId: string, userId: string, opts:
     matches = hit.matches;
     report.cached = true;
   } else {
-    matches = await proposeFormatMap({ name: company.name, sector: company.sector?.name ?? null }, format.map(asFormat), older.map(asFormat));
+    matches = await forCompany(companyId, () => proposeFormatMap({ name: company.name, sector: company.sector?.name ?? null }, format.map(asFormat), older.map(asFormat)));
     await db.appSetting.upsert({ where: { key: cacheKey }, create: { key: cacheKey, value: JSON.stringify({ sig, matches }) }, update: { value: JSON.stringify({ sig, matches }) } });
   }
   report.proposed = matches.length;

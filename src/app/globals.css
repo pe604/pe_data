@@ -1750,3 +1750,50 @@ table.grid{min-width:1240px}
 .conn-access .mlist li{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .conn-access .nm{flex:1 1 auto}
 .conn-access .conn-when{font-size:12.5px;font-variant-numeric:tabular-nums}
+
+/* ---------- Running costs (SPEC §15.21): header button and panel ---------- */
+.cost section{margin-top:22px}
+.cost section:first-child{margin-top:0}
+.cost-h{margin:0 0 2px;font-size:15px;font-weight:600;color:var(--ink)}
+.cost-note{margin:4px 0 8px}
+.cost .banner{margin-top:10px}
+.cost-month-pick{display:flex;align-items:center;gap:8px;margin-top:20px;padding-top:14px;border-top:1px solid var(--rule)}
+.cost-month-pick label{font-size:13px;color:var(--muted)}
+.cost-month-pick .sel{width:auto}
+.cost-table td,.cost-table th{white-space:nowrap}
+.cost-table td{vertical-align:middle}
+.cost-table .cost-for{white-space:normal;color:var(--muted);font-size:12.5px;min-width:180px}
+.cost-amt{font-weight:600}
+.cost-open{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:2px 0;font:inherit;color:var(--ink);text-align:left;cursor:pointer}
+.cost-open:hover{color:var(--green)}
+.cost-open:focus-visible,.cost-month:focus-visible{outline:2px solid var(--green);outline-offset:2px;border-radius:4px}
+.cost-caret{display:inline-block;width:12px;color:var(--muted);font-size:11px}
+.cost-main td{font-size:13.5px}
+.cost-sub td{background:var(--surface-2);font-size:12.5px;color:var(--ink-2)}
+.cost-sub td:first-child{padding-left:28px}
+.cost-detail>td{white-space:normal;padding:8px 12px 12px 28px}
+.cost-detail-h{margin:6px 0 4px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.cost-calls-t{background:var(--surface)}
+.cost-share{display:flex;align-items:center;gap:8px;min-width:120px}
+.cost-share .bar{flex:1;height:6px;background:var(--rule-2);border-radius:3px;overflow:hidden;min-width:60px}
+.cost-share .bar i{display:block;height:100%;background:var(--s4);border-radius:3px}
+.cost-pct{font-size:12px;color:var(--muted);min-width:32px;text-align:right;font-variant-numeric:tabular-nums}
+.cost-bar-h{min-width:120px}
+.cost-cached,.cost-calls{color:var(--muted);margin-left:2px;font-size:11.5px}
+.cost-failed{color:var(--brick);margin-left:4px;font-size:11.5px}
+.cost-unlogged{color:var(--muted);font-style:italic;padding-left:26px!important}
+.cost-table tfoot .cost-total td{border-top:2px solid var(--rule);font-weight:600;border-bottom:0}
+.cost-when{color:var(--muted)}
+.cost-split{padding:12px 14px}
+.cost-split li{grid-template-columns:minmax(0,1.3fr) minmax(40px,1fr) auto}
+.cost-days{margin-top:8px}
+.cost-month{margin-left:-8px}
+.cost-on td{background:var(--sel)}
+@media (max-width:760px){
+  .cost .inv-sum{grid-template-columns:minmax(0,1fr)}
+  .cost-split li{grid-template-columns:minmax(0,1fr) auto}
+  .cost-split .bar{display:none}
+}
+/* Phones: an icon only, like Export and Add */
+@media (max-width:760px){.top .btn-costs{width:34px;padding:0;justify-content:center}.top .btn-costs .btn-label{display:none}}
+@media (max-width:480px){.top .btn-export,.top .btn-add,.top .btn-costs{width:32px}}

@@ -114,7 +114,7 @@ function context(c: ColumnContext): string[] {
 }
 
 async function write<T>(system: string, prompt: string, schema: unknown, parse: (raw: string) => T, texts: (t: T) => string[], allowed: { dollars: number[]; percents: number[] }, maxTokens: number): Promise<{ data: T; unchecked: string[] }> {
-  const ask = (p: string) => aiProvider().generateJson({ system, prompt: p, jsonSchema: schema, model: fundingModel, maxTokens, signal: AbortSignal.timeout(300_000) });
+  const ask = (p: string) => aiProvider().generateJson({ purpose: "funding_column", system, prompt: p, jsonSchema: schema, model: fundingModel, maxTokens, signal: AbortSignal.timeout(300_000) });
   const first = parse(await ask(prompt));
   const bad = uncheckedFigures(texts(first), allowed);
   if (!bad.length) return { data: first, unchecked: [] };

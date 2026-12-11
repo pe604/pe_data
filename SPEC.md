@@ -842,6 +842,24 @@ Rules for every company, applied by code after the model maps an Excel MIS (`src
 - **Derived figures.** A figure the rules allow to be derived (Q4 = audited year − Q1 − Q2 − Q3, all on the same basis and entity; a quarter = a year-to-date difference) is a value with source `DERIVED`, held by settle like a typed one, labelled "Derived", marked in the cell, with a tooltip naming how and the files it came from. The provenance sits on the figure: `MisValue.derivation` (JSON, nullable; migration `20261210100000_misvalue_derivation`) = { method, inputFiles } (`derivationZ`; file ids, the tooltip resolves names; null for every other source), and the tooltip reads "Derived: FY26 (Annual report FY26.pdf) − Q1 + Q2 + Q3 (MIS Sep 2026.xlsx, …)". Allowed only when every input shares basis and entity; never an estimate.
 - **Column basis (2026-12-11).** Where a company's years are on different accounting bases (Kimbal: IGAAP standalone to FY25, Ind AS consolidated from FY26), AppSetting `numbers:basis:<company>` = { rules: [{ from?, to?, label }] } (months, `basisZ` in `src/lib/domain/basis.ts`) names the basis of each column by its last month. The group view shows it as a small caption under a column heading where the basis starts or changes; a run of columns on one basis says it once. Nothing is converted between bases.
 
+### 15.21 Running costs (the team, 2026-12-11)
+
+**Why.** The OpenRouter key has a monthly spending limit and the team had no view of what the dashboard spends, or on what, until a summary failed for lack of credit.
+
+- **Where.** A **Costs** button in the header (beside Ask) opens a read-only panel. Every signed-in person can open it (`requireRole()`); nothing in it can be changed.
+- **This month, in all.** OpenRouter's own figure for the key this month (`GET /api/v1/key`: `usage_monthly`, with today, this week, all time, the key's monthly limit and what is left of it) plus Apify's figure for its current billing cycle (`GET /v2/users/me/limits`), and the credit left on the OpenRouter account (`GET /api/v1/credits`). Read live when the panel opens, 6 seconds at most each; a figure that can't be read says so and the rest still shows. A banner warns when less than 15% of the monthly AI limit is left. OpenRouter counts months in UTC; the panel says so.
+- **The log.** Every OpenRouter answer that carries usage, successful or not (a failure after the usage arrived still cost money), writes one `AiCall` row: purpose, model, tokens in and out, cached input tokens, cost in US$, ok, and the company it was for where there is one. Numbers and the model name only, never a prompt or an answer. Every AI request names its purpose (`AiPurpose`, `src/lib/domain/costs.ts`): deck summaries, MIS and result reading, company numbers, funding (news read, weekly column, gap fill by web search, sectors and sub-sectors, monthly sector check), portfolio news, events, thesis theme check, Ask. A row that can't be written is dropped with its error code: a cost row never stops a job. Migration `20261211180000_ai_call_costs` (new table only).
+- **Drill-down (2026-12-11, "proper view, most expensive first").** For a chosen month of the last 12 (Indian calendar), every list most expensive first:
+  - **By feature:** cost, share (of the month's whole cost), calls, tokens in (with how many were cached), tokens out, cost per call. A feature opens to the models it used (same columns), the model it is set to now, and its five most expensive calls.
+  - **By model:** the same columns; a model opens to the features that used it.
+  - **By company:** cost, calls, tokens and what for, for calls made for one company (deck summaries, MIS and result reading, numbers runs); the 15 most expensive. The company comes from the job that made the call (`forCompany`, `src/lib/ai/costLog.ts`); team-wide jobs (funding, news, events, Ask) have none.
+  - **Most expensive calls:** the 25 dearest calls of the month: when, feature, company, model, tokens, cost; failed ones marked.
+  - **Day by day:** the month's logged cost per day.
+  - **OpenRouter's own record, last 30 days** (current month only): with an optional management key (`OPENROUTER_MANAGEMENT_KEY`, used for nothing else), `GET /api/v1/activity` gives the whole account by model and day, including days before the log began. Without the key the panel says how to turn it on.
+  - **What each feature is set to use**, from code and settings, whether or not it has run.
+  - **By month:** calls and logged cost for each of the 12 months. For the current month, what OpenRouter billed beyond the log shows as "Not split by feature" (calls before logging began, or the same key used by something other than this app).
+- **Not in this version.** Apify per feature or per past month (Apify's cost per run isn't in the run's answer); the server's, database's and bucket's own bills; currencies other than US$.
+
 ## 16. Non-goals (for now)
 
 - Email ingestion

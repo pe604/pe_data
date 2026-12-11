@@ -1,4 +1,5 @@
 import "server-only";
+import { forCompany } from "@/lib/ai/costLog";
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
@@ -404,12 +405,14 @@ export async function buildBusinessMap(companyId: string, opts: { ai: boolean; a
     };
   } else if (opts.ai) {
     const withFigures = lines.filter((l) => Object.keys(l.values).length);
-    ai = await proposeBusinessMap(
-      { name: company.name, sector: company.sector?.name ?? null, subSector: company.subSector },
-      withFigures.map((l) => {
-        const ps = Object.keys(l.values).sort(comparePeriods);
-        return { id: l.id, section: l.section, label: l.label, unit: l.unit, unitLabel: l.unitLabel, kind: l.kind, periods: ps.length, latest: ps.at(-1) ?? null };
-      }),
+    ai = await forCompany(companyId, () =>
+      proposeBusinessMap(
+        { name: company.name, sector: company.sector?.name ?? null, subSector: company.subSector },
+        withFigures.map((l) => {
+          const ps = Object.keys(l.values).sort(comparePeriods);
+          return { id: l.id, section: l.section, label: l.label, unit: l.unit, unitLabel: l.unitLabel, kind: l.kind, periods: ps.length, latest: ps.at(-1) ?? null };
+        }),
+      ),
     );
   }
   if (ai) {

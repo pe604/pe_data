@@ -3,13 +3,15 @@
 import { useState } from "react";
 import { signOut } from "@/actions/login";
 import { useStore } from "../store";
-import { IconDownload, IconPlus } from "../ui/icons";
+import { IconCoin, IconDownload, IconPlus } from "../ui/icons";
 import { saveBlob } from "../ui/download";
 import { AskButton } from "../ask/AskPanel";
+import { CostsModal } from "../bars/CostsModal";
 
 export function Header() {
   const { openAdd, toast, me } = useStore();
   const [busy, setBusy] = useState(false);
+  const [costs, setCosts] = useState(false);
 
   const exportExcel = async () => {
     setBusy(true);
@@ -36,6 +38,11 @@ export function Header() {
       <div className="top-right">
         {/* Ask (SPEC §18.5): a panel that answers from the dashboard's own data. */}
         <AskButton />
+        {/* Running costs (SPEC §15.21) */}
+        <button className="btn btn-costs" type="button" onClick={() => setCosts(true)} aria-haspopup="dialog" aria-label="Running costs">
+          <IconCoin />
+          <span className="btn-label">Costs</span>
+        </button>
         <button className="btn btn-export" type="button" onClick={exportExcel} disabled={busy} aria-label={busy ? "Preparing the Excel file" : "Export to Excel"}>
           <IconDownload />
           <span className="btn-label">{busy ? "Preparing…" : "Export to Excel"}</span>
@@ -54,6 +61,7 @@ export function Header() {
           </button>
         </form>
       </div>
+      {costs && <CostsModal onClose={() => setCosts(false)} />}
     </header>
   );
 }

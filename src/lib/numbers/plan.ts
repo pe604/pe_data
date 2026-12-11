@@ -1,4 +1,5 @@
 import "server-only";
+import { forCompany } from "@/lib/ai/costLog";
 import { proposePlan } from "@/lib/ai/dashPlan";
 import { checkPlan, linesKey, planZ, type DashPlan } from "@/lib/domain/dashPlan";
 import type { StatementLine } from "@/lib/domain/statements";
@@ -52,7 +53,7 @@ export async function makePlan(companyId: string, userId: string): Promise<{ pla
   if (!c) throw new UserError("That company no longer exists. Reload the page.");
   const lines = await mainLines(companyId);
   if (!lines.length) throw new UserError("There are no figures to plan a dashboard from yet.");
-  const raw = await proposePlan({ name: c.name, sector: c.sector?.name ?? null, subSector: c.subSector }, lines);
+  const raw = await forCompany(companyId, () => proposePlan({ name: c.name, sector: c.sector?.name ?? null, subSector: c.subSector }, lines));
   const checked = checkPlan(raw, lines);
   if (!checked) throw new UserError("The plan named no lines this company has. Try again.");
   const key = linesKey(lines);

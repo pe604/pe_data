@@ -6,7 +6,7 @@ import { aiProvider } from "./provider";
 // The monthly funding check's AI step (SPEC §15.15). Headlines only, cheap model, data_collection deny (set by the
 // provider). Our own deck flow goes in as sector counts, never company names. Never log the items or the output.
 
-const MODEL = "google/gemini-3.5-flash";
+export const MODEL = "google/gemini-3.5-flash";
 
 const answer = z.object({
   summary: z.string(),
@@ -57,6 +57,6 @@ export async function readFunding(headlines: { key: string; title: string }[], t
     "Headlines:",
     ...headlines.map((h) => `[${h.key}] ${h.title}`),
   ].join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: schema, model: MODEL, maxTokens: 8000 });
+  const raw = await aiProvider().generateJson({ purpose: "funding_check", system, prompt, jsonSchema: schema, model: MODEL, maxTokens: 8000 });
   return answer.parse(JSON.parse(raw));
 }

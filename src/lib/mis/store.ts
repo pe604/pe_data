@@ -1,4 +1,5 @@
 import "server-only";
+import { forCompany } from "@/lib/ai/costLog";
 import { todayISO } from "@/lib/domain/dates";
 import { endMonth, isActualPeriod } from "@/lib/domain/statements";
 import { db, type Tx } from "@/lib/db";
@@ -643,7 +644,7 @@ export async function saveRead(companyId: string, fileId: string, draft: MisRead
   // differently becomes a second line for a figure the company already has.
   for (let attempt = 1; attempt <= 2 && unplaced.length; attempt++) {
     try {
-      proposals = await proposeTargets(company.name, unplaced, before);
+      proposals = await forCompany(companyId, () => proposeTargets(company.name, unplaced, before));
       break;
     } catch (e) {
       console.error("[mis-store] mapping failed", attempt, (e as { code?: string })?.code ?? (e as Error)?.name); // rows become new lines

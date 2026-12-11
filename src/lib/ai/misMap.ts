@@ -57,7 +57,7 @@ export async function proposeTargets(company: string, rows: (RowRef & { ref: str
     "New rows (ref | entity | section | label | unit | kind | figures):",
     ...rows.map((r) => `${r.ref} | ${r.entity || "main"} | ${r.section} | ${r.label} | ${r.unit} | ${r.kind} | ${shown(r)}`),
   ].join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: schema, model: misModel, maxTokens: 32_000 }); // 16k ran out on smallcase's 400 lines (2026-12-03)
+  const raw = await aiProvider().generateJson({ purpose: "mis_read", system, prompt, jsonSchema: schema, model: misModel, maxTokens: 32_000 }); // 16k ran out on smallcase's 400 lines (2026-12-03)
   const parsed = answerZ.safeParse(JSON.parse(raw));
   if (!parsed.success) return new Map();
   return new Map(parsed.data.maps.map((m) => [m.ref, m.target.trim()]));
