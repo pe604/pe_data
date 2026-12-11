@@ -254,11 +254,15 @@ company, sector (one of the master list), subSector (2–5 words),
 round, advisor, location, deckDate,
 business: string[3–4] (full sentences, 20–35 words each, together explaining the whole business model: what they do,
   for whom, how they make money and deliver, current scale),
-revenueMix, financials: { unit: "₹ Cr", columns: string[≤6], rows: [{label, values[]}] (≤3 rows, Revenue first,
-  then the most useful of EBITDA %, Gross margin %, PAT), growth: "X% CAGR actual (FYa–FYb) vs Y% projected (FYc–FYd)" },
-dealAsk, founders (incl. existing investors), customers, differentiation (as claimed),
-sectorPoints: string[2–3], tailwinds: string[2–3]
+revenueMix, financials: { unit: "₹ Cr", columns: string[≤8], rows: [{label, values[]}] (≤4 rows, Revenue first,
+  then EBITDA or PAT, and the deck's margin row, Gross margin % or EBITDA %), growth: "X% CAGR actual (FYa–FYb) vs Y% projected (FYc–FYd)",
+  note: the deck's own stated reasons for a change in these figures, attributed ("The deck attributes the FY26 dip to ..."), shown under the table },
+dealAsk (incl. target close date and runway when the deck gives them), founders (incl. existing investors),
+capTable (true only when the deck shows a cap table or shareholding), customers, differentiation (as claimed),
+sectorPoints: string[2–3] (every market size the deck states for the company's segments), tailwinds: string[2–3]
 ```
+
+Financials columns (2026-12-11): oldest first, starting from the earliest actual year of the deck's main trend; at most one part-year actual column for the current year when the deck gives one ("H1 FY27", "9M FY26", "Q1 FY27"), placed after the full actual years and before the projections; then the projections. Longer tables are trimmed by `cleanFinancials()`, which keeps the earliest actual year and the part-year column and drops middle actual years and the furthest projections first. A part-year column is never used in a CAGR. Every figure, part-year ones included, is checked against the deck's text layer (`src/lib/summary/verify.ts`).
 
 ### 9.3 Prompt rules
 
@@ -266,7 +270,12 @@ sectorPoints: string[2–3], tailwinds: string[2–3]
 - INR amounts are shown in ₹ Cr (1 Cr = 10 Mn = 100 Lakh). USD amounts stay in USD.
 - Keep the deck's E or P suffix on projected years. Losses go in brackets.
 - **No** ratings, recommendations, red flags, risks or headwinds.
-- Plain, factual wording, under about 320 words in total (raised from 220 on 2026-10-13 so the business model is explained properly); other sections stay short.
+- **Report exactly what the deck says (2026-12-11): nothing added, nothing upgraded, none of the deck's key facts dropped.** The summary stays deck-only:
+  - **Status words stay as written.** "In talks", "advanced talks", "LoI", "EoI", "pilot", "MoU", "agreement signed", "preliminary approval" are copied as the deck words them, never turned into customer, commercial, live, signed or approved. `customers` names only those the deck calls customers or clients; anyone else goes in as the deck words it ("in advanced talks with X").
+  - **Nothing the deck doesn't name:** no customer type, customer, product or partner the deck does not name.
+  - **The deck's own reasons:** where the deck gives a reason for a change in a figure (a dip, a margin fall), it goes in as a fact attributed to the deck ("the deck attributes the FY26 dip to ..."). That is reporting, not a risk or red flag; no reason the deck doesn't give is ever added.
+  - **Key facts kept:** the earliest actual year and a current part-year actual of the main revenue trend, the margin row, the target close date and runway, and every market size stated for the company's segments.
+- Plain, factual wording, under about 380 words in total (raised from 220 on 2026-10-13 so the business model is explained properly, and from 320 on 2026-12-11 for the wider table and the deck's key facts); other sections stay short.
 
 ### 9.4 Rendering
 
@@ -275,9 +284,9 @@ The server builds markdown from the JSON, omitting empty sections entirely:
 1. Snapshot (key–value grid: Round, Advisor, Location, Deck date)
 2. Business (3–4 bullets, each a full sentence, together explaining the business model)
 3. Revenue mix
-4. Financials (₹ Cr) table plus a "Growth:" line
+4. Financials (₹ Cr) table plus a "Growth:" line and, under it, the deck's own stated reasons for a change in the figures (`note`)
 5. Deal ask
-6. Founders & cap table
+6. Founders and investors ("Founders, investors and cap table" only when the deck shows a cap table; "Founders & cap table" until 2026-12-11)
 7. Customers
 8. Differentiation (claimed)
 9. Sector (bullets)
