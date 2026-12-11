@@ -58,8 +58,11 @@ export const planZ = z.object({
 /** The standard ratios code works out from the statements (buildRatios). */
 export const STD_RATIOS = ["debtor", "inventory", "payable", "ccc", "leverage", "roce", "roe"] as const;
 export type PnlItem = DashPlan["pnl"][number];
-/** How many business KPIs a company gets: enough to read the business in a minute, not a data dump. */
-export const MAX_KPIS = 6;
+/**
+ * How many business KPIs a company gets: enough to read the business in a minute, not a data dump. SPEC §15.13 allows
+ * 3–8; the model is asked for 3–6, and the team may add up to 8 (2026-12-11).
+ */
+export const MAX_KPIS = 8;
 export type Metric = z.infer<typeof metricZ>;
 export type PlanChart = z.infer<typeof chartZ>;
 export type DashPlan = z.infer<typeof planZ>;

@@ -1479,6 +1479,7 @@ table.grid{min-width:1240px}
 .np-colbtn{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;border-bottom:1px dotted var(--muted)}
 .np-colbtn:hover{color:var(--green)}
 .np-colbtn:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.np-basis{display:block;font-size:10px;font-weight:400;color:var(--muted);white-space:nowrap;letter-spacing:0}
 .np-toggle span{width:auto;margin-left:2px}
 .kf{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
 .kf-tile{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r-lg,10px);padding:12px 14px 10px;display:flex;flex-direction:column;gap:3px;min-width:0}
