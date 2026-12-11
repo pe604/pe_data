@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import { alluvialView, also, analyseCo, cohortView, engineView, analyseFileZ, family, headline, model, ok, ownSeries, registry, sliceCo, story, tileAnswer, type AnalyseFile } from "@/lib/domain/analyse";
+import type { Flow } from "@/lib/domain/moneyFlow";
+
+// Made-up company and figures (never a real one).
+const flow = (period: string, revenue: number, cogs: number, people: number, status: Flow["tie"]["status"] = "ok"): Flow => ({
+  period,
+  basis: "period",
+  revenue,
+  split: null,
+  steps: [
+    { block: "Materials", after: "Gross profit", role: "variable", parts: [{ name: "Materials", value: cogs, worked: false }], total: cogs, sub: revenue - cogs },
+    { block: "Overheads", after: "EBITDA", role: "fixed", parts: [{ name: "People", value: people, worked: false }], total: people, sub: revenue - cogs - people },
+  ],
+  ebitda: revenue - cogs - people,
+  tie: { status, reported: revenue - cogs - people, miss: 0, tolerance: 0.06, worked: 0, workedName: null, rounded: false, byDesign: false, note: null },
+  issues: [],
+  notes: [],
+});
+const label = (p: string) => p.replace(/^FY(\d\d)-Q(\d)$/, "Q$2 FY$1");
+
+const FILE: AnalyseFile = analyseFileZ.parse({
+  v: 1,
+  model: "manufacturer",
+  quarters: ["Q2 FY26", "Q3 FY26", "Q4 FY26"],
+  kpis: [["Widgets sold", "Volume", "n", [100, 120, 150], true, "volume"], ["Price per widget (₹)", "Price", "inr", [500, 480, 470], true, "price"]],
+  paths: [{ story: "Widgets vs price", x: "Widgets sold", y: "Price per widget (₹)" }],
+  twin: { title: "The plant", q: "How full is the plant?", months: ["Q2 FY26", "Q3 FY26", "Q4 FY26", "Q1 FY27"], top: ["Units made", [10, 12, 14, 16], "n"], bottom: ["Plant utilisation", [50, 60, 70, 80], "pct"] },
+  plan: { years: ["FY25", "FY26"], actual: [100, 150], plan: [120, 300], planLabel: "Note's plan" },
+  notes: { src: "Niveshaay Widget note", thesis: { t: "Makes widgets.", p: 2, k: "stated" }, facts: { plan: [{ t: "The note planned ₹300 Cr.", p: 4, k: "stated" }] }, flags: [{ t: "Two figures for FY25.", on: "plan", two: true }], asks: ["Monthly orders."] },
+  story: [
+    { k: "plan", role: "Is it growing as the plan said" },
+    { k: "path1", role: "More widgets, or dearer widgets" },
+    { k: "twin", role: "How full is the plant" },
+    { k: "cohort", role: "Do customers come back" },
+    { k: "path0", role: "Where profit is heading" },
+  ],
+});
+
+const flows = [flow("FY26-Q1", 50, 30, 30, "issue"), flow("FY26-Q2", 100, 60, 30), flow("FY26-Q3", 110, 64, 30), flow("FY26-Q4", 130, 74, 32)];
+const co = analyseCo("c1", "Widget Co", FILE, flows, label, "EBITDA (MIS)");
+
+describe("analyse", () => {
+  it("takes the money flow's quarters after the last one that doesn't tie, and matches the stored figures by label", () => {
+    expect(co.quarters).toEqual(["Q2 FY26", "Q3 FY26", "Q4 FY26"]);
+    // Q1 FY26 is before the file's first quarter, so nothing is left out of the analysis
+    expect(co.basisNotes).toEqual([]);
+    const from1 = analyseCo("c1", "Widget Co", { ...FILE, quarters: ["Q1 FY26", "Q2 FY26", "Q3 FY26", "Q4 FY26"], kpis: [] }, flows, label, "EBITDA");
+    expect(from1.quarters).toEqual(["Q2 FY26", "Q3 FY26", "Q4 FY26"]);
+    expect(from1.basisNotes[0]).toContain("Q1 FY26 is left out");
+    expect(model(co).E).toEqual([10, 16, 24]);
+    expect(co.check.values).toEqual([10, 16, 24]);
+    expect(co.kpis[0]?.[3]).toEqual([100, 120, 150]);
+    // a quarter the stored file doesn't cover is null, never 0
+    const gap = analyseCo("c1", "Widget Co", { ...FILE, quarters: ["Q2 FY26", "Q4 FY26"], kpis: [["Widgets sold", "Volume", "n", [100, 150]]] }, flows, label, "EBITDA");
+    expect(gap.kpis[0]?.[3]).toEqual([100, null, 150]);
+    // the analysis starts where the stored file does
+    const later = analyseCo("c1", "Widget Co", { ...FILE, quarters: ["Q3 FY26", "Q4 FY26"], kpis: [["Widgets sold", "Volume", "n", [120, 150]]] }, flows, label, "EBITDA");
+    expect(later.quarters).toEqual(["Q3 FY26", "Q4 FY26"]);
+    expect(later.basisNotes).toEqual([]);
+  });
+
+  it("tells the story in the file's order, skipping a chart without data, and offers the rest under Also", () => {
+    const st = story(co);
+    expect(st.steps.map((s) => s.k)).toEqual(["plan", "path1", "twin", "path0"]);
+    expect(ok(co, "cohort")).toBe(false);
+    expect(st.asks).toEqual(["Monthly orders."]);
+    const more = also(co, st);
+    // margin is covered by path0, growth by path1: neither standard question repeats it
+    expect(more.standard).toEqual(["eat", "moved"]);
+    expect(more.charts).toEqual([]);
+    expect(family(co, "twin")).toBe("plant");
+  });
+
+  it("computes each headline from the numbers", () => {
+    expect(headline(co, "plan")).toBe("FY26 revenue was ₹150.0 Cr, 50% of the ₹300 Cr the note planned");
+    expect(headline(co, "path0")).toBe("Revenue ₹100.0 Cr to ₹130.0 Cr, EBITDA margin 10.0% to 18.5%: bigger and more profitable");
+    expect(headline(co, "path1")).toBe("Q2 FY26 to Q4 FY26: Widgets sold 100 to 150 (+50%); Price per widget (₹) ₹500 to ₹470");
+    expect(headline(co, "twin")).toBe("Units made 11 → 15; plant utilisation 55.0% → 75.0% (average of Q2 FY26–Q3 FY26 against Q4 FY26–Q1 FY27)");
+    expect(tileAnswer(co, "twin")).toBe("Units made 11 → 15; plant utilisation 55.0% → 75.0%");
+    // every cost fell as a share of revenue: no cost "rose most"
+    expect(headline(co, "slope")).toBe("No cost rose as a share of revenue; people fell most (30.0% → 24.6%)");
+  });
+
+  it("a loss reads with a real minus sign, and a narrowed period recomputes the headline", () => {
+    const loss = analyseCo("c2", "Loss Co", FILE, [flow("FY26-Q2", 100, 70, 40), flow("FY26-Q3", 100, 70, 35), flow("FY26-Q4", 100, 70, 28)], label, "EBITDA");
+    expect(headline(loss, "path0")).toBe("Revenue ₹100.0 Cr to ₹100.0 Cr, EBITDA margin −10.0% to 2.0%: bigger and more profitable");
+    const two = sliceCo(loss, 1, 2);
+    expect(headline(two, "path0")).toBe("Revenue ₹100.0 Cr to ₹100.0 Cr, EBITDA margin −5.0% to 2.0%: bigger and more profitable");
+  });
+
+  it("build your own: grouped metrics, % of revenue only for money, a ratio of the first two", () => {
+    const reg = registry(co);
+    expect(reg.map((r) => r.group)).toEqual(["Revenue", "Costs", "Costs", "Margins", "Margins", "Volume", "Price"]);
+    const rev = reg.find((r) => r.id === "rev");
+    const units = reg.find((r) => r.label === "Widgets sold");
+    if (!rev || !units) throw new Error("registry");
+    expect(ownSeries(co, [rev, units], "share").mode).toBe("values");
+    const ratio = ownSeries(co, [rev, units], "ratio");
+    expect(ratio.series[0]?.v[0]).toBeCloseTo(1);
+    expect(ownSeries(co, [rev], "index").series[0]?.v.map((x) => Math.round(x ?? 0))).toEqual([100, 110, 130]);
+  });
+
+  it("refuses a file of another shape", () => {
+    expect(analyseFileZ.safeParse({ v: 2, model: "manufacturer", quarters: [] }).success).toBe(false);
+    expect(analyseFileZ.safeParse({ v: 1, model: "manufacturer", quarters: [], kpis: [["x", "g", "furlongs", [1]]] }).success).toBe(false);
+  });
+
+  it("without a story of its own, picks the strongest chart per chapter of its business model, and the views it needs", () => {
+    const villa = (period: string, stay: number, fnb: number): Flow => ({
+      ...flow(period, stay + fnb, (stay + fnb) * 0.6, 10),
+      split: { kind: "line", label: "Revenue by line", parts: [{ name: "Stays", value: stay }, { name: "Food", value: fnb }] },
+    });
+    const vf = [villa("FY26-Q1", 80, 20), villa("FY26-Q2", 90, 30), villa("FY26-Q3", 100, 40)];
+    const V = analyseCo(
+      "v1",
+      "Villa Co",
+      analyseFileZ.parse({
+        v: 1,
+        model: "villa_operator",
+        quarters: ["Q1 FY26", "Q2 FY26", "Q3 FY26"],
+        kpis: [
+          ["Homes added", "Supply", "n", [20, 30, 25]],
+          ["Homes lost", "Supply", "n", [5, 10, 15]],
+          ["Closing homes", "Supply", "n", [115, 135, 150]],
+          ["Occupancy", "Demand", "pct", [40, 45, 50]],
+          ["Rate per night", "Price", "inr", [10000, 10500, 9000]],
+          ["Fee-based assets", "Base", "cr", [100, 150, 200]],
+          ["Fee revenue", "Rev", "cr", [10, 12, 14]],
+        ],
+        paths: [{ story: "Fuller, or dearer?", x: "Occupancy", y: "Rate per night" }],
+        supply: { opening: [100, 115, 135], added: "Homes added", churned: "Homes lost", closing: "Closing homes", unit: "homes" },
+        engines: [{ n: "Fees", mid: "fees", base: ["Fee-based assets"], revK: "Fee revenue", yld: true, how: "Made up." }],
+        cohort: { rows: [["Jan-24", 100, [5, 1, 2]], ["Feb-24", 50, [4, 3, null]]], rev: [[5, 1, 2], [4, 3, null]], m12: [["Jan-24", 10]], split: [], src: "Made-up file" },
+      }),
+      vf,
+      label,
+      "EBITDA",
+    );
+    // revenue by line comes from the money flow's own split
+    expect(V.revenue.map((r) => r[0])).toEqual(["Stays", "Food"]);
+    const st = story(V);
+    expect(st.steps[0]).toEqual({ k: "alluvial", role: "Supply" });
+    expect(st.steps.map((x) => x.k)).toContain("path1");
+    expect(st.steps.length).toBeLessThanOrEqual(5);
+    expect(alluvialView(V)?.head).toBe("75 homes added and 30 lost since Q1 FY26; churn ran at 11% of the base in Q3 FY26 against 5% in Q1 FY26");
+    // the reported counts don't chain: 100 + 75 − 30 = 145 against 150 closing
+    expect(alluvialView(V)?.flag).toContain("That leaves 5 homes unexplained");
+    expect(engineView(V)?.head).toBe("10% of revenue comes from fees; fees grew fastest, +100% since Q1 FY26");
+    // Jan-24 came back most a month later (Feb); Feb-24 a month later (Mar)
+    expect(cohortView(V, "c")?.head).toBe("0 of 2 cohorts came back most in Nov–Jan, whatever month they first bought");
+    expect(cohortView(V, "c")?.split).toEqual([]);
+  });
+});
