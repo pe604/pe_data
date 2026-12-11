@@ -596,8 +596,11 @@ test("events: add one with a date, mark going, filter, delete", async ({ page })
 });
 
 test("funding: figures, column, sector tile with its rounds, leave a round out", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("tab", { name: "Funding" }).click();
+  // Last month, where the seed's rounds and column are (the tab opens on the last 3 months, SPEC §15.16.2).
+  const last = new Date();
+  last.setUTCDate(1);
+  last.setUTCMonth(last.getUTCMonth() - 1);
+  await page.goto(`/?view=funding&period=${last.toISOString().slice(0, 7)}`);
   const kpis = page.getByRole("region", { name: "Key figures" });
   await expect(kpis).toContainText("$60M"); // 40 + 12 + 8 (the undisclosed seed counts as a round, not money)
   await expect(kpis).toContainText("4");
