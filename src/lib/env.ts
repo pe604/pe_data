@@ -23,6 +23,8 @@ const schema = z.object({
   // Reading MIS figures (SPEC §15.11): cheaper models; PDFs need one that reads PDFs
   OPENROUTER_MIS_MODEL: z.string().optional().default(""),
   OPENROUTER_MIS_PDF_MODEL: z.string().optional().default(""),
+  // How much AI one script run may spend, in US$ (SPEC §15.21). Not applied inside the app's server.
+  AI_RUN_CAP_USD: z.coerce.number().positive().optional().default(2),
   // The model that writes the funding column and weekly note (SPEC §15.16)
   OPENROUTER_FUNDING_MODEL: z.string().optional().default(""),
   // The model that plans each company's numbers dashboard (SPEC §15.17 phase 3)
@@ -148,6 +150,13 @@ export const misModel = env.OPENROUTER_MIS_MODEL || "deepseek/deepseek-v4.1-flas
 // MIS PDFs and images: Gemini 3 Flash (SPEC §15.22). Tested 2026-12-11 on 4 PDFs against Haiku 5.5: 81% of saved
 // figures reproduced vs 62% (Haiku left a third of the rows unread), about US$0.06 more a file.
 export const misPdfModel = env.OPENROUTER_MIS_PDF_MODEL || MIS_PDF_MODEL;
+/**
+ * How much AI one script run may spend (SPEC §15.21): AI_RUN_CAP_USD, US$2 unless set. Null inside the app's server,
+ * whose jobs are steady and small. Bulk runs from laptops made 57% of December's bill: a bigger run is a decision,
+ * made by raising the cap for that run.
+ */
+// NEXT_RUNTIME ("nodejs" or "edge") is written into the server build by Next.js, so it is read by name, not from `env`.
+export const aiRunCapUsd = process.env.NEXT_RUNTIME ? null : env.AI_RUN_CAP_USD;
 /** The funding column and weekly note (SPEC §15.16, §15.22): the top tier, Sonnet 5.5 (was Opus 5.5, twice the price). */
 export const fundingModel = env.OPENROUTER_FUNDING_MODEL || "anthropic/claude-sonnet-5.5";
 /**

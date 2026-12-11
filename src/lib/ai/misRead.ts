@@ -140,7 +140,15 @@ const wantText = (o: ReadOptions) => [
   ...(o.profile?.kpis?.length ? [`OPERATING METRICS to keep for this company (their totals only): ${o.profile.kpis.join("; ")}.`] : []),
 ];
 
-async function ask<T>(schema: z.ZodType<T>, jsonSchema: unknown, prompt: string, deck: DeckInput | ImageInput | null, model: string): Promise<T> {
+async function ask<T>(
+  schema: z.ZodType<T>,
+  jsonSchema: unknown,
+  prompt: string,
+  deck: DeckInput | ImageInput | null,
+  model: string,
+  /** The file's text layer, the same in every call on the file: cached with the file (SPEC §15.22) */
+  shared?: string,
+): Promise<T> {
   const provider = aiProvider();
   const call = async () => {
     // Busy or briefly failing upstream (429, 5xx): wait and try again, up to 3 more times.
@@ -154,6 +162,7 @@ async function ask<T>(schema: z.ZodType<T>, jsonSchema: unknown, prompt: string,
           model,
           maxTokens: 32_000,
           ...(deck ? { deck } : {}),
+          ...(shared ? { shared } : {}),
         });
       } catch (e) {
         const status = e instanceof AiError ? (e.status ?? 0) : 0;
@@ -559,6 +568,9 @@ const MAX_FIGURES = 160;
 async function readPdf(data: Buffer, fileName: string, companyName: string, o: ReadOptions): Promise<MisReadDraft> {
   const text = await pdfText(data);
   const pdf = { kind: "pdf" as const, data, fileName, text };
+  // The PDF and its text layer are the same in every call on this file: sent first and cached (SPEC §15.22), so the
+  // map call pays for them in full and each batch after it about a tenth. Only the instructions after them change.
+  const shared = `--- Text layer of the attached MIS:\n${text}\n--- End of text layer`;
   const map = await ask(
     pdfMapZ,
     pdfMapJson,
@@ -566,13 +578,12 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
       `Company: ${companyName}`,
       `File: ${fileName}`,
       ...wantText(o),
-      "The MIS is attached as a PDF; its text layer follows (columns may be out of order in the text; trust the PDF's layout).",
+      "The MIS is attached as a PDF, with its text layer above (columns may be out of order in the text; trust the PDF's layout).",
       "Map the tables in scope: for each, a section name, its actual-figure period columns (header as printed and period key), and the rows in scope with label, unit and kind. Do not copy figures yet.",
-      "---",
-      text,
     ].join("\n"),
     pdf,
     o.pdfModel ?? misPdfModel,
+    shared,
   );
   type Spec = RowSpec & { ref: string; entity: string; periods: { header: string; period: string }[] };
   const specs: Spec[] = [];
@@ -606,15 +617,16 @@ async function readPdf(data: Buffer, fileName: string, companyName: string, o: R
           [
             `Company: ${companyName}`,
             "Copy each listed row's figures from the attached MIS, EXACTLY as printed (same digits, separators, brackets or minus for negatives, % signs). Never convert, round, add up or calculate. null where blank or a dash.",
-            "Be careful with wide tables: count the columns. In the text layer below, a row's figures are usually on the row's own line, left to right in the table's column order.",
+            "Be careful with wide tables: count the columns. In the text layer above, a row's figures are usually on the row's own line, left to right in the table's column order.",
             "Rows (ref | section | label | columns as 'header → period'):",
             ...b.map((s) => `${s.ref} | ${s.section} | ${s.label} | ${s.periods.map((p) => `${p.header} → ${p.period}`).join("; ")}`),
-            "--- Text layer:",
-            text,
           ].join("\n"),
           pdf,
           o.pdfModel ?? misPdfModel,
-        ).catch(() => {
+          shared,
+        ).catch((e: unknown) => {
+          // The run's spending limit is not a bad batch: stop the read rather than fall back row by row.
+          if (e instanceof AiError && e.code === "no_credits") throw e;
           // One bad batch should not lose the whole file: its rows fall back to the text layer below, flagged.
           for (const s of b) failed.add(s.ref);
           return { rows: [] };
