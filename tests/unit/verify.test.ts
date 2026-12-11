@@ -4,12 +4,14 @@ import {
   allowedScales,
   cleanFinancials,
   deckNumbers,
+  deckPages,
   isMetricLabel,
   isPartYear,
   pagesWithFigures,
   parseFigure,
   pickColumns,
   unverifiedFigures,
+  yearOnPage,
 } from "@/lib/summary/verify";
 
 describe("own financials only", () => {
@@ -83,7 +85,7 @@ describe("own financials only", () => {
 
 const filler = " ".repeat(10) + "Market overview and strategy. ".repeat(12);
 const crDeck =
-  "EBITDA Positive Achieved in FY 2025-26. Amount in INR Cr. 1,407 1,538 2,080 3,032 4,228 5,880 " +
+  "EBITDA Positive Achieved in FY 2025-26. Amount in INR Cr. FY24 FY25 FY26 FY27P FY28P FY29P 1,407 1,538 2,080 3,032 4,228 5,880 " +
   "-198.2 -150.3 +3.3 +59.8 +135.5 +246.6 Operating EBITDA% -9.0% 0.2% 2.0% 10 lakh+ unique visitors" + filler;
 
 const fin = (rows: { label: string; values: (string | null)[] }[]) => ({
@@ -132,7 +134,7 @@ describe("unverifiedFigures", () => {
   });
 
   it("accepts Mn → Cr conversion when the deck is in INR Mn", () => {
-    const deck = "Financials (INR Mn): revenue 236 and 1,450" + filler;
+    const deck = "Financials (INR Mn): FY24 FY25 revenue 236 and 1,450" + filler;
     const j = fin([{ label: "Revenue", values: ["23.6", "145.0", null] }]);
     expect(unverifiedFigures(j, deck)).toEqual([]);
   });
@@ -140,7 +142,7 @@ describe("unverifiedFigures", () => {
   it("lists unmatched figures under the financials table", () => {
     const md = buildMarkdown(fin([{ label: "Revenue", values: ["1,407", "1,538", "208.0"] }]), ["FY26 Revenue 208.0"]);
     expect(md).toContain("| Revenue | 1,407 | 1,538 | 208.0 |");
-    expect(md).toContain("Check against the deck (not found in its text): FY26 Revenue 208.0");
+    expect(md).toContain("Check against the deck (not found in its text, or not on a page with their year): FY26 Revenue 208.0");
     expect(buildMarkdown(fin([{ label: "Revenue", values: ["1,407", null, null] }]))).not.toContain("Check against");
   });
 
@@ -203,5 +205,65 @@ describe("part-year columns and wider tables (SPEC §9.2, 2026-12-11)", () => {
     expect(unverifiedFigures(j, deck)).toEqual([]);
     const wrong = { financials: { ...j.financials, rows: [{ label: "Revenue", values: ["64.2", "71.5", "3.89", "90.0"] }] } };
     expect(unverifiedFigures(wrong, deck)).toEqual(["H1 FY26 Revenue 3.89"]);
+  });
+});
+
+describe("each figure on a page with its year label (SPEC §9.2, 2026-12-12)", () => {
+  // Made-up deck, two pages: a revenue chart with its year axis and a printed margin per year; a page that states a
+  // margin only in words and names no year.
+  const deck =
+    "[Page 4]\nRevenue (₹ Cr) FY23 FY24 FY25 H1 FY26 41.3 52.8 60.4 33.9 Gross margin FY25: 24.1%" + filler +
+    "\n\n[Page 9]\nWhat changed: gross margin fell from 31.5% to 12.7% as input costs rose." + filler;
+  const table = (values: (string | null)[]) => ({
+    financials: {
+      unit: "₹ Cr",
+      columns: ["FY23", "FY24", "FY25", "H1 FY26"],
+      rows: [
+        { label: "Revenue", values: ["41.3", "52.8", "60.4", "33.9"] },
+        { label: "Gross margin %", values },
+      ],
+      growth: null,
+    },
+  });
+
+  it("accepts a margin the deck prints against a year label", () => {
+    expect(unverifiedFigures(table([null, null, "24.1%", null]), deck)).toEqual([]);
+  });
+
+  it("flags a margin stated only in words that was placed under a year", () => {
+    expect(unverifiedFigures(table([null, "31.5%", "12.7%", null]), deck)).toEqual([
+      "FY24 Gross margin % 31.5% (year not on its page)",
+      "FY25 Gross margin % 12.7% (year not on its page)",
+    ]);
+  });
+
+  it("flags a figure whose page doesn't show its column's year, and checks a part-year's period too", () => {
+    const j = {
+      financials: {
+        unit: "₹ Cr",
+        columns: ["FY22", "H2 FY26"],
+        rows: [{ label: "Revenue", values: ["41.3", "33.9"] }],
+        growth: null,
+      },
+    };
+    expect(unverifiedFigures(j, deck)).toEqual(["FY22 Revenue 41.3 (year not on its page)", "H2 FY26 Revenue 33.9 (year not on its page)"]);
+  });
+
+  it("reads the deck's ways of writing a year, and skips labels with no FY year", () => {
+    expect(yearOnPage("FY25", "FY 25")).toBe(true);
+    expect(yearOnPage("FY25", "FY'25")).toBe(true);
+    expect(yearOnPage("FY25", "FY2025")).toBe(true);
+    expect(yearOnPage("FY25", "2024-25")).toBe(true);
+    expect(yearOnPage("FY25", "2024–2025")).toBe(true);
+    expect(yearOnPage("FY25", "2025-26")).toBe(false);
+    expect(yearOnPage("FY27E", "FY27E")).toBe(true);
+    expect(yearOnPage("9M FY26", "9M FY26")).toBe(true);
+    expect(yearOnPage("9M FY26", "FY26")).toBe(false);
+    expect(yearOnPage("CY26", "anything")).toBeNull();
+  });
+
+  it("treats text with no page markers as one page", () => {
+    expect(deckPages("no markers here")).toEqual(["no markers here"]);
+    expect(deckPages(deck)).toHaveLength(2);
   });
 });

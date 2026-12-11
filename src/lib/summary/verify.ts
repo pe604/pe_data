@@ -130,10 +130,37 @@ export function figureInDeck(v: number, deckText: string): boolean {
 /** Enough text to check anything against (a scanned deck has none). */
 export const hasTextLayer = (deckText: string) => deckText.replace(/\s+/g, "").length >= MIN_TEXT;
 
+/** The deck text split into pages (or slides) at its "[Page n]" / "[Slide n]" markers; the whole text if it has none. */
+export function deckPages(deckText: string): string[] {
+  const pages = deckText.split(/(?=\[(?:Page|Slide) \d+\])/).filter((p) => p.trim());
+  return pages.length ? pages : [deckText];
+}
+
+/**
+ * Whether a page prints the year a column label names: "FY25" as FY25, FY 25, FY'25, FY2025, 2024-25 or 2025; a
+ * part-year column ("H1 FY27") also needs its period (H1) on the page. Null for a label with no FY year ("CY26",
+ * "Year 3"): not checked.
+ */
+export function yearOnPage(label: string, page: string): boolean | null {
+  const m = /FY\s*'?\s*(?:20)?(\d{2})(?!\d)/i.exec(label);
+  if (!m) return null;
+  const yy = m[1];
+  const prev = String((Number(yy) + 99) % 100).padStart(2, "0");
+  const year = [
+    new RegExp(`FY\\s*'?\\s*(?:20)?${yy}(?!\\d)`, "i"),
+    new RegExp(`(?<!\\d)(?:20)?${prev}\\s*[-–/]\\s*(?:20)?${yy}(?!\\d)`),
+    new RegExp(`(?<![\\d–/-]\\s*)20${yy}(?!\\d)(?!\\s*[-–/]\\s*\\d)`), // a bare year, not the start of "2025-26"
+  ].some((r) => r.test(page));
+  const part = /^\s*(H[12]|[1-9]M|Q[1-4])\b/i.exec(label);
+  return year && (!part || new RegExp(`(?<![A-Za-z0-9])${part[1]}(?![A-Za-z0-9])`, "i").test(page));
+}
+
 /**
  * Financial figures that can't be found in the deck text, as "FY26 Revenue 208.0".
  * Returns null when the deck has too little text to check (nothing is flagged then).
  * Percentages pass if printed in the deck or if they equal the ratio of two other rows in the same column.
+ * A figure printed in the deck must also be on a page that shows its column's year label (SPEC §9.2, 2026-12-12);
+ * one that isn't is listed as "FY24 Gross margin % 24.1% (year not on its page)".
  */
 export function unverifiedFigures(j: SummaryJson, deckText: string): string[] | null {
   if (deckText.replace(/\s+/g, "").length < MIN_TEXT) return null;
@@ -145,13 +172,21 @@ export function unverifiedFigures(j: SummaryJson, deckText: string): string[] | 
   const nums = deckNumbers(deckText);
   const scales = allowedScales(deckText);
   const inDeck = (v: number) => nums.some((n) => scales.some((s) => close(n * s, v)));
+  const pages = deckPages(deckText).map((text) => ({ text, nums: deckNumbers(text) }));
+  /** The figure is on a page that also shows the column's year (true when the label has no FY year to check). */
+  const withYear = (v: number, col: string) =>
+    pages.some((p) => p.nums.some((n) => scales.some((s) => close(n * s, v))) && yearOnPage(col, p.text) !== false);
 
   const out: string[] = [];
   rows.forEach((r, ri) => {
     const label = String(r.label ?? "").trim();
     (r.values ?? []).slice(0, cols.length).forEach((raw, ci) => {
       const v = parseFigure(raw);
-      if (v === null || v === 0 || inDeck(v)) return;
+      if (v === null || v === 0) return;
+      if (inDeck(v)) {
+        if (!withYear(v, cols[ci])) out.push(`${cols[ci]} ${label} ${String(raw).trim()} (year not on its page)`);
+        return;
+      }
       const isPct = /%/.test(String(raw)) || /%|margin/i.test(label);
       if (isPct) {
         const others = rows

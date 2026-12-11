@@ -92,7 +92,7 @@ export function buildMarkdown(j: SummaryJson, unverified: string[] = []): string
     if (growth) out.push("", "Growth: " + growth);
     const note = cleanStr(f.note);
     if (note) out.push("", note);
-    if (unverified.length) out.push("", `Check against the deck (not found in its text): ${unverified.map(cell).join(", ")}`);
+    if (unverified.length) out.push("", `Check against the deck (not found in its text, or not on a page with their year): ${unverified.map(cell).join(", ")}`);
     out.push("");
   }
 

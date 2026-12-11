@@ -75,7 +75,7 @@ export function responseJsonSchema(sectors: string[]) {
           rows: {
             type: "array",
             description:
-              "At most 4 rows. Revenue first, then EBITDA or PAT (same unit as Revenue), then the deck's margin row (EBITDA % or Gross margin %) whenever the deck states that margin for any year, also in words beside a named year (other cells null). Figures copied exactly as printed in the deck",
+              "At most 4 rows. Revenue first, then EBITDA or PAT (same unit as Revenue), then the deck's margin row (EBITDA % or Gross margin %) only for margins the deck prints against a year label (table, chart axis, \"FY25: 24.1%\"); a margin stated only in words stays in note. Figures copied exactly as printed in the deck",
             items: {
               type: "object",
               properties: {
