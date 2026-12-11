@@ -16,9 +16,13 @@ export interface SummaryJson {
     columns?: (string | null)[] | null;
     rows?: ({ label?: string | null; values?: (string | number | null)[] | null } | null)[] | null;
     growth?: string | null;
+    /** The deck's own stated reasons for a change in the figures, attributed to the deck. */
+    note?: string | null;
   } | null;
   dealAsk?: string | null;
   founders?: string | null;
+  /** The deck shows a cap table: only then does the heading say so. */
+  capTable?: boolean | null;
   customers?: string | null;
   differentiation?: string | null;
   sectorPoints?: (string | null)[] | null;
@@ -38,6 +42,10 @@ export function cleanStr(v: unknown): string | null {
 export function cleanArr(a: unknown): string[] {
   return Array.isArray(a) ? a.map(cleanStr).filter((x): x is string => !!x) : [];
 }
+
+/** Financials table limits (SPEC §9.2): up to 8 columns (earliest actual year, a part-year actual, projections), 4 rows. */
+export const MAX_COLUMNS = 8;
+export const MAX_ROWS = 4;
 
 const cell = (v: unknown) => String(v).replace(/\|/g, "/").replace(/\s+/g, " ").trim();
 
@@ -63,10 +71,10 @@ export function buildMarkdown(j: SummaryJson, unverified: string[] = []): string
   if (mix) out.push("## Revenue mix", mix, "");
 
   const f = j.financials;
-  const cols = cleanArr(f?.columns).slice(0, 6);
+  const cols = cleanArr(f?.columns).slice(0, MAX_COLUMNS);
   const rows = (f?.rows ?? [])
     .filter((r): r is NonNullable<typeof r> => !!r && !!cleanStr(r.label))
-    .slice(0, 3)
+    .slice(0, MAX_ROWS)
     .map((r) => {
       const vals = (r.values ?? []).map((v) => (v === null || v === undefined || String(v).trim() === "" ? "–" : cell(v)));
       while (vals.length < cols.length) vals.push("–");
@@ -82,13 +90,15 @@ export function buildMarkdown(j: SummaryJson, unverified: string[] = []): string
     );
     const growth = cleanStr(f.growth);
     if (growth) out.push("", "Growth: " + growth);
+    const note = cleanStr(f.note);
+    if (note) out.push("", note);
     if (unverified.length) out.push("", `Check against the deck (not found in its text): ${unverified.map(cell).join(", ")}`);
     out.push("");
   }
 
   for (const [k, label] of [
     ["dealAsk", "Deal ask"],
-    ["founders", "Founders & cap table"],
+    ["founders", j.capTable === true ? "Founders, investors and cap table" : "Founders and investors"],
     ["customers", "Customers"],
     ["differentiation", "Differentiation (claimed)"],
   ] as const) {

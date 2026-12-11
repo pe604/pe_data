@@ -1,6 +1,6 @@
 // Checks the financials table of an AI summary against the deck's own text, so misread or rescaled figures
 // (e.g. ₹ 2,080 Cr written as 208.0) are caught instead of shown as fact. Pure: unit-tested in tests/unit/verify.test.ts.
-import type { SummaryJson } from "./markdown";
+import { MAX_COLUMNS, MAX_ROWS, type SummaryJson } from "./markdown";
 
 /** Too little text (e.g. a scanned PDF) to check anything against. */
 const MIN_TEXT = 300;
@@ -54,7 +54,7 @@ export function cleanFinancials<T extends SummaryJson>(j: T): T {
   if (!f) return j;
   const rows = (f.rows ?? [])
     .filter((r): r is NonNullable<typeof r> => !!r && isMetricLabel(r.label))
-    .slice(0, 3);
+    .slice(0, MAX_ROWS);
   if (!rows.length) return { ...j, financials: null };
   const keep = pickColumns((f.columns ?? []).map((c) => String(c ?? "")));
   return {
@@ -70,18 +70,28 @@ export function cleanFinancials<T extends SummaryJson>(j: T): T {
 /** Projected year: "FY27E", "FY28P", "2027E", "FY29 (P)", "FY30 Proj". */
 const PROJECTED = /(\d)\s*\(?\s*(e|p|f|est|proj|plan|bp)\b\.?\)?\s*$/i;
 
+/** Part-year actual: "H1 FY27", "9M FY26", "Q1 FY27" (an actual, not a projection). */
+const PART_YEAR = /^(?:H[12]|[1-9]M|Q[1-4])\s*FY\s*'?\d{2}\b/i;
+export const isPartYear = (label: string) => PART_YEAR.test(label.trim()) && !PROJECTED.test(label.trim());
+
 /**
- * Indices of at most `max` columns to keep, in order: the latest actual years (up to half) plus the nearest
- * projections. Long decks (e.g. FY23–FY31E) are trimmed instead of failing validation.
+ * Indices of the columns to keep, in order (SPEC §9.2). At most one part-year actual (the latest). Within `max`:
+ * the earliest actual year and the part-year column always, then the latest actual years (up to half of what is
+ * left) and the nearest projections. Long decks (e.g. FY21–FY31E) are trimmed instead of failing validation.
  */
-export function pickColumns(cols: string[], max = 6): number[] {
+export function pickColumns(cols: string[], max = MAX_COLUMNS): number[] {
   const all = cols.map((_, i) => i);
-  if (cols.length <= max) return all;
-  const actual = all.filter((i) => !PROJECTED.test(cols[i].trim()));
   const projected = all.filter((i) => PROJECTED.test(cols[i].trim()));
-  const nProj = Math.min(projected.length, max - Math.min(actual.length, Math.ceil(max / 2)));
-  const nAct = Math.min(actual.length, max - nProj);
-  return [...actual.slice(actual.length - nAct), ...projected.slice(0, nProj)].sort((a, b) => a - b);
+  const part = all.filter((i) => isPartYear(cols[i])).slice(-1);
+  const full = all.filter((i) => !projected.includes(i) && !isPartYear(cols[i]));
+  if (full.length + part.length + projected.length <= max) return [...full, ...part, ...projected].sort((a, b) => a - b);
+  const keep = new Set<number>([...full.slice(0, 1), ...part]);
+  const later = full.slice(1);
+  const room = max - keep.size;
+  const nProj = Math.min(projected.length, room - Math.min(later.length, Math.ceil(room / 2)));
+  const nAct = Math.min(later.length, room - nProj);
+  for (const i of [...later.slice(later.length - nAct), ...projected.slice(0, nProj)]) keep.add(i);
+  return [...keep].sort((a, b) => a - b);
 }
 
 /**

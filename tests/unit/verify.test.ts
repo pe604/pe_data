@@ -5,6 +5,7 @@ import {
   cleanFinancials,
   deckNumbers,
   isMetricLabel,
+  isPartYear,
   pagesWithFigures,
   parseFigure,
   pickColumns,
@@ -51,11 +52,12 @@ describe("own financials only", () => {
     expect(cleanFinancials(mixed).financials?.rows?.map((r) => r.label)).toEqual(["Revenue"]);
   });
 
-  it("trims long tables to 6 columns (latest actuals + nearest projections) instead of failing", () => {
+  it("trims long tables to 8 columns (earliest actual, latest actuals, nearest projections) instead of failing", () => {
     const cols = ["FY23", "FY24", "FY25", "FY26E", "FY27E", "FY28E", "FY29E", "FY30E", "FY31E"];
-    expect(pickColumns(cols).map((i) => cols[i])).toEqual(["FY23", "FY24", "FY25", "FY26E", "FY27E", "FY28E"]);
-    const mostlyActual = ["FY19", "FY20", "FY21", "FY22", "FY23", "FY24", "FY25", "FY26P"];
-    expect(pickColumns(mostlyActual).map((i) => mostlyActual[i])).toEqual(["FY21", "FY22", "FY23", "FY24", "FY25", "FY26P"]);
+    expect(pickColumns(cols).map((i) => cols[i])).toEqual(["FY23", "FY24", "FY25", "FY26E", "FY27E", "FY28E", "FY29E", "FY30E"]);
+    const mostlyActual = ["FY16", "FY17", "FY18", "FY19", "FY20", "FY21", "FY22", "FY23", "FY24", "FY25", "FY26P"];
+    // The earliest actual year stays; middle actual years go first.
+    expect(pickColumns(mostlyActual).map((i) => mostlyActual[i])).toEqual(["FY16", "FY20", "FY21", "FY22", "FY23", "FY24", "FY25", "FY26P"]);
     expect(pickColumns(["FY24", "FY25"])).toEqual([0, 1]);
     const j = {
       financials: {
@@ -66,8 +68,8 @@ describe("own financials only", () => {
       },
     };
     const out = cleanFinancials(j).financials;
-    expect(out?.columns).toHaveLength(6);
-    expect(out?.rows?.[0].values).toEqual(["15", "30", "61", "107", "193", "394"]);
+    expect(out?.columns).toHaveLength(8);
+    expect(out?.rows?.[0].values).toEqual(["15", "30", "61", "107", "193", "394", "634", "941"]);
   });
 
   it("finds the pages the figures come from", () => {
@@ -144,5 +146,62 @@ describe("unverifiedFigures", () => {
 
   it("skips checking when the deck has almost no text (scanned PDF)", () => {
     expect(unverifiedFigures(fin([{ label: "Revenue", values: ["1"] }]), "Page 1")).toBeNull();
+  });
+});
+
+describe("part-year columns and wider tables (SPEC §9.2, 2026-12-11)", () => {
+  it("recognises part-year actual labels, not projections", () => {
+    for (const l of ["H1 FY27", "H2 FY26", "9M FY26", "6M FY27", "Q1 FY27", "Q3 FY'26", " h1 fy27 "]) expect(isPartYear(l), l).toBe(true);
+    for (const l of ["FY27", "FY27E", "H1 FY27E", "Q1 FY27P", "FY27 H1", "1H27", "H1", "CY26"]) expect(isPartYear(l), l).toBe(false);
+  });
+
+  it("keeps the earliest actual year and the part-year column when trimming", () => {
+    const cols = ["FY21", "FY22", "FY23", "FY24", "FY25", "FY26", "H1 FY27", "FY27E", "FY28E", "FY29E", "FY30E"];
+    expect(pickColumns(cols).map((i) => cols[i])).toEqual(["FY21", "FY24", "FY25", "FY26", "H1 FY27", "FY27E", "FY28E", "FY29E"]);
+    const fits = ["FY21", "FY22", "FY23", "FY24", "FY25", "FY26", "H1 FY27", "FY27E"];
+    expect(pickColumns(fits).map((i) => fits[i])).toEqual(fits);
+  });
+
+  it("keeps at most one part-year column, the latest", () => {
+    const cols = ["FY25", "FY26", "Q1 FY27", "H1 FY27", "FY27E"];
+    expect(pickColumns(cols).map((i) => cols[i])).toEqual(["FY25", "FY26", "H1 FY27", "FY27E"]);
+  });
+
+  it("keeps 4 metric rows, a margin row included, and drops a fifth", () => {
+    const cols = ["FY24", "FY25", "H1 FY26", "FY26E"];
+    const out = cleanFinancials({
+      financials: {
+        unit: "₹ Cr",
+        columns: cols,
+        rows: [
+          { label: "Revenue", values: ["10", "12", "7", "16"] },
+          { label: "EBITDA", values: ["1", "2", "1", "3"] },
+          { label: "PAT", values: ["0.5", "1", "0.4", "2"] },
+          { label: "Gross margin %", values: ["30%", "25%", null, null] },
+          { label: "EBITDA %", values: ["10%", "16.7%", null, "18.8%"] },
+        ],
+        growth: null,
+      },
+    }).financials;
+    expect(out?.columns).toEqual(cols);
+    expect(out?.rows?.map((r) => r.label)).toEqual(["Revenue", "EBITDA", "PAT", "Gross margin %"]);
+  });
+
+  it("checks part-year figures against the deck text like any other", () => {
+    const deck = "Revenue (₹ Cr) FY24 64.2 FY25 71.5 H1 FY26 38.9 FY26E 90.0. Gross margin 27.4% fell to 11.2%." + filler;
+    const j = {
+      financials: {
+        unit: "₹ Cr",
+        columns: ["FY24", "FY25", "H1 FY26", "FY26E"],
+        rows: [
+          { label: "Revenue", values: ["64.2", "71.5", "38.9", "90.0"] },
+          { label: "Gross margin %", values: [null, "27.4%", "11.2%", null] },
+        ],
+        growth: null,
+      },
+    };
+    expect(unverifiedFigures(j, deck)).toEqual([]);
+    const wrong = { financials: { ...j.financials, rows: [{ label: "Revenue", values: ["64.2", "71.5", "3.89", "90.0"] }] } };
+    expect(unverifiedFigures(wrong, deck)).toEqual(["H1 FY26 Revenue 3.89"]);
   });
 });

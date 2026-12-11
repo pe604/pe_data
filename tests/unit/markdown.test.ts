@@ -32,7 +32,7 @@ const full = {
 describe("buildMarkdown (SPEC §9.4)", () => {
   it("renders every section in order", () => {
     const md = buildMarkdown(full);
-    const order = ["## Snapshot", "## Business", "## Revenue mix", "## Financials (₹ Cr)", "## Deal ask", "## Founders & cap table", "## Customers", "## Differentiation (claimed)", "## Sector", "## Tailwinds"];
+    const order = ["## Snapshot", "## Business", "## Revenue mix", "## Financials (₹ Cr)", "## Deal ask", "## Founders and investors", "## Customers", "## Differentiation (claimed)", "## Sector", "## Tailwinds"];
     let last = -1;
     for (const h of order) {
       const i = md.indexOf(h);
@@ -66,21 +66,61 @@ describe("buildMarkdown (SPEC §9.4)", () => {
     expect(md).toContain("| Revenue | 10 | – |");
   });
 
-  it("limits to 6 columns and 3 rows and escapes pipes", () => {
+  it("limits to 8 columns and 4 rows and escapes pipes", () => {
     const md = buildMarkdown({
       financials: {
         unit: "₹ Cr",
-        columns: ["A", "B", "C", "D", "E", "F", "G"],
-        rows: [1, 2, 3, 4].map((n) => ({ label: "R" + n, values: ["1|2", "2", "3", "4", "5", "6", "7"] })),
+        columns: ["A", "B", "C", "D", "E", "F", "G", "H", "I"],
+        rows: [1, 2, 3, 4, 5].map((n) => ({ label: "R" + n, values: ["1|2", "2", "3", "4", "5", "6", "7", "8", "9"] })),
       },
     });
-    expect(md).not.toContain("| G");
-    expect(md).not.toContain("R4");
+    expect(md).toContain("| H |");
+    expect(md).not.toContain("| I");
+    expect(md).toContain("| R4 |");
+    expect(md).not.toContain("R5");
     expect(md).toContain("| R1 | 1/2 |");
   });
 
+  it("shows a part-year actual column and a margin row with gaps (SPEC §9.2)", () => {
+    const md = buildMarkdown({
+      financials: {
+        unit: "₹ Cr",
+        columns: ["FY21", "FY22", "FY23", "FY24", "FY25", "FY26", "H1 FY27", "FY27E"],
+        rows: [
+          { label: "Revenue", values: ["1.4", "6.2", "9.9", "40.1", "44.0", "18.3", "11.6", "35.0"] },
+          { label: "EBITDA", values: [null, null, null, "4.0", "4.8", "(2.1)", null, "3.5"] },
+          { label: "Gross margin %", values: [null, null, null, null, "31.0%", "12.0%", null, null] },
+        ],
+        growth: "98% CAGR actual (FY21–FY25)",
+      },
+    });
+    expect(md).toContain("| | FY21 | FY22 | FY23 | FY24 | FY25 | FY26 | H1 FY27 | FY27E |");
+    expect(md).toContain("| Gross margin % | – | – | – | – | 31.0% | 12.0% | – | – |");
+  });
+
+  it("writes the deck's own reasons for a change under the table, attributed to the deck", () => {
+    const note = "The deck attributes the FY26 dip to delayed tenders and a plant shutdown; gross margin fell from 31.0% to 12.0%.";
+    const md = buildMarkdown({ ...full, financials: { ...full.financials, note } });
+    const table = md.indexOf("## Financials");
+    const growth = md.indexOf("Growth: ");
+    expect(md.indexOf(note)).toBeGreaterThan(growth);
+    expect(growth).toBeGreaterThan(table);
+    expect(md.indexOf(note)).toBeLessThan(md.indexOf("## Deal ask"));
+    expect(buildMarkdown({ ...full, financials: { ...full.financials, note: "Not in deck" } })).not.toContain("Not in deck");
+  });
+
+  it("says cap table only when the deck has one", () => {
+    expect(buildMarkdown({ founders: "Two founders." })).toBe("## Founders and investors\nTwo founders.");
+    expect(buildMarkdown({ founders: "Two founders.", capTable: false })).toBe("## Founders and investors\nTwo founders.");
+    expect(buildMarkdown({ founders: "Two founders; founders hold 70%.", capTable: true })).toBe(
+      "## Founders, investors and cap table\nTwo founders; founders hold 70%.",
+    );
+    expect(buildMarkdown({ capTable: true })).toBe("");
+    expect(buildMarkdown(full)).not.toMatch(/cap table|&/i);
+  });
+
   it("stays within the word budget for a full summary", () => {
-    expect(wordCount(buildMarkdown(full))).toBeLessThan(320);
+    expect(wordCount(buildMarkdown(full))).toBeLessThan(500);
   });
 });
 
