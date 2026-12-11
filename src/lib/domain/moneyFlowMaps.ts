@@ -100,13 +100,17 @@ export const STANDARD_MAP: FlowMap = {
       block: "Materials",
       after: "Gross profit",
       role: "variable",
-      // The Ind AS cost of goods: materials consumed, purchases of stock-in-trade and the change in inventories (negative
-      // where stock was built), netted into one part where the company has those lines.
+      // The Ind AS cost of goods: materials consumed, purchases of stock-in-trade, direct expenses and the change in
+      // inventories (negative where stock was built), netted into one part where the company has those lines.
       parts: [
         {
           name: "Materials",
           lines: ["std:COGS"],
-          netOf: [{ line: "ind:PURCHASES" }, { line: "ind:STOCK_CHANGE", name: "Materials, net of stock change" }],
+          netOf: [
+            { line: "ind:PURCHASES" },
+            { line: "ind:DIRECT", name: "Materials and direct expenses" },
+            { line: "ind:STOCK_CHANGE", name: "Materials, net of stock change" },
+          ],
         },
       ],
     },

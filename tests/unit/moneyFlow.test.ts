@@ -143,7 +143,7 @@ describe("money flow", () => {
     expect(g.links.filter((l) => l.source === loss?.name).reduce((a, l) => a + l.value, 0)).toBeCloseTo(5);
   });
 
-  describe("standard map: stock change and purchases netted into Materials", () => {
+  describe("standard map: stock change, purchases and direct expenses netted into Materials", () => {
     const base = (extra: StatementLine[], ebitda: number, o: Partial<StatementLine> = {}) => {
       const rev = pl("Revenue from operations", { "FY27-Q1": 60 }, { std: "REV_OPS", ...o });
       const e = pl("EBITDA", { "FY27-Q1": ebitda }, { std: "EBITDA", ...o });
@@ -192,6 +192,71 @@ describe("money flow", () => {
       const f = buildFlow(STANDARD_MAP, get, "FY27-Q2");
       expect(materials(f)).toEqual([{ name: "Materials", value: 30, worked: false }]); // …but the flow doesn't net it
       expect(f?.tie.status).toBe("ok");
+    });
+
+    it("other wordings of the stock change are netted the same way, the expense-side sign only", () => {
+      for (const label of [
+        "Change in Finished Goods",
+        "Change in stock",
+        "Changes in stock-in-trade",
+        "(Increase)/decrease in inventories",
+        "(Increase)/ decrease in inventories of finished goods, work-in-progress and traded goods",
+        "Decrease/(increase) in inventories",
+      ]) {
+        const f = base([pl(label, { "FY27-Q1": -3 })], 18)();
+        expect(materials(f), label).toEqual([{ name: "Materials, net of stock change", value: 27, worked: false }]);
+        expect(f?.tie.status, label).toBe("ok");
+      }
+    });
+
+    it("lines that only look like a stock change are left alone", () => {
+      for (const extra of [
+        pl("Increase/(decrease) in stock", { "FY27-Q1": -3 }), // the income-side sign
+        pl("(Increase) / Decrease in Inventories", { "FY27-Q1": -3 }, { section: "Cash flow" }),
+        pl("Closing stock", { "FY27-Q1": -3 }),
+        pl("Inventory written off", { "FY27-Q1": -3 }),
+      ]) {
+        const f = base([extra], 15)();
+        expect(materials(f), extra.label).toEqual([{ name: "Materials", value: 30, worked: false }]);
+      }
+    });
+
+    it("direct expenses are netted into Materials, renamed, and the close wordings with them", () => {
+      const f = base([pl("Direct expenses", { "FY27-Q1": 4 })], 11)();
+      expect(materials(f)).toEqual([{ name: "Materials and direct expenses", value: 34, worked: false }]);
+      expect(f?.tie.status).toBe("ok");
+      expect(f?.issues).toEqual([]);
+      for (const label of ["Direct Expenses", "Direct expense", "Direct costs", "Direct Cost", "Less: Direct Expenses", "Other direct expenses"]) {
+        expect(materials(base([pl(label, { "FY27-Q1": 4 })], 11)())[0]?.value, label).toBe(34);
+      }
+      for (const label of ["Total Direct Expenses", "Direct employee expenses", "Project direct costs", "Indirect expenses", "COGS (incl. Direct Expenses)"]) {
+        expect(materials(base([pl(label, { "FY27-Q1": 4 })], 15)())[0], label).toEqual({ name: "Materials", value: 30, worked: false });
+      }
+    });
+
+    it("direct expenses from another kind of source than materials are not netted", () => {
+      const f = base([pl("Direct expenses", { "FY27-Q1": 4 }, { sources: { "FY27-Q1": "MIS" } })], 15, { sources: { "FY27-Q1": "STATEMENT" } })();
+      expect(materials(f)).toEqual([{ name: "Materials", value: 30, worked: false }]);
+      expect(f?.tie.status).toBe("ok");
+    });
+
+    it("direct expenses and a stock change together: one part, both in its name", () => {
+      const f = base([pl("Direct expenses", { "FY27-Q1": 4 }), pl("Change in stock", { "FY27-Q1": -2 })], 13)();
+      expect(materials(f)).toEqual([{ name: "Materials and direct expenses, net of stock change", value: 32, worked: false }]);
+      expect(f?.tie.status).toBe("ok");
+      // a rest worked out after it takes the renamed part away
+      const map: FlowMap = {
+        ...STANDARD_MAP,
+        steps: [{ ...STANDARD_MAP.steps[0]!, parts: [...STANDARD_MAP.steps[0]!.parts, { name: "Other costs, worked out", restOf: "Cost of goods" }] }, ...STANDARD_MAP.steps.slice(1)], // ! : the standard map has a Materials block
+      };
+      const rev = pl("Revenue from operations", { "FY27-Q1": 60 }, { std: "REV_OPS" });
+      const e = pl("EBITDA", { "FY27-Q1": 10 }, { std: "EBITDA" });
+      const lines = [rev, pl("Cost of materials consumed", { "FY27-Q1": 30 }, { std: "COGS" }), pl("Direct expenses", { "FY27-Q1": 4 }), pl("Change in stock", { "FY27-Q1": -2 }), pl("Cost of goods", { "FY27-Q1": 35 }), pl("Employee benefit expense", { "FY27-Q1": 10 }, { std: "EMPLOYEE" }), pl("Other expenses", { "FY27-Q1": 5 }, { std: "OTHER_EXP" }), e];
+      const g = buildFlow(map, makeResolver(lines, null, { revenue: rev, ebitda: e }), "FY27-Q1");
+      expect(g?.steps[0]?.parts).toEqual([
+        { name: "Materials and direct expenses, net of stock change", value: 32, worked: false },
+        { name: "Other costs, worked out", value: 3, worked: true },
+      ]);
     });
   });
 
