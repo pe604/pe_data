@@ -19,7 +19,6 @@ const full = {
       { label: "Revenue", values: ["15.9", "23.6", "49.2", "234"] },
       { label: "EBITDA %", values: ["(87%)", "(86%)", "(78%)", "(10%)"] },
     ],
-    growth: "76% CAGR actual (FY24–26) vs 132% projected (FY26–31)",
   },
   dealAsk: "Raising ₹250 Cr Series B for fleet expansion.",
   founders: "Sudhakar Chirra (ex-Ola). Existing investors: Shepherd's Hill.",
@@ -41,7 +40,7 @@ describe("buildMarkdown (SPEC §9.4)", () => {
     }
     expect(md).toContain("Round: Series B");
     expect(md).toContain("| Revenue | 15.9 | 23.6 | 49.2 | 234 |");
-    expect(md).toContain("Growth: 76% CAGR actual");
+    expect(md).toContain("Growth: 76% CAGR actual (FY24–FY26) vs 376% projected (FY26–FY27E)");
     expect(md).toContain("FY27E");
   });
 
@@ -91,11 +90,12 @@ describe("buildMarkdown (SPEC §9.4)", () => {
           { label: "EBITDA", values: [null, null, null, "4.0", "4.8", "(2.1)", null, "3.5"] },
           { label: "Gross margin %", values: [null, null, null, null, "31.0%", "12.0%", null, null] },
         ],
-        growth: "98% CAGR actual (FY21–FY25)",
       },
     });
     expect(md).toContain("| | FY21 | FY22 | FY23 | FY24 | FY25 | FY26 | H1 FY27 | FY27E |");
     expect(md).toContain("| Gross margin % | – | – | – | – | 31.0% | 12.0% | – | – |");
+    // Worked out from the full years only, never the H1 column (SPEC §9.2).
+    expect(md).toContain("Growth: 67% CAGR actual (FY21–FY26) vs 91% projected (FY26–FY27E)");
   });
 
   it("writes the deck's own reasons for a change under the table, attributed to the deck", () => {

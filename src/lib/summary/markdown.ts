@@ -1,5 +1,6 @@
 // Builds the summary markdown from the AI JSON (SPEC §9.4). Empty sections are omitted.
 // Pure: unit-tested in tests/unit/markdown.test.ts.
+import { growthLine, type StatedCagr } from "./growth";
 
 export interface SummaryJson {
   company?: string | null;
@@ -15,7 +16,8 @@ export interface SummaryJson {
     unit?: string | null;
     columns?: (string | null)[] | null;
     rows?: ({ label?: string | null; values?: (string | number | null)[] | null } | null)[] | null;
-    growth?: string | null;
+    /** CAGRs the deck itself prints for the company's revenue; the growth line is worked out in code (growth.ts). */
+    statedCagrs?: (StatedCagr | null)[] | null;
     /** The deck's own stated reasons for a change in the figures, attributed to the deck. */
     note?: string | null;
   } | null;
@@ -88,7 +90,7 @@ export function buildMarkdown(j: SummaryJson, unverified: string[] = []): string
       "|---|" + cols.map(() => "---:").join("|") + "|",
       ...rows.map((r) => `| ${r.label} | ${r.vals.join(" | ")} |`),
     );
-    const growth = cleanStr(f.growth);
+    const growth = growthLine({ columns: cols, rows: f.rows }, (f.statedCagrs ?? []).filter((c): c is StatedCagr => !!c));
     if (growth) out.push("", "Growth: " + growth);
     const note = cleanStr(f.note);
     if (note) out.push("", note);
