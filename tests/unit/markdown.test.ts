@@ -120,7 +120,7 @@ describe("buildMarkdown (SPEC §9.4)", () => {
   });
 
   it("stays within the word budget for a full summary", () => {
-    expect(wordCount(buildMarkdown(full))).toBeLessThan(380);
+    expect(wordCount(buildMarkdown(full))).toBeLessThan(500);
   });
 });
 

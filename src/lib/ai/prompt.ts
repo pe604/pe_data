@@ -52,7 +52,7 @@ export function systemPrompt(sectors: string[]): string {
     "- differentiation is what the company claims, in at most about 30 words; state it as their claim.",
     "- No ratings, recommendations, opinions, red flags, risks, concerns or headwinds. Not even implicitly. Reporting the deck's own stated reasons for a change in its figures (financials.note) is not a risk or a red flag; adding your own is.",
     "- Hard word limits (count them before answering and cut until each section fits): each business bullet 30, revenueMix 30, financials.note 45, dealAsk 40, founders 12 per founder, customers 40, differentiation 30, each sectorPoints bullet 25, each tailwinds bullet 20.",
-    "- Plain, factual wording. No marketing adjectives. Keep the whole summary under about 380 words in total: keep every other section short (one or two sentences, or short bullets) so the business model and the deck's key facts get the room.",
+    "- Plain, factual wording. No marketing adjectives. Keep the whole summary under about 500 words in total: keep every other section short (one or two sentences, or short bullets) so the business model and the deck's key facts get the room.",
     "- Do not use em dashes. Use commas, colons or en dashes in ranges.",
   ].join("\n");
 }

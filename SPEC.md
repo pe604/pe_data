@@ -275,7 +275,7 @@ Financials columns (2026-12-11): oldest first, starting from the earliest actual
   - **Nothing the deck doesn't name:** no customer type, customer, product or partner the deck does not name.
   - **The deck's own reasons:** where the deck gives a reason for a change in a figure (a dip, a margin fall), it goes in as a fact attributed to the deck ("the deck attributes the FY26 dip to ..."). That is reporting, not a risk or red flag; no reason the deck doesn't give is ever added.
   - **Key facts kept:** the earliest actual year and a current part-year actual of the main revenue trend, the margin row, the target close date and runway, and every market size stated for the company's segments.
-- Plain, factual wording, under about 380 words in total (raised from 220 on 2026-10-13 so the business model is explained properly, and from 320 on 2026-12-11 for the wider table and the deck's key facts); other sections stay short.
+- Plain, factual wording, under about 500 words in total (raised from 220 on 2026-10-13 so the business model is explained properly, and from 320 on 2026-12-11 for the wider table and the deck's key facts: about what Claude Sonnet 5.5 writes for a full deck), with hard per-section limits in the prompt; other sections stay short.
 
 ### 9.4 Rendering
 

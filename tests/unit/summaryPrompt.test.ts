@@ -48,10 +48,10 @@ describe("deck summary prompt (SPEC §9.3)", () => {
     expect(prompt).not.toMatch(/At most 6 columns|At most 3 rows/);
   });
 
-  it("keeps the target close, runway and every market size, within about 380 words", () => {
+  it("keeps the target close, runway and every market size, within about 500 words", () => {
     expect(prompt).toMatch(/target close date and the runway/);
     expect(prompt).toMatch(/Keep EVERY market size \(TAM\)/);
-    expect(prompt).toMatch(/under about 380 words/);
+    expect(prompt).toMatch(/under about 500 words/);
   });
 
   it("uses made-up examples only (no real company in the prompt)", () => {
