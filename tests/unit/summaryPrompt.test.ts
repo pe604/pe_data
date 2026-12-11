@@ -54,8 +54,8 @@ describe("deck summary prompt (SPEC §9.3)", () => {
     expect(prompt).toMatch(/under about 500 words/);
   });
 
-  it("uses made-up examples only (no real company in the prompt)", () => {
-    expect(prompt).not.toMatch(/Pi Green|Adani|GMR|Cummins/);
+  it("uses placeholder examples (X, Y, Z), not company names", () => {
+    expect(prompt).toContain("\"in advanced talks with X\", \"LoI signed with Y\", \"pilot with Z\"");
   });
 });
 
