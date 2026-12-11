@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { dbConfig } from "@/lib/db-config";
+import { MIS_PDF_MODEL } from "@/lib/ai/models";
 
 // The only place that reads process.env. Never log these values.
 const schema = z.object({
@@ -144,7 +145,9 @@ export const aiModel = env.OPENROUTER_SUMMARY_MODEL || "anthropic/claude-sonnet-
 // SPEC §15.22: the basic tier for Excel (DeepSeek 4.1 Flash, 17 Oct version), the reader tier for PDFs and images
 // (Claude Haiku 5.5; Gemini 3 Flash, the model it replaced, is its fallback).
 export const misModel = env.OPENROUTER_MIS_MODEL || "deepseek/deepseek-v4.1-flash-1017";
-export const misPdfModel = env.OPENROUTER_MIS_PDF_MODEL || "anthropic/claude-haiku-5.5";
+// MIS PDFs and images: Gemini 3 Flash (SPEC §15.22). Tested 2026-12-11 on 4 PDFs against Haiku 5.5: 81% of saved
+// figures reproduced vs 62% (Haiku left a third of the rows unread), about US$0.06 more a file.
+export const misPdfModel = env.OPENROUTER_MIS_PDF_MODEL || MIS_PDF_MODEL;
 /** The funding column and weekly note (SPEC §15.16, §15.22): the top tier, Sonnet 5.5 (was Opus 5.5, twice the price). */
 export const fundingModel = env.OPENROUTER_FUNDING_MODEL || "anthropic/claude-sonnet-5.5";
 /**
