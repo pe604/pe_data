@@ -670,8 +670,8 @@ test("MIS figures: upload from the company file, build the figures history by ha
   await dlg.locator("details").getByRole("button", { name: "Add to Invested" }).click();
   await row(page, a).locator("td.c-amt").first().click();
   const drawer = page.locator(".drawer.open");
-  // Four tabs for an Invested company (SPEC §15.5); Numbers opens the full page (SPEC §15.17).
-  await expect(drawer.getByRole("tab")).toHaveText(["Overview", "Numbers", "Updates", /Files/]);
+  // Five tabs for an Invested company (SPEC §15.5, plus Analyse from 2026-12-11); Numbers opens the full page (SPEC §15.17).
+  await expect(drawer.getByRole("tab")).toHaveText(["Overview", "Numbers", "Analyse", "Updates", /Files/]);
   await drawer.getByRole("tab", { name: "Numbers" }).click();
   await expect(page.getByRole("heading", { name: "No figures yet" })).toBeVisible();
   const np = page.locator(".np");
