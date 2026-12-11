@@ -24,6 +24,14 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // exceljs, archiver and the Prisma pg adapter are Node-only.
   serverExternalPackages: ["exceljs", "archiver", "@prisma/adapter-pg", "pg", "unpdf", "@react-pdf/renderer"],
+  // The connector's OAuth metadata (SPEC §18.4.1) at the well-known paths Claude looks for.
+  async rewrites() {
+    return [
+      { source: "/.well-known/oauth-protected-resource", destination: "/api/oauth/metadata/resource" },
+      { source: "/.well-known/oauth-protected-resource/api/mcp", destination: "/api/oauth/metadata/resource" },
+      { source: "/.well-known/oauth-authorization-server", destination: "/api/oauth/metadata/server" },
+    ];
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

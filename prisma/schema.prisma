@@ -103,6 +103,9 @@ model User {
   readsLoaded       AnalystRead[]
   askThreads        AskThread[]
   askLogs           AskLog[]
+  oauthGrants       OAuthGrant[]    @relation("OAuthGrantUser")
+  oauthRevoked      OAuthGrant[]    @relation("OAuthGrantRevokedBy")
+  connectorCalls    ConnectorCall[]
 }
 
 /// A signed-in browser (SPEC §3.1): 10 days from sign-in. Only the SHA-256 of the cookie's token is stored.
@@ -1245,6 +1248,83 @@ model ConnectorCall {
   ok        Boolean
   errorCode String?
   createdAt DateTime @default(now())
+  /// Who called: the signed-in person (OAuth, SPEC §18.4.1), or the connector user on the shared-token path.
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
+}
+
+/// A client of the connector's sign-in (SPEC §18.4.1): registered by DCR (id "dcr_…") or a Client ID Metadata Document
+/// (id = its https URL, fetched only from Claude's hosts). Redirect URIs are only Claude's callback or loopback.
+model OAuthClient {
+  id           String         @id
+  kind         String // "DCR" | "CIMD"
+  name         String
+  redirectUris String[]
+  createdAt    DateTime       @default(now())
+  fetchedAt    DateTime       @default(now())
+  requests     OAuthRequest[]
+  grants       OAuthGrant[]
+}
+
+/// One authorize request (SPEC §18.4.1): waits up to 10 minutes for the person to sign in and allow it; then holds the
+/// one-time code (only its SHA-256), usable once within 60 seconds.
+model OAuthRequest {
+  id            String      @id
+  clientId      String
+  client        OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  redirectUri   String
+  state         String?
+  codeChallenge String
+  scope         String
+  resource      String
+  /// The issuer the client was sent to (returned as `iss`).
+  issuer        String
+  /// SHA-256 of the nonce in the browser cookie set at authorize: only that browser can answer the request.
+  bindHash      String
+  userId        String?
+  /// The grant this request's code made, so a replayed code ends it (RFC 6749 §4.1.2).
+  grantId       String?
+  codeHash      String?     @unique
+  codeExpiresAt DateTime?
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime    @default(now())
+
+  @@index([expiresAt])
+}
+
+/// One person's sign-in in one client (SPEC §18.4.1): the refresh-token family. Ends 30 days after its last use, when
+/// revoked, or when the person leaves the sign-in list.
+model OAuthGrant {
+  id               String       @id @default(cuid())
+  userId           String
+  user             User         @relation("OAuthGrantUser", fields: [userId], references: [id], onDelete: Cascade)
+  clientId         String
+  client           OAuthClient  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  scope            String
+  resource         String
+  createdAt        DateTime     @default(now())
+  lastUsedAt       DateTime     @default(now())
+  refreshExpiresAt DateTime
+  revokedAt        DateTime?
+  revokedById      String?
+  revokedBy        User?        @relation("OAuthGrantRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+  tokens           OAuthToken[]
+
+  @@index([userId])
+}
+
+/// An access token (1 hour) or refresh token (rotated on every use) of a grant. Only the SHA-256 is stored.
+model OAuthToken {
+  hash      String     @id
+  grantId   String
+  grant     OAuthGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  kind      String // "ACCESS" | "REFRESH"
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime   @default(now())
+
+  @@index([grantId])
 }

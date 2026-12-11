@@ -115,7 +115,7 @@ vi.mock("@/lib/env", () => ({
   askModel: "test/model",
   askMonthlyCapUsd: 25,
   mcpToken: "",
-  connectorOn: false,
+  sharedTokenOn: false,
   aiModel: "test/model",
 }));
 vi.mock("@/lib/server/company", () => ({ loadAllRows: async () => state.rows, getRow: async () => state.rows[0] }));

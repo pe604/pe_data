@@ -90,10 +90,11 @@ export const LOGIN_MESSAGES = {
 } as const;
 
 /**
- * Where to go after signing in (SPEC §15.10): only a news short link (`/n/<7 characters>`), else the dashboard. An
- * allow-list, not a check for "starts with /", so the sign-in page can never send anyone to another site.
+ * Where to go after signing in (SPEC §15.10): only a news short link (`/n/<7 characters>`) or the connector's consent
+ * page (`/oauth/consent/<32 characters>`, SPEC §18.4.1), else the dashboard. An allow-list, not a check for "starts
+ * with /", so the sign-in page can never send anyone to another site.
  */
-export const nextZ = z.string().regex(/^\/n\/[0-9a-zA-Z]{7}$/);
+export const nextZ = z.string().regex(/^\/(n\/[0-9a-zA-Z]{7}|oauth\/consent\/[A-Za-z0-9_-]{32})$/);
 export const safeNext = (s: unknown): string => {
   const r = nextZ.safeParse(s);
   return r.success ? r.data : "/";

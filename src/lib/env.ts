@@ -71,8 +71,10 @@ const schema = z.object({
   // Performance audit: "1" logs a timing line per action, page and route (and a Server-Timing header on routes);
   // "sql" also logs each query's SQL with its duration (for EXPLAIN). Off when unset. Never logs values.
   PERF_LOG: z.enum(["", "1", "sql"]).optional().default(""),
-  // Claude connector (SPEC §18.4): one shared token, 32+ characters. Unset or shorter = the connector is off (404)
+  // Claude connector (SPEC §18.4.1): people sign in with OAuth. The shared token (32+ characters) is a second way in,
+  // for Claude Code only, and works only with MCP_TOKEN_ENABLED=true (off by default)
   MCP_TOKEN: z.string().optional().default(""),
+  MCP_TOKEN_ENABLED: z.enum(["", "true", "false"]).optional().default(""),
   // The model Ask uses (SPEC §18.5)
   OPENROUTER_ASK_MODEL: z.string().optional().default(""),
   // Ask's monthly cap in US$ (SPEC §18.5). Read leniently below: an unreadable value falls back to the default
@@ -149,11 +151,14 @@ export const numbersModel = env.OPENROUTER_NUMBERS_MODEL || "anthropic/claude-op
 
 /** The connector's token must be at least this long (SPEC §18.4). */
 export const MCP_TOKEN_MIN = 32;
-/** The Claude connector is on only with a token of 32+ characters (SPEC §18.4). A shorter one turns it off, not the app. */
-export const connectorOn = env.MCP_TOKEN.length >= MCP_TOKEN_MIN;
-if (env.MCP_TOKEN && !connectorOn) console.warn("connector off: MCP_TOKEN is shorter than 32 characters");
-/** The connector's token (never logged, never in a URL); empty when the connector is off. */
-export const mcpToken = connectorOn ? env.MCP_TOKEN : "";
+/**
+ * The shared token path (SPEC §18.4.1): only with MCP_TOKEN_ENABLED=true and a token of 32+ characters. Off by default;
+ * the connector itself is on either way (people sign in with OAuth).
+ */
+export const sharedTokenOn = env.MCP_TOKEN_ENABLED === "true" && env.MCP_TOKEN.length >= MCP_TOKEN_MIN;
+if (env.MCP_TOKEN_ENABLED === "true" && !sharedTokenOn) console.warn("shared connector token off: MCP_TOKEN is shorter than 32 characters");
+/** The shared token (never logged, never in a URL); empty when that path is off. */
+export const mcpToken = sharedTokenOn ? env.MCP_TOKEN : "";
 
 /**
  * Ask's model (SPEC §18.5): a fixed model, not the `~anthropic/claude-sonnet-latest` alias, so a silent model change

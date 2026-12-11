@@ -25,7 +25,7 @@ vi.mock("@/lib/ask/tools", async () => {
   };
 });
 
-import { CONNECTOR_PER_MINUTE, connectorCall, listedSchema, mcpHandler, tokenOk } from "@/lib/ask/connector";
+import { CONNECTOR_PER_MINUTE, connectorCall, listedSchema, mcpHandler, tokenOk, withCaller } from "@/lib/ask/connector";
 import { TOOLS } from "@/lib/ask/tools";
 
 const req = (auth?: string, url = "http://x/api/mcp") => new Request(url, { method: "POST", headers: auth ? { authorization: auth } : {} });
@@ -52,19 +52,32 @@ describe("tokenOk", () => {
 
 describe("connectorCall", () => {
   it("writes one row per call: the tool, the company, the size, the time and ok, never the input or output", async () => {
-    const r = await connectorCall(tool, { companyId: "c1" });
+    const r = await withCaller("shared", () => connectorCall(tool, { companyId: "c1" }));
     expect(r.isError).toBeUndefined();
     expect(db.connectorCall.create).toHaveBeenCalledTimes(1);
     const data = (db.connectorCall.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
-    expect(Object.keys(data).sort()).toEqual(["bytes", "companyId", "errorCode", "ms", "ok", "tool"]);
-    expect(data).toMatchObject({ tool: "overview", companyId: "c1", ok: true, errorCode: null });
+    expect(Object.keys(data).sort()).toEqual(["bytes", "companyId", "errorCode", "ms", "ok", "tool", "userId"]);
+    expect(data).toMatchObject({ tool: "overview", companyId: "c1", ok: true, errorCode: null, userId: "u-connector" });
     expect(data.bytes).toBe(Buffer.byteLength(r.content[0]?.text ?? ""));
   });
 
+  it("refuses to run with no caller, never falling back to the shared user", async () => {
+    const r = await connectorCall(tool, { companyId: "c1" });
+    expect(r.isError).toBe(true);
+    const data = (db.connectorCall.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data).toMatchObject({ ok: false, errorCode: "failed", userId: null });
+  });
+
+  it("runs as the signed-in person inside withCaller (SPEC 18.4.1)", async () => {
+    await withCaller("u-person", () => connectorCall(tool, { companyId: "c1" }));
+    const data = (db.connectorCall.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
+    expect(data.userId).toBe("u-person");
+  });
+
   it("records a bad input and a failure with an error code and returns an error result", async () => {
-    const bad = await connectorCall(tool, { fail: "input" });
+    const bad = await withCaller("shared", () => connectorCall(tool, { fail: "input" }));
     expect(bad).toMatchObject({ isError: true, content: [{ text: "Invalid input: x" }] });
-    const boom = await connectorCall(tool, { fail: "boom" });
+    const boom = await withCaller("shared", () => connectorCall(tool, { fail: "boom" }));
     expect(boom.isError).toBe(true);
     expect(boom.content[0]?.text).not.toMatch(/db down/);
     const codes = db.connectorCall.create.mock.calls.map((c) => (c as unknown as [{ data: { errorCode: string } }])[0].data.errorCode);
@@ -73,7 +86,7 @@ describe("connectorCall", () => {
 
   it("over 120 calls a minute: an error result and no row", async () => {
     db.connectorCall.count.mockResolvedValue(CONNECTOR_PER_MINUTE);
-    const r = await connectorCall(tool, {});
+    const r = await withCaller("shared", () => connectorCall(tool, {}));
     expect(r).toEqual({ content: [{ type: "text", text: "Too many calls. Wait a minute." }], isError: true });
     expect(db.connectorCall.create).not.toHaveBeenCalled();
   });
@@ -89,13 +102,13 @@ describe("tool input through the SDK", () => {
 
   it("a bad input rejected by the tool's own check writes one row with ok false and bad_input", async () => {
     const post = (body: object) =>
-      mcpHandler.fetch(
+      withCaller("shared", () => mcpHandler.fetch(
         new Request("http://x/api/mcp", {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
           body: JSON.stringify(body),
         }),
-      );
+      ));
     const res = await post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_companies", arguments: { priority: 9 } } });
     const text = await res.text();
     expect(text).toContain('"isError":true');
