@@ -195,6 +195,48 @@ describe("money flow", () => {
     });
   });
 
+  describe("a data issue says why the flow misses, where the lines show it", () => {
+    // Not whole crores, so no "rounded" note; the lines rebuild EBITDA at 14.5 against 9.5 reported, a miss of 5.
+    const flow = (src: { costs: string; ebitda: string; other?: string }, extra: StatementLine[] = [], ebitda = 9.5) => {
+      const at = (k: string) => ({ sources: { "FY27-Q1": k } });
+      const rev = pl("Revenue from operations", { "FY27-Q1": 60 }, { std: "REV_OPS", ...at(src.costs) });
+      const e = pl("EBITDA", { "FY27-Q1": ebitda }, { std: "EBITDA", ...at(src.ebitda) });
+      const lines = [rev, pl("Cost of materials consumed", { "FY27-Q1": 30.5 }, { std: "COGS", ...at(src.costs) }), pl("Employee benefit expense", { "FY27-Q1": 10 }, { std: "EMPLOYEE", ...at(src.costs) }), pl("Other expenses", { "FY27-Q1": 5 }, { std: "OTHER_EXP", ...at(src.other ?? src.costs) }), ...extra, e];
+      return buildFlow(STANDARD_MAP, makeResolver(lines, null, { revenue: rev, ebitda: e }), "FY27-Q1");
+    };
+
+    it("costs and EBITDA from different kinds of source: says so, and still gives the miss", () => {
+      const f = flow({ costs: "STATEMENT", ebitda: "MIS" });
+      expect(f?.tie.status).toBe("issue");
+      expect(f?.issues).toEqual(["Costs from the financial statements, EBITDA from the MIS: different bases. The flow misses EBITDA by ₹5.00 Cr"]);
+    });
+
+    it("costs from more than one kind of source are named together", () => {
+      const f = flow({ costs: "MIS", ebitda: "RESULT", other: "STATEMENT" });
+      expect(f?.issues).toEqual(["Costs from the MIS and the financial statements, EBITDA from a result note: different bases. The flow misses EBITDA by ₹5.00 Cr"]);
+      const one = flow({ costs: "MIS", ebitda: "RESULT" });
+      expect(one?.issues).toEqual(["Costs from the MIS, EBITDA from a result note: different bases. The flow misses EBITDA by ₹5.00 Cr"]);
+    });
+
+    it("a single line the flow doesn't use, the size of the miss, is named", () => {
+      const f = flow({ costs: "STATEMENT", ebitda: "STATEMENT" }, [pl("Freight and handling", { "FY27-Q1": 5 }, { sources: { "FY27-Q1": "STATEMENT" } })]);
+      expect(f?.issues).toEqual(['The flow misses EBITDA by ₹5.00 Cr, the size of "Freight and handling", which the flow doesn\'t use']);
+    });
+
+    it("both at once; and nothing extra when the sources agree and no line fits, or EBITDA was worked out", () => {
+      const both = flow({ costs: "STATEMENT", ebitda: "MIS" }, [pl("Freight and handling", { "FY27-Q1": 5 })]);
+      expect(both?.issues).toEqual(['Costs from the financial statements, EBITDA from the MIS: different bases. The flow misses EBITDA by ₹5.00 Cr, the size of "Freight and handling", which the flow doesn\'t use']);
+      // two lines of that size: no guess
+      const two = flow({ costs: "MIS", ebitda: "MIS" }, [pl("Freight", { "FY27-Q1": 5 }), pl("Royalty", { "FY27-Q1": 5 })]);
+      expect(two?.issues).toEqual(["The flow misses EBITDA by ₹5.00 Cr"]);
+      // a below-EBITDA line or a total is never the line left out
+      const below = flow({ costs: "MIS", ebitda: "MIS" }, [pl("Finance cost", { "FY27-Q1": 5 }, { std: "FIN_COST" }), pl("Total other costs", { "FY27-Q1": 5 })]);
+      expect(below?.issues).toEqual(["The flow misses EBITDA by ₹5.00 Cr"]);
+      const derived = flow({ costs: "STATEMENT", ebitda: "DERIVED" });
+      expect(derived?.issues).toEqual(["The flow misses EBITDA by ₹5.00 Cr"]);
+    });
+  });
+
   it("resolves P&L rows the team set before lines, sums included", () => {
     const a = pl("Product A", { "FY27-Q1": 30 });
     const b = pl("Product B", { "FY27-Q1": 20 });
