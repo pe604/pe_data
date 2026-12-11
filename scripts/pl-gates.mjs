@@ -21,6 +21,11 @@
 // G12 no regression: a P&L cell that showed a figure before PR #94 (thesis/pnl-base.json, built with main's code of
 //    then) still shows one: in the row it was read into, or as the same figure anywhere in that column.
 // G13 no negative worked-out other income: it shows as "Other items (derived, unexplained)".
+// G14 no big gap: an Unreconciled value above max(₹1 Cr, 2% of that period's Sales) fails unless thesis/pl-blocked.json
+//    names its cause ("why") and the source line ("source").
+// G15 no negative Sales.
+// G16 no holes: Sales, Operating profit and Net profit are not blank between filled periods unless BLOCKED says why
+//    they can't be worked out; Q4 = the year − Q1–Q3 wherever all are on one basis.
 // Results go to thesis/pl-gates.json and thesis/pl-gates.md (git-ignored: they carry company figures). Cells the team
 // has accepted as blank (the files have a part of a row but not all of it) are listed in thesis/pl-blocked.json as
 // [{ "company": "<id>", "row": "<key>", "period": "<key>", "why": "…" }] and reported as BLOCKED, not hidden.
@@ -297,6 +302,60 @@ for (const c of companies) {
     });
   }
 
+  // G14: a big Unreconciled gap fails unless BLOCKED names its cause and the source line (round 3).
+  for (const grain of ["Q", "Y"]) {
+    if (!T[grain]) continue;
+    const { periods, t } = T[grain];
+    for (const r of t.rows.filter((x) => /^sc:[a-z]+:(unrec|qsum)$/.test(x.id))) {
+      periods.forEach((p, i) => {
+        const v = r.cells[i]?.value;
+        if (v === null || v === undefined) return;
+        const lim = Math.max(1, 0.02 * Math.abs(val(t, "sales", i) ?? 0));
+        if (Math.abs(v) <= lim) return;
+        const key = r.id.slice(3);
+        const b = isBlocked(c.id, key, p);
+        if (b && b.why && b.source) out.blocked.push({ gate: "G14", period: p, row: key, why: b.why });
+        else fail("G14", p, `${r.label} under ${PL_LABELS[key.split(":")[0]] ?? key}: ${r2(v)} (limit ${r2(lim)})${b ? ": BLOCKED entry lacks a cause or source line" : ""}`);
+      });
+    }
+  }
+  // G15: no negative Sales.
+  for (const grain of ["Q", "Y"]) {
+    if (!T[grain]) continue;
+    const { periods, t } = T[grain];
+    periods.forEach((p, i) => {
+      const s = val(t, "sales", i);
+      if (s !== null && s < 0) fail("G15", p, `Sales negative (${r2(s)})`);
+    });
+  }
+  // G16: no holes: Sales, Operating profit and Net profit are not blank between filled periods, unless BLOCKED says
+  // why it can't be worked out; and Q4 = the year − Q1–Q3 wherever all five are on one basis.
+  for (const grain of ["Q", "Y"]) {
+    if (!T[grain]) continue;
+    const { periods, t } = T[grain];
+    for (const k of ["sales", "op", "pat"]) {
+      const vs = periods.map((_, i) => val(t, k, i));
+      vs.forEach((v, i) => {
+        if (v !== null || !vs.slice(0, i).some((x) => x !== null) || !vs.slice(i + 1).some((x) => x !== null)) return;
+        const b = isBlocked(c.id, k, periods[i]);
+        if (b) out.blocked.push({ gate: "G16", period: periods[i], row: k, why: b.why });
+        else fail("G16", periods[i], `${PL_LABELS[k]} blank between filled periods: ${t.rows.find((r) => r.id === `sc:${k}`)?.cells[i]?.how ?? "no reason"}`);
+      });
+    }
+  }
+  if (T.Y) {
+    const { periods: ys, t: ty } = T.Y;
+    ys.forEach((p, i) => {
+      const qs = [1, 2, 3, 4].map((n) => `${p}-Q${n}`);
+      const tq = build(qs);
+      if (new Set([basisOf(d.basis, p), ...qs.map((q) => basisOf(d.basis, q))]).size !== 1) return;
+      for (const k of ["sales", "op", "pat"]) {
+        if (val(ty, k, i) === null || val(tq, k, 3) !== null || [0, 1, 2].some((j) => val(tq, k, j) === null)) continue;
+        fail("G16", `${p}-Q4`, `${PL_LABELS[k]} Q4 blank; the year − Q1–Q3 (one basis) works it out`);
+      }
+    });
+  }
+
   // G5
   {
     const keys = lines.filter((l) => l.section === "P&L").flatMap((l) => Object.entries(l.sources ?? {}).filter(([p, s]) => s === "RESULT" && inRange(p)).map(([p]) => ({ lineId: l.id, period: p })));
@@ -386,7 +445,7 @@ if (!skipTests) {
   if (!testsOk) for (const r of results.filter((x) => !x.skipped)) r.fails.push({ gate: "G8", period: null, detail: "unit tests fail" });
 }
 
-const GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13"];
+const GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16"];
 for (const r of results) for (const g of GATES) r.gates[g] = r.skipped ? "skip" : r.fails.some((f) => f.gate === g) ? "FAIL" : r.flagged.some((f) => f.gate === g) ? "flag" : "pass";
 writeFileSync("thesis/pl-gates.json", JSON.stringify({ at: new Date().toISOString(), testsOk, results }, null, 1));
 const md = [
