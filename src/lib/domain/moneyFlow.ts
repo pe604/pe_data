@@ -15,6 +15,9 @@ export type Getter = (period: string) => number | null;
  * Finds a name among the company's P&L rows (the team's layout) and then its lines: money lines first, those in a
  * P&L section first. "line:Label" skips the rows; "Parent › Label" is the row under that parent, else the line in that
  * section. "std:CODE" is the line with that standard code; "headline:revenue" / "headline:ebitda" the page's own.
+ * "ind:PURCHASES" / "ind:STOCK_CHANGE" are the Ind AS rows "Purchases of stock-in-trade" and "Changes in inventories of
+ * finished goods, work-in-progress and stock-in-trade", found by name among the P&L's money lines that carry no
+ * standard code of their own (a line read as std COGS is that line, never these).
  * Null when nothing has that name.
  */
 /** The three month keys of a quarter key ("FY26-Q2" → 2025-07, 2025-08, 2025-09). */
@@ -50,7 +53,17 @@ export function monthsOverResults(lines: readonly StatementLine[]): { lines: Sta
 }
 
 /** Finds a name (see makeResolver); monthsFor: the quarters read from the MIS months instead of a result note. */
-export type Resolver = ((name: string) => Getter | null) & { monthsFor?: ReadonlySet<string> };
+export type Resolver = ((name: string) => Getter | null) & {
+  monthsFor?: ReadonlySet<string>;
+  /** "std:" / "ind:" / "line:" names: the source (MIS, RESULT, STATEMENT…) of the period's own saved figure; null when it is worked out or absent */
+  ownSource?: (name: string, period: string) => string | null;
+};
+
+/** The Ind AS expense rows the standard map nets into Materials, by their normalised name (normName). */
+const IND_ROWS: Record<string, (n: string) => boolean> = {
+  PURCHASES: (n) => n.startsWith("purchase") && /stockintrade|tradedgoods|tradinggoods/.test(n),
+  STOCK_CHANGE: (n) => /^changes?ininventor/.test(n),
+};
 
 export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | null, headline?: Headline | null, opts?: { monthsOverResults?: boolean }): Resolver {
   const swapped = opts?.monthsOverResults ? monthsOverResults(source) : null;
@@ -78,8 +91,13 @@ export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | n
   // Lines sharing a label (an older MIS's section and the current one's): the first, in rank, with a figure.
   const ofLines = (ls: StatementLine[]): Getter | null => (ls.length ? (p) => ls.reduce<number | null>((v, l) => v ?? figure(l, p)?.value ?? null, null) : null);
   const ofRow = (r: PnlSpecRow | undefined): Getter | null => (r ? (p) => specValue(r.id, p, byRow, byLine)?.value ?? null : null);
+  const indLines = (code: string) => {
+    const is = IND_ROWS[code];
+    return is ? sorted.filter((l) => !l.std && l.kind === "FLOW" && l.unit === "INR_CR" && normName(l.section) === "pandl" && is(normName(l.label))) : [];
+  };
   const resolve: Resolver = (name) => {
     if (name.startsWith("std:")) return ofLine(lines.find((l) => l.std === name.slice(4) && l.kind !== "RATIO"));
+    if (name.startsWith("ind:")) return ofLines(indLines(name.slice(4)));
     if (name === "headline:revenue") return ofLine(headline?.revenue && (swap.get(headline.revenue.id) ?? headline.revenue));
     if (name === "headline:ebitda") return ofLine(headline?.ebitda && (swap.get(headline.ebitda.id) ?? headline.ebitda));
     if (name.startsWith("line:")) {
@@ -96,6 +114,17 @@ export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | n
     return ofRow(money.find((r) => normName(r.label) === k)) ?? ofLines(sorted.filter((l) => normName(l.label) === k));
   };
   if (swapped) resolve.monthsFor = swapped.quarters;
+  const linesOf = (name: string): StatementLine[] => {
+    if (name.startsWith("std:")) return lines.filter((l) => l.std === name.slice(4) && l.kind !== "RATIO").slice(0, 1);
+    if (name.startsWith("ind:")) return indLines(name.slice(4));
+    if (name.startsWith("line:")) return sorted.filter((l) => normName(l.label) === normName(name.slice(5)));
+    return [];
+  };
+  resolve.ownSource = (name, period) => {
+    const l = linesOf(name).find((x) => figure(x, period) !== null);
+    if (!l || figure(l, period)?.how) return null;
+    return l.sources?.[period] ?? "SAVED";
+  };
   return resolve;
 }
 
@@ -164,7 +193,7 @@ export const tieTolerance = (revenue: number) => Math.max(0.06, Math.abs(revenue
 export const workedTolerance = (revenue: number) => Math.max(0.5, Math.abs(revenue) * 0.01);
 const SPECK = 0.004;
 /** A part's name and its fallbacks' names. */
-const namesOf = (x: FlowPartMap): string[] => [x.name, ...(x.orElse ? namesOf(x.orElse) : [])];
+const namesOf = (x: FlowPartMap): string[] => [x.name, ...(x.netOf ?? []).flatMap((n) => (n.name ? [n.name] : [])), ...(x.orElse ? namesOf(x.orElse) : [])];
 const quartersOf = (fy: string) => [1, 2, 3, 4].map((q) => `${fy}-Q${q}`);
 
 /** The flow for one period, or null when the period has no revenue. */
@@ -192,6 +221,13 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
       return null;
     }
     const v = at(g);
+    if (v !== null) seen.push(v);
+    return v;
+  };
+  /** A line used only where the company has it (a part's netOf): not having it is no issue. */
+  const optional = (name: string): number | null => {
+    const g = get(name);
+    const v = g ? at(g) : null;
     if (v !== null) seen.push(v);
     return v;
   };
@@ -252,7 +288,24 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
       if (present.length < xs.length && p.orElse) return fallback();
       if (!present.length) return null;
       if (present.length < xs.length) issues.push(`${p.name}: part of it has no figure`);
-      return { name: p.name, value: present.reduce((a, x) => a + x, 0), worked: false };
+      let value = present.reduce((a, x) => a + x, 0);
+      let shown = p.name;
+      // A netted line counts only where it has its own saved figure from the same kind of source as the part's own line
+      // (a result note's COGS is often already net of the stock change; a quarter worked out from a half year isn't).
+      const base = p.lines?.[0];
+      const sameBasis = (line: string) =>
+        !!base && (fromQuarters ? quartersOf(period) : [period]).every((q) => {
+          const a = get.ownSource?.(line, q) ?? null;
+          return a !== null && a === (get.ownSource?.(base, q) ?? null);
+        });
+      for (const n of p.netOf ?? []) {
+        if (!sameBasis(n.line)) continue;
+        const v = optional(n.line);
+        if (v === null) continue;
+        value += v;
+        if (n.name && Math.abs(v) > SPECK) shown = n.name;
+      }
+      return { name: shown, value, worked: false };
     };
     const late: [FlowPartMap, number][] = [];
     s.parts.forEach((p, idx) => {
