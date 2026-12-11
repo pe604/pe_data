@@ -1,7 +1,8 @@
 // The standard P&L gates (SPEC §15.20, 2026-12-12): read-only checks over every Invested company's P&L in Screener's
 // layout, from the last quarter of FY25 to the latest period. Nothing is written to the database.
 //   npx tsx --conditions=react-server scripts/pl-gates.mjs [--company <id>] [--skip-tests] [--bscf-base <file>]
-// G1 no false blanks: a standard row with a stored line feeding it that has a figure for the period is not blank.
+// G1 no false blanks: a standard row with a stored line feeding it that has a figure for the period is not blank, and
+//    every blank standard cell (not a ratio, not an Unreconciled row) says why.
 // G2 proofs within 0.02 (skipped where an input is absent): Sales − Expenses = Operating profit; OP + Other income −
 //    Interest − Depreciation = PBT; PBT − Tax = Net profit; Net profit + OCI = TCI.
 // G3 the rows under Sales add up to Sales, or an "Unreconciled" row shows the gap.
@@ -111,6 +112,14 @@ for (const c of companies) {
         const b = isBlocked(c.id, key, p);
         if (b) out.blocked.push({ gate: "G1", period: p, row: key, why: b.why });
         else fail("G1", p, `${PL_LABELS[key] ?? key} blank: ${row.cells[i]?.how ?? "no reason"}`);
+      });
+    }
+    // A blank standard cell with no reason (found by the connector check, 2026-12-12).
+    for (const r of t.rows) {
+      const key = r.id.slice(3);
+      if (!r.id.startsWith("sc:") || key.includes(":") || key === "opm" || key === "taxpct") continue;
+      r.cells.forEach((x, i) => {
+        if (x.value === null && !x.how) fail("G1", periods[i], `${PL_LABELS[key] ?? key} blank with no reason`);
       });
     }
     // G2

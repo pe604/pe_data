@@ -56,6 +56,11 @@ describe("standard rows from a statement", () => {
     expect(row(rows, "sc:tci")?.cells[0]?.value).toBeNull();
     expect(row(rows, "sc:tci")?.cells[0]?.how).toBe("No line in the files for this period");
   });
+  it("says why Expenses is blank where the files give no cost line at all", () => {
+    const r = build([line("rev", { "FY27-Q1": 100 }, "REV_OPS", "Revenue from operations"), line("pbt", { "FY27-Q1": 9 }, "PBT", "Profit before tax")], P).rows;
+    expect(row(r, "sc:exp")?.cells[0]?.value).toBeNull();
+    expect(row(r, "sc:exp")?.cells[0]?.how).toMatch(/don't break out costs/);
+  });
 });
 
 describe("a company that names a row two ways", () => {
