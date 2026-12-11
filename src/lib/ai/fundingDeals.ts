@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { nullableEnum } from "./jsonSchema";
 import { MODELS } from "./models";
 import { DEAL_KINDS, type ExtractedDeal } from "@/lib/domain/funding";
 import { activeSectors, BUSINESS_MODELS, cleanTags, INDIA_PULL, isOtherSub, liveSubs, type Region, type Taxonomy } from "@/lib/domain/fundingTaxonomy";
@@ -69,9 +70,9 @@ function schemaFor(sectors: string[]) {
             lead: nstr,
             sector: { type: "string", enum: sectors },
             subSector: nstr,
-            businessModel: { type: ["string", "null"], enum: [...BUSINESS_MODELS, null] },
+            businessModel: nullableEnum(BUSINESS_MODELS),
             hq: nstr,
-            indiaPull: { type: ["string", "null"], enum: [...INDIA_PULL, null] },
+            indiaPull: nullableEnum(INDIA_PULL),
             indiaNote: nstr,
             what: str,
           },

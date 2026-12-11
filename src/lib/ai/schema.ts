@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { nullableEnum } from "./jsonSchema";
 
 // SPEC §9.2 output contract. Validated with zod after the model's strict JSON-schema output.
 
@@ -52,7 +53,7 @@ export function responseJsonSchema(sectors: string[]) {
     type: "object",
     properties: {
       company: { ...s, description: "Company name as written in the deck" },
-      sector: { type: ["string", "null"], enum: [...sectors, null], description: "Exactly one of the listed sectors" },
+      sector: nullableEnum(sectors, "Exactly one of the listed sectors"),
       subSector: { ...s, description: "2 to 5 words" },
       round: { ...s, description: "e.g. Series A, Series B, Pre-IPO" },
       advisor: { ...s, description: "Investment banker or advisor firm" },

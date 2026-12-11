@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { nullableEnum } from "./jsonSchema";
 import {
   isPeriodKey,
   lineKey,
@@ -99,7 +100,7 @@ const KEEP_MONTHS = 60;
 
 const unitFields = {
   unit: { type: "string", enum: ["money", "percent", "number"] },
-  scale: { type: ["string", "null"], enum: [...MONEY_SCALES, null], description: "Money scale; null unless unit is money" },
+  scale: nullableEnum(MONEY_SCALES, "Money scale; null unless unit is money"),
   unitLabel: { type: ["string", "null"], description: "For unit number: the unit as printed; else null" },
   kind: { type: "string", enum: [...LINE_KINDS] },
 };
