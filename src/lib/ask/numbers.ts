@@ -1,22 +1,21 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { withReadings } from "@/lib/domain/balanceSheet";
 import { todayISO } from "@/lib/domain/dates";
 import { headlineLines } from "@/lib/domain/headline";
 import type { LinkItem } from "@/lib/domain/lineLinks";
 import { compareBuild, compareSeries, type ComparePick } from "@/lib/domain/metrics";
 import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
 import { startAtFirstData } from "@/lib/domain/numbersRules";
-import { autoPnl, pnlSpecZ, specTableRows, type PnlSpec } from "@/lib/domain/pnlSpec";
-import { buildTable, defaultGrain, endMonth, figure, inRange, periodsFor, workedEbitda, type Grain, type StatementLine } from "@/lib/domain/statements";
-import { loadBsSetting } from "@/lib/numbers/bsMap";
-import { loadMisLayout } from "@/lib/numbers/misLayout";
-import { loadReadingProfile } from "@/lib/numbers/readingProfile";
+import { specTableRows, type PnlSpec } from "@/lib/domain/pnlSpec";
+import { recipeFor } from "@/lib/domain/plRecipes";
+import { buildScreenerPnl, PL_LABELS } from "@/lib/domain/screenerPnl";
+import { loadStatements, type StatementsData } from "@/lib/numbers/statementsData";
+import { buildTable, defaultGrain, endMonth, figure, inRange, periodsFor, type Grain, type StatementLine } from "@/lib/domain/statements";
 import { UserError } from "@/lib/server/action";
 
-// The numbers and compare_metrics tools (SPEC §18.2). Lines are loaded as the numbers page loads them (getStatements in
-// src/actions/figures.ts: stored lines, the balance sheet setting's readings, a worked-out EBITDA, the P&L spec for the
-// headline lines); the Compare series come from compareBuild and compareSeries, the same code as the Compare view.
+// The numbers and compare_metrics tools (SPEC §18.2). Lines are loaded by the numbers page's own loader (loadStatements
+// in src/lib/numbers/statementsData.ts: stored lines, the balance sheet setting's readings, a worked-out EBITDA, the P&L
+// spec for the headline lines); the standard P&L (Screener's rows) is built by the page's code, buildScreenerPnl; the Compare series come from compareBuild and compareSeries, the same code as the Compare view.
 // Figures leave as stored. Never logged.
 
 /** An Invested company's id and name, or a UserError (the numbers belong to the Invested tab). */
@@ -28,54 +27,18 @@ export async function investedOnly(companyId: string): Promise<{ id: string; nam
 }
 
 interface Loaded {
+  companyId: string;
   lines: StatementLine[];
   links: LinkItem[];
   pnlSpec: PnlSpec | null;
+  data: StatementsData;
 }
 
-/** Every entity's lines with the figures shown, the business map links and the P&L spec (as getStatements builds them). */
-export async function loadStatementLines(cid: string): Promise<Loaded> {
-  const [lines, links, specRow, bsSetting] = await Promise.all([
-    db.misLine.findMany({ where: { companyId: cid }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], include: { values: { select: { period: true, value: true, source: true, sourceFileId: true } } } }),
-    db.lineLink.findMany({ where: { companyId: cid }, select: { groupId: true, parentId: true, childId: true, op: true, sign: true, source: true, driverKind: true, verifiedPeriods: true } }),
-    db.appSetting.findUnique({ where: { key: `numbers:pnl-spec:${cid}` } }),
-    loadBsSetting(cid),
-  ]);
-  const entities = [...new Set(lines.map((l) => l.entity))];
-  const bsIds = bsSetting ? Object.entries(bsSetting.map).filter(([, v]) => v !== "skip").map(([k]) => k) : [];
-  const readingRows = bsIds.length ? await db.misReading.findMany({ where: { lineId: { in: bsIds }, line: { companyId: cid } }, select: { lineId: true, period: true, fileId: true, value: true, source: true } }) : [];
-  const plain: StatementLine[] = lines.map((l) => ({
-    id: l.id,
-    section: l.section,
-    label: l.label,
-    unit: l.unit as StatementLine["unit"],
-    unitLabel: l.unitLabel,
-    kind: l.kind as StatementLine["kind"],
-    std: l.std,
-    entity: l.entity,
-    sortOrder: l.sortOrder,
-    values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
-    sources: Object.fromEntries(l.values.map((v) => [v.period, v.source])),
-    files: Object.fromEntries(l.values.flatMap((v) => (v.sourceFileId ? [[v.period, v.sourceFileId] as const] : []))),
-  }));
-  const read = withReadings(plain, readingRows.map((r) => ({ ...r, value: Number(r.value) })));
-  const all = [...read, ...entities.map((e) => workedEbitda(read, e)).filter((l): l is StatementLine => l !== null)];
-  let pnlSpec: PnlSpec | null = null;
-  try {
-    const p = specRow ? pnlSpecZ.safeParse(JSON.parse(specRow.value)) : null;
-    pnlSpec = p?.success ? p.data : null;
-  } catch {
-    pnlSpec = null;
-  }
-  if (!pnlSpec) {
-    const [layout, profile] = await Promise.all([loadMisLayout(cid), loadReadingProfile(cid)]);
-    pnlSpec = autoPnl(layout, all, profile).spec;
-  }
-  return {
-    lines: all,
-    links: links.map((l) => ({ groupId: l.groupId, parentId: l.parentId, childId: l.childId, op: l.op as LinkItem["op"], sign: l.sign, source: l.source as LinkItem["source"], driverKind: l.driverKind, verified: l.verifiedPeriods })),
-    pnlSpec,
-  };
+/** Every entity's lines with the figures shown, the business map links and the P&L spec: the numbers page's own loader. */
+export async function loadStatementLines(cid: string, name: string): Promise<Loaded> {
+  const { replan: _replan, ...data } = await loadStatements(cid, name);
+  void _replan;
+  return { companyId: cid, lines: data.lines, links: data.links, pnlSpec: data.pnlSpec, data };
 }
 
 /** A period is in [from, to] by the month it ends (from and to may be months, "2026-03", or period keys, "FY26"). */
@@ -140,7 +103,49 @@ export function numbersOf(loaded: Loaded, f: NumbersInput) {
     }
   }
   const entities = [...new Set(loaded.lines.map((l) => l.entity || "Consolidated"))];
-  return { lines: lineOut, figures, entities };
+  const wantPnl = !section || "p&l profit and loss".includes(section) || section.includes("p&l") || section.includes("profit");
+  return { lines: lineOut, figures, entities, ...(wantPnl ? { standardPnl: standardPnlOf(loaded, entity, f.from, f.to) } : {}) };
+}
+
+/**
+ * The standard P&L as the page shows it (Screener's rows, SPEC §15.20), quarters and years in range: each row's figure,
+ * "d" where worked out, and the reason a cell is blank; with the page's one EBITDA (the tiles' and the header's).
+ */
+export function standardPnlOf(loaded: Loaded, entity: string, from?: string, to?: string) {
+  const lines = loaded.lines.filter((l) => l.entity === entity);
+  const group = entity === "";
+  const d = loaded.data;
+  const headline = headlineLines(lines, d.pnlSpec, entity);
+  const month = todayISO().slice(0, 7);
+  return (["Q", "Y"] as const).map((grain) => {
+    const periods = periodsFor(grain, lines, month).filter((p) => periodIn(p, from, to));
+    const t = buildScreenerPnl({
+      lines,
+      spec: group ? d.pnlSpec : null,
+      headline,
+      periods,
+      issues: new Set(d.issueKeys),
+      recipe: group ? recipeFor(loaded.companyId) : null,
+      derivedTips: d.derived,
+      segments: group && d.plan ? d.plan.plan.segments : [],
+      layout: group && d.plan ? (d.plan.plan.pnl ?? []) : [],
+      links: d.links,
+    });
+    const std = t.rows.filter((r) => r.id.startsWith("sc:"));
+    return {
+      grain: grain === "Q" ? "quarterly" : "annual",
+      periods: periods.map((p, i) => ({
+        period: p,
+        periodLabel: periodLabel(p),
+        ebitdaHeadline: headline.ebitda ? (figure(headline.ebitda, p)?.value ?? null) : null,
+        rows: std.map((r) => {
+          const c = r.cells[i];
+          const key = r.id.slice(3) as keyof typeof PL_LABELS;
+          return { key, label: PL_LABELS[key] ?? r.label, value: c?.value ?? null, ...(c?.derived ? { derived: true } : {}), ...(c?.value === null && c?.how ? { blank: c.how } : {}), ...(c?.nm ? { nm: true } : {}) };
+        }),
+      })),
+    };
+  });
 }
 
 export type CompareMetric = { line: string } | { numerator: string; denominator: string };
