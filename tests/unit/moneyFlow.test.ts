@@ -143,6 +143,100 @@ describe("money flow", () => {
     expect(g.links.filter((l) => l.source === loss?.name).reduce((a, l) => a + l.value, 0)).toBeCloseTo(5);
   });
 
+  describe("standard map: stock change and purchases netted into Materials", () => {
+    const base = (extra: StatementLine[], ebitda: number, o: Partial<StatementLine> = {}) => {
+      const rev = pl("Revenue from operations", { "FY27-Q1": 60 }, { std: "REV_OPS", ...o });
+      const e = pl("EBITDA", { "FY27-Q1": ebitda }, { std: "EBITDA", ...o });
+      const lines = [rev, pl("Cost of materials consumed", { "FY27-Q1": 30 }, { std: "COGS", ...o }), ...extra, pl("Employee benefit expense", { "FY27-Q1": 10 }, { std: "EMPLOYEE", ...o }), pl("Other expenses", { "FY27-Q1": 5 }, { std: "OTHER_EXP", ...o }), e];
+      return (period = "FY27-Q1") => buildFlow(STANDARD_MAP, makeResolver(lines, null, { revenue: rev, ebitda: e }), period);
+    };
+    const materials = (f: ReturnType<ReturnType<typeof base>>) => f?.steps[0]?.parts ?? [];
+
+    it("a positive stock change (stock drawn down) and purchases add to Materials, one part, renamed", () => {
+      const f = base([pl("Purchases of stock-in-trade", { "FY27-Q1": 3 }), pl("Changes in inventories of finished goods, work-in-progress and stock-in-trade", { "FY27-Q1": 2 })], 10)();
+      expect(materials(f)).toEqual([{ name: "Materials, net of stock change", value: 35, worked: false }]);
+      expect(f?.tie.status).toBe("ok");
+      expect(f?.issues).toEqual([]);
+    });
+
+    it("a negative stock change (stock built) lowers Materials and is never a node of its own", () => {
+      const f = base([pl("Change in Inventory of FG & WIP (Opening-Closing)", { "FY27-Q1": -4 })], 19)();
+      expect(materials(f)).toEqual([{ name: "Materials, net of stock change", value: 26, worked: false }]);
+      expect(f?.tie.status).toBe("ok");
+      expect(flowGraph(f!, new Set(["Materials"])).nodes.some((x) => /inventor/i.test(x.name))).toBe(false);
+    });
+
+    it("no stock change or purchases line: Materials as before, and no issue for the lines it lacks", () => {
+      const f = base([], 15)();
+      expect(materials(f)).toEqual([{ name: "Materials", value: 30, worked: false }]);
+      expect(f?.tie.status).toBe("ok");
+      expect(f?.issues).toEqual([]);
+      // purchases read as the COGS line itself are that line, never added twice
+      const g = base([pl("Purchases of stock-in-trade", { "FY27-Q1": 30 }, { std: "COGS" })], 15)();
+      expect(materials(g)[0]?.value).toBe(30);
+    });
+
+    it("only a saved figure from the same kind of source is netted: not one worked out, not one from another source", () => {
+      const statement = { sources: { "FY27-Q1": "STATEMENT", "FY27-Q2": "STATEMENT", "FY27-H1": "STATEMENT" } };
+      // other source: materials from a result note, the stock change from the statement
+      const other = base([pl("Changes in inventories of finished goods, work-in-progress and stock-in-trade", { "FY27-Q1": 2 }, statement)], 15, { sources: { "FY27-Q1": "RESULT" } })();
+      expect(materials(other)).toEqual([{ name: "Materials", value: 30, worked: false }]);
+      expect(other?.tie.status).toBe("ok");
+      // worked out: Q2 is the half year less Q1, not a figure of its own
+      const rev = pl("Revenue from operations", { "FY27-Q2": 60 }, { std: "REV_OPS", ...statement });
+      const e = pl("EBITDA", { "FY27-Q2": 15 }, { std: "EBITDA", ...statement });
+      const stock = pl("Changes in inventories of finished goods, work-in-progress and stock-in-trade", { "FY27-Q1": 1, "FY27-H1": 3 }, statement);
+      const lines = [rev, pl("Cost of materials consumed", { "FY27-Q2": 30 }, { std: "COGS", ...statement }), stock, pl("Employee benefit expense", { "FY27-Q2": 10 }, { std: "EMPLOYEE", ...statement }), pl("Other expenses", { "FY27-Q2": 5 }, { std: "OTHER_EXP", ...statement }), e];
+      const get = makeResolver(lines, null, { revenue: rev, ebitda: e });
+      expect(get("ind:STOCK_CHANGE")?.("FY27-Q2")).toBe(2); // PE Desk works it out…
+      const f = buildFlow(STANDARD_MAP, get, "FY27-Q2");
+      expect(materials(f)).toEqual([{ name: "Materials", value: 30, worked: false }]); // …but the flow doesn't net it
+      expect(f?.tie.status).toBe("ok");
+    });
+  });
+
+  describe("a data issue says why the flow misses, where the lines show it", () => {
+    // Not whole crores, so no "rounded" note; the lines rebuild EBITDA at 14.5 against 9.5 reported, a miss of 5.
+    const flow = (src: { costs: string; ebitda: string; other?: string }, extra: StatementLine[] = [], ebitda = 9.5) => {
+      const at = (k: string) => ({ sources: { "FY27-Q1": k } });
+      const rev = pl("Revenue from operations", { "FY27-Q1": 60 }, { std: "REV_OPS", ...at(src.costs) });
+      const e = pl("EBITDA", { "FY27-Q1": ebitda }, { std: "EBITDA", ...at(src.ebitda) });
+      const lines = [rev, pl("Cost of materials consumed", { "FY27-Q1": 30.5 }, { std: "COGS", ...at(src.costs) }), pl("Employee benefit expense", { "FY27-Q1": 10 }, { std: "EMPLOYEE", ...at(src.costs) }), pl("Other expenses", { "FY27-Q1": 5 }, { std: "OTHER_EXP", ...at(src.other ?? src.costs) }), ...extra, e];
+      return buildFlow(STANDARD_MAP, makeResolver(lines, null, { revenue: rev, ebitda: e }), "FY27-Q1");
+    };
+
+    it("costs and EBITDA from different kinds of source: says so, and still gives the miss", () => {
+      const f = flow({ costs: "STATEMENT", ebitda: "MIS" });
+      expect(f?.tie.status).toBe("issue");
+      expect(f?.issues).toEqual(["Costs from the financial statements, EBITDA from the MIS: different bases. The flow misses EBITDA by ₹5.00 Cr"]);
+    });
+
+    it("costs from more than one kind of source are named together", () => {
+      const f = flow({ costs: "MIS", ebitda: "RESULT", other: "STATEMENT" });
+      expect(f?.issues).toEqual(["Costs from the MIS and the financial statements, EBITDA from a result note: different bases. The flow misses EBITDA by ₹5.00 Cr"]);
+      const one = flow({ costs: "MIS", ebitda: "RESULT" });
+      expect(one?.issues).toEqual(["Costs from the MIS, EBITDA from a result note: different bases. The flow misses EBITDA by ₹5.00 Cr"]);
+    });
+
+    it("a single line the flow doesn't use, the size of the miss, is named", () => {
+      const f = flow({ costs: "STATEMENT", ebitda: "STATEMENT" }, [pl("Freight and handling", { "FY27-Q1": 5 }, { sources: { "FY27-Q1": "STATEMENT" } })]);
+      expect(f?.issues).toEqual(['The flow misses EBITDA by ₹5.00 Cr, the size of "Freight and handling", which the flow doesn\'t use']);
+    });
+
+    it("both at once; and nothing extra when the sources agree and no line fits, or EBITDA was worked out", () => {
+      const both = flow({ costs: "STATEMENT", ebitda: "MIS" }, [pl("Freight and handling", { "FY27-Q1": 5 })]);
+      expect(both?.issues).toEqual(['Costs from the financial statements, EBITDA from the MIS: different bases. The flow misses EBITDA by ₹5.00 Cr, the size of "Freight and handling", which the flow doesn\'t use']);
+      // two lines of that size: no guess
+      const two = flow({ costs: "MIS", ebitda: "MIS" }, [pl("Freight", { "FY27-Q1": 5 }), pl("Royalty", { "FY27-Q1": 5 })]);
+      expect(two?.issues).toEqual(["The flow misses EBITDA by ₹5.00 Cr"]);
+      // a below-EBITDA line or a total is never the line left out
+      const below = flow({ costs: "MIS", ebitda: "MIS" }, [pl("Finance cost", { "FY27-Q1": 5 }, { std: "FIN_COST" }), pl("Total other costs", { "FY27-Q1": 5 })]);
+      expect(below?.issues).toEqual(["The flow misses EBITDA by ₹5.00 Cr"]);
+      const derived = flow({ costs: "STATEMENT", ebitda: "DERIVED" });
+      expect(derived?.issues).toEqual(["The flow misses EBITDA by ₹5.00 Cr"]);
+    });
+  });
+
   it("resolves P&L rows the team set before lines, sums included", () => {
     const a = pl("Product A", { "FY27-Q1": 30 });
     const b = pl("Product B", { "FY27-Q1": 20 });

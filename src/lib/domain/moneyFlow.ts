@@ -15,6 +15,9 @@ export type Getter = (period: string) => number | null;
  * Finds a name among the company's P&L rows (the team's layout) and then its lines: money lines first, those in a
  * P&L section first. "line:Label" skips the rows; "Parent › Label" is the row under that parent, else the line in that
  * section. "std:CODE" is the line with that standard code; "headline:revenue" / "headline:ebitda" the page's own.
+ * "ind:PURCHASES" / "ind:STOCK_CHANGE" are the Ind AS rows "Purchases of stock-in-trade" and "Changes in inventories of
+ * finished goods, work-in-progress and stock-in-trade", found by name among the P&L's money lines that carry no
+ * standard code of their own (a line read as std COGS is that line, never these).
  * Null when nothing has that name.
  */
 /** The three month keys of a quarter key ("FY26-Q2" → 2025-07, 2025-08, 2025-09). */
@@ -50,7 +53,21 @@ export function monthsOverResults(lines: readonly StatementLine[]): { lines: Sta
 }
 
 /** Finds a name (see makeResolver); monthsFor: the quarters read from the MIS months instead of a result note. */
-export type Resolver = ((name: string) => Getter | null) & { monthsFor?: ReadonlySet<string> };
+export type Resolver = ((name: string) => Getter | null) & {
+  monthsFor?: ReadonlySet<string>;
+  /** "std:" / "ind:" / "line:" names: the source (MIS, RESULT, STATEMENT…) of the period's own saved figure; null when it is worked out or absent */
+  ownSource?: (name: string, period: string) => string | null;
+  /** The lines behind any name (a P&L row the team set: every line it adds up), for the data issue's wording */
+  linesFor?: (name: string) => StatementLine[];
+  /** Every line the resolver reads */
+  all?: readonly StatementLine[];
+};
+
+/** The Ind AS expense rows the standard map nets into Materials, by their normalised name (normName). */
+const IND_ROWS: Record<string, (n: string) => boolean> = {
+  PURCHASES: (n) => n.startsWith("purchase") && /stockintrade|tradedgoods|tradinggoods/.test(n),
+  STOCK_CHANGE: (n) => /^changes?ininventor/.test(n),
+};
 
 export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | null, headline?: Headline | null, opts?: { monthsOverResults?: boolean }): Resolver {
   const swapped = opts?.monthsOverResults ? monthsOverResults(source) : null;
@@ -78,8 +95,13 @@ export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | n
   // Lines sharing a label (an older MIS's section and the current one's): the first, in rank, with a figure.
   const ofLines = (ls: StatementLine[]): Getter | null => (ls.length ? (p) => ls.reduce<number | null>((v, l) => v ?? figure(l, p)?.value ?? null, null) : null);
   const ofRow = (r: PnlSpecRow | undefined): Getter | null => (r ? (p) => specValue(r.id, p, byRow, byLine)?.value ?? null : null);
+  const indLines = (code: string) => {
+    const is = IND_ROWS[code];
+    return is ? sorted.filter((l) => !l.std && l.kind === "FLOW" && l.unit === "INR_CR" && normName(l.section) === "pandl" && is(normName(l.label))) : [];
+  };
   const resolve: Resolver = (name) => {
     if (name.startsWith("std:")) return ofLine(lines.find((l) => l.std === name.slice(4) && l.kind !== "RATIO"));
+    if (name.startsWith("ind:")) return ofLines(indLines(name.slice(4)));
     if (name === "headline:revenue") return ofLine(headline?.revenue && (swap.get(headline.revenue.id) ?? headline.revenue));
     if (name === "headline:ebitda") return ofLine(headline?.ebitda && (swap.get(headline.ebitda.id) ?? headline.ebitda));
     if (name.startsWith("line:")) {
@@ -96,6 +118,41 @@ export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | n
     return ofRow(money.find((r) => normName(r.label) === k)) ?? ofLines(sorted.filter((l) => normName(l.label) === k));
   };
   if (swapped) resolve.monthsFor = swapped.quarters;
+  const linesOf = (name: string): StatementLine[] => {
+    if (name.startsWith("std:")) return lines.filter((l) => l.std === name.slice(4) && l.kind !== "RATIO").slice(0, 1);
+    if (name.startsWith("ind:")) return indLines(name.slice(4));
+    if (name.startsWith("line:")) return sorted.filter((l) => normName(l.label) === normName(name.slice(5)));
+    return [];
+  };
+  const rowLines = (r: PnlSpecRow | undefined, seen: Set<string>): StatementLine[] => {
+    if (!r || seen.has(r.id)) return [];
+    seen.add(r.id);
+    const own = r.line ? byLine.get(r.line) : undefined;
+    return [...(own ? [own] : []), ...(r.sum ?? []).flatMap((x) => rowLines(byRow.get(x.id), seen))];
+  };
+  resolve.linesFor = (name) => {
+    if (name === "headline:revenue" || name === "headline:ebitda") {
+      const h = name === "headline:revenue" ? headline?.revenue : headline?.ebitda;
+      return h ? [swap.get(h.id) ?? h] : [];
+    }
+    if (name.startsWith("std:") || name.startsWith("ind:") || name.startsWith("line:")) return linesOf(name);
+    const q = name.split(" › ");
+    if (q.length === 2) {
+      const a = normName(q[0] ?? "");
+      const k = normName(q[1] ?? "");
+      const row = money.find((r) => normName(r.label) === k && under(r, a));
+      return row ? rowLines(row, new Set()) : sorted.filter((l) => normName(l.section) === a && normName(l.label) === k);
+    }
+    const k = normName(name);
+    const row = money.find((r) => normName(r.label) === k);
+    return row ? rowLines(row, new Set()) : sorted.filter((l) => normName(l.label) === k);
+  };
+  resolve.all = lines;
+  resolve.ownSource = (name, period) => {
+    const l = linesOf(name).find((x) => figure(x, period) !== null);
+    if (!l || figure(l, period)?.how) return null;
+    return l.sources?.[period] ?? "SAVED";
+  };
   return resolve;
 }
 
@@ -164,8 +221,65 @@ export const tieTolerance = (revenue: number) => Math.max(0.06, Math.abs(revenue
 export const workedTolerance = (revenue: number) => Math.max(0.5, Math.abs(revenue) * 0.01);
 const SPECK = 0.004;
 /** A part's name and its fallbacks' names. */
-const namesOf = (x: FlowPartMap): string[] => [x.name, ...(x.orElse ? namesOf(x.orElse) : [])];
+const namesOf = (x: FlowPartMap): string[] => [x.name, ...(x.netOf ?? []).flatMap((n) => (n.name ? [n.name] : [])), ...(x.orElse ? namesOf(x.orElse) : [])];
 const quartersOf = (fy: string) => [1, 2, 3, 4].map((q) => `${fy}-Q${q}`);
+
+/** What a figure's source is called in a data issue */
+const SOURCE_WORDS: Record<string, string> = { STATEMENT: "the financial statements", MIS: "the MIS", RESULT: "a result note", MANUAL: "figures typed in", IMPORT: "an import" };
+/** Lines that are never "left out" of a flow: totals, profits and what sits below EBITDA */
+const NOT_LEFT_OUT = new Set(["REV_OPS", "TOTAL_INC", "OTHER_INC", "GROSS_PROFIT", "EBITDA", "EBIT", "PBT", "PAT", "TOTAL_EXP", "DEP", "FIN_COST", "TAX", "EXCEPTIONAL"]);
+const TOTAL_LIKE = /^total|profit|ebitda|ebit$|margin|beforetax|tax$|depreciation|amorti|financecost|interest|otherincome|revenue|^income|sales$/;
+
+/** Every name a map part reads, fallbacks included */
+const partNames = (x: FlowPartMap): string[] => [
+  ...(x.lines ?? []),
+  ...(x.onlyWithout ?? []),
+  ...(x.restOf === undefined ? [] : Array.isArray(x.restOf) ? x.restOf : [x.restOf]),
+  ...(x.diff ?? []),
+  ...(x.netOf ?? []).map((n) => n.line),
+  ...(x.orElse ? partNames(x.orElse) : []),
+];
+
+/**
+ * Why a flow misses its EBITDA line, where the lines say (a data issue's wording): the costs and EBITDA from different
+ * kinds of source ("Costs from the financial statements, EBITDA from the MIS: different bases. "), and a single line the
+ * flow doesn't use whose figure is the miss. Worked-out figures (DERIVED, or a quarter from a half year) say nothing.
+ */
+function missWhy(map: FlowMap, get: Resolver, periods: string[], miss: number, tol: number): { prefix: string; line: string | null } {
+  const linesFor = get.linesFor;
+  if (!linesFor) return { prefix: "", line: null };
+  const kinds = (names: string[]) => {
+    const ks = new Set<string>();
+    for (const l of new Set(names.flatMap(linesFor)))
+      for (const p of periods) {
+        const f = figure(l, p);
+        if (f && !f.how && l.sources?.[p] && l.sources[p] !== "DERIVED") ks.add(l.sources[p]);
+      }
+    return ks;
+  };
+  const costNames = map.steps.flatMap((s) => s.parts.flatMap(partNames));
+  const costs = kinds(costNames);
+  const ebitda = kinds([map.ebitda]);
+  const word = (k: string) => SOURCE_WORDS[k] ?? null;
+  const cw = [...costs].map(word);
+  const ew = [...ebitda].map(word);
+  const mismatch = costs.size > 0 && ebitda.size === 1 && !(costs.size === 1 && [...costs][0] === [...ebitda][0]) && cw.every(Boolean) && ew.every(Boolean);
+  const prefix = mismatch ? `Costs from ${cw.join(" and ")}, ${map.ebitdaLabel} from ${ew[0]}: different bases. ` : "";
+  // A single P&L money line the flow doesn't read whose figure is the miss.
+  const used = new Set([...map.revenue, map.ebitda, ...(map.below ?? []), ...map.splits.flatMap((x) => x.parts.flatMap((y) => y.lines)), ...costNames].flatMap(linesFor).map((l) => l.id));
+  const entity = linesFor(map.ebitda)[0]?.entity ?? "";
+  const hits = new Map<string, string>(); // normalised name → label shown
+  for (const l of get.all ?? []) {
+    if (used.has(l.id) || l.entity !== entity || l.kind !== "FLOW" || l.unit !== "INR_CR" || normName(l.section) !== "pandl") continue;
+    if ((l.std && NOT_LEFT_OUT.has(l.std)) || TOTAL_LIKE.test(normName(l.label))) continue;
+    const vs = periods.map((p) => figure(l, p)?.value ?? null);
+    if (vs.some((v) => v === null)) continue;
+    const v = vs.reduce<number>((a, x) => a + (x ?? 0), 0);
+    if (Math.abs(v) > SPECK && Math.abs(v - miss) <= tol && !hits.has(normName(l.label))) hits.set(normName(l.label), l.label);
+  }
+  const line = hits.size === 1 ? ([...hits.values()][0] ?? null) : null;
+  return { prefix, line };
+}
 
 /** The flow for one period, or null when the period has no revenue. */
 export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | null {
@@ -192,6 +306,13 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
       return null;
     }
     const v = at(g);
+    if (v !== null) seen.push(v);
+    return v;
+  };
+  /** A line used only where the company has it (a part's netOf): not having it is no issue. */
+  const optional = (name: string): number | null => {
+    const g = get(name);
+    const v = g ? at(g) : null;
     if (v !== null) seen.push(v);
     return v;
   };
@@ -252,7 +373,24 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
       if (present.length < xs.length && p.orElse) return fallback();
       if (!present.length) return null;
       if (present.length < xs.length) issues.push(`${p.name}: part of it has no figure`);
-      return { name: p.name, value: present.reduce((a, x) => a + x, 0), worked: false };
+      let value = present.reduce((a, x) => a + x, 0);
+      let shown = p.name;
+      // A netted line counts only where it has its own saved figure from the same kind of source as the part's own line
+      // (a result note's COGS is often already net of the stock change; a quarter worked out from a half year isn't).
+      const base = p.lines?.[0];
+      const sameBasis = (line: string) =>
+        !!base && (fromQuarters ? quartersOf(period) : [period]).every((q) => {
+          const a = get.ownSource?.(line, q) ?? null;
+          return a !== null && a === (get.ownSource?.(base, q) ?? null);
+        });
+      for (const n of p.netOf ?? []) {
+        if (!sameBasis(n.line)) continue;
+        const v = optional(n.line);
+        if (v === null) continue;
+        value += v;
+        if (n.name && Math.abs(v) > SPECK) shown = n.name;
+      }
+      return { name: shown, value, worked: false };
     };
     const late: [FlowPartMap, number][] = [];
     s.parts.forEach((p, idx) => {
@@ -310,10 +448,12 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
   // flow still draws, the gap named, but it is a data issue, never hidden behind the tick.
   const status: TieStatus = reported === null ? (unchecked ? "unchecked" : "issue") : Math.abs(miss) <= tol ? "ok" : worked && Math.abs(miss) <= workedTolerance(revenue) ? "worked" : "issue";
   const why = rounded ? "; source figures rounded to whole crores" : "";
-  if (reported !== null && status === "issue")
-    issues.push((worked
+  if (reported !== null && status === "issue") {
+    const told = missWhy(map, get, fromQuarters ? quartersOf(period) : [period], miss, tol);
+    issues.push(told.prefix + (worked
       ? `The lines miss ${map.ebitdaLabel} by ${signedCr(miss)}, carried as "${gap?.name ?? ""}". That is more than the ${signedCr(workedTolerance(revenue))} a worked-out line may close (the larger of ₹0.50 Cr or 1% of revenue), so it stays a data issue`
-      : `The flow misses ${map.ebitdaLabel} by ${signedCr(miss)}`) + why);
+      : `The flow misses ${map.ebitdaLabel} by ${signedCr(miss)}${told.line ? `, the size of "${told.line}", which the flow doesn't use` : ""}`) + why);
+  }
   return { period, basis, revenue, split, steps: kept, ebitda: run, tie: { status, reported, miss, tolerance: tol, worked, workedName: gap?.name ?? null, rounded, byDesign: reported === null && !!map.noEbitdaLine, note: status === "unchecked" ? ["Not checked: no reported EBITDA for this period", map.noEbitdaLine].filter(Boolean).join(". ") : null }, issues, notes };
 }
 

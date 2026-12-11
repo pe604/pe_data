@@ -7,6 +7,7 @@ import { lineKey, periodMonths, type LineUnit } from "./misHistory";
 import { countScale, lineCountScale } from "./lineLinks";
 import { growthPct, NM_MARGIN_PCT, NM_MIN_REVENUE } from "./numbersRules";
 import type { Headline } from "./headline";
+import { basisOf, type BasisSetting } from "./basis";
 import { buildRatios, endMonth, figure, grainOf, partsTree, periodBefore, YEAR_BACK, type Grain, type StatementLine, type TableRow } from "./statements";
 
 /** How a metric is worked out: a line as is, or one line over another. */
@@ -402,6 +403,8 @@ export function keyFigures(
   grain: Grain,
   extra: Metric[] = [],
   headline: { revenue?: StatementLine; ebitda?: StatementLine } = {},
+  /** The columns' accounting basis: no growth across a basis break (SPEC §15.20, 2026-12-12) */
+  basis: BasisSetting | null = null,
 ): KeyFigure[] {
   const heads = [headline.revenue, headline.ebitda].filter((l): l is StatementLine => !!l);
   lines = [...heads, ...lines];
@@ -447,12 +450,20 @@ export function keyFigures(
       value: v,
       period: common,
       last: v === null ? { value: lv, period: lp } : null,
-      yoy: v === null ? null : change(v, at(periodBefore(common, YEAR_BACK[grain])), unit),
-      prev: v === null || grain === "Y" ? null : change(v, at(periodBefore(common, 1)), unit),
+      yoy: v === null ? null : sameBasis(basis, common, periodBefore(common, YEAR_BACK[grain])) ? change(v, at(periodBefore(common, YEAR_BACK[grain])), unit) : NM_CHANGE,
+      prev: v === null || grain === "Y" ? null : sameBasis(basis, common, periodBefore(common, 1)) ? change(v, at(periodBefore(common, 1)), unit) : NM_CHANGE,
       trend: dropSpikes(periods.map((q) => at(q))),
     });
   }
   return out;
+}
+
+/** A change across a basis break means nothing (IGAAP standalone against Ind AS consolidated): shown as n.m. */
+const NM_CHANGE = { text: "n.m.", up: false, nm: true } as const;
+/** Whether two periods' columns are on one accounting basis (no setting: one basis). */
+export function sameBasis(basis: BasisSetting | null, a: string | null, b: string | null): boolean {
+  if (!basis || !a || !b) return true;
+  return basisOf(basis, a) === basisOf(basis, b);
 }
 
 /** Change from b to a: percentage points for percentages, else %; null when it means nothing (from 0 or a sign flip). */
@@ -510,7 +521,7 @@ const hasLine = (s: ChartSeries) => s.values.filter((v) => v !== null && v !== 0
  * EBITDA and PAT with their margins; revenue mix; costs as % of revenue; cash and borrowings; working-capital days;
  * returns; then one small chart per business KPI from the plan. A chart with nothing but zeros or blanks is left out.
  */
-export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric[] = [], headline: Headline = {}): ChartDef[] {
+export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric[] = [], headline: Headline = {}, basis: BasisSetting | null = null): ChartDef[] {
   const stdLine = (code: string) => lines.find((l) => l.std === code && l.kind !== "RATIO");
   // The one revenue and the one EBITDA of the page (SPEC §15.20): the tile's, the chip's, the P&L's.
   const std = (code: string) => (code === "REV_OPS" ? (headline.revenue ?? stdLine(code)) : code === "EBITDA" ? (headline.ebitda ?? stdLine(code)) : stdLine(code));
@@ -540,7 +551,7 @@ export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric
         const l = std("REV_OPS");
         const prev = b && l ? (figure(l, b)?.value ?? null) : null;
         const v = rev.values[i] ?? null;
-        const gr = v !== null && v >= 0 ? growthPct(v, prev) : null;
+        const gr = v !== null && v >= 0 && sameBasis(basis, p, b) ? growthPct(v, prev) : null;
         return gr === "nm" ? null : gr;
       }),
     };

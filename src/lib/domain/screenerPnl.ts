@@ -1,0 +1,654 @@
+// The P&L in Screener's layout for every company (SPEC §15.20, 2026-12-12): Sales +, Expenses + (cost of materials,
+// employee cost, other expenses), Operating profit (the one EBITDA), OPM %, Other income +, Interest, Depreciation,
+// Profit before tax, Tax %, Net profit +, OCI, Total comprehensive income. Each standard row is filled per period from
+// whichever line that period's files carry (a company's statements and its MIS name the same thing differently): the
+// company's recipe first (src/lib/domain/plRecipes.ts), then its P&L layout's row of that name, then the standard line.
+// The MIS detail (segments, contribution levels, direct and indirect splits) opens under the row's +; nothing is dropped.
+// A figure worked out here (a sum of parts, tax = PBT − PAT, TCI = PAT + OCI, EBITDA from PBT) carries the "d" marker
+// and names its inputs; a blank cell says why. Pure: no React, no Prisma.
+
+import { lineKey } from "./misHistory";
+import { marginPct } from "./numbersRules";
+import { specGap, specRows, specTableRows, specValue, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
+import { buildTable, figure, type Cell, type LayoutItem, type StatementLine, type TableRow } from "./statements";
+import type { LinkItem } from "./lineLinks";
+
+/** The standard rows with an amount (OPM % and Tax % are worked out from them). */
+export const PL_KEYS = ["sales", "exp", "cogs", "emp", "oexp", "op", "opinc", "oi", "int", "dep", "pbt", "tax", "pat", "oci", "tci"] as const;
+export type PlKey = (typeof PL_KEYS)[number];
+
+export const PL_LABELS: Record<PlKey | "opm" | "taxpct", string> = {
+  sales: "Sales",
+  exp: "Expenses",
+  cogs: "Cost of materials",
+  emp: "Employee cost",
+  oexp: "Other expenses",
+  op: "Operating profit",
+  opinc: "Other operating income (in EBITDA, not in Sales)",
+  opm: "OPM %",
+  oi: "Other income",
+  int: "Interest",
+  dep: "Depreciation",
+  pbt: "Profit before tax",
+  taxpct: "Tax %",
+  tax: "Tax",
+  pat: "Net profit",
+  oci: "Other comprehensive income",
+  tci: "Total comprehensive income",
+};
+
+/**
+ * Where a standard row's figure comes from: a line by its standard code or by its label (a pattern on the main entity's
+ * money lines), a row of the company's P&L layout, or a sum of these (every part needed). `sign` subtracts it.
+ */
+export type PlSource = ({ std: string } | { label: string } | { spec: string } | { all: PlSource[] }) & {
+  sign?: 1 | -1;
+  /** In a sum: a part the period has no figure for counts as nothing (a statement's change in inventories) */
+  opt?: boolean;
+  /** In a sum: read for the arithmetic, not a line of the row (revenue in revenue − gross profit), so it feeds nothing (G1) */
+  ref?: boolean;
+};
+
+/** A company's mapping (kept in code, by company id): sources tried before the layout's rows and the standard lines. */
+export interface PlRecipe {
+  /** opinc: income the company's EBITDA counts and its revenue line does not (shown under Operating profit) */
+  rows?: Partial<Record<Exclude<PlKey, "sales" | "op" | "exp">, PlSource[]>>;
+  /** A cost part the company's figures have no line for in any period counts as nil in Expenses; listed parts too */
+  nil?: ("cogs" | "emp" | "oexp")[];
+  /**
+   * Rows read only from the recipe and the layout, never the standard lines: a group whose standard lines are one
+   * entity's (a group row before the second entity's figures stays blank, not one entity's figure)
+   */
+  exclusive?: boolean;
+  /** Layout rows (by id) to show under a standard row's +, beyond those it reads */
+  under?: Partial<Record<PlKey, string[]>>;
+}
+
+/** Per standard row and period: whether a line feeding it has a figure (G1, scripts/pl-gates.mjs). */
+export type PlFeeds = Record<string, boolean[]>;
+
+export interface ScreenerPnl {
+  rows: TableRow[];
+  feeds: PlFeeds;
+}
+
+// A layout row is read for a standard row when its name says so (the MIS calls interest "Finance cost", PBT "EBT").
+const SPEC_NAMES: Partial<Record<PlKey, RegExp>> = {
+  cogs: /^(cogs|cost of goods sold|cost of (raw )?materials?( consumed)?|material costs?|cost of sales)$/,
+  emp: /^(employee (benefits? )?(cost|costs|expenses?)|personnel costs?|staff costs?)$/,
+  oexp: /^other (operating )?expenses?$/,
+  oi: /^(other income|non operating income)$/,
+  int: /^(finance costs?|interest( costs?| expenses?)?|interest net)$/,
+  dep: /^(depreciation( and amorti[sz]ation)?( expenses?)?|d ?and ?a)$/,
+  pbt: /^(pbt|ebt|profit before tax(es)?|profit loss before tax)$/,
+  tax: /^(tax|taxes|tax expenses?|income tax( expenses?)?|total tax( expenses?)?)$/,
+  pat: /^(pat|profit after tax|profit for the (year|period)|net profit after tax)$/,
+  oci: /^(oci|other comprehensive income)( net of tax)?$/,
+  tci: /^(tci|total comprehensive income)$/,
+};
+// A statement's other material lines: purchases of traded goods, the change in inventories (however worded), direct
+// project costs. Each is added where the period has it.
+const PURCHASES = "^(purchases? of (stock in trade|traded goods|trading goods)|purchs?ae? of stock in trade)";
+// (Labels are matched tidied by lineKey: lower case, punctuation gone, "(Increase)/ decrease in" → "increase decrease in".)
+const INVENTORY = "^((increase|decrease) (or )?)?((increase|decrease) )?in inventor|^changes? in (the )?(inventor|finished goods|stock in trade|work in progress)";
+const DIRECT = "^direct project costs?";
+const MATERIAL_EXTRAS: PlSource[] = [{ label: PURCHASES, opt: true }, { label: INVENTORY, opt: true }, { label: DIRECT, opt: true }];
+const STD_CODE: Partial<Record<PlKey, string>> = { cogs: "COGS", emp: "EMPLOYEE", oexp: "OTHER_EXP", oi: "OTHER_INC", int: "FIN_COST", dep: "DEP", pbt: "PBT", tax: "TAX", pat: "PAT" };
+const DEFAULTS: Record<Exclude<PlKey, "sales" | "op" | "exp">, PlSource[]> = {
+  opinc: [],
+  cogs: [
+    { all: [{ std: "COGS" }, ...MATERIAL_EXTRAS] },
+    { std: "COGS" },
+    { all: MATERIAL_EXTRAS },
+    // Revenue less gross profit, where the files give gross profit and not the cost (an MIS)
+    { all: [{ std: "REV_OPS", ref: true }, { std: "GROSS_PROFIT", sign: -1 }] },
+  ],
+  // An MIS that splits costs into direct and indirect (2026-12-12: "Direct employee expenses" + "Indirect employee
+  // expenses" is the employee cost, "Direct expenses" + "Indirect expenses" the other expenses).
+  emp: [{ std: "EMPLOYEE" }, { all: [{ label: "^direct employee( benefits?)? (cost|costs|expenses?)$" }, { label: "^indirect employee( benefits?)? (cost|costs|expenses?)$" }] }],
+  oexp: [
+    { std: "OTHER_EXP" },
+    { label: "^(sales|selling)? ?(general )?(and )?administrat\\w* (and )?(other )?expenses$" },
+    { all: [{ label: "^direct expenses$" }, { label: "^indirect expenses$" }] },
+    // A results note whose one "other expenses" line holds the employee cost too (taken only where it ties)
+    { all: [{ std: "OTHER_EXP" }, { std: "EMPLOYEE", sign: -1, ref: true }] },
+  ],
+  oi: [{ all: [{ std: "OTHER_INC" }, { std: "EXCEPTIONAL", sign: -1, opt: true }] }, { std: "OTHER_INC" }],
+  int: [{ std: "FIN_COST" }],
+  dep: [{ all: [{ std: "DEP" }, { label: "^amorti[sz]ation( expenses?)?$", opt: true }] }, { std: "DEP" }],
+  pbt: [{ std: "PBT" }],
+  tax: [{ std: "TAX" }],
+  pat: [{ std: "PAT" }],
+  oci: [{ label: "^(oci|other comprehensive income)" }],
+  tci: [{ label: "^(tci|total comprehensive income)" }],
+};
+
+interface Got {
+  value: number;
+  /** The lines it was read from */
+  inputs: string[];
+  /** Worked out here, or a derived figure as stored */
+  derived: boolean;
+  how: string | null;
+  /** The kind of file the figure came from (STATEMENT, MIS, RESULT, DERIVED), "" unknown, "MIXED" for a sum of kinds */
+  src?: string;
+}
+
+export interface ScreenerInput {
+  /** The entity's lines (one entity) */
+  lines: readonly StatementLine[];
+  /** The company's P&L layout (group view only), else null */
+  spec: PnlSpec | null;
+  /** The page's one revenue and EBITDA (headlineLines) */
+  headline: { revenue?: StatementLine; ebitda?: StatementLine };
+  periods: readonly string[];
+  issues: ReadonlySet<string>;
+  ttm?: boolean;
+  recipe?: PlRecipe | null;
+  /** "<lineId>|<period>" → the stored derived figure's tooltip */
+  derivedTips?: Readonly<Record<string, string>>;
+  /** Standard P&L inputs where there is no layout (the plan's segments and layout, the business map) */
+  segments?: readonly string[];
+  layout?: readonly LayoutItem[];
+  links?: readonly LinkItem[];
+}
+
+/** A proof holds within this (two figures rounded to the paisa crore) */
+const TIE = 0.02;
+const money = (l: StatementLine) => l.unit === "INR_CR" && l.kind !== "RATIO";
+
+export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
+  const { lines, spec, headline, periods, issues } = inp;
+  const recipe = inp.recipe ?? null;
+  const byLine = new Map(lines.map((l) => [l.id, l]));
+  const byRow = new Map(spec ? specRows(spec.rows).map((r) => [r.id, r] as const) : []);
+  const stdLine = (code: string) => lines.find((l) => l.std === code && money(l));
+  const labelLine = (re: string) => {
+    const rx = new RegExp(re, "i");
+    return lines.find((l) => money(l) && !l.std && rx.test(lineKey(l.label)));
+  };
+  // The lines under a layout row (its own, or its parts'), for the inputs a tooltip names and for G1.
+  const specLines = (id: string, seen = new Set<string>()): string[] => {
+    const r = byRow.get(id);
+    if (!r || seen.has(id)) return [];
+    seen.add(id);
+    return [...(r.line ? [r.line] : []), ...(r.sum ?? []).flatMap((x) => specLines(x.id, seen)), ...(r.ratio ? [] : [])];
+  };
+  // The lines that feed a source (G1): an add-on part (opt) alone does not make the row.
+  const srcLines = (s: PlSource): string[] => {
+    if ("std" in s) return [stdLine(s.std)?.id ?? ""].filter(Boolean);
+    if ("label" in s) return [labelLine(s.label)?.id ?? ""].filter(Boolean);
+    if ("spec" in s) return specLines(s.spec);
+    const main = s.all.filter((x) => !x.opt && !x.ref);
+    return (main.length ? main : s.all).flatMap(srcLines);
+  };
+  /** What a source needs for a period and lacks, by name ("Cost of materials consumed"), or null if nothing named */
+  const missing = (s: PlSource, p: string): string[] => {
+    if ("all" in s) return s.all.filter((x) => !x.opt).flatMap((x) => missing(x, p));
+    if ("spec" in s) return get(s, p) ? [] : [byRow.get(s.spec)?.label ?? s.spec];
+    const l = "std" in s ? stdLine(s.std) : labelLine(s.label);
+    return l && !get(s, p) ? [l.label] : [];
+  };
+  const srcName = (s: PlSource): string => {
+    if ("std" in s) return stdLine(s.std)?.label ?? s.std;
+    if ("label" in s) return labelLine(s.label)?.label ?? "a line of that name";
+    if ("spec" in s) return byRow.get(s.spec)?.label ?? s.spec;
+    return s.all.map((x, i) => `${i === 0 ? ((x.sign ?? 1) < 0 ? "− " : "") : (x.sign ?? 1) < 0 ? " − " : " + "}${srcName(x)}`).join("");
+  };
+  const lineGot = (l: StatementLine | undefined, p: string): Got | null => {
+    const f = l ? figure(l, p) : null;
+    if (!l || !f) return null;
+    const tip = inp.derivedTips?.[`${l.id}|${p}`];
+    return { value: f.value, inputs: [l.id], derived: !!tip || l.sources?.[p] === "DERIVED", how: tip ?? f.how, src: l.sources?.[p] ?? "" };
+  };
+  const get = (s: PlSource, p: string): Got | null => {
+    const sign = s.sign ?? 1;
+    let g: Got | null;
+    if ("std" in s) g = lineGot(stdLine(s.std), p);
+    else if ("label" in s) g = lineGot(labelLine(s.label), p);
+    else if ("spec" in s) {
+      const v = byRow.has(s.spec) ? specValue(s.spec, p, byRow, byLine) : null;
+      const r = byRow.get(s.spec);
+      const one = r?.line && !r.sum ? lineGot(byLine.get(r.line), p) : null;
+      g = v ? (one ?? { value: v.value, inputs: specLines(s.spec), derived: !r?.line, how: v.how }) : null;
+    } else {
+      const got = s.all.map((x) => [x, get(x, p)] as const);
+      if (got.some(([x, v]) => !v && !x.opt)) return null;
+      // An add-on joins only from the kind of file the main parts came from (never an MIS's COGS with a statement's
+      // change in inventories).
+      const mainSrc = new Set(got.filter(([x, v]) => v && !x.opt).map(([, v]) => (v as Got).src).filter(Boolean));
+      const used = got.filter(([x, v]) => v && (!x.opt || !mainSrc.size || mainSrc.has(v.src ?? ""))) as (readonly [PlSource, Got])[];
+      if (!used.length) return null;
+      const one = used.length === 1 ? used[0] : undefined;
+      g = one && (one[0].sign ?? 1) > 0
+        ? one[1]
+        : { value: used.reduce((a, [, v]) => a + v.value, 0), inputs: used.flatMap(([, v]) => v.inputs), derived: true, how: `Derived: ${srcName({ all: used.map(([x]) => x) })}`, src: new Set(used.map(([, v]) => v.src)).size === 1 ? (used[0]?.[1].src ?? "") : "MIXED" };
+    }
+    return g && sign < 0 ? { ...g, value: -g.value } : g;
+  };
+
+  // The layout rows each standard row reads by name (top-level rows only, outside revenue).
+  const revSpecId = headline.revenue?.id.startsWith("spec:") ? headline.revenue.id.slice(5) : null;
+  const ebitdaSpecId = headline.ebitda?.id.startsWith("spec:") ? headline.ebitda.id.slice(5) : null;
+  const specAuto = (k: PlKey): PlSource[] => {
+    const re = SPEC_NAMES[k];
+    if (!spec || !re) return [];
+    const r = spec.rows.find((x) => !x.ratio && x.id !== revSpecId && x.id !== ebitdaSpecId && re.test(lineKey(x.label)));
+    // A row that is just the standard line is read by the standard rule (cost of materials with the change in
+    // inventories), not on its own.
+    if (r?.line && !r.sum && byLine.get(r.line)?.std === STD_CODE[k]) return [];
+    return r ? [{ spec: r.id }] : [];
+  };
+  // A layout's own cost blocks between revenue and EBITDA (not its subtotals, not the rows read as materials or
+  // employee cost) are the other expenses, less an employee or materials line that sits inside them.
+  const SUBTOTAL = /(gross (profit|margin)|contribution|\bcm ?\d?\b|ebitda|\bebit\b|operating profit|margin)/;
+  const under = (r: PnlSpecRow | undefined): string[] => (r ? [...(r.line ? [r.line] : []), ...specRows(r.children ?? []).flatMap((x) => (x.line ? [x.line] : []))] : []);
+  const specCost = (): PlSource[] => {
+    if (!spec || !revSpecId || !ebitdaSpecId) return [];
+    const i0 = spec.rows.findIndex((r) => r.id === revSpecId), i1 = spec.rows.findIndex((r) => r.id === ebitdaSpecId);
+    if (i0 < 0 || i1 <= i0 + 1) return [];
+    // Not a cost block: income, the totals (total expenses holds interest and depreciation), what is read elsewhere.
+    const taken = ["COGS", "GROSS_PROFIT", "EMPLOYEE", "REV_OPS", "OTHER_INC", "TOTAL_INC", "TOTAL_EXP", "EXCEPTIONAL", "FIN_COST", "DEP"];
+    const rows = spec.rows.slice(i0 + 1, i1).filter((r) => {
+      const key = lineKey(r.label);
+      return !r.ratio && !SUBTOTAL.test(key) && !/\bincome\b|^total (income|expenses)$/.test(key) && !SPEC_NAMES.cogs?.test(key) && !SPEC_NAMES.emp?.test(key) && !(r.line && taken.includes(byLine.get(r.line)?.std ?? ""));
+    });
+    if (!rows.length) return [];
+    const inside = (code: string): PlSource[] => {
+      const l = stdLine(code);
+      return l && rows.some((r) => under(byRow.get(r.id)).includes(l.id)) ? [{ std: code, sign: -1, ref: true }] : [];
+    };
+    return [{ all: [...rows.map((r) => ({ spec: r.id })), ...inside("EMPLOYEE"), ...inside("COGS")] }];
+  };
+  const sourcesOf = (k: Exclude<PlKey, "sales" | "op" | "exp">): PlSource[] => [...(recipe?.rows?.[k] ?? []), ...specAuto(k), ...(recipe?.exclusive ? [] : DEFAULTS[k]), ...(k === "oexp" ? specCost() : [])];
+
+  // alts: per period, each source's figure in order (the first is shown unless another ties the proofs, see below)
+  type Filled = { cells: (Got | null)[]; feeds: boolean[]; reasons: (string | null)[]; claim: string | null; alts?: Got[][] };
+  const fill = (srcs: PlSource[]): Filled => {
+    const cells: (Got | null)[] = [];
+    const feeds: boolean[] = [];
+    const reasons: (string | null)[] = [];
+    const alts: Got[][] = [];
+    for (const p of periods) {
+      const all = srcs.map((s) => get(s, p)).filter((g): g is Got => g !== null);
+      // The same figure twice (a sum of one part) is one choice.
+      alts.push(all.filter((g, i) => all.findIndex((h) => Math.abs(h.value - g.value) < 1e-9) === i));
+      const got = all[0] ?? null;
+      cells.push(got);
+      const fed = srcs.some((s) => srcLines(s).some((id) => { const l = byLine.get(id); return !!l && figure(l, p) !== null; }));
+      feeds.push(fed);
+      let why: string | null = null;
+      if (!got) {
+        const gap = srcs.map((s) => ("spec" in s && byRow.has(s.spec) ? specGap(s.spec, p, byRow, byLine) : null)).find((x) => x);
+        const lacks = srcs.map((s) => missing(s, p)).find((m) => m.length);
+        why = gap ?? (fed && lacks ? `The files for this period don't give ${lacks.join(", ")}` : fed ? "Not all parts are in the files for this period" : "No line in the files for this period");
+      }
+      reasons.push(why);
+    }
+    // The layout row whose detail opens under the standard row: the first source that is a single layout row.
+    const claim = srcs.map((s) => ("spec" in s ? s.spec : null)).find((x) => x !== null && byRow.has(x)) ?? null;
+    return { cells, feeds, reasons, claim, alts };
+  };
+  const headlineFill = (l: StatementLine | undefined, specId: string | null): Filled => {
+    const cells = periods.map((p) => lineGot(l, p));
+    const lineIds = specId ? specLines(specId) : l ? [l.id] : [];
+    const feeds = periods.map((p) => lineIds.some((id) => { const x = byLine.get(id); return !!x && figure(x, p) !== null; }) || (specId ? specRows(byRow.get(specId)?.children ?? []).some((r) => r.line && byLine.get(r.line) && figure(byLine.get(r.line) as StatementLine, p) !== null) : false));
+    const reasons = periods.map((p, i) => (cells[i] ? null : ((specId ? specGap(specId, p, byRow, byLine) : null) ?? "No line in the files for this period")));
+    return { cells, feeds, reasons, claim: specId };
+  };
+
+  const F: Partial<Record<PlKey, Filled>> = {};
+  F.sales = headlineFill(headline.revenue, revSpecId);
+  for (const k of ["cogs", "emp", "oexp", "opinc", "oi", "int", "dep", "pbt", "tax", "pat", "oci", "tci"] as const) F[k] = fill(sourcesOf(k));
+  // A period's files can name a row two ways (a statement's employee benefit expense, an MIS's direct and indirect
+  // employee cost), and a line's shown figure can come from either. For each period the rows take the first choice of
+  // lines that ties to the figures the row is checked against (the one EBITDA, PBT, net profit); where no choice ties,
+  // the first, and an "Unreconciled" row shows the gap (the company's figures are never changed).
+  const choose = (keys: readonly PlKey[], i: number, residual: (v: Partial<Record<PlKey, number>>) => number | null) => {
+    const opts = keys.map((k) => F[k]?.alts?.[i] ?? []);
+    if (opts.some((o) => !o.length)) return;
+    let n = 0;
+    const pick: number[] = keys.map(() => 0);
+    for (;;) {
+      const v: Partial<Record<PlKey, number>> = {};
+      keys.forEach((k, j) => (v[k] = (opts[j]?.[pick[j] ?? 0] as Got).value));
+      const r = residual(v);
+      if (r === null) return;
+      if (Math.abs(r) <= TIE) {
+        keys.forEach((k, j) => {
+          const f = F[k] as Filled;
+          f.cells[i] = opts[j]?.[pick[j] ?? 0] ?? null;
+        });
+        return;
+      }
+      // the next choice, the first rows' alternatives varying last (so the first choices are kept where they can be)
+      let j = keys.length - 1;
+      while (j >= 0 && (pick[j] ?? 0) + 1 >= (opts[j]?.length ?? 0)) pick[j--] = 0;
+      if (j < 0 || ++n > 400) return;
+      pick[j] = (pick[j] ?? 0) + 1;
+    }
+  };
+  const at = (k: PlKey, i: number) => F[k]?.cells[i]?.value ?? null;
+  // Operating profit is the page's one EBITDA; where it has none, PBT + interest + depreciation − other income.
+  const opH = headlineFill(headline.ebitda, ebitdaSpecId);
+  periods.forEach((_, i) => {
+    const op = opH.cells[i]?.value ?? null;
+    const pbt = at("pbt", i);
+    if (op !== null && pbt !== null) choose(["oi", "int", "dep"], i, (v) => op + (v.oi ?? 0) - (v.int ?? 0) - (v.dep ?? 0) - pbt);
+  });
+  F.op = {
+    ...opH,
+    cells: opH.cells.map((c, i) => {
+      if (c) return c;
+      const [pbt, int, dep, oi] = (["pbt", "int", "dep", "oi"] as const).map((k) => F[k]?.cells[i] ?? null);
+      if (!pbt || !int || !dep || !oi) return null;
+      return { value: pbt.value + int.value + dep.value - oi.value, inputs: [...pbt.inputs, ...int.inputs, ...dep.inputs, ...oi.inputs], derived: true, how: "Derived: Profit before tax + Interest + Depreciation − Other income" };
+    }),
+  };
+  F.op.reasons = F.op.cells.map((c, i) => (c ? null : opH.reasons[i] ?? null));
+  // Expenses = the three cost rows; a part the files never give (any period) is nil, so a services company has no COGS.
+  const nil = new Set<string>(recipe?.nil ?? []);
+  for (const k of ["cogs", "emp", "oexp"] as const) if (!F[k]?.cells.some((c) => c) && !F[k]?.feeds.some(Boolean)) nil.add(k);
+  const parts = (["cogs", "emp", "oexp"] as const).filter((k) => !nil.has(k));
+  periods.forEach((_, i) => {
+    const sales = at("sales", i), op = at("op", i);
+    const opinc = at("opinc", i) ?? 0;
+    if (sales !== null && op !== null && parts.length) choose(parts, i, (v) => sales - parts.reduce((a, k) => a + (v[k] ?? 0), 0) + opinc - op);
+    const pbt = at("pbt", i), pat = at("pat", i);
+    if (pbt !== null && pat !== null) choose(["tax"], i, (v) => pbt - (v.tax ?? 0) - pat);
+  });
+  // Where a part is missing: a statement's total expenses less interest and depreciation (its own parts).
+  const totalExp = recipe?.exclusive ? undefined : stdLine("TOTAL_EXP");
+  F.exp = {
+    cells: periods.map((p, i) => {
+      const xs = parts.map((k) => F[k]?.cells[i] ?? null);
+      if (parts.length && xs.some((x) => !x)) {
+        const t = lineGot(totalExp, p), int = F.int?.cells[i] ?? null, dep = F.dep?.cells[i] ?? null;
+        // Only where the total holds interest and depreciation: what it leaves for the missing parts is not negative
+        // (a results note's "total expenses" can be its cost lines alone).
+        const known = xs.reduce((a, x) => a + (x?.value ?? 0), 0);
+        // A results note's total of its operating costs alone, where it ties to Sales − Operating profit.
+        const sales = at("sales", i), op = at("op", i);
+        if (t && sales !== null && op !== null && Math.abs(sales - t.value - op) <= TIE) return { ...t, how: `${totalExp?.label ?? "Total expenses"} (the results note's operating costs; it ties to Sales − Operating profit)` };
+        if (t && int && dep && t.value - int.value - dep.value - known < -TIE) return null;
+        return t && int && dep ? { value: t.value - int.value - dep.value, inputs: [...t.inputs, ...int.inputs, ...dep.inputs], derived: true, how: `Derived: ${totalExp?.label ?? "Total expenses"} − Interest − Depreciation` } : null;
+      }
+      if (!parts.length) return null;
+      return { value: xs.reduce((a, x) => a + (x as Got).value, 0), inputs: xs.flatMap((x) => (x as Got).inputs), derived: true, how: `Derived: ${parts.map((k) => PL_LABELS[k]).join(" + ")}` };
+    }),
+    feeds: periods.map((_, i) => parts.some((k) => F[k]?.feeds[i])),
+    reasons: periods.map((_, i) => {
+      const miss = parts.filter((k) => !F[k]?.cells[i]);
+      return miss.length ? `Needs ${miss.map((k) => PL_LABELS[k].toLowerCase()).join(", ")} for this period` : null;
+    }),
+    claim: null,
+  };
+  F.exp.reasons = F.exp.reasons.map((r, i) => (F.exp?.cells[i] ? null : r));
+  // Tax = PBT − PAT, and TCI = PAT + OCI, where the files give none.
+  const derive = (k: "tax" | "tci", a: PlKey, b: PlKey, sign: 1 | -1, how: string) => {
+    const f = F[k] as Filled;
+    f.cells = f.cells.map((c, i) => {
+      if (c) return c;
+      const x = F[a]?.cells[i], y = F[b]?.cells[i];
+      return x && y ? { value: x.value + sign * y.value, inputs: [...x.inputs, ...y.inputs], derived: true, how: `Derived: ${how}` } : null;
+    });
+    f.reasons = f.reasons.map((r, i) => (f.cells[i] ? null : r));
+  };
+  derive("tax", "pbt", "pat", -1, "Profit before tax − Net profit");
+  derive("tci", "pat", "oci", 1, "Net profit + Other comprehensive income");
+
+  // The rows.
+  const out: TableRow[] = [];
+  const feeds: PlFeeds = {};
+  const issueAt = (g: Got | null, p: string) => !!g && g.inputs.some((id) => issues.has(`${id}|${p}`));
+  const cellOf = (g: Got | null, why: string | null, p: string): Cell => {
+    if (!g) return { value: null, how: why, issue: false };
+    return { value: g.value, how: g.how, issue: issueAt(g, p), ...(g.derived ? { derived: true } : {}) };
+  };
+  const ttmOf = (cells: (Got | null)[]): number | null => {
+    if (!inp.ttm || periods.length < 4) return null;
+    const last4 = periods.slice(-4);
+    if (!last4.every((p) => /^FY\d{2}-Q[1-4]$/.test(p))) return null;
+    const xs = cells.slice(-4);
+    return xs.every((x) => x) ? xs.reduce((a, x) => a + (x as Got).value, 0) : null;
+  };
+  const push = (id: string, label: string, f: Filled | null, o: { depth: number; parent: string | null; key?: boolean; line?: string; note?: string }) => {
+    const row: TableRow = {
+      id,
+      label,
+      unit: "INR_CR",
+      unitLabel: null,
+      kind: "FLOW",
+      depth: o.depth,
+      key: !!o.key,
+      children: [],
+      parent: o.parent,
+      group: "",
+      cells: f ? f.cells.map((g, i) => cellOf(g, f.reasons[i] ?? null, periods[i] ?? "")) : periods.map(() => ({ value: null, how: null, issue: false })),
+      ttm: f ? ttmOf(f.cells) : null,
+      ...(o.line ? { line: o.line } : {}),
+      ...(o.note ? { note: o.note } : {}),
+    };
+    out.push(row);
+    if (f) feeds[id] = f.feeds;
+    if (o.parent) out.find((r) => r.id === o.parent)?.children.push(id);
+    return row;
+  };
+  // Where the company's own figures don't tie (Sales − Expenses against its EBITDA, say), the gap shows in a row of its
+  // own under the row it is checked against: flagged, never corrected.
+  const gapRow = (parent: string, label: string, gap: (i: number) => number | null, how: string) => {
+    const cells = periods.map((_, i) => {
+      const g = gap(i);
+      return g !== null && Math.abs(g) > TIE ? { value: g, how, issue: false } : { value: null, how: null, issue: false };
+    });
+    if (!cells.some((c) => c.value !== null)) return;
+    const id = `${parent}:unrec`;
+    out.push({ id, label, unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 1, key: false, children: [], parent, group: "", cells, ttm: null, note: how });
+    out.find((r) => r.id === parent)?.children.push(id);
+  };
+  const v3 = (i: number, ...ks: PlKey[]) => {
+    const xs = ks.map((k) => at(k, i));
+    return xs.some((x) => x === null) ? null : (xs as number[]);
+  };
+  const pctRow = (id: string, label: string, num: PlKey, den: PlKey, parent: string | null, rule: (n: number, d: number) => number | "nm" | null) => {
+    const n = F[num]?.cells ?? [], d = F[den]?.cells ?? [];
+    out.push({
+      id, label, unit: "PCT", unitLabel: null, kind: "MARGIN", depth: 0, key: false, children: [], parent, group: "", owner: null,
+      cells: periods.map((_, i) => {
+        const a = n[i], b = d[i];
+        if (!a || !b) return { value: null, how: null, issue: false };
+        const r = rule(a.value, b.value);
+        return r === "nm" ? { value: null, how: `${PL_LABELS[num]} ÷ ${PL_LABELS[den]}`, issue: false, nm: true } : { value: r, how: r === null ? null : `${PL_LABELS[num]} ÷ ${PL_LABELS[den]}`, issue: false };
+      }),
+      ttm: null,
+    });
+  };
+
+  // The layout's rows (or the standard table's), each top-level block placed under the standard row it belongs to.
+  const detail: TableRow[] = spec
+    ? specTableRows(spec, lines, periods, issues, inp.ttm ?? false)
+    : buildTable([...lines], "pnl", [...periods], issues, inp.ttm ?? false, { keep: new Set() }, inp.segments ?? [], inp.layout ?? [], inp.links ?? []);
+  const blocks: TableRow[][] = [];
+  for (const r of detail) {
+    if (r.depth === 0) blocks.push([r]);
+    else blocks[blocks.length - 1]?.push(r);
+  }
+  const topId = (b: TableRow[]) => (b[0] as TableRow).id;
+  const stdOfBlock = (b: TableRow[]) => {
+    const r = b[0] as TableRow;
+    return r.line ? byLine.get(r.line)?.std ?? null : byLine.get(r.id)?.std ?? null;
+  };
+  const isRevenue = (b: TableRow[]) => (revSpecId ? topId(b) === revSpecId : stdOfBlock(b) === "REV_OPS");
+  const isEbitda = (b: TableRow[]) => (ebitdaSpecId ? topId(b) === ebitdaSpecId : stdOfBlock(b) === "EBITDA" || topId(b).startsWith("worked-ebitda"));
+  const isPbt = (b: TableRow[]) => (F.pbt?.claim ? topId(b) === F.pbt.claim : stdOfBlock(b) === "PBT");
+  const claimedBy = new Map<string, PlKey>();
+  for (const k of PL_KEYS) {
+    const c = F[k]?.claim;
+    if (c && spec?.rows.some((r) => r.id === c)) claimedBy.set(c, k);
+  }
+  // Without a layout, a standard line's row is the standard row itself: its detail opens under it.
+  const STD_KEY: Record<string, PlKey> = { COGS: "cogs", EMPLOYEE: "emp", OTHER_EXP: "oexp", OTHER_INC: "oi", FIN_COST: "int", DEP: "dep", PBT: "pbt", TAX: "tax", PAT: "pat" };
+  const placeUnder = new Map<PlKey, TableRow[][]>();
+  const add = (k: PlKey, b: TableRow[]) => placeUnder.set(k, [...(placeUnder.get(k) ?? []), b]);
+  let zone: "before" | "mid" | "after" = "before";
+  let lastKey: PlKey | null = null;
+  // Without a layout: the standard table's lines go by their code. A standard line is its standard row (its parts open
+  // under it); Total income, Total expenses, Exceptional items, Gross profit and the files' own margins sit under the
+  // row they belong to; a worked-out margin is dropped (OPM % and Tax % stand for them); the files' other lines stay
+  // where the standard table put them, or under "More lines from the files" at the end.
+  const more: TableRow[] = [];
+  if (!spec) {
+    const KEY_OF: Record<string, PlKey> = { REV_OPS: "sales", EBITDA: "op", ...STD_KEY };
+    const EXTRA: Record<string, PlKey> = { TOTAL_INC: "oi", EXCEPTIONAL: "oi", TOTAL_EXP: "exp", GROSS_PROFIT: "cogs", GROSS_PCT: "cogs", EBITDA_PCT: "op", PAT_PCT: "pat" };
+    const self = new Map<string, PlKey>();
+    const blockOf = new Map<string, TableRow[]>();
+    const skip = new Set<string>();
+    const stdOf = (r: TableRow) => (r.line ? byLine.get(r.line)?.std : byLine.get(r.id)?.std) ?? null;
+    const start = (k: PlKey, r: TableRow) => {
+      const b = [{ ...r, parent: null }];
+      add(k, b);
+      blockOf.set(r.id, b);
+    };
+    for (const r of detail) {
+      const std = stdOf(r);
+      if ((r.parent && skip.has(r.parent)) || (r.kind === "MARGIN" && !std)) {
+        skip.add(r.id);
+        continue;
+      }
+      if (r.id === "pnl:more" || (r.parent && more.some((x) => x.id === r.parent) && !std)) {
+        more.push(r);
+        continue;
+      }
+      const k = std ? KEY_OF[std] : undefined;
+      if (k) {
+        // A row that adds the line to others (cost of materials with the change in inventories) shows the line too.
+        const line = r.line ? byLine.get(r.line) : undefined;
+        const sums = line && F[k]?.cells.some((c, i) => c && (c.inputs.length > 1 || !c.inputs.includes(line.id)) && figure(line, periods[i] ?? "") !== null);
+        if (sums) start(k, r);
+        else self.set(r.id, k);
+        if (k === "op") zone = "mid";
+        if (k === "pbt") zone = "after";
+        continue;
+      }
+      if (std && EXTRA[std]) {
+        start(EXTRA[std] as PlKey, r);
+        continue;
+      }
+      const inBlock = r.parent ? blockOf.get(r.parent) : undefined;
+      if (inBlock) {
+        inBlock.push(r);
+        blockOf.set(r.id, inBlock);
+        continue;
+      }
+      const under = r.parent ? self.get(r.parent) : undefined;
+      start(under ?? (zone === "before" ? "exp" : zone === "mid" ? "oi" : "pat"), r);
+    }
+  }
+  for (const b of spec ? blocks : []) {
+    const head = b[0] as TableRow;
+    if (isRevenue(b)) {
+      add("sales", b.slice(1).map((r) => (r.parent === head.id ? { ...r, parent: null } : r)));
+      lastKey = "sales";
+      continue;
+    }
+    if (isEbitda(b)) {
+      zone = "mid";
+      if (b.length > 1) add("op", b.slice(1).map((r) => (r.parent === head.id ? { ...r, parent: null } : r)));
+      lastKey = "op";
+      continue;
+    }
+    const claimed = claimedBy.get(head.id) ?? (!spec ? STD_KEY[stdOfBlock(b) ?? ""] : undefined);
+    if (claimed) {
+      if (b.length > 1) add(claimed, b.slice(1).map((r) => (r.parent === head.id ? { ...r, parent: null } : r)));
+      lastKey = claimed;
+      if (isPbt(b)) zone = "after";
+      continue;
+    }
+    if (isPbt(b)) zone = "after";
+    // A margin row follows the row it is a margin of; other rows go by where they sit in the layout.
+    if (head.unit === "PCT" || head.kind === "MARGIN") {
+      if (lastKey && lastKey !== "sales" && lastKey !== "op") add(lastKey, b);
+      continue;
+    }
+    if (spec && ["REV_OPS", "EBITDA"].includes(stdOfBlock(b) ?? "")) continue;
+    if (!spec && stdOfBlock(b)) continue; // a standard line with no standard row (Total income, Total expenses) is shown by its parts
+    add(zone === "before" ? "exp" : zone === "mid" ? "oi" : "pat", b);
+  }
+  for (const [k, ids] of Object.entries(recipe?.under ?? {})) for (const id of ids ?? []) {
+    const b = blocks.find((x) => topId(x) === id);
+    if (b) add(k as PlKey, b);
+  }
+  const nest = (k: PlKey, parentId: string, depth: number) => {
+    for (const b of placeUnder.get(k) ?? []) {
+      const base = Math.min(...b.map((r) => r.depth));
+      for (const r of b) {
+        const id = `d:${k}:${r.id}`;
+        const parent = r.parent && b.some((x) => x.id === r.parent) ? `d:${k}:${r.parent}` : parentId;
+        out.push({ ...r, id, parent, depth: depth + (r.depth - base), children: r.children.map((c) => `d:${k}:${c}`) });
+        if (parent === parentId) out.find((x) => x.id === parentId)?.children.push(id);
+      }
+    }
+  };
+
+  push("sc:sales", PL_LABELS.sales, F.sales ?? null, { depth: 0, parent: null, key: true, ...(headline.revenue ? { line: headline.revenue.id } : {}) });
+  nest("sales", "sc:sales", 1);
+  // The rows under Sales that are its parts (a "Less:" row is taken away) should add up to it; where the company's
+  // figures don't, the gap shows (G3).
+  {
+    const kids = out.filter((r) => r.parent === "sc:sales" && r.unit === "INR_CR" && r.kind !== "MARGIN" && r.kind !== "RATIO");
+    if (kids.length && !kids.some((r) => /^unreconciled/i.test(r.label)))
+      gapRow("sc:sales", "Unreconciled (rows under Sales vs Sales)", (i) => {
+        const xs = kids.flatMap((r) => { const v = r.cells[i]?.value ?? null; return v === null ? [] : [(/^less\b/i.test(r.label) ? -1 : 1) * v]; });
+        const sales = at("sales", i);
+        return sales === null || !xs.length ? null : sales - xs.reduce((a, x) => a + x, 0);
+      }, "The company's figures don't tie: Sales − the rows under it");
+  }
+  push("sc:exp", PL_LABELS.exp, F.exp ?? null, { depth: 0, parent: null });
+  for (const k of ["cogs", "emp", "oexp"] as const) {
+    if (nil.has(k)) continue;
+    push(`sc:${k}`, PL_LABELS[k], F[k] ?? null, { depth: 1, parent: "sc:exp" });
+    nest(k, `sc:${k}`, 2);
+  }
+  nest("exp", "sc:exp", 1);
+  push("sc:op", PL_LABELS.op, F.op ?? null, { depth: 0, parent: null, key: true, ...(headline.ebitda?.id ? { note: "The one EBITDA (as the tiles and the chart)" } : {}) });
+  if (F.opinc?.cells.some((c) => c)) push("sc:opinc", PL_LABELS.opinc, F.opinc, { depth: 1, parent: "sc:op" });
+  gapRow("sc:op", "Unreconciled (Sales − Expenses vs Operating profit)", (i) => { const x = v3(i, "sales", "exp", "op"); if (!x) return null; const [a = 0, b = 0, c = 0] = x; return a - b + (at("opinc", i) ?? 0) - c; }, "The company's figures don't tie: Sales − Expenses − Operating profit");
+  nest("op", "sc:op", 1);
+  pctRow("sc:opm", PL_LABELS.opm, "op", "sales", null, (n, d) => marginPct(n, d));
+  push("sc:oi", PL_LABELS.oi, F.oi ?? null, { depth: 0, parent: null });
+  nest("oi", "sc:oi", 1);
+  push("sc:int", PL_LABELS.int, F.int ?? null, { depth: 0, parent: null });
+  nest("int", "sc:int", 1);
+  push("sc:dep", PL_LABELS.dep, F.dep ?? null, { depth: 0, parent: null });
+  nest("dep", "sc:dep", 1);
+  push("sc:pbt", PL_LABELS.pbt, F.pbt ?? null, { depth: 0, parent: null, key: true });
+  gapRow("sc:pbt", "Unreconciled (Operating profit to PBT)", (i) => { const x = v3(i, "op", "oi", "int", "dep", "pbt"); if (!x) return null; const [a = 0, b = 0, c = 0, d = 0, e = 0] = x; return a + b - c - d - e; }, "The company's figures don't tie: Operating profit + Other income − Interest − Depreciation − Profit before tax");
+  nest("pbt", "sc:pbt", 1);
+  pctRow("sc:taxpct", PL_LABELS.taxpct, "tax", "pbt", null, (n, d) => (d <= 0 ? "nm" : (n / d) * 100));
+  push("sc:tax", PL_LABELS.tax, F.tax ?? null, { depth: 1, parent: "sc:taxpct" });
+  out.find((r) => r.id === "sc:taxpct")?.children.push("sc:tax");
+  nest("tax", "sc:tax", 2);
+  push("sc:pat", PL_LABELS.pat, F.pat ?? null, { depth: 0, parent: null, key: true });
+  gapRow("sc:pat", "Unreconciled (PBT − Tax vs Net profit)", (i) => { const x = v3(i, "pbt", "tax", "pat"); if (!x) return null; const [a = 0, b = 0, c = 0] = x; return a - b - c; }, "The company's figures don't tie: Profit before tax − Tax − Net profit");
+  nest("pat", "sc:pat", 1);
+  push("sc:oci", PL_LABELS.oci, F.oci ?? null, { depth: 0, parent: null });
+  nest("oci", "sc:oci", 1);
+  push("sc:tci", PL_LABELS.tci, F.tci ?? null, { depth: 0, parent: null });
+  if (more.length > 1)
+    for (const r of more) {
+      const id = `d:more:${r.id}`;
+      out.push({ ...r, id, parent: r.parent ? `d:more:${r.parent}` : null, children: r.children.filter((c) => more.some((x) => x.id === c)).map((c) => `d:more:${c}`) });
+    }
+  gapRow("sc:tci", "Unreconciled (Net profit + OCI vs TCI)", (i) => { const x = v3(i, "pat", "oci", "tci"); if (!x) return null; const [a = 0, b = 0, c = 0] = x; return a + b - c; }, "The company's figures don't tie: Net profit + Other comprehensive income − Total comprehensive income");
+  nest("tci", "sc:tci", 1);
+  return { rows: out, feeds };
+}
+
+/** The standard rows' figures for a period, by key (the gate script's and the connector's view of the table). */
+export function plFigures(rows: readonly TableRow[], i: number): Partial<Record<PlKey | "opm" | "taxpct", number | null>> {
+  const o: Partial<Record<PlKey | "opm" | "taxpct", number | null>> = {};
+  for (const r of rows) if (r.id.startsWith("sc:")) o[r.id.slice(3) as PlKey] = r.cells[i]?.value ?? null;
+  return o;
+}
+
+export type { PnlSpecRow };
