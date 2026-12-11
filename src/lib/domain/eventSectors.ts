@@ -28,6 +28,8 @@ export const STARTER_SECTORS: SectorSetup[] = [
   { name: "Recycling", keywords: ["recycl", "waste", "circular"], query: "India recycling circular economy expo OR summit" },
   { name: "Mobility and auto components", keywords: ["electric vehicle", "ev", "mobility", "auto"], query: "India EV mobility auto expo OR show" },
   { name: "Industrials and manufacturing", keywords: ["machine tool", "engineering", "manufactur", "capital goods", "industrial"], query: "India manufacturing industrial machinery expo OR summit" },
+  // 2026-12-11: the advanced parts of industrials, the ones VC and PE back (and our P1 deals sit in). Industrials stays flagship-only.
+  { name: "Advanced manufacturing", keywords: ["precision engineering", "precision component", "additive", "3d print", "specialty chemical", "speciality chemical", "advanced material", "composite", "thermal management", "industrial cooling", "power electronic", "power quality", "motion control", "industrial automation"], query: 'India "advanced manufacturing" OR "precision engineering" OR "specialty chemicals" OR "additive manufacturing" OR "power electronics" summit OR expo OR conference' },
   { name: "Logistics", keywords: ["logistic", "warehous", "supply chain"], query: "India logistics warehousing expo OR show" },
   { name: "Fintech", keywords: ["fintech", "banking", "payments"], query: "India fintech summit OR festival OR conclave" },
   { name: "Consumer", keywords: ["retail", "d2c", "franchise", "consumer"], query: "India D2C retail consumer brands expo OR summit" },
@@ -42,6 +44,7 @@ export const PRIORITY_SECTORS: ReadonlySet<string> = new Set([
   "Space",
   "Healthcare and life sciences",
   "Cybersecurity",
+  "Advanced manufacturing",
 ]);
 
 /** What counts in each sector, for the AI filter. A sector without one is judged on its name. */
@@ -55,7 +58,9 @@ export const SECTOR_FOCUS: Record<string, string> = {
     "Cyber security, information security, identity, data protection and homeland security tech: national conferences and expos where security vendors, CISOs and investors meet (e.g. Nullcon Goa, c0c0n Kochi, DSCI's Annual Information Security Summit, CyberSec India Expo, Homeland Security Expo India). Not fire safety, CCTV dealer or physical security guard fairs.",
   Space: "Launch, satellites and space tech, including ISRO, IN-SPACe and state space-policy expos.",
   "Healthcare and life sciences": "Pharma innovation (drug discovery, biotech, complex generics), CDMO / CRDMO and contract research, APIs, and medtech innovation. Not ayurveda, wellness, health tourism, nutraceuticals, hospital supply or medical equipment dealer fairs, or pharma packaging.",
-  "Industrials and manufacturing": "Only the national flagship shows, such as IMTEX. Not city or regional machinery fairs.",
+  "Industrials and manufacturing": "Only the national flagship shows, such as IMTEX. Not city or regional machinery fairs. Advanced manufacturing has its own sector.",
+  "Advanced manufacturing":
+    "The advanced parts of industrials that VC and PE back: precision engineering and components (aerospace, defence, electronics grade), additive manufacturing, specialty chemicals and advanced materials (composites, coatings), thermal management and industrial cooling, power electronics and power quality equipment, industrial automation and motion control. National shows, conferences and summits only. Not general machinery, tools, hardware, fasteners, packaging, plastics, or city and regional engineering fairs.",
   Consumer: "Consumer brands and D2C. Not consumer electronics or mobile handset fairs.",
 };
 
@@ -206,7 +211,8 @@ const SUB_TO_EVENT: [RegExp, string][] = [
   [/data.centre|ai models and infrastructure/i, "Data centres and digital infrastructure"],
   [/batter|storage/i, "Batteries and storage"],
   [/recycl|circular/i, "Recycling"],
-  [/robot|automation|quantum|photonic|advanced materials/i, "Robotics and deep tech"],
+  [/precision engineering|specialty chemicals|advanced materials|industrial automation|power quality|thermal/i, "Advanced manufacturing"],
+  [/robot|automation|quantum|photonic/i, "Robotics and deep tech"],
 ];
 
 const SECTOR_TO_EVENT: Record<string, string | null> = {
@@ -273,6 +279,8 @@ export interface HotState {
   /** Sectors the team took priority off after the tracker set it: never set again */
   off: string[];
   hot: { name: string; deals: number; usdM: number }[];
+  /** Sectors our own deals hold (P1 in the pipeline, portfolio), counts only */
+  held?: { name: string; p1: number; invested: number }[];
 }
 
 /**
@@ -304,4 +312,74 @@ export function planHot(
     on.push(h.name);
   }
   return { on, create, cool, auto: [...kept, ...on], off: [...new Set(off)] };
+}
+
+// ─── Our own deals keep a sector on the radar (SPEC §15.15, 2026-12-12) ────────────────────────────────────────
+
+/** P1 deals in the pipeline, or portfolio companies, that keep an events sector priority by themselves. */
+export const HELD_P1 = 2;
+export const HELD_INVESTED = 2;
+
+/** Pipeline sub-sectors (free text) that have their own events sector, checked before the pipeline sector. */
+const PIPE_SUB_TO_EVENT: [RegExp, string][] = [
+  [/cyber/i, "Cybersecurity"],
+  // Before space and data centres: "precision components for defence & space" is advanced manufacturing
+  [/precision|specialty chem|speciality chem|advanced material|composite|additive|3d print|industrial cooling|thermal|power quality|power electronic|industrial automation|motion control/i, "Advanced manufacturing"],
+  [/data.?cent/i, "Data centres and digital infrastructure"],
+  [/batter|energy storage/i, "Batteries and storage"],
+  [/space|satellite/i, "Space"],
+  [/semiconductor|chip/i, "Semiconductors and electronics"],
+  [/robot|quantum/i, "Robotics and deep tech"],
+];
+
+/** Pipeline sectors (dashboard) to events sectors. Null: not followed for events (asset classes, general industrials). */
+const PIPE_TO_EVENT: Record<string, string | null> = {
+  "EV & Charging": "Mobility and auto components",
+  "Automotive Component": "Mobility and auto components",
+  "Technology & SaaS": "AI and software",
+  Consumer: "Consumer",
+  "Consumer Internet & E-commerce": "Consumer",
+  "Defence, Aerospace & Drones": "Defence and aerospace",
+  "MedTech & Diagnostics": "Healthcare and life sciences",
+  "Healthcare & Pharma": "Healthcare and life sciences",
+  "Energy Transition": "Renewables",
+  "Financial Services & Fintech": "Fintech",
+  "Telecom & Data Centres": "Data centres and digital infrastructure",
+  "Water Infrastructure": "Water",
+  "Electronics & Semiconductors": "Semiconductors and electronics",
+  "Space Tech": "Space",
+  Recycling: "Recycling",
+  "Logistics & Supply Chain": "Logistics",
+  "Chemicals & Materials": "Advanced manufacturing",
+  // Only their advanced sub-sectors count (matched above): general industrials don't make a sector priority
+  "Industrial Products": null,
+  Manufacturing: null,
+  Packaging: null,
+  "Metals & Mining": null,
+  "Infrastructure & EPC": null,
+  "Real Estate & Hospitality": null,
+};
+
+/** The events sector a pipeline company belongs to, or null. */
+export function eventSectorForDeal(sector: string | null, subSector: string | null): string | null {
+  const sub = subSector ? PIPE_SUB_TO_EVENT.find(([re]) => re.test(subSector))?.[1] : undefined;
+  if (sub) return sub;
+  return sector ? (PIPE_TO_EVENT[sector] ?? null) : null;
+}
+
+/** Events sectors our own deals hold: at least HELD_P1 P1 deals in the pipeline or HELD_INVESTED portfolio companies. */
+export function heldByDeals(rows: { sector: string | null; subSector: string | null; p1: boolean; invested: boolean }[]): { name: string; p1: number; invested: number }[] {
+  const by = new Map<string, { p1: number; invested: number }>();
+  for (const r of rows) {
+    const name = eventSectorForDeal(r.sector, r.subSector);
+    if (!name) continue;
+    const t = by.get(name) ?? { p1: 0, invested: 0 };
+    if (r.p1) t.p1++;
+    if (r.invested) t.invested++;
+    by.set(name, t);
+  }
+  return [...by]
+    .map(([name, t]) => ({ name, ...t }))
+    .filter((t) => t.p1 >= HELD_P1 || t.invested >= HELD_INVESTED)
+    .sort((a, b) => b.p1 - a.p1 || b.invested - a.invested || a.name.localeCompare(b.name));
 }
