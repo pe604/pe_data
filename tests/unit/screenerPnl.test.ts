@@ -154,6 +154,17 @@ describe("a layout's own rows (MIS)", () => {
   });
 });
 
+describe("a layout's revenue line with figures for some periods only (G1)", () => {
+  it("fills Sales from the standard Revenue from operations line where the layout's line has no figure", () => {
+    const P = ["FY27-Q1", "FY27-Q2"];
+    const lines = [line("seg", { "FY27-Q2": 50 }, null, "Revenue from projects"), line("rev", { "FY27-Q1": 30, "FY27-Q2": 50 }, "REV_OPS", "Revenue from operations")];
+    const spec: PnlSpec = pnlSpecZ.parse({ fileName: "Made up MIS.xlsx", setAt: "2026-12-12", rows: [{ id: "seg", label: "Revenue from projects", line: "seg" }] });
+    const { rows } = build(lines, P, spec);
+    expect(vals(rows, "sc:sales")).toEqual([30, 50]);
+    expect(row(rows, "sc:sales")?.cells[0]?.how).toMatch(/^Revenue from operations \(the headline revenue line has no figure/);
+  });
+});
+
 describe("a results note's figure gives way (G5)", () => {
   it("shows the statement's or the latest MIS's figure, never over a pinned one", () => {
     const l = line("rev", { "FY27-Q1": 374, "FY27-Q2": 400 }, "REV_OPS", "Revenue", { "FY27-Q1": "RESULT", "FY27-Q2": "RESULT" });

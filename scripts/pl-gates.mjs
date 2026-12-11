@@ -2,7 +2,8 @@
 // layout, from the last quarter of FY25 to the latest period. Nothing is written to the database.
 //   npx tsx --conditions=react-server scripts/pl-gates.mjs [--company <id>] [--skip-tests] [--bscf-base <file>]
 // G1 no false blanks: a standard row with a stored line feeding it that has a figure for the period is not blank, and
-//    every blank standard cell (not a ratio, not an Unreconciled row) says why.
+//    every blank standard cell (not a ratio, not an Unreconciled row) says why; Sales is never blank while the
+//    standard Revenue from operations line has a figure.
 // G2 proofs within 0.02 (skipped where an input is absent): Sales − Expenses = Operating profit; OP + Other income −
 //    Interest − Depreciation = PBT; PBT − Tax = Net profit; Net profit + OCI = TCI.
 // G3 the rows under Sales add up to Sales, or an "Unreconciled" row shows the gap.
@@ -129,6 +130,11 @@ for (const c of companies) {
         else fail("G1", p, `${PL_LABELS[key] ?? key} blank: ${row.cells[i]?.how ?? "no reason"}`);
       });
     }
+    // Sales blank while the standard Revenue from operations line has a figure (found by the connector check, round 2).
+    periods.forEach((p, i) => {
+      if (val(t, "sales", i) !== null) return;
+      if (lines.some((l) => l.std === "REV_OPS" && l.section === "P&L" && figure(l, p) !== null)) fail("G1", p, "Sales blank while Revenue from operations has a figure");
+    });
     // A blank standard cell with no reason (found by the connector check, 2026-12-12).
     for (const r of t.rows) {
       const key = r.id.slice(3);
