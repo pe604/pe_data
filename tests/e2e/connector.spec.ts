@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { Client } from "pg";
 import { E2E_DB_ENV } from "../../playwright.config";
@@ -82,7 +84,7 @@ test("connector: token, initialize, tools, the made-up data, load_read and one C
   const list = await rpc(request, "tools/list", {});
   const tools = list.body?.result?.tools ?? [];
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["compare_metrics", "events", "funding", "get_company", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read"].sort(),
+    ["compare_metrics", "events", "funding", "get_company", "get_file", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read"].sort(),
   );
   for (const t of tools) {
     expect(t.title).toBeTruthy();
@@ -123,6 +125,23 @@ test("connector: token, initialize, tools, the made-up data, load_read and one C
   expect(rows.at(-1)).toMatchObject({ ok: false, errorCode: "bad_input" });
   expect(rows.slice(-6, -1).every((r) => r.ok)).toBe(true);
   expect(rows.find((r) => r.tool === "get_company")?.companyId).toBe("e2e-voltaris");
+
+  // get_file (SPEC §18.2): a made-up file uploaded to Harbor Kilns comes back as text, never as the file or its key
+  const up = await request.post("/api/files", {
+    multipart: { file: { name: "harbor-notes.pdf", mimeType: "application/pdf", buffer: readFileSync(path.join(__dirname, "../fixtures/sample-deck.pdf")) }, kind: "OTHER", companyId: "e2e-harbor" },
+  });
+  expect(up.ok()).toBe(true);
+  const harbor = (await callTool(request, "get_company", { id: "e2e-harbor" })).data as { files: { id: string; name: string }[] };
+  const notes = harbor.files.find((f) => f.name === "harbor-notes.pdf");
+  expect(notes?.id).toBeTruthy();
+  const read = (await callTool(request, "get_file", { companyId: "e2e-harbor", file: notes?.id ?? "" })).data as { unit: string; totalParts: number; parts: { label: string; text: string }[]; nextFrom: number | null };
+  expect(read).toMatchObject({ unit: "page", totalParts: 1, nextFrom: null });
+  expect(read.parts[0]).toEqual({ n: 1, label: "Page 1", text: "Sample Co pitch deck\nTest fixture. Not a real company." });
+  // A file on another company is not found through this one
+  const other = await callTool(request, "get_file", { companyId: "e2e-harbor", file: "e2e-deck" });
+  expect(other.error).toMatch(/no file with that id or name/);
+  const fileRows = await withDb(async (db) => (await db.query(`select tool, "companyId", ok from "ConnectorCall" where tool = 'get_file' order by "createdAt"`)).rows as { tool: string; companyId: string; ok: boolean }[]);
+  expect(fileRows.slice(-2)).toEqual([{ tool: "get_file", companyId: "e2e-harbor", ok: true }, { tool: "get_file", companyId: "e2e-harbor", ok: false }]);
 
   // History shows the change came through the connector
   await page.goto("/");

@@ -39,19 +39,26 @@ async function findSoffice(): Promise<string | null> {
   return null;
 }
 
-async function pptxToPdf(data: Buffer): Promise<Buffer | null> {
+/**
+ * LibreOffice converts an Office file (`ext`: pptx, ppt, doc, xls) to `to` (pdf or xlsx) in a temp folder that is always
+ * deleted. Null when LibreOffice is missing or the conversion fails.
+ */
+export async function officeConvert(data: Buffer, ext: string, to: "pdf" | "xlsx", timeoutMs = 180000): Promise<Buffer | null> {
+  if (!/^[a-z]{3,4}$/.test(ext)) return null;
   const soffice = await findSoffice();
   if (!soffice) return null;
   try {
     return await withTempDir(async (dir, write, readOut) => {
-      const input = await write("deck.pptx", data);
-      await run(soffice, ["--headless", "--norestore", "--convert-to", "pdf", "--outdir", dir, input], 180000);
-      return readOut("deck.pdf");
+      const input = await write(`file.${ext}`, data);
+      await run(soffice, ["--headless", "--norestore", "--convert-to", to, "--outdir", dir, input], timeoutMs);
+      return readOut(`file.${to}`);
     });
   } catch {
     return null;
   }
 }
+
+const pptxToPdf = (data: Buffer) => officeConvert(data, "pptx", "pdf");
 
 /** Slide text from ppt/slides/slideN.xml <a:t> runs, in slide order. */
 export async function pptxText(data: Buffer): Promise<string> {
@@ -105,6 +112,22 @@ export async function pdfText(data: Buffer): Promise<string> {
       .slice(0, MAX_TEXT);
   } catch {
     return ""; // damaged or encrypted PDF: the model still gets the PDF itself
+  }
+}
+
+/**
+ * The PDF's text, one string per page (get_file, SPEC §18.2). Null for a damaged or encrypted PDF; a scanned PDF gives
+ * pages with no text.
+ */
+export async function pdfPages(data: Buffer, maxPages = 1000): Promise<string[] | null> {
+  try {
+    const { extractText, getDocumentProxy } = await import("unpdf");
+    const doc = await getDocumentProxy(new Uint8Array(data));
+    if (doc.numPages > maxPages) return null;
+    const { text } = await extractText(doc, { mergePages: false });
+    return text;
+  } catch {
+    return null;
   }
 }
 

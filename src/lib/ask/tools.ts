@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { UNIT_OF } from "@/lib/domain/fileText";
 import { FILE_KIND_LABELS, FIELD_LABELS, STAGES, type FileKind } from "@/lib/domain/constants";
 import { addDays, dateToISO, todayISO } from "@/lib/domain/dates";
 import { EVENT_KIND_LABELS, EVENT_STATUS_LABELS, EVENT_TIER_LABELS, safeEventUrl, type EventKind, type EventStatus, type EventTier } from "@/lib/domain/events";
@@ -17,6 +18,7 @@ import { loadCompanyDetail, loadHistory } from "@/lib/server/detail";
 import { loadReads } from "@/lib/server/read";
 import { currentThesis } from "@/lib/server/thesis";
 import { compareOf, investedOnly, loadStatementLines, numbersOf } from "./numbers";
+import { fileText } from "./fileText";
 import { capData, jsonBytes, MAX_RESULT_BYTES, pageOf, scrubDeep, trimToFit, wrap, type Wrapped } from "./result";
 import {
   byPriorityThenDays,
@@ -213,7 +215,7 @@ const getCompany = tool({
   name: "get_company",
   title: "Get a company file",
   description:
-    "One company's file, by id or exact name (case ignored; several matches are listed, none guessed): fields, stage, priority and prioritySetBy, people, the deck summary as markdown, the analyst read as the Read tab shows it (AI view and research, no score), comments, file names, the last 30 history lines, the rejection reason. For an Invested company also its rounds (type, pre-money, post-money, round size, valuation for secondaries, stake), holding by fund, quarterly tracker, meetings, company updates and contacts (names and designations only). Amounts in INR crore.",
+    "One company's file, by id or exact name (case ignored; several matches are listed, none guessed): fields, stage, priority and prioritySetBy, people, the deck summary as markdown, the analyst read as the Read tab shows it (AI view and research, no score), comments, files (id, name, kind, date; get_file reads one), the last 30 history lines, the rejection reason. For an Invested company also its rounds (type, pre-money, post-money, round size, valuation for secondaries, stake), holding by fund, quarterly tracker, meetings, company updates and contacts (names and designations only). Amounts in INR crore.",
   input: getCompanyInput,
   readOnly: true,
   async run(input: z.output<typeof getCompanyInput>) {
@@ -257,7 +259,7 @@ const getCompany = tool({
       exitStage: row.exitStage,
       directInvested: row.directInvested,
       read: readOut,
-      files: detail.files.map((f) => ({ name: f.originalName, kind: FILE_KIND_LABELS[f.kind as FileKind] ?? f.kind, uploadedOn: f.uploadedAt.slice(0, 10), quarter: f.quarter })),
+      files: detail.files.map((f) => ({ id: f.id, name: f.originalName, kind: FILE_KIND_LABELS[f.kind as FileKind] ?? f.kind, uploadedOn: f.uploadedAt.slice(0, 10), quarter: f.quarter })),
       ...(invested
         ? {
             rounds: detail.rounds.map((x) => {
@@ -296,6 +298,45 @@ const getCompany = tool({
       { key: "summary", label: "Summary" },
     ]);
     return { data: trimmed.length ? { ...value, trimmed } : value, companies: [{ id: row.id, name: row.name }] };
+  },
+});
+
+const getFileInput = z.object({
+  companyId: id,
+  file: short(300).describe("The file's id from get_company, or its exact name (case ignored)"),
+  from: z.number().int().min(1).max(5000).default(1).describe("The part to start at (a page, slide or sheet block); the previous result's nextFrom"),
+});
+
+const getFile = tool({
+  name: "get_file",
+  title: "Read a company's file",
+  description:
+    "The text of one file on a company (a deck, model, MIS, result note or other file), in numbered parts: pages for PDFs, slides for PPTX, blocks of rows for Excel (R<row>: <column>=<value> (=<formula>), visible sheets), parts for Word and text files. As many parts as fit in one result, from `from`; nextFrom gives the next. Text only, never the file itself; images and zips have no text. Connector only.",
+  input: getFileInput,
+  readOnly: true,
+  connectorOnly: true,
+  async run(input: z.output<typeof getFileInput>) {
+    const company = await db.company.findUnique({ where: { id: input.companyId }, select: { id: true, name: true } });
+    if (!company) throw new UserError("No company has that id.");
+    // Only files saved on this company: a deck still staged in someone's Add company flow has no company yet.
+    const found = await db.file.findMany({
+      where: { companyId: company.id, OR: [{ id: input.file }, { originalName: { equals: input.file, mode: "insensitive" } }] },
+      select: { id: true, originalName: true, kind: true, sizeBytes: true, storageKey: true, uploadedAt: true, quarter: true },
+      orderBy: { uploadedAt: "desc" },
+      take: 10,
+    });
+    const fileOut = (f: (typeof found)[number]) => ({ id: f.id, name: f.originalName, kind: FILE_KIND_LABELS[f.kind as FileKind] ?? f.kind, uploadedOn: f.uploadedAt.toISOString().slice(0, 10), quarter: f.quarter });
+    const exact = found.find((f) => f.id === input.file);
+    if (!exact && found.length > 1) return { data: { matches: found.map(fileOut), note: "Several files have that name. Ask again with one of these ids." }, companies: [company] };
+    const f = exact ?? found[0];
+    if (!f) throw new UserError("This company has no file with that id or name. get_company lists its files.");
+    const text = await fileText(f);
+    const total = text.parts.length;
+    if (total && input.from > total) throw new UserError(`This file has ${total} parts.`);
+    const head = { company, file: { ...fileOut(f), sizeKb: Math.ceil(f.sizeBytes / 1024) }, unit: text.reader === "none" ? null : UNIT_OF[text.reader], totalParts: total, note: text.note };
+    // Room for the wrapper and for scrubbing (a hidden phone number becomes the longer "[phone not shared]").
+    const page = pageOf(text.parts, String(input.from - 1), 500, jsonBytes(head) + 2_000);
+    return { data: { ...head, parts: page.items, nextFrom: page.nextCursor === null ? null : Number(page.nextCursor) + 1 }, companies: [company] };
   },
 });
 
@@ -674,6 +715,7 @@ export const TOOLS: readonly ToolDef[] = [
   waitingForRead,
   secondLookTool,
   recentActivity,
+  getFile,
   loadReadTool,
 ];
 

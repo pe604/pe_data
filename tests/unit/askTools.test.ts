@@ -168,10 +168,21 @@ const db = vi.hoisted(() => ({
   appSetting: { findUnique: vi.fn(async () => null) },
   misIssue: { count: vi.fn(async () => 2) },
   misReading: { findMany: vi.fn(async () => []) },
+  file: { findMany: vi.fn(async (): Promise<unknown[]> => []) },
   $queryRaw: vi.fn(async () => []),
 }));
 vi.mock("@/lib/db", () => ({ db }));
+// get_file reads the non-confidential sample deck, or a made-up text file with contact details in it.
+const files = vi.hoisted(() => ({ bytes: new Map<string, Buffer>() }));
+vi.mock("@/lib/storage", () => ({
+  storage: () => ({ read: async (key: string) => files.bytes.get(key) ?? Buffer.from("") }),
+  withTempDir: async () => {
+    throw new Error("no temp dir in unit tests");
+  },
+}));
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { capData, jsonBytes, MAX_RESULT_BYTES, pageOf, RESULT_NOTE, scrubText, trimToFit } from "@/lib/ask/result";
 import { askTools, inputJsonSchema, runTool, toolByName, ToolInputError, TOOLS, type Caller } from "@/lib/ask/tools";
 import { prioritySetBy } from "@/lib/ask/shape";
@@ -232,7 +243,8 @@ describe("the registry", () => {
     const names = TOOLS.map((t) => t.name);
     expect(names).toEqual([
       "overview", "list_companies", "get_company", "search", "get_thesis", "get_theme", "list_rejections", "portfolio",
-      "numbers", "compare_metrics", "funding", "events", "waiting_for_read", "second_look", "recent_activity", "load_read",
+      "numbers", "compare_metrics", "funding", "events", "waiting_for_read", "second_look", "recent_activity", "get_file",
+      "load_read",
     ]);
     expect(new Set(names).size).toBe(names.length);
     for (const t of TOOLS) {
@@ -242,6 +254,8 @@ describe("the registry", () => {
     }
     expect(TOOLS.filter((t) => !t.readOnly).map((t) => t.name)).toEqual(["load_read"]);
     expect(askTools().map((t) => t.name)).not.toContain("load_read");
+    // §18.3: file text goes to Claude through the connector, never to Ask's model
+    expect(askTools().map((t) => t.name)).not.toContain("get_file");
     expect(toolByName("load_read")?.description).toMatch(/sets P1/);
   });
 
@@ -467,6 +481,47 @@ describe("every tool on made-up data", () => {
     expect(items[1]?.note).toBe("Added contact Made Up (mail [email not shared])");
   });
 
+  it("get_file gives a file's text in parts, only for a file on that company, never its bytes or storage key", async () => {
+    const deck = "00000000-0000-4000-8000-000000000001";
+    const notes = "00000000-0000-4000-8000-000000000002";
+    files.bytes.set(deck, readFileSync(path.join(__dirname, "../fixtures/sample-deck.pdf")));
+    files.bytes.set(notes, Buffer.from(Array.from({ length: 900 }, (_, i) => `Line ${i}: call +91 98765 43210 or mail founder@example.com. ${"x".repeat(80)}`).join("\n")));
+    const at = new Date("2026-10-01T00:00:00Z");
+    const rows = [
+      { id: "file1", originalName: "made-up-deck.pdf", kind: "DECK", sizeBytes: 2048, storageKey: deck, uploadedAt: at, quarter: null },
+      { id: "file2", originalName: "call notes.txt", kind: "OTHER", sizeBytes: 90_000, storageKey: notes, uploadedAt: at, quarter: null },
+    ];
+    type Where = { where: { companyId: string; OR: [{ id: string }, { originalName: { equals: string } }] } };
+    db.company.findUnique.mockResolvedValue({ id: "c-aster", name: "Aster Ceramics" } as never);
+    db.file.findMany.mockImplementation(async (...args: unknown[]) => {
+      const q = args[0] as Where;
+      return rows.filter((r) => q.where.companyId === "c-aster" && (r.id === q.where.OR[0].id || r.originalName.toLowerCase() === q.where.OR[1].originalName.equals.toLowerCase()));
+    });
+
+    const pdf = await call("get_file", { companyId: "c-aster", file: "MADE-UP-DECK.pdf" });
+    expect(pdf.result.data).toMatchObject({ company: { id: "c-aster", name: "Aster Ceramics" }, file: { id: "file1", kind: "Deck" }, unit: "page", totalParts: 1, nextFrom: null });
+    expect((pdf.result.data as { parts: { text: string }[] }).parts[0]?.text).toContain("Sample Co pitch deck");
+    expect(pdf.companies).toEqual([{ id: "c-aster", name: "Aster Ceramics" }]);
+    expect(JSON.stringify(pdf.result)).not.toContain(deck);
+
+    // A long file pages under the cap, and contact details are scrubbed as everywhere else
+    const first = (await call("get_file", { companyId: "c-aster", file: "file2" })).result;
+    const d = first.data as { parts: { n: number }[]; nextFrom: number | null; totalParts: number };
+    expect(jsonBytes(first)).toBeLessThanOrEqual(MAX_RESULT_BYTES);
+    expect(d.nextFrom).toBe((d.parts.at(-1)?.n ?? 0) + 1);
+    const found: string[] = [];
+    walk(first, "get_file", found);
+    expect(found).toEqual([]);
+    const next = (await call("get_file", { companyId: "c-aster", file: "file2", from: d.nextFrom })).result.data as { parts: { n: number }[] };
+    expect(next.parts[0]?.n).toBe(d.nextFrom);
+    await expect(call("get_file", { companyId: "c-aster", file: "file2", from: d.totalParts + 1 })).rejects.toThrow(/has \d+ parts/);
+
+    // Not on this company (or staged, with no company yet): not found
+    await expect(call("get_file", { companyId: "c-aster", file: "someone-elses.pdf" })).rejects.toThrow(/no file with that id or name/);
+    db.company.findUnique.mockResolvedValue(null as never);
+    await expect(call("get_file", { companyId: "c-nobody", file: "file1" })).rejects.toThrow(/No company/);
+  });
+
   it("load_read is connector-only, runs loadReads as the caller and never echoes the read", async () => {
     const ok = await call("load_read", { read: madeUpRead("Ember Robotics") });
     expect(ok.result.data).toEqual({ ok: true, company: "Ember Robotics", companyId: "c-ember", readId: "read-new" });
@@ -484,7 +539,9 @@ describe("every tool on made-up data", () => {
       numbers: { companyId: "c-inv1" },
       compare_metrics: { companyId: "c-inv1", metrics: [{ line: "l-rev" }] },
       load_read: { read: madeUpRead("Ember Robotics") },
+      get_file: { companyId: "c-inv1", file: "file1" },
     };
+    db.file.findMany.mockResolvedValue([{ id: "file1", originalName: "made-up-deck.pdf", kind: "DECK", sizeBytes: 2048, storageKey: "00000000-0000-4000-8000-000000000001", uploadedAt: new Date("2026-10-01T00:00:00Z"), quarter: null }]);
     for (const t of TOOLS) {
       const r = await runTool(t, inputs[t.name] ?? {}, caller);
       expect(r.result.note).toBe(RESULT_NOTE);
