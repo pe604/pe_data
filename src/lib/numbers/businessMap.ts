@@ -8,7 +8,7 @@ import { todayISO } from "@/lib/domain/dates";
 import { HELD_SOURCES, sourceOfFile } from "@/lib/domain/figures";
 import { endMonth, isActualPeriod } from "@/lib/domain/statements";
 import { numbersModel } from "@/lib/env";
-import { mergeLineInto, settleMany, upsertIssue } from "@/lib/mis/store";
+import { mergeLineInto, notManual, settleMany, upsertIssue } from "@/lib/mis/store";
 import { audit } from "@/lib/server/company";
 import { proposeBusinessMap, type AiMap } from "@/lib/ai/businessMap";
 import {
@@ -1116,7 +1116,7 @@ export async function saveBusinessMap(companyId: string, userId: string, opts: {
       // Links that tie now: their old issues are closed.
       const stale = await tx.misIssue.findMany({ where: { companyId, kind: "MAP", status: "OPEN", key: { startsWith: "MAP:", not: { startsWith: "MAP:WORKBOOK:" } } }, select: { key: true } });
       const close = stale.map((s) => s.key).filter((k) => !keys.has(k));
-      if (close.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: close } }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+      if (close.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: close }, ...notManual }, data: { status: "RESOLVED", resolvedAt: new Date() } });
       const n = report.links;
       await audit(tx, companyId, userId, [
         { note: `Business map saved: ${n.FORMULA} formula, ${n.LAYOUT} label, ${n.FIGURES} figure and ${n.AI} AI links${n.MANUAL ? `, ${n.MANUAL} set by the team` : ""}; ${report.issues} ${report.issues === 1 ? "line" : "lines"} to check` },

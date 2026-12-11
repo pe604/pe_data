@@ -69,6 +69,14 @@ const toRef = (l: LineRow): LineRef => ({
   values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
 });
 
+/**
+ * Issues a person opened or reopened by hand (SPEC §15.17, 2026-12-11) have keys starting with this. No automatic rule
+ * resolves them: every resolver below skips them (`notManual`), so only a person's fix or dismissal closes one.
+ */
+export const MANUAL_ISSUE_PREFIX = "MANUAL:";
+/** Prisma filter for the resolvers: leave manually set issues alone */
+export const notManual = { NOT: { key: { startsWith: MANUAL_ISSUE_PREFIX } } } as const;
+
 export async function upsertIssue(tx: Tx, companyId: string, key: string, data: { kind: string; lineId?: string | null; period?: string | null; detail: object }) {
   const existing = await tx.misIssue.findUnique({ where: { companyId_key: { companyId, key } }, select: { status: true, detail: true } });
   // A dismissed issue stays dismissed unless what it is about changed; an open or resolved one is refreshed.
@@ -527,7 +535,7 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
   if (createValues.length) await tx.misValue.createMany({ data: createValues });
   if (deleteValues.length) await tx.misValue.deleteMany({ where: { id: { in: deleteValues } } });
   if (createIssues.length) await tx.misIssue.createMany({ data: createIssues });
-  if (resolve.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: resolve }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  if (resolve.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: resolve }, status: "OPEN", ...notManual }, data: { status: "RESOLVED", resolvedAt: new Date() } });
   open += await blockIssues(tx, companyId, groups);
   open += await misdatedIssues(tx, companyId, periods, misdated, readings);
   open += await stepIssues(tx, companyId, [...new Set([...settle].map((k) => want.get(k)?.lineId ?? ""))].filter(Boolean));
@@ -539,9 +547,10 @@ export async function settleMany(tx: Tx, companyId: string, pairs: { lineId: str
  * own reading errors are flagged; the latest MIS winning on its lines mixes files on purpose): open ones are resolved.
  */
 async function blockIssues(tx: Tx, companyId: string, groups: Map<string, string[]>): Promise<number> {
+  // Manually reopened issues (keys starting MANUAL:) are left alone here and in every resolver (notManual).
   const keyOf = (g: string) => `MIXED:${g.replace(/\|/g, ":")}`;
   const keys = [...groups.keys()].map(keyOf);
-  if (keys.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: keys }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  if (keys.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: keys }, status: "OPEN", ...notManual }, data: { status: "RESOLVED", resolvedAt: new Date() } });
   return 0;
 }
 
@@ -570,7 +579,7 @@ async function misdatedIssues(
   const stale = (await tx.misIssue.findMany({ where: { companyId, status: "OPEN", period: { in: periods }, key: { startsWith: "PERIOD:" } }, select: { key: true } }))
     .map((i) => i.key)
     .filter((k) => !now.has(k));
-  if (stale.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: stale }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  if (stale.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: stale }, status: "OPEN", ...notManual }, data: { status: "RESOLVED", resolvedAt: new Date() } });
   return found.length;
 }
 
@@ -587,7 +596,7 @@ async function stepIssues(tx: Tx, companyId: string, lineIds: string[]): Promise
   const lines = all.filter((l) => !isProfitLine(l.std, l.label));
   // A profit line flagged before this rule: its step issue is cleared.
   const drop = all.filter((l) => isProfitLine(l.std, l.label)).map((l) => `UNIT:STEP:${l.id}`);
-  if (drop.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: drop }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  if (drop.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: drop }, status: "OPEN", ...notManual }, data: { status: "RESOLVED", resolvedAt: new Date() } });
   const keyOf = (id: string) => `UNIT:STEP:${id}`;
   const existing = new Set((await tx.misIssue.findMany({ where: { companyId, key: { in: lines.map((l) => keyOf(l.id)) }, status: "OPEN" }, select: { key: true } })).map((i) => i.key));
   let open = 0;
@@ -610,7 +619,7 @@ async function stepIssues(tx: Tx, companyId: string, lineIds: string[]): Promise
       });
     } else if (existing.has(key)) clear.push(key);
   }
-  if (clear.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: clear }, status: "OPEN" }, data: { status: "RESOLVED", resolvedAt: new Date() } });
+  if (clear.length) await tx.misIssue.updateMany({ where: { companyId, key: { in: clear }, status: "OPEN", ...notManual }, data: { status: "RESOLVED", resolvedAt: new Date() } });
   return open;
 }
 
