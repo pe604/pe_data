@@ -12,7 +12,7 @@ import {
   markDerived,
   quartersBehind,
   staleBalanceNote,
-  startAtRevenue,
+  startAtFirstData,
 } from "@/lib/domain/numbersRules";
 import { pnlSpecZ, specTableRows, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { figure, workedEbitda, type StatementLine, type TableRow } from "@/lib/domain/statements";
@@ -122,9 +122,30 @@ describe("blanks (D6, Part H)", () => {
     expect(r.periods).toEqual(["P1", "P3"]);
     expect(r.rows[0]?.cells.map((c) => c.value)).toEqual([1, 3]);
   });
-  it("starts at the first quarter with revenue", () => {
-    expect(startAtRevenue(["Q1", "Q2", "Q3"], (p) => p !== "Q1")).toEqual(["Q2", "Q3"]);
-    expect(startAtRevenue(["Q1", "Q2"], () => false)).toEqual(["Q1", "Q2"]);
+  it("starts at the first quarter where revenue or a part of it has a figure", () => {
+    // Group revenue = Home + Abroad; Abroad starts a quarter later. Home's rows open the view a quarter earlier.
+    const home = line("home", { "FY27-Q1": 10, "FY27-Q2": 11, "FY27-Q3": 12 });
+    const abroad = line("abroad", { "FY27-Q2": 2, "FY27-Q3": 3 });
+    const spec: PnlSpec = pnlSpecZ.parse({ fileName: "x.xlsx", setAt: "2026-12-11", rows: [
+      { id: "rev", label: "Group revenue", sum: [{ id: "h", sign: 1 }, { id: "a", sign: 1 }], children: [{ id: "h", label: "Home", line: "home" }, { id: "a", label: "Abroad", line: "abroad" }] },
+      { id: "pct", label: "Home share %", ratio: { num: "h", den: "rev" } },
+    ] });
+    const periods = ["FY26-Q4", "FY27-Q1", "FY27-Q2", "FY27-Q3"];
+    const rows = specTableRows(spec, [home, abroad], periods, new Set());
+    expect(startAtFirstData(periods, rows, { id: "spec:rev" })).toEqual(["FY27-Q1", "FY27-Q2", "FY27-Q3"]);
+    // A cost with figures before any revenue part doesn't open the view.
+    const cost = line("cost", { "FY26-Q4": 4, "FY27-Q1": 5 });
+    const withCost: PnlSpec = pnlSpecZ.parse({ ...spec, rows: [...spec.rows, { id: "c", label: "Costs", line: "cost" }] });
+    expect(startAtFirstData(periods, specTableRows(withCost, [home, abroad, cost], periods, new Set()), { id: "spec:rev" })).toEqual(["FY27-Q1", "FY27-Q2", "FY27-Q3"]);
+    // Without a revenue row, any non-margin row counts.
+    expect(startAtFirstData(periods, specTableRows(withCost, [home, abroad, cost], periods, new Set()))).toEqual(periods);
+    // Nothing anywhere: all kept, as before.
+    expect(startAtFirstData(periods, specTableRows(spec, [line("home", {}), line("abroad", {})], periods, new Set()))).toEqual(periods);
+  });
+  it("a ratio alone doesn't open a quarter", () => {
+    const rows: TableRow[] = [{ id: "m", label: "Margin", unit: "PCT", unitLabel: null, kind: "RATIO", depth: 0, key: false, children: [], parent: null, group: "", cells: [{ value: 5, how: null, issue: false }, { value: null, how: null, issue: false }], ttm: null },
+      { id: "r", label: "Revenue", unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: 0, key: false, children: [], parent: null, group: "", cells: [{ value: null, how: null, issue: false }, { value: 1, how: null, issue: false }], ttm: null }];
+    expect(startAtFirstData(["Q1", "Q2"], rows)).toEqual(["Q2"]);
   });
   it("annual only: the latest year", () => {
     expect(latestYear(["FY25", "FY26"])).toBe("FY26");

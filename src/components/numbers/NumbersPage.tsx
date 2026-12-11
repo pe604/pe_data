@@ -12,7 +12,7 @@ import { balanceSheetNote, buildBalanceSheet, withBalanceMemo } from "@/lib/doma
 import { isContribution, LINK_KINDS, unitRows, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
 import { collapseSpecRows, specTableRows } from "@/lib/domain/pnlSpec";
 import { headlineLines } from "@/lib/domain/headline";
-import { dropEmptyColumns, dropEmptyRows, markDerived, startAtRevenue } from "@/lib/domain/numbersRules";
+import { dropEmptyColumns, dropEmptyRows, markDerived, startAtFirstData } from "@/lib/domain/numbersRules";
 import { periodLabel } from "@/lib/domain/misHistory";
 import {
   buildRatios,
@@ -137,11 +137,15 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   // The one revenue and EBITDA of the page: the tiles, the chip, the charts, Compare and the P&L read these (SPEC §15.20).
   const headlines = useMemo(() => (d ? headlineLines(lines, d.pnlSpec, entity) : null), [d, entity, lines]);
   const inView = useMemo(() => inRange(periods, state.from, state.to, grain), [periods, state.from, state.to, grain]);
-  // The quarterly view starts at the first quarter with revenue.
+  // The quarterly view starts at the first quarter where revenue or any of its parts in the P&L has a figure (2026-12-11).
   const shown = useMemo(() => {
-    const rev = headlines?.revenue;
-    return grain === "Q" && rev ? startAtRevenue(inView, (p) => figure(rev, p) !== null) : inView;
-  }, [inView, grain, headlines]);
+    if (grain !== "Q" || !d) return inView;
+    const rows =
+      d.pnlSpec && entity === ""
+        ? specTableRows(d.pnlSpec, lines, inView, new Set())
+        : buildTable(lines, "pnl", inView, new Set(), false, { keep: new Set() }, d.plan && entity === "" ? d.plan.plan.segments : [], d.plan && entity === "" ? (d.plan.plan.pnl ?? []) : [], d.links ?? []);
+    return startAtFirstData(inView, rows, headlines?.revenue);
+  }, [inView, grain, d, entity, lines, headlines]);
   // The months after the last whole quarter: one column of their own after the quarters in the tables, never a quarter,
   // and never in the key figures, charts or TTM (2026-12-09, StayVista's Jul-26).
   const partial = useMemo(
