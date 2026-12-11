@@ -137,6 +137,13 @@ describe("blanks (D6, Part H)", () => {
     const cost = line("cost", { "FY26-Q4": 4, "FY27-Q1": 5 });
     const withCost: PnlSpec = pnlSpecZ.parse({ ...spec, rows: [...spec.rows, { id: "c", label: "Costs", line: "cost" }] });
     expect(startAtFirstData(periods, specTableRows(withCost, [home, abroad, cost], periods, new Set()), { id: "spec:rev" })).toEqual(["FY27-Q1", "FY27-Q2", "FY27-Q3"]);
+    // A revenue part of exactly 0 doesn't open a column (the reading stays).
+    const zero = line("home", { "FY26-Q4": 0, "FY27-Q1": 10, "FY27-Q2": 11, "FY27-Q3": 12 });
+    const z = specTableRows(spec, [zero, abroad], periods, new Set());
+    expect(startAtFirstData(periods, z, { id: "spec:rev" })).toEqual(["FY27-Q1", "FY27-Q2", "FY27-Q3"]);
+    expect(z.find((r) => r.id === "h")!.cells[0]!.value).toBe(0); // row "h" is in the spec above
+    // ...unless that quarter has a PBT or PAT figure (a real pre-revenue quarter).
+    expect(startAtFirstData(periods, z, { id: "spec:rev" }, (p) => p === "FY26-Q4")).toEqual(periods);
     // Without a revenue row, any non-margin row counts.
     expect(startAtFirstData(periods, specTableRows(withCost, [home, abroad, cost], periods, new Set()))).toEqual(periods);
     // Nothing anywhere: all kept, as before.

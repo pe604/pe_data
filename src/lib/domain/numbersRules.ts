@@ -83,9 +83,10 @@ export function dropEmptyColumns(rows: TableRow[], periods: string[]): { rows: T
  * an entity's revenue, channels; under + and Other breakdowns), has a figure (2026-12-11: a group revenue that is blank
  * for want of one part no longer hides the quarters another part has). `rows` are the P&L rows built over `periods`;
  * `revenue` is the headline revenue line. A quarter with costs but no revenue doesn't open the view. Without a revenue
- * row every non-margin row counts; all periods kept if none has a figure.
+ * row every non-margin row counts. A figure of exactly 0 opens a column only where `hasProfit` says the quarter has a
+ * PBT or PAT figure. All periods kept if none has a figure.
  */
-export function startAtFirstData(periods: string[], rows: readonly TableRow[], revenue?: { id: string } | null): string[] {
+export function startAtFirstData(periods: string[], rows: readonly TableRow[], revenue?: { id: string } | null, hasProfit?: (period: string) => boolean): string[] {
   const specId = revenue?.id.startsWith("spec:") ? revenue.id.slice(5) : null;
   const root = revenue ? rows.find((r) => r.id === specId || (r.line !== undefined && r.line === revenue.id)) : undefined;
   let pool: readonly TableRow[] = rows;
@@ -100,7 +101,14 @@ export function startAtFirstData(periods: string[], rows: readonly TableRow[], r
     walk(root.id);
     pool = rows.filter((r) => ids.has(r.id));
   }
-  const i = periods.findIndex((_, k) => pool.some((r) => r.kind !== "MARGIN" && r.kind !== "RATIO" && hasFigure(r.cells[k])));
+  // A reading of exactly 0 is kept and shown, but opens a column only where the quarter has a PBT or PAT figure
+  // (2026-12-11: a 0.00 revenue a file carried for a quarter before the company sold anything is a stray; a pre-revenue
+  // quarter with a full P&L to PAT is a real one).
+  const counts = (r: TableRow) => r.kind !== "MARGIN" && r.kind !== "RATIO";
+  const i = periods.findIndex((p, k) => {
+    const cells = pool.filter(counts).map((r) => r.cells[k]).filter(hasFigure);
+    return cells.some((c) => c?.value !== 0) || (cells.length > 0 && !!hasProfit?.(p));
+  });
   return i < 0 ? periods : periods.slice(i);
 }
 
