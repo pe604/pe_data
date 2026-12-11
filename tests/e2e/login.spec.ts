@@ -4,6 +4,7 @@ import { Client } from "pg";
 import { E2E_DB_ENV } from "../../playwright.config";
 import { dbConfig, pgSsl } from "../../src/lib/db-config";
 import { MAIL_LOG } from "./mail-sink";
+import { e2eSlot } from "./slot";
 
 // Login by emailed code (SPEC §3.1), with made-up people from auth.setup.ts. Codes arrive at the local mail catcher.
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -86,7 +87,7 @@ test("sign in with the emailed code, stay signed in for 10 days, sign out", asyn
   await expect(page.locator(".login-note.bad")).toHaveText(WRONG);
   await page.getByLabel("6-digit code").fill(code);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/127\.0\.0\.1:3100\/(\?.*)?$/);
+  await expect(page).toHaveURL(new RegExp(`127\\.0\\.0\\.1:${e2eSlot().port}/(\\?.*)?$`));
   await expect(page.locator(".signout-name")).toHaveText("Ravi Testkar");
 
   // The cookie: httpOnly, Lax, kept long by the browser; the stored end (10 days after the last use) decides

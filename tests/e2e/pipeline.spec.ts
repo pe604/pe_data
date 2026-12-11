@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import path from "node:path";
 import { addByName, openCompany, openTab, row, toTop, uniq } from "./helpers";
+import { e2eSlot } from "./slot";
 import { addDays, todayISO } from "../../src/lib/domain/dates";
 import { lastEndedQuarter, quarterLabel, shiftQuarter } from "../../src/lib/domain/quarters";
 import ExcelJS from "exceljs";
@@ -1012,7 +1013,7 @@ test("WhatsApp panel: Scuttlebutt team with one head; add a person into a team",
 test("news short links redirect to the article; unknown or malformed codes are 404", async ({ request }) => {
   const res = await request.get("/n/E2eTst1", { maxRedirects: 0 });
   expect(res.status()).toBe(302);
-  expect(res.headers()["location"]).toBe("http://127.0.0.1:3100/robots.txt");
+  expect(res.headers()["location"]).toBe(`http://127.0.0.1:${e2eSlot().port}/robots.txt`);
   expect((await request.get("/n/Zzzzzz9", { maxRedirects: 0 })).status()).toBe(404);
   expect((await request.get("/n/bad", { maxRedirects: 0 })).status()).toBe(404);
 });

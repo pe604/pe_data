@@ -23,9 +23,11 @@ Your IP must be allowed in the RDS security group to connect from your machine.
 npm run typecheck
 npm run lint
 npm test                      # unit tests (dates, names, markdown, sorting)
-npm run test:e2e              # Playwright on :3100; needs E2E_DATABASE_URL = an empty, disposable UTF8 DB named *_test (wiped every run; refuses the real DB)
+npm run test:e2e              # Playwright on :3100 (or E2E_PORT); needs E2E_DATABASE_URL = an empty, disposable UTF8 DB named *_test or *_test_<n> (wiped every run; refuses the real DB)
 npm run verify:export         # downloads the Excel export from the running dev server and checks its formatting (read-only)
 ```
+
+**Running e2e from several folders.** Slot 0 is the default (`halo_test`, port 3100, mail port 2526, bucket folder `e2e-tests`): a folder that sets nothing runs as before. For a second working folder, start the local test Postgres and run `npx tsx scripts/e2e-slot.mts 1`; it creates `halo_test_1` and prints four lines (`E2E_DATABASE_URL`, `E2E_PORT=3200`, `E2E_MAIL_PORT=2626`, `E2E_STORAGE_NAMESPACE=e2e-tests-1`) to paste into that folder's `.env`. Use 2, 3 … for more folders. Two runs on the same slot can't overlap: the second stops with a message naming the database or port in use. Unit tests (`npm test`) need none of this.
 
 ## Environment variables
 

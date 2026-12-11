@@ -1,17 +1,29 @@
 import "dotenv/config";
 import { defineConfig, devices } from "@playwright/test";
+import { e2eSlot, lockRun, testDbName } from "./tests/e2e/slot";
 
-// E2E runs against its OWN disposable database and its own dev server on :3100, never real data.
-// Set E2E_DATABASE_URL to an empty Postgres database whose name ends in "_test" (E2E_DB_SSL: disable|require|verify-full,
-// default require). tests/e2e/auth.setup.ts wipes it before every run.
+// E2E runs against its OWN disposable database and its own dev server (:3100 by default), never real data.
+// Set E2E_DATABASE_URL to an empty Postgres database whose name ends in "_test" or "_test_<n>" (E2E_DB_SSL:
+// disable|require|verify-full, default require). tests/e2e/auth.setup.ts wipes it before every run.
+// Several folders at once: each sets its own slot in .env (E2E_DATABASE_URL, E2E_PORT, E2E_MAIL_PORT,
+// E2E_STORAGE_NAMESPACE; scripts/e2e-slot.mts prints them). With none set, a folder is slot 0, as before.
 export const E2E_DB = process.env.E2E_DATABASE_URL ?? "";
+export const SLOT = e2eSlot();
+// The run locks its database and ports before Playwright starts the app server (globalSetup runs after the server, too
+// late to guard the port), so a second run on the same slot stops at once. Only the runner takes them: workers load
+// this file again (TEST_WORKER_INDEX is set) and hold nothing.
+if (E2E_DB && process.env.TEST_WORKER_INDEX === undefined) {
+  testDbName(E2E_DB, { host: process.env.DB_HOST, name: process.env.DB_NAME });
+  const release = lockRun(E2E_DB, SLOT);
+  process.on("exit", release);
+}
 export const E2E_DB_ENV = {
   DB_HOST: " ", // blank, so the app uses DATABASE_URL below instead of the real DB_* server
   DATABASE_URL: E2E_DB,
   DB_SSL: process.env.E2E_DB_SSL || "require",
   DB_SCHEMA: "",
 };
-const PORT = 3100;
+const PORT = SLOT.port;
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -42,14 +54,14 @@ export default defineConfig({
     env: {
       NEXT_DIST_DIR: ".next-e2e",
       ...E2E_DB_ENV,
-      // Uploads go to the real bucket under a separate, test-only sub-folder.
-      STORAGE_NAMESPACE: "e2e-tests",
+      // Uploads go to the real bucket under a separate, test-only sub-folder (e2e-tests, or this slot's e2e-tests-<n>).
+      STORAGE_NAMESPACE: SLOT.namespace,
       // No WhatsApp polling or paid AI calls during tests.
       EVOLUTION_API_URL: "",
       OPENROUTER_API_KEY: "",
       // Sign-in codes go to the local mail catcher (tests/e2e/mail-sink.ts), never the firm's mailbox.
       MAIL_SERVER: "127.0.0.1",
-      MAIL_PORT: "2526",
+      MAIL_PORT: String(SLOT.mailPort),
       MAIL_USE_TLS: "false",
       MAIL_USERNAME: "e2e",
       MAIL_PASSWORD: "e2e",

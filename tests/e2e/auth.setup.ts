@@ -2,20 +2,16 @@ import { expect, test as setup } from "@playwright/test";
 import { execSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { Client } from "pg";
-import { E2E_DB, E2E_DB_ENV } from "../../playwright.config";
+import { E2E_DB, E2E_DB_ENV, SLOT } from "../../playwright.config";
 import { dbConfig, pgSsl } from "../../src/lib/db-config";
 import { isOtherSub, otherSub, SEED_TAXONOMY } from "../../src/lib/domain/fundingTaxonomy";
 import { madeUpRead, madeUpReadV1, type Stage } from "./madeUpRead";
+import { testDbName } from "./slot";
 
 // Fresh test database for every run: migrate, wipe, and add the fixtures the tests use.
 async function resetTestDb() {
-  if (!E2E_DB) throw new Error("Set E2E_DATABASE_URL to a disposable *_test database to run the E2E tests");
-  const url = new URL(E2E_DB);
-  if (!url.pathname.endsWith("_test")) throw new Error("Refusing to reset a database whose name doesn't end in _test");
-  const real = process.env.DB_HOST?.trim() ? process.env : undefined;
-  if (real && url.hostname === real.DB_HOST?.trim() && url.pathname.slice(1) === real.DB_NAME) {
-    throw new Error("E2E_DATABASE_URL points at the production database");
-  }
+  // Only a *_test or *_test_<n> database, never the real one (tests/e2e/slot.ts).
+  testDbName(E2E_DB, { host: process.env.DB_HOST, name: process.env.DB_NAME });
 
   execSync("npx prisma migrate deploy", { env: { ...process.env, ...E2E_DB_ENV }, stdio: "ignore" });
 
@@ -61,7 +57,8 @@ async function resetTestDb() {
   );
   // A news item with a short link code (SPEC §15.10), pointing at a local page so the redirect can be followed offline.
   await db.query(
-    `insert into "NewsItem"(id, "companyId", source, url, title, verdict, code) values ('e2e-news', 'e2e-mokobara', 'NEWS', 'http://127.0.0.1:3100/robots.txt', 'Test', 'MATERIAL', 'E2eTst1')`,
+    `insert into "NewsItem"(id, "companyId", source, url, title, verdict, code) values ('e2e-news', 'e2e-mokobara', 'NEWS', $1, 'Test', 'MATERIAL', 'E2eTst1')`,
+    [`http://127.0.0.1:${SLOT.port}/robots.txt`],
   );
   // Funding tab (SPEC §15.16): made-up rounds last month, one by a company in our pipeline, and a written column.
   const last = new Date();

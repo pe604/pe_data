@@ -2,8 +2,10 @@
 // mailbox, and the tests read them back from MAIL_LOG. Nothing leaves the machine.
 import { appendFileSync, writeFileSync } from "node:fs";
 import { SMTPServer } from "smtp-server";
+import { e2eSlot } from "./slot";
 
-export const MAIL_PORT = 2526;
+/** 2526, or this folder's E2E_MAIL_PORT (tests/e2e/slot.ts) */
+export const MAIL_PORT = e2eSlot().mailPort;
 export const MAIL_LOG = "tests/e2e/.mail.jsonl";
 
 export default async function startMailSink() {
