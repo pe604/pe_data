@@ -6,9 +6,10 @@ import { fmtTime } from "@/lib/domain/dates";
 import { norm } from "@/lib/domain/names";
 import { useStore } from "../store";
 import { ChipPicker } from "../ui/ChipPicker";
+import { ConnectorAccess } from "./ConnectorAccess";
 import { Modal, ModalHead } from "../ui/overlay";
 
-/** PE team order: drag, ↑ ↓, remove, add with autofill (SPEC §5.4). */
+/** PE team order: drag, ↑ ↓, remove, add with autofill (SPEC §5.4); below it, Claude connector access (§18.4.1). */
 export function ManageTeamModal({ initial, onClose }: { initial: string[]; onClose: () => void }) {
   const { pools, peMeta, setTeam, setPeMeta, toast } = useStore();
   const [list, setList] = useState(initial);
@@ -111,6 +112,7 @@ export function ManageTeamModal({ initial, onClose }: { initial: string[]; onClo
             }}
           />
         </div>
+        <ConnectorAccess />
       </div>
       <div className="m-foot">
         <span className="left">{peMeta ? `Last changed by ${peMeta.by}, ${fmtTime(peMeta.at)}` : ""}</span>

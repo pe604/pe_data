@@ -45,7 +45,8 @@ npm run verify:export         # downloads the Excel export from the running dev 
 | `EVOLUTION_API_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE` | Evolution API v2 instance used for WhatsApp deck intake (SPEC §14). Blank = off |
 | `EVOLUTION_Receiver` | The WhatsApp group JID (`…@g.us`) to watch and reply in |
 | `WHATSAPP_POLL_SECONDS` | How often to check the group (default 60) |
-| `MCP_TOKEN` | The Claude connector's shared token (SPEC §18.4), at least 32 characters, created by you. Blank or shorter = connector off (`/api/mcp` answers 404) |
+| `MCP_TOKEN` | Optional shared token for Claude Code (SPEC §18.4), at least 32 characters. Used only with `MCP_TOKEN_ENABLED=true` |
+| `MCP_TOKEN_ENABLED` | `true` turns the shared-token path on. Off by default: people sign in with OAuth (SPEC §18.4.1) |
 | `OPENROUTER_ASK_MODEL` | Model for Ask (SPEC §18.5). Default `anthropic/claude-sonnet-5.5` |
 | `ASK_MONTHLY_CAP_USD` | Ask's monthly spending cap in US$, counted from `AskLog` (Asia/Kolkata months). Default 25 |
 
@@ -76,11 +77,11 @@ Decks are received under NDA, so:
 
 ## Claude connector (SPEC §18.4)
 
-Claude (web, desktop or phone) can read what the dashboard holds, and load analyst reads, through a connector at `/api/mcp`. It is off until `MCP_TOKEN` (32+ characters) is set.
+Claude (web, desktop or phone) can read what the dashboard holds, and load analyst reads, through a connector at `/api/mcp`. Each person signs in with OAuth (SPEC §18.4.1), using the dashboard's emailed code; only people on the sign-in list can.
 
-- **Setting it up in Claude:** Customize, Connectors, Add custom connector. The MCP server URL is the dashboard's address followed by `/api/mcp`. Authentication is "No sign-in". Under Request headers, choose `authorization`, enter the word `Bearer`, a space and the token as the value, and mark it Required. On a Team or Enterprise plan an Owner adds it once, under Organization settings, Connectors.
-- **If the request-headers section is missing** in Claude's connector screen, connect from Claude Code instead: `claude mcp add --transport http niveshaay-pe <url>/api/mcp --header "Authorization: Bearer <token>"`.
-- Every connector call acts as the user "Claude (connector)", so History shows what came through it. Only `load_read` changes anything. The token is a secret: environment only, never in a URL. Rotate it by changing `MCP_TOKEN` and adding the connector again.
+- **Adding it (Team plan Owner, once):** Organization settings, Connectors, Add custom connector. Name `Niveshaay PE Desk`, URL `<dashboard address>/api/mcp`, sign-in OAuth. No client ID or secret. Members then click Connect under Customize, Connectors and sign in with their code.
+- **Claude Code:** `claude mcp add --transport http niveshaay-pe <url>/api/mcp`, then `/mcp` to sign in. The shared `MCP_TOKEN` works only with `MCP_TOKEN_ENABLED=true`.
+- Every call acts as the signed-in person, so History and `ConnectorCall` show their name. Only `load_read` changes anything. Remove someone's access from the PE team list (the edit button). Sign-in lasts 30 days from the last use.
 - **Ask** is the panel inside the dashboard (the Ask button in the header). It answers from the same tools with `OPENROUTER_ASK_MODEL`, capped by `ASK_MONTHLY_CAP_USD`.
 
 ## Production (Docker)

@@ -644,7 +644,7 @@ const loadReadTool = tool({
   name: "load_read",
   title: "Load an analyst read",
   description:
-    "Loads one analyst read (schema 2, SPEC §17.5) into the dashboard as the Claude (connector) user, after the same checks as every other way in. Returns ok with the company id, or the reasons it was refused. A Very high read on a Pipeline company with no priority sets P1 (never a priority a person set).",
+    "Loads one analyst read (schema 2, SPEC §17.5) into the dashboard as the signed-in person, after the same checks as every other way in. Returns ok with the company id, or the reasons it was refused. A Very high read on a Pipeline company with no priority sets P1 (never a priority a person set).",
   input: loadReadInput,
   readOnly: false,
   connectorOnly: true,

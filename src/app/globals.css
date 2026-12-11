@@ -1743,3 +1743,9 @@ table.grid{min-width:1240px}
 /* The Ask button needs room on narrow phones: the "PE Desk" label beside the wordmark gives way below 480px. */
 @media (max-width:480px){.top .brand .app{display:none}.top .btn-ask{padding:0 8px}}
 @media (prefers-reduced-motion:reduce){.ask-panel{transition:none}}
+/* Claude connector access in the PE team list (SPEC §18.4.1) */
+.conn-access{margin-top:18px;padding-top:14px;border-top:1px solid var(--rule)}
+.conn-access-h{font-size:14px;font-weight:600;margin:0 0 8px}
+.conn-access .mlist li{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.conn-access .nm{flex:1 1 auto}
+.conn-access .conn-when{font-size:12.5px;font-variant-numeric:tabular-nums}

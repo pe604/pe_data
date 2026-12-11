@@ -61,11 +61,12 @@ async function withDb<T>(fn: (db: Client) => Promise<T>): Promise<T> {
 
 test("connector: token, initialize, tools, the made-up data, load_read and one ConnectorCall row per call", async ({ page }) => {
   const request = page.request;
-  // 401 without a token and with a wrong one, as JSON and with no WWW-Authenticate header
+  // 401 without a token and with a wrong one, as JSON, with the WWW-Authenticate challenge
   for (const token of [null, "wrong-token-wrong-token-wrong-token-00"]) {
     const r = await rpc(request, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } }, token);
     expect(r.status).toBe(401);
-    expect(r.res.headers()["www-authenticate"]).toBeUndefined();
+    // The challenge that starts Claude's sign-in (SPEC §18.4.1)
+    expect(r.res.headers()["www-authenticate"]).toMatch(/^Bearer resource_metadata="[^"]+\/\.well-known\/oauth-protected-resource\/api\/mcp", scope="pe"/);
     expect(JSON.parse(r.text)).toHaveProperty("error");
   }
   // The token is never read from the URL

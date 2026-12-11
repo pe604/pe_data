@@ -1,25 +1,33 @@
-import { connectorOn, fundingOnly } from "@/lib/env";
-import { MCP_MAX_BODY, mcpHandler, tokenOk } from "@/lib/ask/connector";
+import { bearerChallenge, resourceOf } from "@/lib/domain/oauth";
+import { fundingOnly } from "@/lib/env";
+import { MCP_MAX_BODY, mcpHandler, tokenOk, withCaller } from "@/lib/ask/connector";
+import { requestOrigin } from "@/lib/oauth/origin";
+import { personOf } from "@/lib/oauth/server";
 
-// The Claude connector (SPEC §18.4). The one route without the login of §3.1: Claude's servers call it with the shared
-// token. Checks, in order: off (funding-only deployment, or no MCP_TOKEN of 32+ characters) 404; over 600 KB 413; a
-// missing or wrong token 401 (JSON, no WWW-Authenticate). Then the MCP handler; every tool input is checked with zod.
+// The Claude connector (SPEC §18.4, §18.4.1). Claude calls it with a person's OAuth access token (the dashboard's
+// email-code sign-in, people on the sign-in list only); every tool then runs as that person. The shared MCP_TOKEN is
+// accepted only when MCP_TOKEN_ENABLED=true (Claude Code), as "Claude (connector)". Checks, in order: funding-only
+// deployment 404; over 600 KB 413; no or a bad token 401 with the WWW-Authenticate challenge that starts sign-in.
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function gate(req: Request): Response | null {
-  if (fundingOnly || !connectorOn) return Response.json({ error: "Not found." }, { status: 404 });
+async function handle(req: Request): Promise<Response> {
+  if (fundingOnly) return Response.json({ error: "Not found." }, { status: 404 });
   const len = Number(req.headers.get("content-length"));
   if (Number.isFinite(len) && len > MCP_MAX_BODY) return Response.json({ error: "That request is too large." }, { status: 413 });
-  if (!tokenOk(req)) return Response.json({ error: "A valid connector token is required." }, { status: 401 });
-  return null;
-}
-
-async function handle(req: Request): Promise<Response> {
-  const refused = gate(req);
-  if (refused) return refused;
-  return mcpHandler.fetch(req);
+  const origin = requestOrigin(req);
+  const m = /^Bearer\s+(\S+)$/i.exec((req.headers.get("authorization") ?? "").trim());
+  const token = m?.[1] ?? null;
+  if (token) {
+    const person = await personOf(token, resourceOf(origin));
+    if (person) return withCaller(person.userId, () => mcpHandler.fetch(req));
+    if (tokenOk(req)) return withCaller("shared", () => mcpHandler.fetch(req));
+  }
+  return Response.json(
+    { error: token ? "invalid_token" : "Sign in to use the PE Desk connector." },
+    { status: 401, headers: { "WWW-Authenticate": bearerChallenge(origin, token ? "invalid_token" : undefined), "Cache-Control": "no-store" } },
+  );
 }
 
 export const POST = handle;

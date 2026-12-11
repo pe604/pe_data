@@ -43,11 +43,11 @@ export async function systemUser(): Promise<Me> {
   return teamUser;
 }
 
-/** The Claude connector's user (SPEC §18.4): Editor, never on the allow list, so History shows connector changes. */
+/** The shared-token connector user (SPEC §18.4): Editor, never on the allow list, so History shows those changes. */
 const CONNECTOR_EMAIL = "connector@portal.invalid";
 let connector: Promise<Me> | null = null;
 
-/** "Claude (connector)": every connector call acts as it (no browser, no session). Created on first use. */
+/** "Claude (connector)": calls on the shared-token path act as it (SPEC §18.4; OAuth calls act as the person). Created on first use. */
 export async function connectorUser(): Promise<Me> {
   connector ??= db.user
     .upsert({ where: { email: CONNECTOR_EMAIL }, create: { email: CONNECTOR_EMAIL, name: "Claude (connector)", role: "EDITOR", canLogin: false }, update: {} })
