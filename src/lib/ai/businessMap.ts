@@ -101,7 +101,7 @@ export async function proposeBusinessMap(company: { name: string; sector: string
     "Lines (id | section | label | unit | kind | periods with figures | latest):",
     ...lines.slice(0, 400).map((l, i) => `L${i + 1} | ${l.section} | ${l.label} | ${l.unit === "NUM" && l.unitLabel ? `NUM (${l.unitLabel})` : l.unit} | ${l.kind} | ${l.periods} | ${l.latest ?? "-"}`),
   ].join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: JSON_SCHEMA, model: numbersModel, maxTokens: 32_000 });
+  const raw = await aiProvider().generateJson({ purpose: "numbers", system, prompt, jsonSchema: JSON_SCHEMA, model: numbersModel, maxTokens: 32_000 });
   let parsed: AiMap;
   try {
     const r = aiMapZ.safeParse(JSON.parse(raw));

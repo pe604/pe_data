@@ -146,6 +146,7 @@ async function ask<T>(schema: z.ZodType<T>, jsonSchema: unknown, prompt: string,
     for (let i = 0; ; i++) {
       try {
         return await provider.generateJson({
+          purpose: "mis_read",
           system: RULES,
           prompt,
           jsonSchema,

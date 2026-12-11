@@ -1750,3 +1750,26 @@ table.grid{min-width:1240px}
 .conn-access .mlist li{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .conn-access .nm{flex:1 1 auto}
 .conn-access .conn-when{font-size:12.5px;font-variant-numeric:tabular-nums}
+
+/* ---------- Running costs (SPEC §15.21): header button and panel ---------- */
+.cost section{margin-top:18px}
+.cost section:first-child{margin-top:0}
+.cost .inv-head .sel{width:auto}
+.cost-note{margin:8px 0 0}
+.cost .banner{margin-top:10px}
+.cost-split{padding:12px 14px}
+.cost-split li{grid-template-columns:minmax(0,1.6fr) minmax(40px,1fr) auto}
+.cost-calls{color:var(--muted);margin-left:2px}
+.cost-total{border-top:1px solid var(--rule);padding-top:6px;font-weight:600}
+.cost-month{margin-left:-8px}
+.cost-on td{background:var(--sel)}
+.cost .inv-table td{vertical-align:middle}
+.cost-month:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+@media (max-width:760px){
+  .cost .inv-sum{grid-template-columns:minmax(0,1fr)}
+  .cost-split li{grid-template-columns:minmax(0,1fr) auto}
+  .cost-split .bar{display:none}
+}
+/* Phones: an icon only, like Export and Add */
+@media (max-width:760px){.top .btn-costs{width:34px;padding:0;justify-content:center}.top .btn-costs .btn-label{display:none}}
+@media (max-width:480px){.top .btn-export,.top .btn-add,.top .btn-costs{width:32px}}

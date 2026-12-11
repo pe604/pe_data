@@ -161,7 +161,7 @@ export async function askQuestion(
   ];
   const chat = async (extra: Partial<ChatRequest>): Promise<ChatResponse> => {
     called = true;
-    const r = await deps.chat({ messages, tools, model: deps.model, fallbacks: ASK_FALLBACKS, cache: true, maxTokens: 2000, temperature: 0, signal: timeout.signal, ...extra });
+    const r = await deps.chat({ purpose: "ask", messages, tools, model: deps.model, fallbacks: ASK_FALLBACKS, cache: true, maxTokens: 2000, temperature: 0, signal: timeout.signal, ...extra });
     cost += r.costUsd;
     model = r.model || model;
     return r;

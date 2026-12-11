@@ -25,7 +25,7 @@ const CHECK_MODEL = "google/gemini-3.5-flash";
  */
 export async function summarise(deck: DeckInput, sectors: string[], signal?: AbortSignal): Promise<SummaryResult> {
   const provider = aiProvider();
-  const base = { system: systemPrompt(sectors), deck, jsonSchema: responseJsonSchema(sectors), signal };
+  const base = { purpose: "deck_summary" as const, system: systemPrompt(sectors), deck, jsonSchema: responseJsonSchema(sectors), signal };
 
   const ask = async (prompt: string): Promise<SummaryOutput | null> => {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -67,6 +67,7 @@ const ownAnswer = z.object({ own: z.boolean() });
 export async function isOwnFinancials(provider: AiProvider, parsed: SummaryOutput, deck: DeckInput, signal?: AbortSignal) {
   const pages = pagesWithFigures(parsed, deck.text);
   const req = {
+    purpose: "deck_summary" as const,
     system: ownershipSystem,
     prompt: ownershipPrompt(parsed.company, buildMarkdown({ financials: parsed.financials }), pages),
     // With the pages' text in the prompt, the PDF isn't needed; scanned decks (no text) get the PDF instead.

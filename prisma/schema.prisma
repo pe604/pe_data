@@ -1328,3 +1328,19 @@ model OAuthToken {
 
   @@index([grantId])
 }
+
+/// One paid AI call (SPEC §15.21): what it was for, the model, tokens and cost. Numbers only, never content.
+/// Failed calls that still cost something are kept too (ok = false).
+model AiCall {
+  id        String   @id @default(cuid())
+  /// An AiPurpose (src/lib/domain/costs.ts)
+  purpose   String
+  model     String
+  tokensIn  Int
+  tokensOut Int
+  costUsd   Decimal  @db.Decimal(12, 6)
+  ok        Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

@@ -55,6 +55,6 @@ export async function searchRound(d: { company: string; date: string; round: str
     d.investors.length ? `Investors: ${d.investors.join(", ")}` : null,
     "Find this funding round's company name if unknown, amount, round, lead investor and what the company does.",
   ].filter(Boolean);
-  const r = await webSearchJson({ system, prompt: known.join("\n"), jsonSchema: schema, model: MODEL, maxResults: 5 });
+  const r = await webSearchJson({ purpose: "funding_fill", system, prompt: known.join("\n"), jsonSchema: schema, model: MODEL, maxResults: 5 });
   return { answer: answer.parse(JSON.parse(r.text)), results: r.results };
 }

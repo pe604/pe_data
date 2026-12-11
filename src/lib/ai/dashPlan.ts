@@ -57,7 +57,7 @@ export async function proposePlan(company: { name: string; sector: string | null
       return `${l.id} | ${l.section} | ${l.label} | ${unit} | ${l.kind} | ${l.std ?? "-"} | ${ps.length} | ${ps.length ? periodLabel(ps[ps.length - 1] ?? "") : "-"}`;
     }),
   ].join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: PLAN_JSON_SCHEMA, model: numbersModel, maxTokens: 32_000 });
+  const raw = await aiProvider().generateJson({ purpose: "numbers", system, prompt, jsonSchema: PLAN_JSON_SCHEMA, model: numbersModel, maxTokens: 32_000 });
   let json: unknown;
   try {
     json = JSON.parse(raw);

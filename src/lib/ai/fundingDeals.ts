@@ -127,6 +127,6 @@ export async function extractDeals(headlines: { key: string; title: string }[], 
   const sectors = activeSectors(opts.taxonomy).map((s) => s.name);
   const system = [...SYSTEM[opts.region], "", "Sub-sectors by sector:", subSectorList(opts.taxonomy)].join("\n");
   const prompt = headlines.map((h) => `[${h.key}] ${h.title}`).join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: schemaFor(sectors), model: FUNDING_DEALS_MODEL, maxTokens: 32000 }); // room for a 150-headline US batch
+  const raw = await aiProvider().generateJson({ purpose: "funding_news", system, prompt, jsonSchema: schemaFor(sectors), model: FUNDING_DEALS_MODEL, maxTokens: 32000 }); // room for a 150-headline US batch
   return answer.parse(JSON.parse(raw)).deals.map((d) => ({ ...d, ...cleanTags(d, opts.taxonomy, opts.region) }));
 }

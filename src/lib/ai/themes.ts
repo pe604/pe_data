@@ -46,7 +46,7 @@ export async function pickThemes(items: ThemeCandidate[], themes: (ThemeOption &
     "Companies (key | name | sector | sub-sector):",
     ...items.map((i) => `${i.key} | ${i.name} | ${i.sector ?? "-"} | ${i.subSector ?? "-"}`),
   ].join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: schema, model: CHECK_MODEL, signal: opts.signal, maxTokens: 8000 });
+  const raw = await aiProvider().generateJson({ purpose: "themes", system, prompt, jsonSchema: schema, model: CHECK_MODEL, signal: opts.signal, maxTokens: 8000 });
   const parsed = z.object({ items: z.array(z.object({ key: z.string(), theme: z.string().nullable() })) }).parse(JSON.parse(raw));
   const out = new Map<string, string | null>();
   for (const i of items) out.set(i.key, null);

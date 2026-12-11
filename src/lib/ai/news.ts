@@ -100,7 +100,7 @@ export async function judgeItems(
     .filter((l) => l !== null)
     .join("\n");
   // Generous answer room: Gemini Flash spends part of it thinking, and a cut-off answer is unreadable JSON.
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: schema, model: opts.model ?? MODEL, signal: opts.signal, maxTokens: 16_000 });
+  const raw = await aiProvider().generateJson({ purpose: "news", system, prompt, jsonSchema: schema, model: opts.model ?? MODEL, signal: opts.signal, maxTokens: 16_000 });
   const parsed = z.object({ items: z.array(verdict) }).parse(JSON.parse(raw));
   return new Map(parsed.items.filter((v) => items.some((i) => i.key === v.key)).map((v) => [v.key, { ...v, summary: v.summary.trim().slice(0, 300) }]));
 }

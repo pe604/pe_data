@@ -60,7 +60,7 @@ export async function nameSubSectors(input: { sector: string; existing: string[]
   const parts = [`Sector: ${input.sector}`, `Current sub-sectors: ${input.existing.join("; ")}`];
   for (const s of input.splits) parts.push(`\nSplit: ${s.sub}\n${brief(s.rounds)}`);
   if (input.add) parts.push(`\nUnplaced:\n${brief(input.add)}`);
-  const raw = await aiProvider().generateJson({ system, prompt: parts.join("\n"), jsonSchema: reviewSchema, model: FUNDING_DEALS_MODEL, maxTokens: 8000 });
+  const raw = await aiProvider().generateJson({ purpose: "funding_sectors", system, prompt: parts.join("\n"), jsonSchema: reviewSchema, model: FUNDING_DEALS_MODEL, maxTokens: 8000 });
   return reviewAnswer.parse(JSON.parse(raw));
 }
 
@@ -105,7 +105,7 @@ export async function tagRounds(rounds: (RoundBrief & { oldSector: string; round
     ctx.subList,
   ].join("\n");
   const prompt = rounds.map((r) => `${r.id} | ${r.company} | ${r.what ?? ""} | ${r.round} | ${r.oldSector}`).join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: tagSchema(ctx.sectors), model: FUNDING_DEALS_MODEL, maxTokens: 8000 });
+  const raw = await aiProvider().generateJson({ purpose: "funding_sectors", system, prompt, jsonSchema: tagSchema(ctx.sectors), model: FUNDING_DEALS_MODEL, maxTokens: 8000 });
   return tagAnswer.parse(JSON.parse(raw)).rounds;
 }
 
@@ -132,6 +132,6 @@ export async function planSector(input: { type: "SPLIT" | "MERGE" | "NEW"; secto
         : "Name one new sector for the rounds that share a clear theme, and give their ids (at least 5). target null, moveSubs empty.";
   const system = ["You keep a list of startup sectors tidy.", task, "Sector names: sentence case, at most 5 words, never Other, never an existing name."].join("\n");
   const prompt = [`Sector: ${input.sector}`, `All sectors: ${input.sectors.join("; ")}`, `Its sub-sectors (rounds in 6 months): ${input.subs.map((s) => `${s.name} (${s.rounds})`).join("; ")}`, input.rounds.length ? `Rounds:\n${brief(input.rounds)}` : ""].join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: proposalSchema, model: FUNDING_DEALS_MODEL, maxTokens: 4000 });
+  const raw = await aiProvider().generateJson({ purpose: "funding_sectors", system, prompt, jsonSchema: proposalSchema, model: FUNDING_DEALS_MODEL, maxTokens: 4000 });
   return proposalAnswer.parse(JSON.parse(raw));
 }

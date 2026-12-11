@@ -144,7 +144,7 @@ async function judgeOnce(today: string, items: EventCandidate[], tracked: Tracke
         .join("\n"),
     ),
   ].join("\n");
-  const raw = await aiProvider().generateJson({ system: system(sectors), prompt, jsonSchema: schema(sectors.map((s) => s.name)), model: MODEL, signal: opts.signal, maxTokens: 8000 });
+  const raw = await aiProvider().generateJson({ purpose: "events", system: system(sectors), prompt, jsonSchema: schema(sectors.map((s) => s.name)), model: MODEL, signal: opts.signal, maxTokens: 8000 });
   const parsed = z.object({ items: z.array(found) }).parse(JSON.parse(raw));
   const priority = new Set(sectors.filter((s) => s.priority).map((s) => s.name));
   return parsed.items.filter((v) => v.keep && items.some((i) => i.key === v.key) && keepFound(v, priority));

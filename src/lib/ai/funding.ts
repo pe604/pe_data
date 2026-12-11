@@ -57,6 +57,6 @@ export async function readFunding(headlines: { key: string; title: string }[], t
     "Headlines:",
     ...headlines.map((h) => `[${h.key}] ${h.title}`),
   ].join("\n");
-  const raw = await aiProvider().generateJson({ system, prompt, jsonSchema: schema, model: MODEL, maxTokens: 8000 });
+  const raw = await aiProvider().generateJson({ purpose: "funding_check", system, prompt, jsonSchema: schema, model: MODEL, maxTokens: 8000 });
   return answer.parse(JSON.parse(raw));
 }
