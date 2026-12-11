@@ -1805,3 +1805,29 @@ table.grid{min-width:1240px}
 /* Phones: an icon only, like Export and Add */
 @media (max-width:760px){.top .btn-costs{width:34px;padding:0;justify-content:center}.top .btn-costs .btn-label{display:none}}
 @media (max-width:480px){.top .btn-export,.top .btn-add,.top .btn-costs{width:32px}}
+/* Numbers → Money flow (2026-12-11): the Key figures card, the prototype's chips, reads and tie line, on the tokens */
+.mf-card{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r-lg);padding:16px 18px;box-shadow:var(--shadow-sm);min-width:0}
+.mf-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:6px}
+.mf-h{margin:0;font-family:var(--display);font-size:19px;font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums}
+.mf-per{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)}
+.mf-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 8px;font-size:13px;color:var(--muted)}
+.mf-chips button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--rule);background:var(--surface-2);color:var(--ink);border-radius:var(--r);min-height:32px;padding:0 10px;font-weight:600;font-size:13px;cursor:pointer}
+.mf-chips button i{font-style:normal;display:inline-grid;place-items:center;width:17px;height:17px;border-radius:5px;background:var(--green);color:var(--on-green);font-size:12px;line-height:1}
+.mf-chips button[aria-pressed="true"]{border-color:var(--green);background:var(--green-soft)}
+.mf-chips button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.mf-chart{width:100%;min-height:380px}
+.mf-note{margin:0;font-size:12.5px;color:var(--muted)}
+.mf-reads{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px 24px;border-top:1px solid var(--rule);padding-top:12px;margin-top:4px}
+.mf-reads span{display:block;color:var(--muted);font-size:12.5px;font-weight:500}
+.mf-reads b{display:block;font:500 19px/1.2 var(--display);color:var(--ink);font-variant-numeric:tabular-nums}
+.mf-reads em{font-style:normal;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
+.mf-means{margin-top:14px;border-top:1px solid var(--rule);padding-top:10px}
+.mf-means h5{margin:0 0 6px;font-family:var(--display);font-size:15px;font-weight:500;color:var(--ink)}
+.mf-means p{margin:6px 0;font-size:13.5px;line-height:1.5;color:var(--ink-2)}
+.mf-means .chip{background:var(--rule-2);color:var(--ink-2);border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;margin-right:4px}
+.mf-tie{font-size:12.5px;color:var(--muted);margin:12px 0 0;font-variant-numeric:tabular-nums}
+.mf-ok{color:var(--green);font-weight:700}
+.mf-warn{color:var(--amber);font-weight:700}
+.mf-issue{display:inline-block;background:var(--brick-soft);color:var(--brick);border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600}
+.mf-issues{margin:6px 0 0;padding-left:18px;font-size:12.5px;color:var(--brick)}
+@media (max-width:760px){.mf-card{padding:14px 12px}.mf-h{font-size:17px}}
