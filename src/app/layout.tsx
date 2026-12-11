@@ -1,31 +1,34 @@
 import type { Metadata, Viewport } from "next";
-import { Hanken_Grotesk, Jost, Source_Serif_4 } from "next/font/google";
+import localFont from "next/font/local";
 import { connection } from "next/server";
 import { fundingOnly } from "@/lib/env";
 import "./globals.css";
 
 // SPEC §11: Hanken Grotesk for the UI and data (tabular figures), Jost for the wordmark, counts and titles,
 // Source Serif 4 for long reading text (Funding letters, analyst reads).
-const sans = Hanken_Grotesk({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  style: ["normal", "italic"],
+// Served from src/app/fonts (latin subset, SIL Open Font License, see its README), not next/font/google: a clean
+// build fetching from Google failed on Next 16.3.6 ("next/font/google queries have exactly one entry"). All four
+// files are variable fonts; the weight ranges are the weights the app used from Google, so nothing renders differently.
+const sans = localFont({
+  src: [
+    { path: "./fonts/HankenGrotesk-latin.woff2", weight: "400 700", style: "normal" },
+    { path: "./fonts/HankenGrotesk-Italic-latin.woff2", weight: "400 700", style: "italic" },
+  ],
   variable: "--font-sans",
   display: "swap",
 });
 
-// Variable font: no weight list (a fixed list trips a Turbopack font-loader bug on a clean build).
-const display = Jost({
-  subsets: ["latin"],
+const display = localFont({
+  src: [{ path: "./fonts/Jost-latin.woff2", weight: "100 900", style: "normal" }],
   variable: "--font-display",
   display: "swap",
 });
 
-const serif = Source_Serif_4({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
+const serif = localFont({
+  src: [{ path: "./fonts/SourceSerif4-latin.woff2", weight: "500 700", style: "normal" }],
   variable: "--font-serif",
   display: "swap",
+  adjustFontFallback: "Times New Roman",
 });
 
 export const metadata: Metadata = {
