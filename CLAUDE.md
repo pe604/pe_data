@@ -116,7 +116,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 - Reads carry deck figures: never log one, never use a real one as a fixture.
 - No number from a read appears anywhere in the app. Scores were withdrawn on 2026-11-28: a schema 1 read is refused on load, and a stored one is shown without its scores (`shownRead`). A read never changes a priority a person set; its one write to `Company.priority` is §17.9's rule (a Very high read loaded for an unprioritised Pipeline company sets P1, via `autoPriority`).
 - Read env only through `src/lib/env.ts`. Never print, log or commit `.env`.
-- AI calls are server-only (`import "server-only"`). Paid OpenRouter key, `data_collection: "deny"`, never `:free` models. Try the prompt on a local deck with `npx tsx --conditions=react-server scripts/try-summary.mts <deck>`.
+- AI calls are server-only (`import "server-only"`). Paid OpenRouter key, `data_collection: "deny"`, never `:free` models. A script run stops at `AI_RUN_CAP_USD` (US$2 unless set, SPEC §15.21): before a bulk run, say its likely cost, then raise the cap for that run only. Try the prompt on a local deck with `npx tsx --conditions=react-server scripts/try-summary.mts <deck>`.
 - Rendered markdown (summaries) goes through a renderer with raw HTML disabled.
 
 **Data**
