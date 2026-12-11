@@ -264,6 +264,7 @@ for (const c of companies) {
       if (!rev || !figure(rev, p)) return;
       const s = val(ty, "sales", i), src = srcAt(ty, "sales", i);
       if (s === null || src === "RESULT") fail("G11", p, `Sales ${s === null ? "blank" : "from a results note"}; the audited consolidated statement has it`);
+      else if (ty.salesStd?.[i]) fail("G11", p, "Sales from the standard revenue line alone; the audited consolidated statement has the year");
     });
   }
   // G12: no regression against the P&L before PR #94.

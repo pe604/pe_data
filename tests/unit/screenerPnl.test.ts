@@ -237,6 +237,14 @@ describe("round 2: years, quarters and other sources (G9–G13)", () => {
     expect(vals(r, "sc:sales")).toEqual([50]);
     expect(row(r, "sc:sales")?.cells[0]?.how ?? "").toMatch(/^Consolidated \(statutory\), audited/);
   });
+  it("prefers the audited year to one only the standard revenue line gives, the layout's revenue line having none", () => {
+    const group = [line("seg", { "FY27-Q1": 5 }, null, "Group revenue"), line("rev", { FY27: 45 }, "REV_OPS", "Revenue from operations", { FY27: "MIS" })];
+    const spec: PnlSpec = pnlSpecZ.parse({ fileName: "Made up MIS.xlsx", setAt: "2026-12-12", rows: [{ id: "seg", label: "Group revenue", line: "seg" }] });
+    const stat = [line("srev", { FY27: 50 }, "REV_OPS", "Revenue from operations")].map((l) => ({ ...l, entity: "Consolidated (statutory)" }));
+    const t = buildScreenerPnl({ lines: group, spec, headline: headlineLines(group, spec), periods: ["FY27"], issues: new Set(), allLines: [...group, ...stat] });
+    expect(vals(t.rows, "sc:sales")).toEqual([50]);
+    expect(t.salesStd).toEqual([false]);
+  });
   it("reads an older MIS's employee and other costs given together, and its EBITDA where it ties", () => {
     const own: PlRecipe = { together: "^people and other costs$", opTies: [{ std: "EBITDA" }] };
     const r = build([
