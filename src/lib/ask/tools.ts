@@ -492,14 +492,14 @@ const numbers = tool({
   readOnly: true,
   async run(input: z.output<typeof numbersInput>) {
     const c = await investedOnly(input.companyId);
-    const [loaded, open] = await Promise.all([loadStatementLines(c.id), db.misIssue.count({ where: { companyId: c.id, status: "OPEN" } })]);
+    const [loaded, open] = await Promise.all([loadStatementLines(c.id, c.name), db.misIssue.count({ where: { companyId: c.id, status: "OPEN" } })]);
     const n = numbersOf(loaded, input);
     const head = { company: { id: c.id, name: c.name }, entities: n.entities, openDataIssues: open };
     // Lines that have figures on this page, plus the lines they link to, so "revenue = A + B" can be explained.
     const fig = pageOf(n.figures, input.cursor, 200, jsonBytes(head) + Math.min(jsonBytes(n.lines), MAX_RESULT_BYTES / 2));
     const onPage = new Set(fig.items.map((f) => f.lineId));
     const lines = n.lines.filter((l) => onPage.has(l.id) || l.partOf.some((p) => onPage.has(p.parentId)) || l.madeOf.some((m) => onPage.has(m.childId)));
-    return { data: capData({ ...head, lines: lines.length ? lines : n.lines.slice(0, 50), figures: fig.items, totalFigures: fig.total, nextCursor: fig.nextCursor }), companies: [c] };
+    return { data: capData({ ...head, ...(n.standardPnl && !input.cursor ? { standardPnl: n.standardPnl } : {}), lines: lines.length ? lines : n.lines.slice(0, 50), figures: fig.items, totalFigures: fig.total, nextCursor: fig.nextCursor }), companies: [c] };
   },
 });
 
@@ -524,7 +524,7 @@ const compareMetrics = tool({
   readOnly: true,
   async run(input: z.output<typeof compareInput>) {
     const c = await investedOnly(input.companyId);
-    const loaded = await loadStatementLines(c.id);
+    const loaded = await loadStatementLines(c.id, c.name);
     return { data: capData({ company: { id: c.id, name: c.name }, ...compareOf(loaded, input.metrics, input) }), companies: [c] };
   },
 });
