@@ -16,6 +16,8 @@ const schema = z.object({
   DATABASE_URL: z.string().optional(),
   OPENROUTER_API_KEY: z.string().optional().default(""),
   OPENROUTER_MODEL: z.string().optional().default(""),
+  // Optional OpenRouter management key: only to read the account's last 30 days by model for the Costs panel (SPEC §15.21)
+  OPENROUTER_MANAGEMENT_KEY: z.string().optional().default(""),
   // Reading MIS figures (SPEC §15.11): cheaper models; PDFs need one that reads PDFs
   OPENROUTER_MIS_MODEL: z.string().optional().default(""),
   OPENROUTER_MIS_PDF_MODEL: z.string().optional().default(""),

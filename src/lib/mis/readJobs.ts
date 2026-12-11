@@ -1,4 +1,5 @@
 import "server-only";
+import { forCompany } from "@/lib/ai/costLog";
 import { db } from "@/lib/db";
 import { readMisHistory, type MisReadDraft } from "@/lib/ai/misRead";
 import { AiError, aiUsage } from "@/lib/ai/provider";
@@ -53,7 +54,9 @@ async function runJob(jobId: string) {
     const before = aiUsage.costUsd;
     // The company's reading profile (SPEC §15.19), where the rules for every company can't decide.
     const profile = await loadReadingProfile(job.companyId);
-    const draft = await readMisHistory(await storage().read(job.file.storageKey), job.file.originalName, job.company.name, { profile });
+    const bytes = await storage().read(job.file.storageKey);
+    const fileName = job.file.originalName;
+    const draft = await forCompany(job.companyId, () => readMisHistory(bytes, fileName, job.company.name, { profile }));
     if (!draft.rows.length) throw new AiError("failed", "No P&L or business figures found in this file.");
     // No review (SPEC §15.17): saved straight away; anything doubtful becomes a data issue.
     const saved = await saveRead(job.companyId, job.file.id, draft, job.createdById);

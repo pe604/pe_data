@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { breakdown, fmtUsd, lastMonths, monthLabel, monthTotals, purposeLabel, unlogged, type CostRow } from "@/lib/domain/costs";
+import { breakdown, fmtTokens, fmtUsd, lastMonths, monthLabel, monthTotals, purposeLabel, unlogged, type CostRow } from "@/lib/domain/costs";
 
-const row = (month: string, purpose: string, model: string, costUsd: number, calls = 1): CostRow => ({ month, purpose, model, calls, tokensIn: 100, tokensOut: 10, costUsd });
+const row = (month: string, purpose: string, model: string, costUsd: number, calls = 1): CostRow => ({ month, purpose, model, calls, tokensIn: 100, tokensOut: 10, cachedTokens: 0, costUsd });
 
 describe("running costs (SPEC §15.21)", () => {
   it("lists the last months newest first, across a year end", () => {
@@ -26,6 +26,26 @@ describe("running costs (SPEC §15.21)", () => {
       ["Portfolio news", 0.5, 1],
     ]);
     expect(breakdown(rows, "2026-12", "model").map((l) => l.key)).toEqual(["m2", "m1"]);
+  });
+
+  it("drills a feature into its models and a model into its features, shares against the month's whole cost", () => {
+    const rows = [row("2026-12", "numbers", "opus", 6, 2), row("2026-12", "numbers", "flash", 1), row("2026-12", "news", "flash", 3)];
+    const [top, next] = breakdown(rows, "2026-12", "purpose");
+    expect(top?.key).toBe("numbers");
+    expect(top?.share).toBeCloseTo(0.7);
+    expect(top?.parts.map((p) => [p.key, p.costUsd, p.calls])).toEqual([
+      ["opus", 6, 2],
+      ["flash", 1, 1],
+    ]);
+    expect(top?.parts[0]?.share).toBeCloseTo(0.6);
+    expect(next?.parts.map((p) => p.key)).toEqual(["flash"]);
+    const flash = breakdown(rows, "2026-12", "model").find((l) => l.key === "flash");
+    expect(flash?.parts.map((p) => p.label)).toEqual(["Portfolio news", "Company numbers (format, business map, page plan)"]);
+    expect(flash?.tokensIn).toBe(200);
+  });
+
+  it("formats token counts", () => {
+    expect([fmtTokens(950), fmtTokens(1234), fmtTokens(5000), fmtTokens(34_000), fmtTokens(1_250_000), fmtTokens(12_000_000)]).toEqual(["950", "1.2k", "5k", "34k", "1.3M", "12M"]);
   });
 
   it("keeps an unknown stored purpose under its own name", () => {

@@ -113,7 +113,7 @@ export const fallbacksFor = (model: string) => FALLBACK_MODELS.filter((m) => m !
 /** Running totals of AI use in this process (counts and cost only, never content), for logs and checks. */
 export const aiUsage = { calls: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 };
 
-type Usage = { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+type Usage = { prompt_tokens?: number; completion_tokens?: number; cost?: number; prompt_tokens_details?: { cached_tokens?: number } };
 
 /**
  * Adds a call's usage to aiUsage and writes its AiCall row (SPEC §15.21). Called once per answer that carried usage,
@@ -127,7 +127,15 @@ async function countUsage(purpose: AiPurpose, model: string, u: Usage | undefine
   aiUsage.costUsd += u.cost ?? 0;
   // Loaded on use: costLog imports the database, whose timing extension imports this file.
   const { logAiCall } = await import("./costLog");
-  await logAiCall({ purpose, model, tokensIn: u.prompt_tokens ?? 0, tokensOut: u.completion_tokens ?? 0, costUsd: u.cost ?? 0, ok });
+  await logAiCall({
+    purpose,
+    model,
+    tokensIn: u.prompt_tokens ?? 0,
+    tokensOut: u.completion_tokens ?? 0,
+    cachedTokens: u.prompt_tokens_details?.cached_tokens ?? 0,
+    costUsd: u.cost ?? 0,
+    ok,
+  });
 }
 
 type ContentPart =
@@ -152,7 +160,7 @@ class OpenRouterProvider implements AiProvider {
     type Body = {
       choices?: { message?: { content?: string | null }; finish_reason?: string; native_finish_reason?: string }[];
       error?: { code?: number; metadata?: { scope?: string } };
-      usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+      usage?: Usage;
     } | null;
     const call = async (m: string): Promise<{ res: Response; body: Body }> => {
       let res: Response;
@@ -401,7 +409,7 @@ export async function webSearchJson(req: { purpose: AiPurpose; system: string; p
   const body = (await res.json().catch(() => null)) as {
     choices?: { message?: { content?: string | null; annotations?: { type?: string; url_citation?: { url?: string; title?: string; content?: string } }[] } }[];
     error?: { code?: number; metadata?: { scope?: string } };
-    usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
+    usage?: Usage;
   } | null;
   await countUsage(req.purpose, req.model, body?.usage, res.ok && !body?.error && Boolean(body?.choices?.[0]?.message?.content));
   if (res.status === 402 || (res.status === 403 && body?.error?.metadata?.scope === "key_limit")) throw new AiError("no_credits", "The AI key is out of credit.", res.status);

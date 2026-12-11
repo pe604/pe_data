@@ -62,6 +62,8 @@ export interface CostRow {
   calls: number;
   tokensIn: number;
   tokensOut: number;
+  /** Input tokens served from the prompt cache (cheaper) */
+  cachedTokens: number;
   costUsd: number;
 }
 
@@ -69,8 +71,14 @@ export interface CostLine {
   key: string;
   label: string;
   calls: number;
-  tokens: number;
+  tokensIn: number;
+  tokensOut: number;
+  cachedTokens: number;
   costUsd: number;
+  /** Share of the month's logged cost, 0–1 */
+  share: number;
+  /** Feature lines: the models it used. Model lines: the features that used it. Largest first. */
+  parts: CostLine[];
 }
 
 export interface MonthTotal {
@@ -87,19 +95,47 @@ export function monthTotals(rows: CostRow[], months: string[]): MonthTotal[] {
   });
 }
 
-/** One month's cost split by `by` (purpose or model), largest first. */
+const byCost = (a: CostLine, b: CostLine) => b.costUsd - a.costUsd || a.label.localeCompare(b.label);
+
+function group(rows: CostRow[], key: (r: CostRow) => string, label: (k: string) => string, total: number, sub?: { key: (r: CostRow) => string; label: (k: string) => string }): CostLine[] {
+  const acc = new Map<string, CostRow[]>();
+  for (const r of rows) acc.set(key(r), [...(acc.get(key(r)) ?? []), r]);
+  return [...acc.entries()]
+    .map(([k, rs]) => {
+      const costUsd = sum(rs.map((r) => r.costUsd));
+      return {
+        key: k,
+        label: label(k),
+        calls: sum(rs.map((r) => r.calls)),
+        tokensIn: sum(rs.map((r) => r.tokensIn)),
+        tokensOut: sum(rs.map((r) => r.tokensOut)),
+        cachedTokens: sum(rs.map((r) => r.cachedTokens)),
+        costUsd,
+        share: total > 0 ? costUsd / total : 0,
+        parts: sub ? group(rs, sub.key, sub.label, total) : [],
+      };
+    })
+    .sort(byCost);
+}
+
+/**
+ * One month's cost split by `by`, largest first, each line with its parts: a feature's models, or a model's features.
+ * Shares are of the month's whole logged cost, so a part's share reads against the same 100%.
+ */
 export function breakdown(rows: CostRow[], month: string, by: "purpose" | "model"): CostLine[] {
-  const acc = new Map<string, CostLine>();
-  for (const r of rows) {
-    if (r.month !== month) continue;
-    const key = r[by];
-    const line = acc.get(key) ?? { key, label: by === "purpose" ? purposeLabel(key) : key, calls: 0, tokens: 0, costUsd: 0 };
-    line.calls += r.calls;
-    line.tokens += r.tokensIn + r.tokensOut;
-    line.costUsd += r.costUsd;
-    acc.set(key, line);
-  }
-  return [...acc.values()].sort((a, b) => b.costUsd - a.costUsd || a.label.localeCompare(b.label));
+  const rs = rows.filter((r) => r.month === month);
+  const total = sum(rs.map((r) => r.costUsd));
+  const purpose = { key: (r: CostRow) => r.purpose, label: purposeLabel };
+  const model = { key: (r: CostRow) => r.model, label: (k: string) => k };
+  return by === "purpose" ? group(rs, purpose.key, purpose.label, total, model) : group(rs, model.key, model.label, total, purpose);
+}
+
+/** "1.2M", "340k", "950" */
+export function fmtTokens(n: number): string {
+  const short = (x: number, digits: number) => x.toFixed(digits).replace(/\.0$/, "");
+  if (n >= 1e6) return `${short(n / 1e6, n >= 1e7 ? 0 : 1)}M`;
+  if (n >= 1e3) return `${short(n / 1e3, n >= 1e4 ? 0 : 1)}k`;
+  return String(Math.round(n));
 }
 
 /** What the provider billed that the log doesn't hold (calls before logging began, or another use of the key); never below 0. */

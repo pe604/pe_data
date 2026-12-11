@@ -5,8 +5,10 @@ CREATE TABLE "AiCall" (
     "model" TEXT NOT NULL,
     "tokensIn" INTEGER NOT NULL,
     "tokensOut" INTEGER NOT NULL,
+    "cachedTokens" INTEGER NOT NULL DEFAULT 0,
     "costUsd" DECIMAL(12,6) NOT NULL,
     "ok" BOOLEAN NOT NULL DEFAULT true,
+    "companyId" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "AiCall_pkey" PRIMARY KEY ("id")

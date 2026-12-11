@@ -1338,8 +1338,13 @@ model AiCall {
   model     String
   tokensIn  Int
   tokensOut Int
+  /// Input tokens served from the prompt cache (part of tokensIn)
+  cachedTokens Int    @default(0)
   costUsd   Decimal  @db.Decimal(12, 6)
   ok        Boolean  @default(true)
+  /// The company the call was for (deck summary, MIS read, numbers); null for team-wide jobs. No foreign key: a
+  /// deleted company's cost stays counted.
+  companyId String?
   createdAt DateTime @default(now())
 
   @@index([createdAt])

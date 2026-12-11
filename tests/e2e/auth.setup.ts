@@ -269,10 +269,11 @@ async function resetTestDb() {
   );
   // Running costs (SPEC §15.21): made-up AI calls, two this month and one in an earlier month.
   await db.query(
-    `insert into "AiCall"(id, purpose, model, "tokensIn", "tokensOut", "costUsd", ok, "createdAt") values
-       ('e2e-cost1', 'funding_news', 'test/big-model', 12000, 3000, 0.75, true, now() at time zone 'utc'),
-       ('e2e-cost2', 'deck_summary', 'test/small-model', 8000, 1500, 0.25, true, now() at time zone 'utc'),
-       ('e2e-cost3', 'ask', 'test/small-model', 5000, 400, 2, true, (now() at time zone 'utc') - interval '62 days')`,
+    `insert into "AiCall"(id, purpose, model, "tokensIn", "tokensOut", "cachedTokens", "costUsd", ok, "companyId", "createdAt") values
+       ('e2e-cost1', 'funding_news', 'test/big-model', 12000, 3000, 0, 0.75, true, null, now() at time zone 'utc'),
+       ('e2e-cost2', 'deck_summary', 'test/small-model', 8000, 1500, 0, 0.20, true, 'e2e-voltaris', now() at time zone 'utc'),
+       ('e2e-cost4', 'deck_summary', 'test/big-model', 2000, 500, 0, 0.05, false, 'e2e-voltaris', now() at time zone 'utc'),
+       ('e2e-cost3', 'ask', 'test/small-model', 5000, 400, 3000, 2, true, null, (now() at time zone 'utc') - interval '62 days')`,
   );
   const token = randomBytes(32).toString("base64url");
   await db.query(`insert into "Session"(id, "tokenHash", "userId", "expiresAt") values ('e2e-session', $1, $2, (now() at time zone 'utc') + interval '10 days')`, [
