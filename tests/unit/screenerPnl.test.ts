@@ -5,7 +5,7 @@ import { headlineLines } from "@/lib/domain/headline";
 import { pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { preferFileFigures } from "@/lib/domain/resultFigures";
 import { buildScreenerPnl, plFigures, type PlRecipe } from "@/lib/domain/screenerPnl";
-import type { StatementLine, TableRow } from "@/lib/domain/statements";
+import { figure, type StatementLine, type TableRow } from "@/lib/domain/statements";
 
 // The P&L in Screener's layout (SPEC §15.20, 2026-12-12). Made-up names and figures only.
 const line = (id: string, values: Record<string, number>, std: string | null = null, label = id, sources: Record<string, string> = {}): StatementLine => ({
@@ -188,5 +188,67 @@ describe("no growth across a basis break (G6)", () => {
     expect(g?.[8]).not.toBeNull();
     // without a basis setting the change is shown
     expect(keyFigures(lines, upTo("FY28-Q2"), "Q", [], {}).find((f) => f.period === "FY28-Q2")?.yoy?.nm).toBeFalsy();
+  });
+});
+
+describe("round 2: years, quarters and other sources (G9–G13)", () => {
+  const Y = ["FY27-Q1", "FY27-Q2", "FY27-Q3", "FY27-Q4"];
+  const q = (xs: number[]) => Object.fromEntries(Y.map((p, i) => [p, xs[i] ?? 0]));
+  it("works out Operating profit as Sales − Expenses where the three cost parts are there (G10)", () => {
+    const r = build([
+      line("rev", { "FY27-Q1": 100 }, "REV_OPS"), line("cogs", { "FY27-Q1": 60 }, "COGS"),
+      line("emp", { "FY27-Q1": 10 }, "EMPLOYEE"), line("oth", { "FY27-Q1": 20 }, "OTHER_EXP"),
+    ], ["FY27-Q1"]).rows;
+    expect(vals(r, "sc:op")).toEqual([10]);
+    expect(row(r, "sc:op")?.cells[0]?.derived).toBe(true);
+    expect(vals(r, "sc:opm")).toEqual([10]);
+  });
+  it("shows where a year and its quarters don't add up, and why (G9)", () => {
+    const rev = line("rev", { ...q([10, 10, 10, 10]), FY27: 45 }, "REV_OPS", "Revenue", { "FY27-Q1": "STATEMENT", "FY27-Q2": "MIS", "FY27-Q3": "MIS", "FY27-Q4": "RESULT", FY27: "STATEMENT" });
+    const r = build([rev], ["FY27"]).rows;
+    const gap = row(r, "sc:sales:qsum");
+    expect(gap?.cells[0]?.value).toBe(5);
+    expect(gap?.cells[0]?.how).toMatch(/Q1 audited statement, Q2–Q3 MIS, Q4 results note; year: audited statement/);
+    expect(vals(r, "sc:sales")).toEqual([45]);
+  });
+  it("shows a negative worked-out other income as Other items, with its inputs (G13)", () => {
+    const own: PlRecipe = { rows: { oi: [{ all: [{ label: "^interest income$" }, { label: "^one time items$", sign: -1 }] }] } };
+    const r = build([line("rev", { "FY27-Q1": 100 }, "REV_OPS"), line("ii", { "FY27-Q1": 1 }, null, "Interest income"), line("ot", { "FY27-Q1": 4 }, null, "One time items")], ["FY27-Q1"], null, own).rows;
+    expect(vals(r, "sc:oi")).toEqual([null]);
+    expect(vals(r, "sc:oi:other")).toEqual([-3]);
+    expect(row(r, "sc:oi:other")?.label).toBe("Other items (derived, unexplained)");
+    expect(row(r, "sc:oi:other")?.cells[0]?.how).toMatch(/Interest income − One time items/);
+  });
+  it("fills a year the group's lines don't give from its audited consolidated statement (G11)", () => {
+    const group = [line("rev", { "FY27-Q1": 5 }, "REV_OPS")];
+    const stat = [line("srev", { FY27: 50 }, "REV_OPS", "Revenue from operations"), line("spbt", { FY27: 4 }, "PBT", "Profit before tax")].map((l) => ({ ...l, entity: "Consolidated (statutory)" }));
+    const r = buildScreenerPnl({ lines: group, spec: null, headline: headlineLines(group, null), periods: ["FY27"], issues: new Set(), allLines: [...group, ...stat] }).rows;
+    expect(vals(r, "sc:sales")).toEqual([50]);
+    expect(row(r, "sc:sales")?.cells[0]?.how ?? "").toMatch(/^Consolidated \(statutory\), audited/);
+  });
+  it("reads an older MIS's employee and other costs given together, and its EBITDA where it ties", () => {
+    const own: PlRecipe = { together: "^people and other costs$", opTies: [{ std: "EBITDA" }] };
+    const r = build([
+      line("rev", { "FY27-Q1": 100 }, "REV_OPS"), line("cogs", { "FY27-Q1": 60 }, "COGS"), line("both", { "FY27-Q1": 25 }, null, "People and other costs"),
+      line("emp", { "FY27-Q2": 9 }, "EMPLOYEE"), line("oth", { "FY27-Q2": 9 }, "OTHER_EXP"), line("e", { "FY27-Q1": 15 }, "EBITDA"),
+    ], ["FY27-Q1", "FY27-Q2"], null, own).rows;
+    expect(vals(r, "sc:exp")?.[0]).toBe(85);
+    expect(vals(r, "sc:op")?.[0]).toBe(15);
+    expect(row(r, "sc:emp")?.cells[0]?.how).toMatch(/together/);
+  });
+  it("works out a quarter from a results note's own figures where a file's figure took the year (one kind)", () => {
+    const pat = line("pat", { "YTD-2026-12": 6, FY27: 9 }, "PAT", "Profit after tax", { "YTD-2026-12": "RESULT", FY27: "MIS" });
+    const [shown] = preferFileFigures([{ ...pat, sources: { "YTD-2026-12": "RESULT", FY27: "RESULT" }, values: { "YTD-2026-12": 6, FY27: 10 } }], [{ lineId: "pat", period: "FY27", fileId: "f", value: 9, source: "MIS", at: 1 }], new Set());
+    expect(shown?.values.FY27).toBe(9);
+    expect(figure(shown as StatementLine, "FY27-Q4")?.value).toBe(4);
+  });
+});
+
+describe("a basis rule for some grains only", () => {
+  const b = { rules: [{ to: "2025-12", label: "One entity", grains: ["M", "Q"] as ("M" | "Q")[] }, { label: "Group", grains: ["Y"] as "Y"[] }] };
+  it("labels quarters and years by their own rules", () => {
+    expect(basisOf(b, "FY25-Q4")).toBe("One entity");
+    expect(basisOf(b, "FY25")).toBe("Group");
+    expect(basisOf(b, "2026-01")).toBeNull();
   });
 });
