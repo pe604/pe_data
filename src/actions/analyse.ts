@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { analyseCo, analyseFileZ, type AnalyseCo } from "@/lib/domain/analyse";
+import { analyseCo, analyseFileZ, story, type AnalyseCo, type AnalyseFile } from "@/lib/domain/analyse";
 import { todayISO } from "@/lib/domain/dates";
 import { headlineLines } from "@/lib/domain/headline";
 import { periodLabel } from "@/lib/domain/misHistory";
@@ -30,20 +30,30 @@ export interface AnalyseData {
   unreadable: boolean;
 }
 
-export async function getAnalyse(companyId: string) {
+/**
+ * `standard` (the full Numbers page's Analyse view, not the drawer's tab): a company without a data file gets the
+ * standard charts its money flow supports (chapters by business model), or none when it has fewer than two quarters
+ * that tie.
+ */
+export async function getAnalyse(companyId: string, standard = false) {
   return run<AnalyseData>(async () => {
     await requireRole();
     const cid = id.parse(companyId);
+    const std = z.boolean().parse(standard);
     const c = await investedCompany(cid);
     const row = await db.appSetting.findUnique({ where: { key: fileKey(cid) } });
-    if (!row) return { co: null, unreadable: false };
-    let parsed: ReturnType<typeof analyseFileZ.safeParse> | null = null;
-    try {
-      parsed = analyseFileZ.safeParse(JSON.parse(row.value));
-    } catch {
-      parsed = null;
+    if (!row && !std) return { co: null, unreadable: false };
+    let file: AnalyseFile | null = null;
+    if (row) {
+      let parsed: ReturnType<typeof analyseFileZ.safeParse> | null = null;
+      try {
+        parsed = analyseFileZ.safeParse(JSON.parse(row.value));
+      } catch {
+        parsed = null;
+      }
+      if (!parsed?.success) return { co: null, unreadable: true };
+      file = parsed.data;
     }
-    if (!parsed?.success) return { co: null, unreadable: true };
 
     // The money flow, as Numbers builds it: the main entity's lines, the team's P&L (else the layout's), worked EBITDA.
     const [lines, specRow, misLayout, flowMap] = await Promise.all([
@@ -76,6 +86,8 @@ export async function getAnalyse(companyId: string) {
     }
     if (!spec) spec = autoPnl(misLayout, all, await loadReadingProfile(cid)).spec;
     const { flows, map } = companyFlows(flowMap === "unreadable" ? null : flowMap, all, spec, headlineLines(all, spec, ""), "Q", todayISO().slice(0, 7));
-    return { co: analyseCo(c.id, c.name, parsed.data, flows, periodLabel, map.ebitdaLabel), unreadable: false };
+    if (file) return { co: analyseCo(c.id, c.name, file, flows, periodLabel, map.ebitdaLabel), unreadable: false };
+    const co = analyseCo(c.id, c.name, analyseFileZ.parse({ v: 1, model: map.model, quarters: [] }), flows, periodLabel, map.ebitdaLabel);
+    return { co: co.quarters.length >= 2 && story(co).steps.length > 0 ? co : null, unreadable: false };
   });
 }

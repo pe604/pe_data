@@ -41,6 +41,7 @@ import { useStore } from "../store";
 import { KeyFigures, NumbersCharts } from "./Charts";
 import { Compare } from "./Compare";
 import { MoneyFlow } from "./MoneyFlow";
+import { AnalyseTab } from "../analyse/AnalyseTab";
 import { StatementTable } from "./StatementTable";
 
 /** The view's state, kept in the address (SPEC §15.17) so a link opens the same view. `tab` is the section to open at. */
@@ -53,9 +54,16 @@ export interface NumbersState {
   from: string | null;
   to: string | null;
   tab: Tab;
+  /** The company's Analyse view in place of the Numbers sections ("?view=analyse&co=…"); absent: Numbers */
+  mode?: "analyse";
 }
 
 export function numbersQuery(s: NumbersState): string {
+  if (s.mode === "analyse") {
+    const a = new URLSearchParams({ view: "analyse", co: s.companyId });
+    if (s.entity) a.set("e", s.entity);
+    return `?${a.toString()}`;
+  }
   const p = new URLSearchParams({ view: "numbers", co: s.companyId });
   if (s.entity) p.set("e", s.entity);
   if (s.picked) p.set("g", s.grain);
@@ -71,7 +79,8 @@ const OLD_TABS: Record<string, Tab> = { overview: "summary", asmis: "pnl" };
 export function numbersFromQuery(search: string): NumbersState | null {
   const p = new URLSearchParams(search);
   const co = p.get("co");
-  if (p.get("view") !== "numbers" || !co || !/^[A-Za-z0-9_-]{1,40}$/.test(co)) return null;
+  const view = p.get("view");
+  if ((view !== "numbers" && view !== "analyse") || !co || !/^[A-Za-z0-9_-]{1,40}$/.test(co)) return null;
   const g = p.get("g");
   const t = p.get("t") ?? "";
   const tab = (TABS as readonly string[]).includes(t) ? (t as Tab) : (OLD_TABS[t] ?? "summary");
@@ -83,6 +92,7 @@ export function numbersFromQuery(search: string): NumbersState | null {
     from: p.get("from"),
     to: p.get("to"),
     tab,
+    ...(view === "analyse" ? { mode: "analyse" as const } : {}),
   };
 }
 
@@ -172,6 +182,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     return allKpis.filter((m) => !m.under && kpiUsable(m, byId, shown));
   }, [allKpis, lines, shown]);
   const set = (patch: Partial<NumbersState>) => setState({ ...state, ...patch });
+  const analyse = state.mode === "analyse";
   const range = defaultRange(grain, periods);
   const ttm = grain === "Q";
 
@@ -319,6 +330,14 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
           Back to Invested
         </button>
         <h2 className="np-title">{d?.company ?? "Numbers"}</h2>
+        <div className="seg-switch" role="radiogroup" aria-label="View">
+          <button type="button" role="radio" aria-checked={!analyse} onClick={() => analyse && setState({ ...state, mode: undefined })}>
+            Numbers
+          </button>
+          <button type="button" role="radio" aria-checked={analyse} onClick={() => !analyse && setState({ ...state, mode: "analyse" })}>
+            Analyse
+          </button>
+        </div>
         {d && d.entities.length > 1 && (
           <select className="sel sm" aria-label="Entity" value={entity} onChange={(e) => set({ entity: e.target.value, from: null, to: null })}>
             {d.entities.map((e) => (
@@ -333,64 +352,79 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
           Make result
         </button>
       </div>
-      <div className="np-bar">
-        <div className="np-tools" role="group" aria-label="How to see the figures">
-          <div className="seg-switch" role="radiogroup" aria-label="Period">
-            {(["Q", "Y", "M"] as const).map((g) => (
-              <button key={g} type="button" role="radio" aria-checked={grain === g} onClick={() => set({ grain: g, picked: true, from: null, to: null })}>
-                {GRAIN_LABELS[g]}
-              </button>
-            ))}
-          </div>
-          {periods.length > 1 && (
-            <>
-              <label className="np-range">
-                From
-                <select className="sel sm" aria-label="From" value={shown[0] ?? ""} onChange={(e) => set({ from: e.target.value, to: shown[shown.length - 1] ?? null })}>
-                  {periods.map((p) => (
-                    <option key={p} value={p}>
-                      {periodLabel(p)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="np-range">
-                To
-                <select className="sel sm" aria-label="To" value={shown[shown.length - 1] ?? ""} onChange={(e) => set({ to: e.target.value, from: shown[0] ?? null })}>
-                  {periods.map((p) => (
-                    <option key={p} value={p}>
-                      {periodLabel(p)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {range && (shown[0] !== range.from || shown[shown.length - 1] !== range.to) && (
-                <button className="linkbtn" type="button" onClick={() => set({ from: null, to: null })}>
-                  Reset
+      {!analyse && (
+        <div className="np-bar">
+          <div className="np-tools" role="group" aria-label="How to see the figures">
+            <div className="seg-switch" role="radiogroup" aria-label="Period">
+              {(["Q", "Y", "M"] as const).map((g) => (
+                <button key={g} type="button" role="radio" aria-checked={grain === g} onClick={() => set({ grain: g, picked: true, from: null, to: null })}>
+                  {GRAIN_LABELS[g]}
                 </button>
-              )}
-            </>
-          )}
-        </div>
-        <nav className="np-nav" aria-label="Sections">
-          {sections.map((t) => (
+              ))}
+            </div>
+            {periods.length > 1 && (
+              <>
+                <label className="np-range">
+                  From
+                  <select className="sel sm" aria-label="From" value={shown[0] ?? ""} onChange={(e) => set({ from: e.target.value, to: shown[shown.length - 1] ?? null })}>
+                    {periods.map((p) => (
+                      <option key={p} value={p}>
+                        {periodLabel(p)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="np-range">
+                  To
+                  <select className="sel sm" aria-label="To" value={shown[shown.length - 1] ?? ""} onChange={(e) => set({ to: e.target.value, from: shown[0] ?? null })}>
+                    {periods.map((p) => (
+                      <option key={p} value={p}>
+                        {periodLabel(p)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {range && (shown[0] !== range.from || shown[shown.length - 1] !== range.to) && (
+                  <button className="linkbtn" type="button" onClick={() => set({ from: null, to: null })}>
+                    Reset
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          <nav className="np-nav" aria-label="Sections">
+            {sections.map((t) => (
+              <a
+                key={t}
+                href={`#np-${t}`}
+                aria-current={active === t ? "true" : undefined}
+                onClick={(e) => {
+                  e.preventDefault();
+                  go(t);
+                }}
+              >
+                {TAB_LABELS[t]}
+                {t === "issues" && d && <span className="np-count"> {d.openIssues}</span>}
+              </a>
+            ))}
             <a
-              key={t}
-              href={`#np-${t}`}
-              aria-current={active === t ? "true" : undefined}
+              href={numbersQuery({ ...state, mode: "analyse" })}
               onClick={(e) => {
                 e.preventDefault();
-                go(t);
+                setState({ ...state, mode: "analyse" });
               }}
             >
-              {TAB_LABELS[t]}
-              {t === "issues" && d && <span className="np-count"> {d.openIssues}</span>}
+              Open Analyse
             </a>
-          ))}
-        </nav>
-      </div>
+          </nav>
+        </div>
+      )}
 
-      {!d ? (
+      {analyse ? (
+        <div className="pview-pad">
+          <AnalyseTab companyId={state.companyId} page />
+        </div>
+      ) : !d ? (
         <p className="muted pview-pad">Loading…</p>
       ) : (
         <>

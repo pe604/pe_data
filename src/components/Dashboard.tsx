@@ -64,7 +64,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // (the link in the WhatsApp funding notes) opens Funding; "?view=thesis&theme=T06" opens a theme page.
   const [side, setSide] = useState<"events" | "funding" | "thesis" | "numbers" | null>(() => {
     const v = new URLSearchParams(query).get("view");
-    return v === "funding" ? "funding" : v === "thesis" ? "thesis" : v === "numbers" && numbersFromQuery(query) ? "numbers" : null;
+    return v === "funding" ? "funding" : v === "thesis" ? "thesis" : (v === "numbers" || v === "analyse") && numbersFromQuery(query) ? "numbers" : null;
   });
   const [themePage, setThemePage] = useState<string | null>(() => thesisFromQuery(query) ?? null);
   // A company's full-page numbers (SPEC §15.17): "?view=numbers&co=<id>&g=Q&from=…&to=…&t=pnl".
@@ -80,11 +80,29 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   }, [companies]);
   const pending = useRef(0);
 
-  // Keep filters and sort (or the Thesis page) in the URL so a view can be shared.
+  // Keep filters and sort (or the Thesis page) in the URL so a view can be shared. Switching a company's full page
+  // between Numbers and Analyse is a step of its own in the history, so Back and Forward switch between them.
+  const shownMode = useRef<string | null>(null);
   useEffect(() => {
     const q = side === "thesis" ? thesisQuery(themePage) : side === "numbers" && numbers ? numbersQuery(numbers) : side === "funding" ? fundingQuery(fundingRegion, fundingPeriod) : viewToQuery(view);
-    if (q !== window.location.search) window.history.replaceState(null, "", window.location.pathname + q);
+    const mode = side === "numbers" && numbers ? `${numbers.companyId}:${numbers.mode ?? "numbers"}` : null;
+    const step = mode !== null && shownMode.current !== null && mode !== shownMode.current && mode.split(":")[0] === shownMode.current.split(":")[0];
+    shownMode.current = mode;
+    if (q === window.location.search) return;
+    if (step) window.history.pushState(null, "", window.location.pathname + q);
+    else window.history.replaceState(null, "", window.location.pathname + q);
   }, [view, side, themePage, numbers, fundingRegion, fundingPeriod]);
+  useEffect(() => {
+    const onPop = () => {
+      const n = numbersFromQuery(window.location.search);
+      if (!n) return;
+      shownMode.current = `${n.companyId}:${n.mode ?? "numbers"}`;
+      setNumbers(n);
+      setSide("numbers");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   const syncRow = useCallback((row: CompanyRow) => {
     setCompanies((list) => {
