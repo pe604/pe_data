@@ -91,7 +91,18 @@ const valueMap = (l: LineData) => new Map(Object.entries(l.values));
 export function figure(l: LineData, period: string): { value: number; how: string | null } | null {
   const qtd = /^QTD-(\d{4}-\d{2})$/.exec(period);
   if (qtd) return quarterToDate(l, qtd[1] ?? "");
-  return periodValue(l.kind, valueMap(l), period, l.sources ? new Map(Object.entries(l.sources)) : undefined);
+  const v = periodValue(l.kind, valueMap(l), period, l.sources ? new Map(Object.entries(l.sources)) : undefined);
+  if (v || !l.displaced) return v;
+  // A results note's figures the files' took the place of: a quarter worked out from the note's own (its year − its nine
+  // months: one kind of file), where the shown figures, of different kinds, don't work it out.
+  const values = new Map(valueMap(l));
+  const sources = new Map(Object.entries(l.sources ?? {}));
+  for (const [p, x] of Object.entries(l.displaced)) {
+    values.set(p, x);
+    sources.set(p, "RESULT");
+  }
+  const d = periodValue(l.kind, values, period, sources);
+  return d ? { value: d.value, how: `${d.how ?? periodLabel(period)} (the results note's own figures)` } : null;
 }
 
 /** A quarter's months so far ("QTD-2026-08": Jul and Aug 2026): flows add up, a balance is the last month's. */

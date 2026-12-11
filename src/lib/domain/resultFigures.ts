@@ -25,6 +25,7 @@ export function preferFileFigures<T extends StatementLine>(lines: readonly T[], 
     let values: Record<string, number> | null = null;
     let sources: Record<string, string> | null = null;
     let files: Record<string, string> | null = null;
+    let displaced: Record<string, number> | null = null;
     for (const [p, s] of Object.entries(l.sources ?? {})) {
       if (s !== "RESULT" || pinned.has(`${l.id}|${p}`)) continue;
       const rs = by.get(`${l.id}|${p}`);
@@ -34,10 +35,12 @@ export function preferFileFigures<T extends StatementLine>(lines: readonly T[], 
       values ??= { ...l.values };
       sources ??= { ...(l.sources ?? {}) };
       files ??= { ...(l.files ?? {}) };
+      displaced ??= {};
+      displaced[p] = l.values[p] as number; // a RESULT source has a stored figure
       values[p] = best.value;
       sources[p] = best.source;
       files[p] = best.fileId;
     }
-    return values ? { ...l, values, sources: sources ?? l.sources, files: files ?? l.files } : l;
+    return values ? { ...l, values, sources: sources ?? l.sources, files: files ?? l.files, ...(displaced ? { displaced } : {}) } : l;
   });
 }

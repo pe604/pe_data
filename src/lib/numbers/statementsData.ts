@@ -19,6 +19,7 @@ import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { loadBsSetting } from "@/lib/numbers/bsMap";
 import { proposeBsSetting, withReadings, type BsSetting } from "@/lib/domain/balanceSheet";
 import { parseBasis, type BasisSetting } from "@/lib/domain/basis";
+import { recipeFor } from "@/lib/domain/plRecipes";
 import { storedPlan } from "@/lib/numbers/plan";
 import { loadFlowMap } from "@/lib/server/flowMap";
 import type { FlowMap } from "@/lib/domain/moneyFlowMaps";
@@ -219,7 +220,8 @@ export async function loadStatements(cid: string, companyName: string): Promise<
       derived,
       bsSetting: setting,
       bsProposed: !bsSetting && !!setting,
-      basis: parseBasis(basisRow?.value),
+      // A stored basis, else the one the company's P&L mapping gives (src/lib/domain/plRecipes.ts).
+      basis: parseBasis(basisRow?.value) ?? recipeFor(cid)?.basis ?? null,
       flowMap,
       replan: main.length > 0 && (!plan || plan.stale),
     };

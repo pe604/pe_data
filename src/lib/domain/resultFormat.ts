@@ -104,6 +104,11 @@ export interface LineData {
   values: Record<string, number>;
   /** period → where the shown figure came from (STATEMENT, RESULT, MIS, …): a difference is worked out only within one */
   sources?: Record<string, string>;
+  /**
+   * period → a results note's figure a statement or MIS figure took the place of (resultFigures.ts): a quarter no shown
+   * figure works out comes from the note's own figures, all of one kind (its year − its nine months), 2026-12-12
+   */
+  displaced?: Record<string, number>;
 }
 
 export interface BuiltCell {

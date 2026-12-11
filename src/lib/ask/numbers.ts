@@ -1,4 +1,5 @@
 import "server-only";
+import { basisOf } from "@/lib/domain/basis";
 import { db } from "@/lib/db";
 import { todayISO } from "@/lib/domain/dates";
 import { headlineLines } from "@/lib/domain/headline";
@@ -130,6 +131,8 @@ export function standardPnlOf(loaded: Loaded, entity: string, from?: string, to?
       segments: group && d.plan ? d.plan.plan.segments : [],
       layout: group && d.plan ? (d.plan.plan.pnl ?? []) : [],
       links: d.links,
+      allLines: loaded.lines,
+      basis: d.basis,
     });
     const std = t.rows.filter((r) => r.id.startsWith("sc:"));
     return {
@@ -137,6 +140,7 @@ export function standardPnlOf(loaded: Loaded, entity: string, from?: string, to?
       periods: periods.map((p, i) => ({
         period: p,
         periodLabel: periodLabel(p),
+        ...(basisOf(d.basis, p) ? { basis: basisOf(d.basis, p) } : {}),
         ebitdaHeadline: headline.ebitda ? (figure(headline.ebitda, p)?.value ?? null) : null,
         rows: std.map((r) => {
           const c = r.cells[i];
