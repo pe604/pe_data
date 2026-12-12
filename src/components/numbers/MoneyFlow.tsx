@@ -7,7 +7,7 @@ import type { PnlSpec } from "@/lib/domain/pnlSpec";
 import { quarterOfMonth, type Grain, type StatementLine } from "@/lib/domain/statements";
 import { todayISO } from "@/lib/domain/dates";
 import type { FlowMap } from "@/lib/domain/moneyFlowMaps";
-import { CONCEPT_NAMES, comparePeriod, companyFlows, fCr, flowGraph, flowHeadline, insights, tieText, type FlowNode } from "@/lib/domain/moneyFlow";
+import { CONCEPT_NAMES, comparePeriod, companyFlows, fCr, flowGraph, flowHeadline, insights, splitChoiceName, splitChoices, tieText, type FlowNode } from "@/lib/domain/moneyFlow";
 import { mixOver, reducedMotion, useEChart } from "../charts/echarts";
 
 // Numbers → Money flow (2026-12-11): one period's revenue through each cost block to EBITDA, rebuilt from the lines
@@ -58,7 +58,13 @@ export function MoneyFlow({
   // Its own pick lasts until the page's period control changes (grain or range).
   const pageKey = `${grain}|${shown[0] ?? ""}|${shown[shown.length - 1] ?? ""}|${target}`;
   const at = pick && pick.for === pageKey && periods.includes(pick.p) ? pick.p : target;
-  const flow = flows.find((f) => f.period === at) ?? null;
+  const own = flows.find((f) => f.period === at) ?? null;
+  // Revenue can open more than one way (by category, by channel): category first, the reader's pick kept across periods
+  // where the period has it.
+  const choices = useMemo(() => (own ? splitChoices(own) : []), [own]);
+  const [by, setBy] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const flow = useMemo(() => (own ? { ...own, split: choices.find((x) => x.label === by) ?? choices[0] ?? null } : null), [own, choices, by]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (k: string) =>
     setOpen((s) => {
@@ -67,6 +73,17 @@ export function MoneyFlow({
       else n.add(k);
       return n;
     });
+
+  const openRevenue = () => {
+    if (open.has("rev")) toggle("rev");
+    else if (choices.length > 1) setChoosing((x) => !x);
+    else toggle("rev");
+  };
+  const choose = (label: string) => {
+    setBy(label);
+    setChoosing(false);
+    setOpen((s) => new Set(s).add("rev"));
+  };
 
   const graph = useMemo(() => (flow ? flowGraph(flow, open) : null), [flow, open]);
   const el = useRef<HTMLDivElement | null>(null);
@@ -107,7 +124,7 @@ export function MoneyFlow({
             if (p.dataType === "edge") return `${esc(name(p.data.source ?? ""))} → ${esc(name(p.data.target ?? ""))}<br><b>${fCr(p.data.value ?? 0, 2)}</b>, ${Math.round(((p.data.value ?? 0) / R) * 100)}% of revenue`;
             const n = byName.get(p.name);
             const e = expandable(n);
-            return `<b>${esc(name(p.name))}: ${fCr(n?.value ?? 0, 2)}</b><br>${Math.round(((n?.value ?? 0) / R) * 100)}% of revenue, ${esc(periodLabel(flow.period))}${e ? `<br><span style="opacity:.7">Click to ${open.has(e) ? "close" : "break down"}</span>` : ""}`;
+            return `<b>${esc(name(p.name))}: ${fCr(n?.value ?? 0, 2)}</b><br>${Math.round(((n?.value ?? 0) / R) * 100)}% of revenue, ${esc(periodLabel(flow.period))}${e ? `<br><span style="opacity:.7">Click to ${open.has(e) ? "close" : e === "rev" && choices.length > 1 ? "choose how to break it down" : "break down"}</span>` : ""}`;
           },
         },
         series: [
@@ -148,11 +165,12 @@ export function MoneyFlow({
         ],
       };
     },
-    [flow, graph, open],
+    [flow, graph, open, choices],
     (p) => {
       if (p.dataType !== "node" || !p.name) return;
       const e = expandable(graph?.nodes.find((n) => n.name === p.name));
-      if (e) toggle(e);
+      if (e === "rev") openRevenue();
+      else if (e) toggle(e);
     },
   );
 
@@ -192,11 +210,28 @@ export function MoneyFlow({
       {(flow.split || flow.steps.some((s) => s.parts.length > 1)) && (
         <div className="mf-chips" role="group" aria-label="Break down">
           <span>Break down:</span>
-          {flow.split && (
+          {flow.split && choices.length < 2 && (
             <button type="button" aria-pressed={open.has("rev")} onClick={() => toggle("rev")}>
               <i aria-hidden="true">{open.has("rev") ? "−" : "+"}</i>
               {flow.split.label}
             </button>
+          )}
+          {choices.length > 1 && (
+            <>
+              <button type="button" aria-pressed={open.has("rev")} aria-expanded={open.has("rev") || choosing} onClick={openRevenue}>
+                <i aria-hidden="true">{open.has("rev") ? "−" : "+"}</i>
+                Revenue
+              </button>
+              {(choosing || open.has("rev")) && (
+                <span className="mf-by" role="radiogroup" aria-label="Break revenue down">
+                  {choices.map((x) => (
+                    <button key={x.label} type="button" role="radio" aria-checked={open.has("rev") && x === flow.split} onClick={() => choose(x.label)}>
+                      {splitChoiceName(x.label)}
+                    </button>
+                  ))}
+                </span>
+              )}
+            </>
           )}
           {flow.steps.map((s, k) =>
             s.parts.length > 1 ? (

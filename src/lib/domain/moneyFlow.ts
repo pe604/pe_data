@@ -181,6 +181,20 @@ export interface FlowStep {
   /** What is left after this block */
   sub: number;
 }
+/**
+ * The way to open revenue a reader sees first: by category where the period has that (2026-12-12, the team's choice for
+ * consumer companies), else the map's first. Then the rest in the map's order, for the choice.
+ */
+export function splitChoices(f: Pick<Flow, "splits">): FlowSplit[] {
+  const first = f.splits.find((x) => x.kind === "category") ?? f.splits[0];
+  return first ? [first, ...f.splits.filter((x) => x !== first)] : [];
+}
+/** A way's name in the choice: "Revenue by channel" → "By channel". */
+export const splitChoiceName = (label: string) => {
+  const t = label.replace(/^revenue\s+/i, "").trim();
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : label;
+};
+
 export interface FlowSplit {
   kind: "category" | "line" | "mix";
   label: string;
@@ -214,7 +228,10 @@ export interface Flow {
   /** A year: the sum of its four quarters, or the year's own figures (where the quarters aren't all there) */
   basis: "period" | "quarters" | "year";
   revenue: number;
+  /** The first way to open revenue that works for the period, in the map's order */
   split: FlowSplit | null;
+  /** Every way to open revenue that works for the period, in the map's order (the page lets the reader choose) */
+  splits: FlowSplit[];
   steps: FlowStep[];
   /** The flow's EBITDA (with any worked-out gap) */
   ebitda: number;
@@ -347,8 +364,9 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
   if (basis === "period" && get.monthsFor?.has(period)) notes.push(`${quarterLabel(period)} adds up the MIS months; Profit & loss shows the result note's rounded quarter`);
   if (basis === "year" && map.yearsFromQuarters !== false) notes.push(`${period} isn't four quarters in PE Desk, so it uses the year's own figures`);
 
-  // Revenue split: the first way whose parts all have a figure and add up to revenue (or leave a rest it names).
-  let split: FlowSplit | null = null;
+  // Revenue splits: each way whose parts all have a figure and add up to revenue (or leave a rest it names); the first
+  // is the flow's own.
+  const splits: FlowSplit[] = [];
   for (const s of map.splits) {
     const vs = s.parts.map((p) => {
       const xs = p.lines.map(val);
@@ -359,9 +377,9 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
     const rest = revenue - parts.reduce((a, p) => a + p.value, 0);
     if (rest < -tol || (!s.rest && Math.abs(rest) > tol)) continue;
     if (s.rest && rest > tol) parts.push({ name: s.rest, value: rest });
-    split = { kind: s.kind, label: s.label, parts: parts.filter((p) => Math.abs(p.value) > SPECK) };
-    break;
+    splits.push({ kind: s.kind, label: s.label, parts: parts.filter((p) => Math.abs(p.value) > SPECK) });
   }
+  const split = splits[0] ?? null;
 
   const has = (names: readonly string[]) => names.some((n) => val(n) !== null);
   const total = (t: string | string[]) => {
@@ -474,7 +492,7 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
       ? `The lines miss ${map.ebitdaLabel} by ${signedCr(miss)}, carried as "${gap?.name ?? ""}". That is more than the ${signedCr(workedTolerance(revenue))} a worked-out line may close (the larger of ₹0.50 Cr or 1% of revenue), so it stays a data issue`
       : `The flow misses ${map.ebitdaLabel} by ${signedCr(miss)}${told.line ? `, the size of "${told.line}", which the flow doesn't use` : ""}`) + why);
   }
-  return { period, basis, revenue, split, steps: kept, ebitda: run, tie: { status, reported, miss, tolerance: tol, worked, workedName: gap?.name ?? null, rounded, byDesign: reported === null && !!map.noEbitdaLine, note: status === "unchecked" ? ["Not checked: no reported EBITDA for this period", map.noEbitdaLine].filter(Boolean).join(". ") : null }, issues, notes };
+  return { period, basis, revenue, split, splits, steps: kept, ebitda: run, tie: { status, reported, miss, tolerance: tol, worked, workedName: gap?.name ?? null, rounded, byDesign: reported === null && !!map.noEbitdaLine, note: status === "unchecked" ? ["Not checked: no reported EBITDA for this period", map.noEbitdaLine].filter(Boolean).join(". ") : null }, issues, notes };
 }
 
 /** The tie line's text after its mark: "Ties to EBITDA (MIS), −₹1.23 Cr, within ₹0.00 Cr." and the amber form. */

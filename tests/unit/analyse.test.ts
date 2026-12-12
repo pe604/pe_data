@@ -8,6 +8,7 @@ const flow = (period: string, revenue: number, cogs: number, people: number, sta
   basis: "period",
   revenue,
   split: null,
+  splits: [],
   steps: [
     { block: "Materials", after: "Gross profit", role: "variable", parts: [{ name: "Materials", value: cogs, worked: false }], total: cogs, sub: revenue - cogs },
     { block: "Overheads", after: "EBITDA", role: "fixed", parts: [{ name: "People", value: people, worked: false }], total: people, sub: revenue - cogs - people },

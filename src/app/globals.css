@@ -1922,3 +1922,7 @@ table.grid{min-width:1240px}
 .an-next{height:auto;min-height:34px;max-width:100%;padding:6px 13px;white-space:normal;text-align:left}
 .np-head .seg-switch{margin:0}
 .np .seg-switch button[aria-checked="true"]{background:var(--green);color:var(--on-green);box-shadow:none}
+/* Money flow (2026-12-12): revenue that opens more than one way (by category, by channel) offers the choice */
+.mf-chips .mf-by{display:inline-flex;gap:2px;background:var(--rule-2);border-radius:8px;padding:3px}
+.mf-chips .mf-by button{border:0;background:none;min-height:28px;padding:0 10px;border-radius:6px;font-weight:500;color:var(--ink-2)}
+.mf-chips .mf-by button[aria-checked="true"]{background:var(--green);color:var(--on-green);font-weight:600}
