@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { headlineLines } from "@/lib/domain/headline";
-import { applyOneSource, fileClass, mixedColumns, planOneSource, type Reading } from "@/lib/domain/oneSource";
+import { applyOneSource, fileClass, mixedColumns, namedFor, planOneSource, quarterMonths, withMonths, type Reading } from "@/lib/domain/oneSource";
 import { buildScreenerPnl } from "@/lib/domain/screenerPnl";
 import { figure, type StatementLine } from "@/lib/domain/statements";
 
@@ -166,5 +166,41 @@ describe("exceptional, extraordinary and prior-period items", () => {
     const ls = [...base, L("exc", "EXCEPTIONAL", "Exceptional items", 4), L("pbt", "PBT", "Profit before tax", 9)];
     expect(c(ls, "sc:oi")?.value).toBe(2);
     expect(c(ls, "sc:exc")?.value).toBe(-4);
+  });
+});
+
+describe("a quarter read from one file", () => {
+  const N: Record<string, string> = { rw: "Results Working_Q4FY25.xlsx", fh: "Financial Highlights_Q4FY25.xlsx", qn: "Quarterly Numbers_FY26.xlsx" };
+  const L = (id: string, std: string, vals: Record<string, [number, string]>): StatementLine => ({
+    id, section: "P&L", label: id, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0,
+    values: Object.fromEntries(Object.entries(vals).map(([p, [v]]) => [p, v])), sources: Object.fromEntries(Object.keys(vals).map((p) => [p, "MIS"])), files: Object.fromEntries(Object.entries(vals).map(([p, [, f]]) => [p, f])),
+  });
+  const r = (v: number): Reading => ({ v, s: "MIS" });
+  it("is planned wherever its lines come from more than one file, from the file that gives the whole quarter", () => {
+    const ls = [L("rev", "REV_OPS", { "FY25-Q4": [150, "fh"] }), L("ebitda", "EBITDA", { "FY25-Q4": [15, "fh"] }), L("pbt", "PBT", { "FY25-Q4": [12, "rw"] })];
+    expect(mixedColumns(ls, N)).toEqual(["FY25-Q4"]);
+    const rd = { rev: { "FY25-Q4": { fh: r(150), rw: r(170) } }, ebitda: { "FY25-Q4": { fh: r(15), rw: r(16) } }, pbt: { "FY25-Q4": { rw: r(12) } } };
+    const plan = planOneSource(ls, N, rd);
+    expect(plan["FY25-Q4"]?.file).toBe(N.rw);
+    expect(plan["FY25-Q4"]?.notes.find((n) => n.row === "sales")?.value).toBe(150);
+  });
+  it("stays as it is where no file gives the whole quarter", () => {
+    const ls = [L("rev", "REV_OPS", { "FY25-Q4": [150, "fh"] }), L("pbt", "PBT", { "FY25-Q4": [12, "rw"] })];
+    const plan = planOneSource(ls, N, { rev: { "FY25-Q4": { fh: r(150) } }, pbt: { "FY25-Q4": { rw: r(12) } } });
+    expect(plan["FY25-Q4"]).toBeUndefined();
+  });
+  it("stays as it is where another quarter of the year is worked out from it", () => {
+    const q = (v: number, f: string): Record<string, [number, string]> => ({ "FY25-Q1": [v, f], "FY25-Q3": [v, f], "FY25-Q4": [v, f], FY25: [4 * v, "rw"] });
+    const ls = [L("rev", "REV_OPS", { ...q(100, "fh") }), L("ebitda", "EBITDA", { ...q(10, "rw") }), L("pbt", "PBT", { ...q(8, "rw") })];
+    const rd = { rev: { "FY25-Q1": { rw: r(100) } }, ebitda: { "FY25-Q1": { rw: r(10) } }, pbt: { "FY25-Q1": { rw: r(8) } } };
+    expect(planOneSource(ls, N, rd)["FY25-Q1"]).toBeUndefined();
+  });
+  it("lets the quarter's own file win a tie, and counts an MIS's three months as its quarter", () => {
+    expect(namedFor(N.rw as string, "FY25-Q4")).toBe(true);
+    expect(namedFor(N.qn as string, "FY25-Q4")).toBe(false);
+    expect(quarterMonths("FY25-Q4")).toEqual(["2025-01", "2025-02", "2025-03"]);
+    const ls = [L("rev", "REV_OPS", {})];
+    const out = withMonths(ls, { rev: { "2025-01": { m: r(1) }, "2025-02": { m: r(2) }, "2025-03": { m: r(3) } } }, ["FY25-Q4"]);
+    expect(out.rev?.["FY25-Q4"]?.m?.v).toBe(6);
   });
 });

@@ -9,7 +9,7 @@ import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
 import { SOURCE_LABELS } from "@/lib/domain/figures";
 import { derivationZ, derivedTip } from "@/lib/domain/numbersRules";
 import type { DashPlan } from "@/lib/domain/dashPlan";
-import { workedEbitda, type StatementLine } from "@/lib/domain/statements";
+import { endMonth, workedEbitda, type StatementLine } from "@/lib/domain/statements";
 import type { LinkItem, UnitItem } from "@/lib/domain/lineLinks";
 import { aiConfigured } from "@/lib/env";
 import type { MisLayout } from "@/lib/domain/misLayout";
@@ -210,6 +210,10 @@ export async function loadStatements(cid: string, companyName: string): Promise<
           names[r.fileId] = r.file.originalName;
         }
         oneSource = planOneSource(all, names, withMonths(all, readings, mixed));
+        // A company whose months and quarters are built from its first entity's part (a recipe's part) keeps those
+        // quarters as they are: the group's files don't give them (the gate lists them as mixed).
+        const until = recipeFor(cid)?.part?.until;
+        if (until) for (const p of Object.keys(oneSource)) if (/-Q[1-4]$/.test(p) && (endMonth(p) ?? "9999") <= until) delete oneSource[p];
       }
     }
     // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's where set, else read from the layout.

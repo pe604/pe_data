@@ -885,7 +885,8 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
       // A layout's revenue or EBITDA row is a sum of lines: worked out again from the swapped lines.
       headline: oneSourceHeadline(inp, lines, plan, swap),
       allLines: inp.allLines?.map((l) => byId.get(l.id) ?? l),
-      derivedTips: inp.derivedTips ? Object.fromEntries(Object.entries(inp.derivedTips).filter(([k]) => !touched.has(k))) : undefined,
+      // A row worked out from the column's own file (a margin) says so.
+      derivedTips: { ...Object.fromEntries(Object.entries(inp.derivedTips ?? {}).filter(([k]) => !touched.has(k))), ...Object.fromEntries(Object.entries(plan).flatMap(([p, c]) => Object.entries(c.rows).flatMap(([id, r]) => (r?.w ? [[`${id}|${p}`, r.w]] : [])))) },
     });
     oneSourceNotes(t, inp.periods, plan, inp.lines);
     return t;
@@ -994,6 +995,31 @@ function oneSourceNotes(t: ScreenerPnl, periods: readonly string[], plan: OneSou
       // A blank row says why: the column's one file doesn't give it; the other file's figure is the note below.
       const pc = parent.cells[i];
       if (pc && pc.value === null) pc.how = `Not in ${c.file}, the one file this column is read from; ${n.file} gives ${n.value.toFixed(2)}, shown below`;
+    }
+    // A quarter: one cost row the file doesn't break out, where its Expenses (a total it gives) holds it: Expenses − the
+    // other cost rows, all the file's own figures.
+    {
+      const at = (k: string) => t.rows.find((r) => r.id === `sc:${k}`);
+      const exp = at("exp")?.cells[i]?.value ?? null;
+      const parts = ["cogs", "emp", "oexp"].map((k) => [k, at(k)] as const).filter(([, r]) => r);
+      const blank = parts.filter(([, r]) => r?.cells[i]?.value === null);
+      if (/-Q[1-4]$/.test(p) && exp !== null && blank.length === 1 && parts.length >= 2) {
+        const [k, r] = blank[0] as readonly [string, TableRow];
+        const rest = parts.filter(([x]) => x !== k).reduce((a, [, x]) => a + (x?.cells[i]?.value ?? 0), 0);
+        const v = exp - rest;
+        if (v > TIE) r.cells[i] = { value: v, how: `Worked out from ${c.file}: Expenses − the other cost rows (the file doesn't break out ${PL_LABELS[k as PlKey].toLowerCase()})`, issue: false, derived: true };
+      }
+    }
+    // A layout's margin % the file can't give (its base is a split the file lacks): the margin over revenue, from the
+    // file's own lines, saying so; blank only where the file lacks revenue or cost of materials.
+    {
+      const of = (code: string) => { const l = lines.find((x) => x.std === code && c.rows[x.id]); return l ? c.rows[l.id]?.v : undefined; };
+      const rev = of("REV_OPS"), cogs = of("COGS");
+      for (const r of t.rows) {
+        const cell = r.cells[i];
+        if (!cell || cell.value !== null || r.unit !== "PCT" || !/^(material|gross) margin/i.test(r.label.trim()) || rev === undefined || cogs === undefined || !rev) continue;
+        r.cells[i] = { value: ((rev - cogs) / rev) * 100, how: `Worked out from ${c.file}: (Revenue − Cost of materials) ÷ Revenue`, issue: false, derived: true };
+      }
     }
     const s = t.rows.find((r) => r.id === "sc:sales")?.cells[i];
     if (s) s.how = `${s.how ? `${s.how}. ` : ""}${c.other ? `Audited statement for this column: ${c.file}; ${c.other.file} (MIS) figures show as notes` : `One source for this column: ${c.file}`}`;
