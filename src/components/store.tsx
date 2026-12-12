@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import type { BankerLinks, BankerTarget } from "@/lib/domain/bankers";
 import type { PersonRole } from "@/lib/domain/constants";
 import type { ThemeOption } from "@/lib/domain/thesis";
 import type {
@@ -45,6 +46,10 @@ export interface Store {
   peMeta: DashboardData["peMeta"];
   aiEnabled: boolean;
   maxUploadMb: number;
+  /** Firms and people linked to deals, and Via names tied to a banker (SPEC §15.23). */
+  bankerLinks: BankerLinks;
+  /** Pipeline → Bankers on a firm's or person's page (closes the company file). */
+  openBanker: (target: BankerTarget) => void;
   /** Bumps whenever a company changes, so the open drawer refetches its detail. */
   detailVersion: number;
 

@@ -13,6 +13,7 @@ import { useStore, type DrawerTab } from "../store";
 import { CloudFill, CloudLine } from "../ui/icons";
 import { HighlightChips } from "../drawer/ReadTab";
 import { AiViewCell } from "../read/AiView";
+import { BankerNames, ViaChips } from "../bankers/ViaLinks";
 
 type Props = {
   rows: CompanyRow[];
@@ -253,7 +254,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                 </td>
                 {!invested && (
                   <td className="c-via editable" {...editable("VIA")}>
-                    <Chips names={c.via} placeholder="Add" />
+                    <ViaChips c={c} />
                   </td>
                 )}
                 {invested ? (
@@ -411,6 +412,7 @@ function DealCards({
                 )}
               </dl>
             )}
+            <BankerNames companyId={c.id} className="dc-via" />
             <div className="dc-foot">
               <span className="c-date">
                 {invested

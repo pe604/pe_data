@@ -18,6 +18,8 @@ import {
   type ViewState,
 } from "@/lib/domain/view";
 import { AddCompanyModal } from "./add/AddCompanyModal";
+import { BankersView } from "./bankers/BankersView";
+import { bankersFromQuery, bankersQuery, type BankerTarget, type FirmSort } from "@/lib/domain/bankers";
 import { PeBar, StagesBar } from "./bars/Bars";
 import { PortfolioBar } from "./bars/PortfolioBar";
 import { MeetingsView } from "./portfolio/MeetingsView";
@@ -51,7 +53,13 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   const [themes, setThemes] = useState(initial.themes);
   const [team, setTeam] = useState(initial.team);
   const [peMeta, setPeMeta] = useState(initial.peMeta);
-  const [view, setView] = useState<ViewState>(() => queryToView(query));
+  const [bankerLinks, setBankerLinks] = useState(initial.bankerLinks);
+  // Pipeline tab sub-view (SPEC §15.23): Deals (the pipeline as it was) or Bankers, with a firm's or person's page.
+  const [pipeView, setPipeView] = useState<"deals" | "bankers">(() => (bankersFromQuery(query) ? "bankers" : "deals"));
+  const [bankerPage, setBankerPage] = useState<BankerTarget | null>(() => bankersFromQuery(query)?.page ?? null);
+  const [bankerSort, setBankerSort] = useState<FirmSort>(() => bankersFromQuery(query)?.sort ?? "sent");
+  // "?view=bankers" is the Bankers view (SPEC §15.23), not the AI view filter that shares the key.
+  const [view, setView] = useState<ViewState>(() => queryToView(bankersFromQuery(query) ? "" : query));
   const [openId, setOpenId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("summary");
   const [addOpen, setAddOpen] = useState(false);
@@ -84,14 +92,23 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // between Numbers and Analyse is a step of its own in the history, so Back and Forward switch between them.
   const shownMode = useRef<string | null>(null);
   useEffect(() => {
-    const q = side === "thesis" ? thesisQuery(themePage) : side === "numbers" && numbers ? numbersQuery(numbers) : side === "funding" ? fundingQuery(fundingRegion, fundingPeriod) : viewToQuery(view);
+    const q =
+      side === "thesis"
+        ? thesisQuery(themePage)
+        : side === "numbers" && numbers
+          ? numbersQuery(numbers)
+          : side === "funding"
+            ? fundingQuery(fundingRegion, fundingPeriod)
+            : !side && view.tab === "pipeline" && pipeView === "bankers"
+              ? bankersQuery(bankerPage, bankerSort)
+              : viewToQuery(view);
     const mode = side === "numbers" && numbers ? `${numbers.companyId}:${numbers.mode ?? "numbers"}` : null;
     const step = mode !== null && shownMode.current !== null && mode !== shownMode.current && mode.split(":")[0] === shownMode.current.split(":")[0];
     shownMode.current = mode;
     if (q === window.location.search) return;
     if (step) window.history.pushState(null, "", window.location.pathname + q);
     else window.history.replaceState(null, "", window.location.pathname + q);
-  }, [view, side, themePage, numbers, fundingRegion, fundingPeriod]);
+  }, [view, side, themePage, numbers, fundingRegion, fundingPeriod, pipeView, bankerPage, bankerSort]);
   useEffect(() => {
     const onPop = () => {
       const n = numbersFromQuery(window.location.search);
@@ -191,6 +208,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     setSectors(r.data.sectors);
     setThemes(r.data.themes);
     setPeMeta(r.data.peMeta);
+    setBankerLinks(r.data.bankerLinks);
     if (detail) setDetailVersion((v) => v + 1);
   }, []);
   const refresh = useCallback(() => load(true), [load]);
@@ -213,6 +231,14 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
       team,
       pools: namePools(team),
       peMeta,
+      bankerLinks,
+      openBanker: (target) => {
+        setOpenId(null);
+        setTab("pipeline");
+        setPipeView("bankers");
+        setBankerPage(target);
+        window.scrollTo({ top: 0 });
+      },
       aiEnabled: initial.aiEnabled,
       maxUploadMb: initial.maxUploadMb,
       detailVersion,
@@ -241,7 +267,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
       },
       openAdd: () => setAddOpen(true),
     }),
-    [initial, companies, sectors, themes, team, peMeta, detailVersion, putRow, syncRow, removeRow, mutate, addTeamNames, refresh, toast, openDrawer, setTab],
+    [initial, companies, sectors, themes, team, peMeta, bankerLinks, detailVersion, putRow, syncRow, removeRow, mutate, addTeamNames, refresh, toast, openDrawer, setTab],
   );
 
   const inTab = useMemo(() => companies.filter((c) => c.status === TAB_STATUS[view.tab]), [companies, view.tab]);
@@ -253,7 +279,8 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     }),
     [companies],
   );
-  const showBars = view.tab === "pipeline" && counts.pipeline > 0;
+  const bankersOn = view.tab === "pipeline" && pipeView === "bankers";
+  const showBars = view.tab === "pipeline" && counts.pipeline > 0 && !bankersOn;
 
   return (
     <StoreCtx.Provider value={store}>
@@ -292,6 +319,29 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           <NumbersPage state={numbers} setState={setNumbers} onBack={() => setTab("invested")} />
         ) : (
           <>
+        {view.tab === "pipeline" && (
+          <div className="seg-switch" role="tablist" aria-label="Pipeline views">
+            {(
+              [
+                ["deals", "Deals"],
+                ["bankers", "Bankers"],
+              ] as const
+            ).map(([k, l]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={pipeView === k}
+                onClick={() => {
+                  setPipeView(k);
+                  setBankerPage(null);
+                }}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        )}
         {showBars && (
           <>
             <StagesBar rows={inTab} view={view} setView={setView} />
@@ -314,7 +364,9 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
             ))}
           </div>
         )}
-        {view.tab === "invested" && counts.invested > 0 && invView === "quarterly" ? (
+        {bankersOn ? (
+          <BankersView page={bankerPage} setPage={setBankerPage} sort={bankerSort} setSort={setBankerSort} />
+        ) : view.tab === "invested" && counts.invested > 0 && invView === "quarterly" ? (
           <QuarterlyTracker />
         ) : view.tab === "invested" && counts.invested > 0 && invView === "meetings" ? (
           <MeetingsView companies={inTab} />

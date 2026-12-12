@@ -81,6 +81,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 │   │   ├── shell/ bars/ toolbar/ table/ cells/ drawer/ add/ ui/
 │   │   ├── thesis/                 # Thesis tab (How the AI view works, Second look) and theme pages (SPEC §17.3–17.4); drawer/ReadTab.tsx is the Read tab
 │   │   ├── read/                   # AiView.tsx: the stage chip and the AI view cell (table, cards, theme pages)
+│   │   ├── bankers/                # Pipeline → Bankers: list, firm and person pages, Via links (SPEC §15.23)
 │   │   ├── ask/                    # the Ask panel (SPEC §18.5): threads, streamed answer, Looked at
 │   ├── generated/prisma/           # Prisma client (generated, git-ignored)
 │   └── lib/
