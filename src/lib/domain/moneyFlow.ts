@@ -7,7 +7,7 @@ import { figure, periodsFor, type Grain, type StatementLine } from "./statements
 import { specRows, specValue, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
 import type { Headline } from "./headline";
 import { isQuarterKey, quarterLabel, quarterRange } from "./quarters";
-import { flowMapFor, normName, SEASONAL, STANDARD_MAP, type BusinessModel, type CostRole, type FlowMap, type FlowPartMap } from "./moneyFlowMaps";
+import { flowMapFor, normName, SEASONAL, STANDARD_MAP, type BusinessModel, type CostRole, type FlowMap, type FlowPartMap, type FlowSplitMap } from "./moneyFlowMaps";
 
 export type Getter = (period: string) => number | null;
 
@@ -700,6 +700,99 @@ export function fCr(v: number, d = 1): string {
  * A company's flows, as Numbers draws them: quarters (years on Annual, or where it has only years) through its own
  * map; a map whose lines PE Desk doesn't hold yet falls back to the standard lines, so every company gets one.
  */
+const STATES = /\b(andhra|arunachal|assam|bihar|chhattisgarh|goa|gujarat|haryana|himachal|jharkhand|karnataka|kerala|madhya pradesh|maharashtra|manipur|meghalaya|mizoram|nagaland|odisha|orissa|punjab|rajasthan|sikkim|tamil nadu|telangana|tripura|uttar pradesh|uttarakhand|west bengal|delhi|daman|diu|puducherry|chandigarh|jammu|kashmir|ladakh|andaman|lakshadweep|dadra)\b/i;
+const COMPANY_WORDS = /\b(limited|ltd|llp|pvt|private|inc|corporation|corp|resources|global|industries|enterprises)\b/i;
+/** A line that is a total, a margin, a cost or a reconciling figure, never a part of revenue. */
+const NOT_A_PART = /^total\b|\btotal$|unreconciled|^less\b|margin|\bcost|expense|profit|ebitda|^net revenue$|^revenue$|^gross|^sales$|discount|return/i;
+/** Sections whose lines may open revenue; the statements themselves and notes on other things are left out. */
+const REVENUE_SECTION = /revenue|sales|sale of|segment|turnover|income from operations/i;
+const SEP = /[\s\-–—:,(]+$/;
+
+/** The words every label starts with, and ends with, cut at a word or a separator. */
+function common(labels: string[]): { head: string; tail: string } {
+  const first = labels[0] ?? "";
+  let h = first.length;
+  for (const l of labels) {
+    let i = 0;
+    while (i < h && i < l.length && l[i]?.toLowerCase() === first[i]?.toLowerCase()) i++;
+    h = i;
+  }
+  let head = first.slice(0, h);
+  if (!/[\s\-–—:(]$/.test(head)) head = head.replace(/\S*$/, "");
+  let t = first.length;
+  for (const l of labels) {
+    let i = 0;
+    while (i < t && i < l.length && l[l.length - 1 - i]?.toLowerCase() === first[first.length - 1 - i]?.toLowerCase()) i++;
+    t = i;
+  }
+  const tail = t && /^[)\]]/.test(first.slice(first.length - t)) ? first.slice(first.length - t) : "";
+  return { head, tail };
+}
+const tidy = (s: string) => {
+  const t = s.replace(SEP, "").replace(/^[\s\-–—:]+/, "").trim();
+  return t === t.toUpperCase() && /[A-Z]{3}/.test(t) ? t.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : t;
+};
+
+/**
+ * The ways a company on the standard map can open revenue, found among its own lines (2026-12-12): a section of revenue
+ * parts ("Revenue from operations", "Segment summary"), or P&L lines sharing a "Revenue from …" start. Each is named by
+ * what it is (by segment, channel, category, customer, state, market, else stream); a period offers one only where its
+ * parts all have figures and add up to revenue (buildFlow's own check).
+ */
+export function standardSplits(lines: readonly StatementLine[]): FlowSplitMap[] {
+  const parts = lines.filter((l) => !l.std && !l.entity && l.kind === "FLOW" && l.unit === "INR_CR" && !NOT_A_PART.test(l.label.trim()));
+  const groups: { section: string; ls: StatementLine[]; prefixed: boolean }[] = [];
+  const bySection = new Map<string, StatementLine[]>();
+  for (const l of parts) if (normName(l.section) !== "pandl" && REVENUE_SECTION.test(l.section)) bySection.set(l.section, [...(bySection.get(l.section) ?? []), l]);
+  for (const [section, ls] of bySection) groups.push({ section, ls, prefixed: false });
+  // P&L (or any) lines starting "Revenue from …" / "Revenue – …" / "Sales – …", two or more with the same start
+  const pre = new Map<string, StatementLine[]>();
+  for (const l of parts) {
+    const m = /^(revenue from operations|revenue from|revenue|sales?)\s*[–\-—:]\s*\S|^(revenue from)\s+\S/i.exec(l.label.trim());
+    if (!m) continue;
+    const k = `${l.section}|${(m[1] ?? m[2] ?? "").toLowerCase()}`;
+    pre.set(k, [...(pre.get(k) ?? []), l]);
+  }
+  for (const [k, ls] of pre) groups.push({ section: k.split("|")[0] ?? "", ls, prefixed: true });
+  const out: FlowSplitMap[] = [];
+  const seen = new Set<string>();
+  for (const g of groups) {
+    const ls = [...new Map(g.ls.map((l) => [normName(l.label), l])).values()].sort((a, b) => a.sortOrder - b.sortOrder);
+    if (ls.length < 2 || ls.length > 40) continue;
+    const key = ls.map((l) => l.id).sort().join(",");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const labels = ls.map((l) => l.label.trim());
+    // Cut a shared start only where it ends at a separator ("Works income (Gujarat)", "Sale of products - Alpha") or is
+    // the "Revenue from" that made the group; "Sale of goods" keeps its words.
+    const { head: h0, tail } = common(labels);
+    const head = g.prefixed ? "" : /[\-–—:(]\s*$/.test(h0) ? h0 : "";
+    const cut = (l: string) => (g.prefixed ? l.replace(/^(revenue from operations|revenue from|revenue|sales?)\s*[–\-—:]?\s*/i, "") : l.slice(head.length, l.length - (head ? tail.length : 0)));
+    const names = labels.map((l) => tidy(cut(l)) || tidy(l));
+    const [kind, by]: [FlowSplitMap["kind"], string] = /segment/i.test(g.section)
+      ? ["line", "segment"]
+      : /channel/i.test(g.section)
+        ? ["mix", "channel"]
+        : /categor/i.test(g.section)
+          ? ["category", "category"]
+          : /product/i.test(g.section) && !/sale of products?$/i.test(g.section.trim())
+            ? ["category", "product"]
+            : /customer|client/i.test(g.section)
+              ? ["line", "customer"]
+              : labels.filter((l) => STATES.test(l)).length >= Math.max(2, labels.length - 1)
+                ? ["mix", "state"]
+                : labels.some((l) => /\bdomestic\b/i.test(l)) && labels.some((l) => /\bexport/i.test(l))
+                  ? ["mix", "market"]
+                  : labels.filter((l) => COMPANY_WORDS.test(l)).length >= Math.max(2, labels.length - 1)
+                    ? ["line", "customer"]
+                    : ["line", "stream"];
+    const named = (l: StatementLine, i: number) => (by === "market" && /\bdomestic\b/i.test(l.label) ? "Domestic" : by === "market" && /\bexport/i.test(l.label) ? "Exports" : (names[i] ?? l.label));
+    out.push({ kind, label: `Revenue by ${by}`, parts: ls.map((l, i) => ({ name: named(l, i), lines: [`${l.section} › ${l.label}`] })) });
+  }
+  // Two ways with the same name are told apart by where their lines are
+  return out.map((x, i) => (out.some((y, j) => j !== i && y.label === x.label) ? { ...x, label: `${x.label} (${tidy(x.parts[0]?.lines[0]?.split(" › ")[0] ?? "")})` } : x));
+}
+
 export function companyFlows(
   own: FlowMap | null,
   lines: readonly StatementLine[],
@@ -714,8 +807,12 @@ export function companyFlows(
     const q = grain === "Y" ? [] : build(periodsFor("Q", [...lines], upTo));
     return q.length ? q : build(periodsFor("Y", [...lines], upTo));
   };
+  // The standard map opens revenue the ways the company's own lines allow
+  const std = (): FlowMap => ({ ...STANDARD_MAP, splits: standardSplits(lines) });
   const m = flowMapFor(own);
-  const fs = run(m.map);
-  if (fs.length || m.standard) return { flows: fs, map: m.map, standard: m.standard, unmapped: false };
-  return { flows: run(STANDARD_MAP), map: STANDARD_MAP, standard: true, unmapped: true };
+  const map = m.standard ? std() : m.map;
+  const fs = run(map);
+  if (fs.length || m.standard) return { flows: fs, map, standard: m.standard, unmapped: false };
+  const sm = std();
+  return { flows: run(sm), map: sm, standard: true, unmapped: true };
 }
