@@ -112,3 +112,17 @@ describe("an audited year wins", () => {
     expect(c("sc:pbt:note")?.value).toBe(3);
   });
 });
+
+describe("notes are files' own figures", () => {
+  it("never a worked-out figure", () => {
+    const N = { ar: "Annual report FY26.pdf", prov: "Provisional statements FY26.pdf" };
+    const L = (id: string, std: string, v: number, src: string, file: string): StatementLine => ({
+      id, section: "P&L", label: id, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values: { FY26: v }, sources: { FY26: src }, files: { FY26: file },
+    });
+    const ls = [L("rev", "REV_OPS", 12, "STATEMENT", "ar"), L("cogs", "COGS", 6, "STATEMENT", "prov"), L("ebitda", "EBITDA", 5, "DERIVED", "ar")];
+    const rd: Record<string, Record<string, Record<string, Reading>>> = { rev: { FY26: { ar: { v: 12, s: "STATEMENT" }, prov: { v: 10, s: "STATEMENT" } } }, cogs: { FY26: { prov: { v: 6, s: "STATEMENT" } } } };
+    const plan = planOneSource(ls, N, rd);
+    expect(plan.FY26?.file).toBe(N.prov);
+    expect(plan.FY26?.notes.map((n) => n.row)).toEqual(["sales"]);
+  });
+});
