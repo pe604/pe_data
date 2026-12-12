@@ -1,4 +1,5 @@
 import "server-only";
+import { loadBankerLinks } from "./bankers";
 import { db, type Tx } from "@/lib/db";
 import { PERSON_ROLES, type PersonRole } from "@/lib/domain/constants";
 import { dateToISO } from "@/lib/domain/dates";
@@ -219,7 +220,7 @@ export async function loadAllRows(): Promise<CompanyRow[]> {
 }
 
 export async function loadDashboard(me: Me): Promise<DashboardData> {
-  const [companies, sectors, team, peLog, thesis] = await Promise.all([
+  const [companies, sectors, team, peLog, thesis, bankerLinks] = await Promise.all([
     loadAllRows(),
     db.sector.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }),
     db.teamMember.findMany({ orderBy: { name: "asc" } }),
@@ -229,6 +230,7 @@ export async function loadDashboard(me: Me): Promise<DashboardData> {
       include: { actor: { select: { name: true } } },
     }),
     currentThesis(),
+    loadBankerLinks(),
   ]);
   return {
     companies,
@@ -239,6 +241,7 @@ export async function loadDashboard(me: Me): Promise<DashboardData> {
     me,
     aiEnabled: aiConfigured,
     maxUploadMb: env.MAX_UPLOAD_MB,
+    bankerLinks,
   };
 }
 

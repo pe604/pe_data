@@ -161,6 +161,8 @@ model TeamMember {
 
   assignments CompanyPerson[]
   reminders   ReminderLog[]
+  /// A Via name tied to a banker (SPEC §15.23)
+  banker      Banker?
 
   @@index([peRank])
 }
@@ -241,6 +243,9 @@ model Company {
   fitInputs   FitInput[]
   fitJobs     FitJob[]
   reads       AnalystRead[]   @relation("CompanyReads")
+  dealFirms    DealFirm[]
+  dealBankers  DealBanker[]
+  bankerChecks BankerCheck[]
 
   @@index([status])
   @@index([status, priority, dateReceived])
@@ -296,6 +301,9 @@ model File {
   misValues   MisValue[]
   misReadings MisReading[]
   misReadJobs MisReadJob[]
+  dealFirms    DealFirm[]
+  dealBankers  DealBanker[]
+  bankerChecks BankerCheck[]
 
   @@index([companyId, uploadedAt])
   @@index([companyId, kind])
@@ -1348,4 +1356,115 @@ model AiCall {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// ─── Bankers (SPEC §15.23) ───────────────────────────────────────────────────
+
+/// A bank or adviser that sends us deals.
+model BankerFirm {
+  id          String   @id @default(cuid())
+  name        String
+  /// normFirmKey(name): lower case, no punctuation, legal suffixes dropped. One firm per key.
+  nameKey     String   @unique
+  /// The firm's email domain (lower case), used to match people read from decks. Optional.
+  domain      String?  @unique
+  email       String?
+  phone       String?
+  /// Typed in by hand only; an https linkedin.com address.
+  linkedinUrl String?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  people      Banker[]
+  deals       DealFirm[]
+  dealBankers DealBanker[]
+}
+
+/// A person at a firm. `firmId` is the current firm; each deal link keeps the firm at the time.
+model Banker {
+  id           String      @id @default(cuid())
+  name         String
+  /// lower-case, trimmed, single-spaced copy of `name`. Not unique: two people can share a name.
+  nameKey      String
+  title        String?
+  firmId       String?
+  firm         BankerFirm? @relation(fields: [firmId], references: [id], onDelete: SetNull)
+  /// Lower case. One person per email.
+  email        String?     @unique
+  phone        String?
+  linkedinUrl  String?
+  notes        String?
+  /// A Via name that is this person (optional).
+  teamMemberId String?     @unique
+  teamMember   TeamMember? @relation(fields: [teamMemberId], references: [id], onDelete: SetNull)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  deals DealBanker[]
+
+  @@index([nameKey])
+  @@index([firmId])
+}
+
+/// A deal sent by a firm. `source`: DECK | VIA | MANUAL; `fileId`/`page` say where a deck named it.
+model DealFirm {
+  companyId String
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  firmId    String
+  firm      BankerFirm @relation(fields: [firmId], references: [id], onDelete: Cascade)
+  source    String
+  fileId    String?
+  file      File?      @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  page      Int?
+  createdAt DateTime   @default(now())
+
+  @@id([companyId, firmId])
+  @@index([firmId])
+}
+
+/// A person named on a deal, with the firm and title they had for it.
+model DealBanker {
+  companyId String
+  company   Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bankerId  String
+  banker    Banker      @relation(fields: [bankerId], references: [id], onDelete: Cascade)
+  firmId    String?
+  firm      BankerFirm? @relation(fields: [firmId], references: [id], onDelete: SetNull)
+  title     String?
+  source    String
+  fileId    String?
+  file      File?       @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  page      Int?
+  createdAt DateTime    @default(now())
+
+  @@id([companyId, bankerId])
+  @@index([bankerId])
+  @@index([firmId])
+}
+
+/// Something the deck reader was unsure about, for a person to confirm (never linked by guess).
+/// status: OPEN | DONE | DISMISSED. reason: e.g. NO_FIRM, NAME_ONLY, SAME_NAME, NEW_FIRM.
+model BankerCheck {
+  id           String    @id @default(cuid())
+  /// companyId + what was read (email, else name, else firm), so a deck read twice adds no second check.
+  key          String    @unique
+  companyId    String
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fileId       String?
+  file         File?     @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  page         Int?
+  name         String?
+  title        String?
+  email        String?
+  phone        String?
+  firmName     String?
+  reason       String
+  status       String    @default("OPEN")
+  createdAt    DateTime  @default(now())
+  resolvedAt   DateTime?
+  resolvedById String?
+
+  @@index([status, createdAt])
+  @@index([companyId])
 }

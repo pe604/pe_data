@@ -1,3 +1,4 @@
+import type { BankerLinks } from "./bankers";
 import type { FileKind, Stage, Status } from "./constants";
 import type { Fund, Holding, RoundType } from "./portfolio";
 import type { ThemeOption } from "./thesis";
@@ -101,6 +102,8 @@ export interface DashboardData {
   me: Me;
   aiEnabled: boolean;
   maxUploadMb: number;
+  /** Firms and people linked to deals, and Via names tied to a banker (SPEC §15.23). Empty while none are stored. */
+  bankerLinks: BankerLinks;
 }
 
 export interface FileItem {

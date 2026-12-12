@@ -27,6 +27,7 @@ import { SummaryTab } from "./SummaryTab";
 import { ReadTab } from "./ReadTab";
 import { AnalyseTab } from "../analyse/AnalyseTab";
 import { ThemePopover, themeLabel } from "../thesis/ThemePicker";
+import { BankerNames } from "../bankers/ViaLinks";
 
 type Props = { openId: string | null; tab: DrawerTab; setTab: (t: DrawerTab) => void; onClose: () => void };
 
@@ -300,6 +301,7 @@ function DrawerBody({
             </span>
           )}
           {st === "PIPELINE" && <span>{STAGE_LABELS[c.stage]}</span>}
+          <BankerNames companyId={c.id} />
         </div>
         {st === "REJECTED" && (
           <div className="reject-note">

@@ -919,6 +919,22 @@ Rules for every company, applied by code after the model maps an Excel MIS (`src
 - **Response schemas (2026-12-11).** Claude models reject an `enum` on a type list (`{ type: ["string", "null"], enum: [..., null] }`) with a 400, which failed every deck summary (Sonnet 5.5) and PDF MIS read (Haiku 5.5) after the move. A field that is one of a list or null is written as `anyOf` (`nullableEnum()`, `src/lib/ai/jsonSchema.ts`); a unit test fails on the old form anywhere in `src/`.
 - **Expected.** The daily jobs from about US$48 a month to about US$9–14; a bulk read of past files about a fifth of its December cost. Switched without a side-by-side test (the team's call); the Costs panel shows the real figures.
 
+### 15.23 Bankers (the team, 2026-12-13)
+
+**Why.** Deals reach us through investment banks and advisers. The team wants to see, per bank and per banker, what they have sent us and how it went, without a CRM. It replaces nothing: Via keeps working as it does.
+
+- **Where.** The Pipeline tab gets a row of views like Invested's: **Deals | Bankers**. Deals is the Pipeline page as it was. No new button on the main bar. `?view=bankers` opens the list, `&firm=<id>` or `&person=<id>` a page.
+- **Two levels.** A **firm** (a bank or adviser) and its **people** (name, title). A person belongs to one firm at a time and can move; every deal link records the firm the person was at for that deal, so their history stays with them and with the firm they were at.
+- **Links.** A deal links to firms (`DealFirm`) and to the people named on it (`DealBanker`). A person's link always comes with their firm's. Each link says where it came from (deck page, Via, by hand).
+- **Via.** Via stays a list of names (today mostly our own team, who brought the deal in). A Via name becomes a link when it is tied to a banker (`Banker.teamMemberId`); the deal's linked firms show beside the Via names. With no bankers stored, the Via column, the drawer and the lists look exactly as before.
+- **Clickable everywhere.** Banker and firm names open their page from the Via column (Pipeline and Rejected), the phone cards, and the deal drawer (a "Via" line under the company's details, shown only when it has links). The Invested table has no Via column; its drawer shows the line.
+- **The list.** One card per firm: people, deals sent, invested, last deal. Sorted by deals sent (default), invested or last deal. Empty state when no bankers are stored.
+- **Firm and person pages.** Counts: deals sent, passed, rejected, invested, and how many reached Internal Discussion or later. Last deal date. Contact: email and phone (read from decks, editable), LinkedIn (typed in by hand only; an https linkedin.com address) and a short note (up to 1,000 characters). Deals sent, newest first: company (opens its file), date received, stage today, outcome. A firm page lists its people with each one's deal count; a person page names their firm and, per deal, the firm they were at if it was another.
+- **Outcome.** In pipeline; **passed** (rejected before Internal Discussion: Not Assigned or Call Pending at exit); **rejected** (rejected at Internal Discussion or later); invested. "Reached Internal Discussion or later" counts invested deals and any deal whose stage today or at exit is Internal Discussion or later.
+- **To check.** Anything the reader of decks is unsure about (a name without a firm, a firm without an email domain we know, two people with one name) is stored as a check (`BankerCheck`) for a person to confirm. Nothing unsure is ever linked by guess.
+- **Kept light.** No call logs, reminders, follow-ups or stages for bankers. Nothing is read from LinkedIn or from outside our own files.
+- **Edits.** Contact fields and notes are edited on the page by Admins and Editors; each change writes an audit row (email and phone changes are noted without their values).
+
 ## 16. Non-goals (for now)
 
 - Email ingestion
