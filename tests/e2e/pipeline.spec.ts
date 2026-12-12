@@ -670,8 +670,8 @@ test("MIS figures: upload from the company file, build the figures history by ha
   await dlg.locator("details").getByRole("button", { name: "Add to Invested" }).click();
   await row(page, a).locator("td.c-amt").first().click();
   const drawer = page.locator(".drawer.open");
-  // Four tabs for an Invested company (SPEC §15.5); Numbers opens the full page (SPEC §15.17).
-  await expect(drawer.getByRole("tab")).toHaveText(["Overview", "Numbers", "Updates", /Files/]);
+  // Five tabs for an Invested company (SPEC §15.5, plus Analyse from 2026-12-11); Numbers opens the full page (SPEC §15.17).
+  await expect(drawer.getByRole("tab")).toHaveText(["Overview", "Numbers", "Analyse", "Updates", /Files/]);
   await drawer.getByRole("tab", { name: "Numbers" }).click();
   await expect(page.getByRole("heading", { name: "No figures yet" })).toBeVisible();
   const np = page.locator(".np");
@@ -781,9 +781,10 @@ test("results: figures pasted in the company file build a live preview; the form
   await expect(kf).toContainText("250.00");
   await expect(kf).toContainText("+25.0% QoQ");
   const pnl = np.locator("#np-pnl");
-  await expect(pnl.locator("tr", { hasText: "EBITDA margin %" })).toContainText("(4.0%)");
+  // Screener's standard rows (SPEC §15.20, #94): Sales with its parts behind +, OPM % under Operating profit.
+  await expect(pnl.locator("tr", { hasText: "OPM %" })).toContainText("(4.0%)");
   await expect(pnl.getByText("Online")).toHaveCount(0);
-  await pnl.getByRole("button", { name: /^Revenue/ }).first().click();
+  await pnl.getByRole("button", { name: "Sales", exact: true }).click();
   await expect(pnl.getByText("Online")).toBeVisible();
   await expect(np.locator("#np-charts .sc-svg").first()).toHaveAttribute("aria-label", `Revenue: Revenue ${quarterLabel(prev)} 200.00, ${quarterLabel(q)} 250.00`);
   await expect(np.locator("#np-charts .cg-card", { hasText: "Revenue mix" })).toBeVisible();

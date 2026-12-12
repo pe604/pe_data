@@ -2,7 +2,7 @@ import "server-only";
 import { aiModel } from "@/lib/env";
 import { z } from "zod";
 import { buildMarkdown } from "@/lib/summary/markdown";
-import { cleanFinancials, pagesWithFigures, unverifiedFigures } from "@/lib/summary/verify";
+import { cleanFinancials, pagesWithFigures, statedInDeck, unverifiedFigures } from "@/lib/summary/verify";
 import { correctionPrompt, ownershipPrompt, ownershipSchema, ownershipSystem, systemPrompt, userPrompt } from "./prompt";
 import { aiProvider, type AiProvider, type DeckInput } from "./provider";
 import { responseJsonSchema, summarySchema, type SummaryOutput } from "./schema";
@@ -60,6 +60,8 @@ export async function summarise(deck: DeckInput, sectors: string[], signal?: Abo
     unverified = [];
   }
 
+  // The growth line is worked out in code from the table; a CAGR the deck states counts only if its text prints it.
+  parsed = statedInDeck(parsed, deck.text);
   return { parsed, markdown: buildMarkdown(parsed, unverified), unverified };
 }
 

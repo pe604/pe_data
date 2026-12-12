@@ -19,7 +19,7 @@ describe("own financials only", () => {
     for (const l of ["Revenue", "Operating EBITDA", "EBITDA %", "PAT", "Gross margin %", "Revenue incl. GMV", "Order book"]) {
       expect(isMetricLabel(l), l).toBe(true);
     }
-    for (const l of ["Bharat Dynamics Ltd", "Munitions India Ltd", "Premier Explosives Ltd", "Solar Industries", "Skyroot", ""]) {
+    for (const l of ["Corvane Dynamics Ltd", "Tessaro Ordnance Ltd", "Halbrook Explosives Ltd", "Veldra Industries", "Zephlon", ""]) {
       expect(isMetricLabel(l), l).toBe(false);
     }
   });
@@ -30,10 +30,9 @@ describe("own financials only", () => {
         unit: "₹ Cr",
         columns: ["FY23", "FY24"],
         rows: [
-          { label: "Bharat Dynamics Ltd", values: ["2,469", "2,350"] },
-          { label: "Premier Explosives Ltd", values: ["205", "300"] },
+          { label: "Corvane Dynamics Ltd", values: ["2,410", "2,280"] },
+          { label: "Halbrook Explosives Ltd", values: ["215", "310"] },
         ],
-        growth: null,
       },
     };
     expect(cleanFinancials(peers).financials).toBeNull();
@@ -45,10 +44,9 @@ describe("own financials only", () => {
         unit: "₹ Cr",
         columns: ["FY25"],
         rows: [
-          { label: "Revenue", values: ["1,538"] },
-          { label: "Solar Industries Ltd", values: ["7,540"] },
+          { label: "Revenue", values: ["1,420"] },
+          { label: "Veldra Industries Ltd", values: ["7,120"] },
         ],
-        growth: null,
       },
     };
     expect(cleanFinancials(mixed).financials?.rows?.map((r) => r.label)).toEqual(["Revenue"]);
@@ -65,18 +63,17 @@ describe("own financials only", () => {
       financials: {
         unit: "₹ Cr",
         columns: cols,
-        rows: [{ label: "Revenue", values: ["15", "30", "61", "107", "193", "394", "634", "941", "1,345"] }],
-        growth: null,
+        rows: [{ label: "Revenue", values: ["12", "27", "55", "98", "176", "352", "611", "903", "1,310"] }],
       },
     };
     const out = cleanFinancials(j).financials;
     expect(out?.columns).toHaveLength(8);
-    expect(out?.rows?.[0].values).toEqual(["15", "30", "61", "107", "193", "394", "634", "941"]);
+    expect(out?.rows?.[0].values).toEqual(["12", "27", "55", "98", "176", "352", "611", "903"]);
   });
 
   it("finds the pages the figures come from", () => {
-    const text = "[Page 1]\nMarket size $500B\n\n[Page 11]\nBharat Dynamics 2,500 3,300 2,350\n\n[Page 20]\nContracts worth 30 cr";
-    const j = { financials: { unit: "₹ Cr", columns: ["FY26", "FY25"], rows: [{ label: "Revenue", values: ["2,500", "3,300"] }], growth: null } };
+    const text = "[Page 1]\nMarket size $500B\n\n[Page 11]\nCorvane Dynamics 2,500 3,300 2,280\n\n[Page 20]\nContracts worth 30 cr";
+    const j = { financials: { unit: "₹ Cr", columns: ["FY26", "FY25"], rows: [{ label: "Revenue", values: ["2,500", "3,300"] }] } };
     const pages = pagesWithFigures(j, text);
     expect(pages).toHaveLength(1);
     expect(pages[0]).toContain("[Page 11]");
@@ -89,7 +86,7 @@ const crDeck =
   "-198.2 -150.3 +3.3 +59.8 +135.5 +246.6 Operating EBITDA% -9.0% 0.2% 2.0% 10 lakh+ unique visitors" + filler;
 
 const fin = (rows: { label: string; values: (string | null)[] }[]) => ({
-  financials: { unit: "₹ Cr", columns: ["FY24", "FY25", "FY26"], rows, growth: null },
+  financials: { unit: "₹ Cr", columns: ["FY24", "FY25", "FY26"], rows },
 });
 
 describe("figure parsing", () => {
@@ -182,7 +179,6 @@ describe("part-year columns and wider tables (SPEC §9.2, 2026-12-11)", () => {
           { label: "Gross margin %", values: ["30%", "25%", null, null] },
           { label: "EBITDA %", values: ["10%", "16.7%", null, "18.8%"] },
         ],
-        growth: null,
       },
     }).financials;
     expect(out?.columns).toEqual(cols);
@@ -199,7 +195,6 @@ describe("part-year columns and wider tables (SPEC §9.2, 2026-12-11)", () => {
           { label: "Revenue", values: ["64.2", "71.5", "38.9", "90.0"] },
           { label: "Gross margin %", values: [null, "27.4%", "11.2%", null] },
         ],
-        growth: null,
       },
     };
     expect(unverifiedFigures(j, deck)).toEqual([]);
@@ -222,7 +217,6 @@ describe("each figure on a page with its year label (SPEC §9.2, 2026-12-12)", (
         { label: "Revenue", values: ["41.3", "52.8", "60.4", "33.9"] },
         { label: "Gross margin %", values },
       ],
-      growth: null,
     },
   });
 
@@ -243,7 +237,6 @@ describe("each figure on a page with its year label (SPEC §9.2, 2026-12-12)", (
         unit: "₹ Cr",
         columns: ["FY22", "H2 FY26"],
         rows: [{ label: "Revenue", values: ["41.3", "33.9"] }],
-        growth: null,
       },
     };
     expect(unverifiedFigures(j, deck)).toEqual(["FY22 Revenue 41.3 (year not on its page)", "H2 FY26 Revenue 33.9 (year not on its page)"]);

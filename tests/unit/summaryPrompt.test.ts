@@ -50,7 +50,9 @@ describe("deck summary prompt (SPEC §9.3)", () => {
     expect(prompt).toMatch(/EARLIEST actual year/);
     expect(prompt).toContain("\"H1 FY27\", \"9M FY26\", \"Q1 FY27\"");
     expect(prompt).toMatch(/At most 4 rows/);
-    expect(prompt).toMatch(/Never use a part-year column in a CAGR/);
+    // The model no longer writes the growth line: code works it out from the table (SPEC §9.2, 2026-12-12).
+    expect(prompt).toMatch(/Never work out a CAGR or growth rate yourself/);
+    expect(prompt).not.toMatch(/financials\.growth/);
     expect(prompt).not.toMatch(/At most 6 columns|At most 3 rows/);
   });
 
@@ -82,7 +84,7 @@ describe("deck summary schema (SPEC §9.2)", () => {
   it("validates an answer with the new fields, and an older one without them", () => {
     const answer = {
       company: "Made-up Filters",
-      financials: { unit: "₹ Cr", columns: ["FY25", "H1 FY26"], rows: [{ label: "Revenue", values: ["12.0", "7.1"] }], growth: null, note: "The deck attributes the FY25 fall to a delayed order." },
+      financials: { unit: "₹ Cr", columns: ["FY25", "H1 FY26"], rows: [{ label: "Revenue", values: ["12.0", "7.1"] }], note: "The deck attributes the FY25 fall to a delayed order." },
       capTable: false,
       customers: "In advanced talks with a made-up utility.",
     };

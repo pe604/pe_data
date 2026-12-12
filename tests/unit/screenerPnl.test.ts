@@ -306,3 +306,12 @@ describe("round 3: audited years, Operating profit, holes (G14–G16)", () => {
     expect(row(two, "sc:sales")?.cells[1]?.how).toMatch(/Q2 FY27 and Q3 FY27 are not in the files/);
   });
 });
+
+describe("data issues on the standard rows", () => {
+  it("shows a month's open issue on the quarter and year it falls in, as the files' own tables do", () => {
+    const lines = [line("rev", { "FY27-Q1": 30, "FY27-Q2": 36, FY27: 140 }, "REV_OPS", "Revenue from operations")];
+    const periods = ["FY27-Q1", "FY27-Q2", "FY27"];
+    const { rows } = buildScreenerPnl({ lines, spec: null, headline: headlineLines(lines, null), periods, issues: new Set(["rev|2026-09"]) });
+    expect(row(rows, "sc:sales")?.cells.map((c) => c.issue)).toEqual([false, true, true]);
+  });
+});
