@@ -161,9 +161,17 @@ export function makeResolver(source: readonly StatementLine[], spec: PnlSpec | n
   };
   resolve.all = lines;
   resolve.ownSource = (name, period) => {
-    const l = linesOf(name).find((x) => figure(x, period) !== null);
-    if (!l || figure(l, period)?.how) return null;
-    return l.sources?.[period] ?? "SAVED";
+    if (/^(std|ind|line):/.test(name)) {
+      const l = linesOf(name).find((x) => figure(x, period) !== null);
+      if (!l || figure(l, period)?.how) return null;
+      return l.sources?.[period] ?? "SAVED";
+    }
+    // A plain name ("COGS", "Section › Label") may be a P&L row adding up several lines: it has one kind of source
+    // only where every line with a figure is a saved one of the same kind.
+    const ls = (resolve.linesFor?.(name) ?? []).filter((x) => figure(x, period) !== null);
+    if (!ls.length || ls.some((x) => figure(x, period)?.how)) return null;
+    const kinds = new Set(ls.map((x) => x.sources?.[period] ?? "SAVED"));
+    return kinds.size === 1 ? ([...kinds][0] ?? null) : null;
   };
   return resolve;
 }
