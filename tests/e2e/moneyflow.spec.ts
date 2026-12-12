@@ -111,38 +111,29 @@ test("money flow: revenue that opens two ways offers the choice, by category fir
   await page.goto(`/?view=numbers&co=${CO2}`);
   const sec = page.locator("#np-flow");
   await expect(sec.locator(".mf-tie")).toContainText("✓");
-  const rev = sec.getByRole("button", { name: /^.?\s*Revenue/ }).first();
-  const menu = sec.getByRole("menu", { name: "Break revenue down" });
-  // no extra buttons in the row: the ways float only while the pointer is on + Revenue
-  await expect(menu).toHaveCount(0);
-  await expect(sec.locator(".mf-chips > button, .mf-chips > .mf-rev > button")).toHaveCount(1);
-  await rev.hover();
-  await expect(menu.getByRole("menuitemradio")).toHaveText(["By category", "By channel"]);
-  await expect(menu.getByRole("menuitemradio", { checked: true })).toHaveCount(0);
-  await menu.getByRole("menuitemradio", { name: "By channel" }).click();
-  await expect(menu).toHaveCount(0);
+  const rev = sec.getByRole("button", { name: /^.?\s*Revenue$/ });
+  const ways = sec.getByRole("radiogroup", { name: "Break revenue down" });
+  const way = (name: string) => ways.getByRole("radio", { name });
+  // the ways show beside + Revenue without hovering, none picked while revenue is closed
+  await expect(ways.getByRole("radio")).toHaveText(["By category", "By channel"]);
+  await expect(ways.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(rev).toHaveAttribute("aria-pressed", "false");
+  // a way picked opens revenue that way
+  await way("By channel").click();
   await expect(rev).toHaveAttribute("aria-pressed", "true");
-  await expect(rev).toContainText("Revenue by channel");
-  // moving away hides it; back on the chip it shows again, the one open ticked
-  await page.mouse.move(0, 0);
-  await rev.hover();
-  await expect(menu.getByRole("menuitemradio", { name: "By channel" })).toHaveAttribute("aria-checked", "true");
-  await menu.getByRole("menuitemradio", { name: "By category" }).click();
-  await expect(rev).toContainText("Revenue by category");
-  await page.mouse.move(0, 0);
-  await expect(menu).toHaveCount(0);
-  // a click on − Revenue closes it; a click on + Revenue opens the first way, by category
+  await expect(way("By channel")).toHaveAttribute("aria-checked", "true");
+  await expect(sec.locator(".mf-chart")).toBeVisible();
+  await way("By category").click();
+  await expect(way("By category")).toHaveAttribute("aria-checked", "true");
+  await expect(way("By channel")).toHaveAttribute("aria-checked", "false");
+  // − Revenue closes it; + Revenue opens it by category first
   await rev.click();
   await expect(rev).toHaveAttribute("aria-pressed", "false");
-  await expect(rev).toHaveText(/Revenue$/);
+  await expect(ways.getByRole("radio", { checked: true })).toHaveCount(0);
   await rev.click();
-  await expect(rev).toContainText("Revenue by category");
-  // from the keyboard: focus shows the list, Escape closes it
-  await page.mouse.move(0, 0);
-  await sec.locator(".mf-h").click();
-  await expect(menu).toHaveCount(0);
-  await rev.focus();
-  await expect(menu).toHaveCount(1);
-  await page.keyboard.press("Escape");
-  await expect(menu).toHaveCount(0);
+  await expect(way("By category")).toHaveAttribute("aria-checked", "true");
+  // by keyboard too
+  await way("By channel").focus();
+  await page.keyboard.press("Enter");
+  await expect(way("By channel")).toHaveAttribute("aria-checked", "true");
 });
