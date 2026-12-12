@@ -17,23 +17,23 @@ test("numbers: key figures, tables with parts, months from a quarter, a range, c
   await expect(kf).toContainText("36.00"); // Q2 FY27 revenue = 12 + 12 + 12
   await expect(kf).toContainText("+20.0% QoQ");
   // No margin card (SPEC §15.17, 2026-12-02: revenue, EBITDA, PAT, net debt, then business KPIs); the margin, 25.0%
-  // (EBITDA 9 over revenue 36), is the P&L's "EBITDA margin %" row, checked below.
+  // (EBITDA 9 over revenue 36), is the P&L's "OPM %" row, checked below.
   await expect(kf).toContainText("9.00");
   await expect(kf).not.toContainText("EBITDA margin");
   await expect(kf).toContainText("Stores open");
   await expect(kf).toContainText("stores");
   await expect(kf).not.toContainText("PAT");
 
-  // P&L, as Screener: YoY growth under revenue, a margin under EBITDA, parts behind +
+  // P&L in Screener's standard layout (SPEC §15.20, #94): Sales, Operating profit with OPM % under it, parts behind +
   const pnl = page.locator("#np-pnl");
   await expect(pnl.getByRole("columnheader", { name: /Q2 FY27/ })).toBeVisible();
-  const rev = pnl.locator("tr", { has: page.getByRole("button", { name: /Revenue from operations/ }) });
+  const rev = pnl.locator("tr", { has: page.getByRole("button", { name: "Sales", exact: true }) });
   await expect(rev).toContainText("30.00");
   await expect(rev).toContainText("36.00");
-  await expect(pnl.locator("tr", { hasText: "EBITDA margin %" })).toContainText("25.0%");
+  await expect(pnl.locator("tr", { hasText: "OPM %" })).toContainText("25.0%");
   await expect(pnl.getByText("Sale of goods")).toHaveCount(0);
-  // Exact: the row also has its line menu, "Links for Revenue from operations" (SPEC §15.18)
-  await rev.getByRole("button", { name: "Revenue from operations", exact: true }).click();
+  // Exact: the row also has its line menu, "Links for Sales" (SPEC §15.18)
+  await rev.getByRole("button", { name: "Sales", exact: true }).click();
   await expect(pnl.getByText("Sale of goods")).toBeVisible();
 
   // Balance sheet and business KPIs on the same page

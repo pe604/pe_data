@@ -435,6 +435,24 @@ export function workedEbitda(lines: readonly StatementLine[], entity = ""): Stat
 }
 
 /**
+ * Whether a line has an open data issue in a period, from issue keys "lineId|period". An issue on a month shows on the
+ * quarter and year it falls in too.
+ */
+export function issueChecker(issues: ReadonlySet<string>): (lineId: string, period: string) => boolean {
+  const issueAt = new Map<string, string[]>();
+  for (const k of issues) {
+    const [id, p] = k.split("|");
+    if (id && p) issueAt.set(id, [...(issueAt.get(id) ?? []), p]);
+  }
+  return (id, p) => {
+    const ips = issueAt.get(id);
+    if (!ips) return false;
+    const months = periodMonths(p);
+    return ips.some((ip) => ip === p || months.includes(endMonth(ip) ?? ""));
+  };
+}
+
+/**
  * The rows of one tab for the chosen periods (SPEC §15.17): standard lines first in statement order, then the
  * company's own lines in figures-history order; parts under their totals (collapsed until opened); a margin row under
  * gross profit, EBITDA and PAT when the file gave none; key lines marked. Lines with no figure in range are left out.
@@ -529,16 +547,7 @@ export function buildTable(
   }
   const parentOf = new Map<string, string>();
   for (const [p, cs] of kids) for (const c of cs) parentOf.set(c, p);
-  // An issue on a month shows on the quarter and year it falls in too.
-  const issueAt = new Map<string, string[]>();
-  for (const k of issues) {
-    const [id, p] = k.split("|");
-    if (id && p) issueAt.set(id, [...(issueAt.get(id) ?? []), p]);
-  }
-  const hasIssue = (id: string, p: string) => {
-    const months = periodMonths(p);
-    return (issueAt.get(id) ?? []).some((ip) => ip === p || months.includes(endMonth(ip) ?? ""));
-  };
+  const hasIssue = issueChecker(issues);
   const cellsOf = (l: LineData): Cell[] =>
     periods.map((p) => {
       const f = figure(l, p);
