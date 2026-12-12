@@ -19,7 +19,7 @@ describe("own financials only", () => {
     for (const l of ["Revenue", "Operating EBITDA", "EBITDA %", "PAT", "Gross margin %", "Revenue incl. GMV", "Order book"]) {
       expect(isMetricLabel(l), l).toBe(true);
     }
-    for (const l of ["Bharat Dynamics Ltd", "Munitions India Ltd", "Premier Explosives Ltd", "Solar Industries", "Skyroot", ""]) {
+    for (const l of ["Corvane Dynamics Ltd", "Tessaro Ordnance Ltd", "Halbrook Explosives Ltd", "Veldra Industries", "Zephlon", ""]) {
       expect(isMetricLabel(l), l).toBe(false);
     }
   });
@@ -30,8 +30,8 @@ describe("own financials only", () => {
         unit: "₹ Cr",
         columns: ["FY23", "FY24"],
         rows: [
-          { label: "Bharat Dynamics Ltd", values: ["2,469", "2,350"] },
-          { label: "Premier Explosives Ltd", values: ["205", "300"] },
+          { label: "Corvane Dynamics Ltd", values: ["2,410", "2,280"] },
+          { label: "Halbrook Explosives Ltd", values: ["215", "310"] },
         ],
       },
     };
@@ -44,8 +44,8 @@ describe("own financials only", () => {
         unit: "₹ Cr",
         columns: ["FY25"],
         rows: [
-          { label: "Revenue", values: ["1,538"] },
-          { label: "Solar Industries Ltd", values: ["7,540"] },
+          { label: "Revenue", values: ["1,420"] },
+          { label: "Veldra Industries Ltd", values: ["7,120"] },
         ],
       },
     };
@@ -63,16 +63,16 @@ describe("own financials only", () => {
       financials: {
         unit: "₹ Cr",
         columns: cols,
-        rows: [{ label: "Revenue", values: ["15", "30", "61", "107", "193", "394", "634", "941", "1,345"] }],
+        rows: [{ label: "Revenue", values: ["12", "27", "55", "98", "176", "352", "611", "903", "1,310"] }],
       },
     };
     const out = cleanFinancials(j).financials;
     expect(out?.columns).toHaveLength(8);
-    expect(out?.rows?.[0].values).toEqual(["15", "30", "61", "107", "193", "394", "634", "941"]);
+    expect(out?.rows?.[0].values).toEqual(["12", "27", "55", "98", "176", "352", "611", "903"]);
   });
 
   it("finds the pages the figures come from", () => {
-    const text = "[Page 1]\nMarket size $500B\n\n[Page 11]\nBharat Dynamics 2,500 3,300 2,350\n\n[Page 20]\nContracts worth 30 cr";
+    const text = "[Page 1]\nMarket size $500B\n\n[Page 11]\nCorvane Dynamics 2,500 3,300 2,280\n\n[Page 20]\nContracts worth 30 cr";
     const j = { financials: { unit: "₹ Cr", columns: ["FY26", "FY25"], rows: [{ label: "Revenue", values: ["2,500", "3,300"] }] } };
     const pages = pagesWithFigures(j, text);
     expect(pages).toHaveLength(1);
