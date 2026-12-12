@@ -1502,8 +1502,8 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 - **Route:** `/api/mcp`, an MCP server over Streamable HTTP, stateless: nothing is kept between requests.
 - **Auth:** each person signs in with OAuth (§18.4.1); every call then acts as that person. A second way in, for Claude Code only: the shared token in `MCP_TOKEN` (32+ characters, `Authorization: Bearer <token>`, compared in constant time), accepted only when `MCP_TOKEN_ENABLED=true` (off by default); its calls act as "Claude (connector)" (Editor, cannot sign in). A missing or bad token: 401 with the `WWW-Authenticate` challenge of §18.4.1. A token is never accepted in a URL.
 - **This route does not use the browser login of §3.1** (no cookie): Claude's servers call it with a bearer token. The person behind an OAuth token signed in with §3.1's email code when they allowed it.
-- **Identity:** an OAuth call acts as the signed-in person, with their role, so `ConnectorCall` and History show their name. Both roles see the same tools (there is no Viewer role, and no tool needs Admin). Someone taken off the sign-in list stops working at once.
-- **Tool annotations:** every tool has a title. Every read tool sets `readOnlyHint`. `load_read` does not, so Claude asks before using it unless the person has allowed it.
+- **Identity:** an OAuth call acts as the signed-in person, with their role, so `ConnectorCall` and History show their name. Both roles see the same tools (there is no Viewer role, and no tool needs Admin), except the write tools of §18.4.2, which only the owners on `MCP_WRITE_OWNERS` see. Someone taken off the sign-in list stops working at once.
+- **Tool annotations:** every tool has a title. Every read tool sets `readOnlyHint: true`. `load_read` and the write tools of §18.4.2 set `readOnlyHint: false, destructiveHint: false, idempotentHint: true`, and their descriptions start by saying they change data, so Claude asks before using them unless the person has allowed it.
 - **`get_file`:** reads the file through `StorageDriver` and decrypts it in memory; a file staged in someone's Add company flow (no company yet) is never found. The parts of the last 6 files read are kept in memory for 10 minutes, so paging through a deck reads it from the bucket once; nothing is written to disk except LibreOffice's temp folder, deleted afterwards. Contact details inside the text are replaced as everywhere else in §18.3. A file that cannot be parsed (damaged, password-protected, scanned) gives a note, never a crash. Its text is never logged.
 - **Rate limit:** 120 tool calls a minute across the connector, counted from `ConnectorCall`. Over the limit the tool returns an error result ("Too many calls. Wait a minute."), writes no row and does not crash.
 - **Record:** one `ConnectorCall` row per tool call: the tool, the company id if any, the person (`userId`), the result size, the duration, and ok or an error code. No inputs and no outputs.
@@ -1521,6 +1521,21 @@ Per-person sign-in for the connector, following the MCP authorization spec (2025
 - **Remove access:** the PE team list (PE team, the edit button) lists everyone signed in to the connector with when they last used it, and "Remove access" ends all of that person's sign-ins at once; they can sign in again. Anyone signed in to the dashboard can remove access. Taking someone off the sign-in list (`scripts/users.mts remove`) also ends it.
 - **Limits and logs:** register 10, authorize 30, token 60 requests a minute per address (the last `X-Forwarded-For` entry, the one the proxy adds). Registered clients nobody signed in with go after 30 days. These routes have no `requireRole()` (they are the sign-in itself); each checks its input with zod. Never logged: tokens, codes, verifiers, addresses.
 - **Funding-only deployment:** all of these answer 404.
+
+### 18.4.2 Owner-only write tools
+
+Small changes to the dashboard from Claude, for the dashboard's owner only. Everyone else stays read only.
+
+- **Who:** the emails in `MCP_WRITE_OWNERS` (a server setting, comma-separated, case ignored; empty means nobody). The check runs on the server, against the signed-in person's user row (their email and `canLogin`), found from their OAuth token; nothing the client sends about who it is counts. The shared token (§18.4) is never an owner.
+- **Listing:** the write tools are listed only for an owner. For anyone else they are not listed at all; a call to one anyway is answered before the MCP server sees it with a tool error, "Read only: only the dashboard owner can make changes from Claude.", recorded as a `ConnectorCall` row with error code `read_only`, and changes nothing. When a write tool runs, the owner check is made again against the database. A signed-out, expired or revoked sign-in gets the 401 of §18.4.1 before any tool runs.
+- **Tools** (one small change each; no delete, merge, rename, file-move or bulk tools). A deal is given by its id or exact name (case ignored); several deals with that name are refused with their ids.
+  - `set_priority`: deal, priority 1 to 5.
+  - `assign`: deal, `pe` and/or `research`: one existing team member each (in that name list), added to the deal's list; nobody is removed. A Pipeline deal at Not Assigned moves to Call Pending (§7.5); a newly assigned Research person gets the usual WhatsApp (§15.8).
+  - `set_stage`: deal, one of the six stages; Pipeline deals only.
+  - `set_sector_theme`: deal, any of `sector` (an existing sector), `sub_sector` (one already used on a deal in that sector) and `theme` (a code or name of a non-cross-sector theme of the current thesis). Sets the edited flags, as the dashboard does.
+  - `add_update`: deal, text up to 1,000 characters: a comment on a Pipeline or Rejected deal, a company update dated today on an Invested one, so it shows like any other.
+- **Every write:** checks the deal exists and every value is allowed before writing anything; otherwise a plain error (an unknown value lists the valid ones: "Unknown sector: X. Choose from: …") and nothing changes. Returns the deal's name and each change (field, old → new). Writes one history line per field in the same transaction, as the owner, with the note "via Claude": the History tab shows "<name> changed Priority from P2 to P1, via Claude" with the time. Setting the value a deal already has changes nothing, writes no history and says so ("No change: Priority is already P2."); the same update text as the deal's latest from the owner is not added twice.
+- **Ask (§18.5)** never gets the write tools.
 
 ### 18.5 Ask
 
