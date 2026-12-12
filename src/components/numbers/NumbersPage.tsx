@@ -124,6 +124,7 @@ function screenerRows(
     links: d.links ?? [],
     allLines: d.lines,
     basis: d.basis,
+    oneSource: group ? d.oneSource : null,
   }).rows;
 }
 

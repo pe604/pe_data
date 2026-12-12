@@ -109,6 +109,8 @@ export interface LineData {
    * figure works out comes from the note's own figures, all of one kind (its year − its nine months), 2026-12-12
    */
   displaced?: Record<string, number>;
+  /** Periods with no figure at all, not even one worked out from shorter periods (a column read from one file, G17) */
+  none?: Record<string, true>;
 }
 
 export interface BuiltCell {

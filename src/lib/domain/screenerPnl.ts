@@ -14,6 +14,7 @@ import { marginPct } from "./numbersRules";
 import { specGap, specRows, specTableRows, specValue, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
 import { buildTable, endMonth, figure, periodBefore, type Cell, type LayoutItem, type StatementLine, type TableRow } from "./statements";
 import type { LinkItem } from "./lineLinks";
+import { applyOneSource, type OneSourcePlan } from "./oneSource";
 
 /** The standard rows with an amount (OPM % and Tax % are worked out from them). */
 export const PL_KEYS = ["sales", "exp", "cogs", "emp", "oexp", "op", "opinc", "oi", "int", "dep", "pbt", "tax", "pat", "oci", "tci"] as const;
@@ -93,6 +94,8 @@ export interface ScreenerPnl {
   claims: Record<string, string>;
   /** Per period: Sales came from the standard Revenue from operations line, the layout's revenue line having none */
   salesStd?: boolean[];
+  /** Per period read from one file alone (G17): that file's name */
+  oneSource?: Record<string, string>;
 }
 
 /** The rows whose quarters should add up to the year (G9). */
@@ -123,7 +126,7 @@ const PURCHASES = "^(purchases? of (stock in trade|traded goods|trading goods)|p
 // (Labels are matched tidied by lineKey: lower case, punctuation gone, "(Increase)/ decrease in" → "increase decrease in".)
 const INVENTORY = "^((increase|decrease) (or )?)?((increase|decrease) )?in inventor|^changes? in (the )?(inventor|finished goods|stock in trade|work in progress)";
 const DIRECT = "^direct project costs?";
-const MATERIAL_EXTRAS: PlSource[] = [{ label: PURCHASES, opt: true }, { label: INVENTORY, opt: true }, { label: DIRECT, opt: true }];
+export const MATERIAL_EXTRAS: PlSource[] = [{ label: PURCHASES, opt: true }, { label: INVENTORY, opt: true }, { label: DIRECT, opt: true }];
 const STD_CODE: Partial<Record<PlKey, string>> = { cogs: "COGS", emp: "EMPLOYEE", oexp: "OTHER_EXP", oi: "OTHER_INC", int: "FIN_COST", dep: "DEP", pbt: "PBT", tax: "TAX", pat: "PAT" };
 const DEFAULTS: Record<Exclude<PlKey, "sales" | "op" | "exp">, PlSource[]> = {
   opinc: [],
@@ -190,6 +193,8 @@ export interface ScreenerInput {
   noYearFill?: boolean;
   /** Quarters worked out as the year less the other three (G16), by row key and period: they fill blank cells */
   yearFills?: Readonly<Record<string, Readonly<Record<string, { value: number; how: string }>>>>;
+  /** Columns read from one file alone (G17, oneSource.ts): applied to the lines before anything is built */
+  oneSource?: OneSourcePlan | null;
 }
 
 /** A proof holds within this (two figures rounded to the paisa crore) */
@@ -796,6 +801,25 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
  * Then each year is checked against its quarters (G9) and a negative worked-out other income shows as what it is (G13).
  */
 export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
+  // One source per column (G17): the mixed columns' lines read from their one file, then everything as usual.
+  const plan = inp.oneSource;
+  if (plan && Object.keys(plan).length) {
+    const lines = applyOneSource(inp.lines, plan);
+    const byId = new Map(lines.map((l) => [l.id, l] as const));
+    const touched = new Set(Object.entries(plan).flatMap(([p, c]) => Object.keys(c.rows).map((id) => `${id}|${p}`)));
+    const swap = (l: StatementLine | undefined) => (l ? (byId.get(l.id) ?? l) : undefined);
+    const t = buildScreenerPnl({
+      ...inp,
+      oneSource: null,
+      lines,
+      // A layout's revenue or EBITDA row is a sum of lines: worked out again from the swapped lines.
+      headline: [inp.headline.revenue, inp.headline.ebitda].some((l) => l?.id.startsWith("spec:")) ? headlineLines(lines, inp.spec, "") : { revenue: swap(inp.headline.revenue), ebitda: swap(inp.headline.ebitda) },
+      allLines: inp.allLines?.map((l) => byId.get(l.id) ?? l),
+      derivedTips: inp.derivedTips ? Object.fromEntries(Object.entries(inp.derivedTips).filter(([k]) => !touched.has(k))) : undefined,
+    });
+    oneSourceNotes(t, inp.periods, plan);
+    return t;
+  }
   const fills = inp.noYearFill ? null : yearFills(inp);
   const main = buildCore(fills ? { ...inp, yearFills: fills.values } : inp);
   const { periods } = inp;
@@ -854,6 +878,34 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
   quarterCheck(inp, out);
   otherItems(out);
   return out;
+}
+
+/** Columns read from one file (G17): another file's figure for a row shows in a note row under it, not in it. */
+function oneSourceNotes(t: ScreenerPnl, periods: readonly string[], plan: OneSourcePlan) {
+  t.oneSource = {};
+  for (const [p, c] of Object.entries(plan)) {
+    const i = periods.indexOf(p);
+    if (i < 0) continue;
+    t.oneSource[p] = c.file;
+    for (const n of c.notes) {
+      const parent = t.rows.find((r) => r.id === `sc:${n.row}`);
+      // The same figure as the row's own (worked out from the file's other lines) needs no note.
+      const own = parent?.cells[i]?.value;
+      if (!parent || (own !== null && own !== undefined && Math.abs(own - n.value) <= 0.005)) continue;
+      const id = `sc:${n.row}:note`;
+      let row = t.rows.find((r) => r.id === id);
+      if (!row) {
+        row = { id, label: "Other source (not in this column)", unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: parent.depth + 1, key: false, children: [], parent: parent.id, group: "", cells: parent.cells.map(() => ({ value: null, how: null, issue: false })), ttm: null, note: "Another file's figure for this row: each column is read from one file (G17)" };
+        let at = t.rows.indexOf(parent) + 1;
+        while (at < t.rows.length && (t.rows[at]?.depth ?? 0) > parent.depth) at++;
+        t.rows.splice(at, 0, row);
+        parent.children.push(id);
+      }
+      row.cells[i] = { value: n.value, how: `${n.file} (${n.kind}) gives ${n.value.toFixed(2)}; this column is read from ${c.file} alone, so the two are not mixed`, issue: false };
+    }
+    const s = t.rows.find((r) => r.id === "sc:sales")?.cells[i];
+    if (s) s.how = `${s.how ? `${s.how}. ` : ""}One source for this column: ${c.file}`;
+  }
 }
 
 /**

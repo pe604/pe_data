@@ -18,6 +18,7 @@ import { loadReadingProfile } from "@/lib/numbers/readingProfile";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { loadBsSetting } from "@/lib/numbers/bsMap";
 import { proposeBsSetting, withReadings, type BsSetting } from "@/lib/domain/balanceSheet";
+import { mixedColumns, planOneSource, type OneSourcePlan, type Reading } from "@/lib/domain/oneSource";
 import { parseBasis, type BasisSetting } from "@/lib/domain/basis";
 import { recipeFor } from "@/lib/domain/plRecipes";
 import { storedPlan } from "@/lib/numbers/plan";
@@ -116,6 +117,8 @@ export interface StatementsData {
   basis: BasisSetting | null;
   /** The company's own money flow map (AppSetting "moneyflow:<id>"); null for none, "unreadable" when it doesn't read */
   flowMap: FlowMap | "unreadable" | null;
+  /** Year and quarter columns read from one file alone (G17, SPEC §15.20): the standard P&L applies it */
+  oneSource: OneSourcePlan;
 }
 
 const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
@@ -192,6 +195,23 @@ export async function loadStatements(cid: string, companyName: string): Promise<
     // EBITDA worked out where the files give none (audited statements only); not a stored line, so not in the plan's lines.
     const all = [...read, ...entities.map((e) => workedEbitda(read, e)).filter((l): l is StatementLine => l !== null)];
     const main = read.filter((l) => l.entity === "" && Object.keys(l.values).length);
+    // One source per column (G17, 2026-12-12): where a year or quarter mixes audited with provisional, or consolidated
+    // with standalone, across Sales and costs, every file's figures for that column, so it is read from one file.
+    let oneSource: OneSourcePlan = {};
+    {
+      const fileIds = [...new Set(all.flatMap((l) => Object.values(l.files ?? {})))];
+      const names = Object.fromEntries((fileIds.length ? await db.file.findMany({ where: { id: { in: fileIds }, companyId: cid }, select: { id: true, originalName: true } }) : []).map((f) => [f.id, f.originalName]));
+      const mixed = mixedColumns(all, names);
+      if (mixed.length) {
+        const rs = await db.misReading.findMany({ where: { period: { in: mixed }, line: { companyId: cid, entity: "", section: "P&L" } }, select: { lineId: true, period: true, fileId: true, value: true, source: true, file: { select: { originalName: true } } } });
+        const readings: Record<string, Record<string, Record<string, Reading>>> = {};
+        for (const r of rs) {
+          ((readings[r.lineId] ??= {})[r.period] ??= {})[r.fileId] = { v: Number(r.value), s: r.source };
+          names[r.fileId] = r.file.originalName;
+        }
+        oneSource = planOneSource(all, names, readings);
+      }
+    }
     // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's where set, else read from the layout.
     if (!pnlSpec) pnlSpec = autoPnl(misLayout, all, await loadReadingProfile(cid)).spec;
     const plan = await storedPlan(cid, main);
@@ -223,6 +243,7 @@ export async function loadStatements(cid: string, companyName: string): Promise<
       // A stored basis, else the one the company's P&L mapping gives (src/lib/domain/plRecipes.ts).
       basis: parseBasis(basisRow?.value) ?? recipeFor(cid)?.basis ?? null,
       flowMap,
+      oneSource,
       replan: main.length > 0 && (!plan || plan.stale),
     };
   }

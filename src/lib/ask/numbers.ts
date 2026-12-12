@@ -133,6 +133,7 @@ export function standardPnlOf(loaded: Loaded, entity: string, from?: string, to?
       links: d.links,
       allLines: loaded.lines,
       basis: d.basis,
+      oneSource: group ? d.oneSource : null,
     });
     const std = t.rows.filter((r) => r.id.startsWith("sc:"));
     return {

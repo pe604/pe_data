@@ -89,6 +89,7 @@ const valueMap = (l: LineData) => new Map(Object.entries(l.values));
 
 /** A line's figure for a period, saved or worked out, with how ("Q1 FY27 + Q2 FY27") when worked out. */
 export function figure(l: LineData, period: string): { value: number; how: string | null } | null {
+  if (l.none?.[period]) return null;
   const qtd = /^QTD-(\d{4}-\d{2})$/.exec(period);
   if (qtd) return quarterToDate(l, qtd[1] ?? "");
   const v = periodValue(l.kind, valueMap(l), period, l.sources ? new Map(Object.entries(l.sources)) : undefined);

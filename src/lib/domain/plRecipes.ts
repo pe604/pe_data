@@ -2,7 +2,7 @@
 // a standard row's parts in their own way (the MIS's direct and indirect employee costs, a group's sums of entities).
 // Kept in code, not the database (the team's rule, 2026-12-12). Ids only: no company names in this public repo; the
 // thesis notes say which company each id is. Spec ids are rows of the company's P&L layout (numbers:pnl-spec).
-import type { PlRecipe, PlSource } from "./screenerPnl";
+import { MATERIAL_EXTRAS, type PlRecipe, type PlSource } from "./screenerPnl";
 
 const spec = (...ids: string[]): PlSource[] => ids.map((id) => ({ spec: id }));
 // A part taken away: read for the arithmetic, it does not feed the row (G1).
@@ -126,6 +126,10 @@ const directAdminOther: PlRecipe = {
   },
 };
 
+// A maker whose provisional statement lists its direct expenses on their own line between materials and employee cost
+// (its total expenses tie only with them): they are part of the cost of materials, from the same file only (G17).
+const directWithMaterials: PlRecipe = { rows: { cogs: [{ all: [{ std: "COGS" }, ...MATERIAL_EXTRAS, { label: "^direct expenses$", opt: true }] }] } };
+
 export const PL_RECIPES: Readonly<Record<string, PlRecipe>> = {
   cmv6jr952002801qis05papmk: olderMisTogether,
   cmv6jr8l5001g01qi7h334ls3: twoEntityGroup,
@@ -138,6 +142,7 @@ export const PL_RECIPES: Readonly<Record<string, PlRecipe>> = {
   cmupmy9qz001u01s41e40sjfl: staysMis,
   cmv6jr929002401qingm71i54: lenderMis,
   cmv6jr805000w01qixvw4h3b8: directAdminOther,
+  cmv6jr8gw001a01qi70ocgibw: directWithMaterials,
 };
 
 export const recipeFor = (companyId: string): PlRecipe | null => PL_RECIPES[companyId] ?? null;
