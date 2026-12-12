@@ -195,6 +195,8 @@ export interface ScreenerInput {
   yearFills?: Readonly<Record<string, Readonly<Record<string, { value: number; how: string }>>>>;
   /** Columns read from one file alone (G17, oneSource.ts): applied to the lines before anything is built */
   oneSource?: OneSourcePlan | null;
+  /** Periods whose Operating profit is worked out from PBT where Sales − Expenses doesn't tie (one-source columns, G17) */
+  opFromPbt?: readonly string[];
 }
 
 /** A proof holds within this (two figures rounded to the paisa crore) */
@@ -425,11 +427,18 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
     ...opH,
     cells: opH.cells.map((c, i) => {
       if (c) return c;
-      // Sales − Expenses where Sales and every cost part are there (below); PBT's route only where they are not.
-      if (F.sales?.cells[i] && parts.length && parts.every((k) => F[k]?.cells[i])) return null;
       const [pbt, int, dep, oi] = (["pbt", "int", "dep", "oi"] as const).map((k) => F[k]?.cells[i] ?? null);
-      if (!pbt || !int || !dep || !oi) return null;
-      return { value: pbt.value + int.value + dep.value - oi.value, inputs: [...pbt.inputs, ...int.inputs, ...dep.inputs, ...oi.inputs], derived: true, how: "Derived: Profit before tax + Interest + Depreciation − Other income", src: mix(pbt, int, dep, oi) };
+      const route = pbt && int && dep && oi ? { value: pbt.value + int.value + dep.value - oi.value, inputs: [...pbt.inputs, ...int.inputs, ...dep.inputs, ...oi.inputs], derived: true, how: "Derived: Profit before tax + Interest + Depreciation − Other income", src: mix(pbt, int, dep, oi) } : null;
+      // Sales − Expenses where Sales and every cost part are there (below); PBT's route only where they are not. A
+      // column read from one file (G17) takes PBT's route where Sales − Expenses doesn't tie to it: the file's cost
+      // lines then leave a cost out, and the gap shows in the Unreconciled row.
+      const sales = F.sales?.cells[i];
+      if (sales && parts.length && parts.every((k) => F[k]?.cells[i])) {
+        const se = sales.value - parts.reduce((a, k) => a + (F[k]?.cells[i]?.value ?? 0), 0) + (F.opinc?.cells[i]?.value ?? 0);
+        if (route && inp.opFromPbt?.includes(periods[i] ?? "") && Math.abs(se - route.value) > TIE) return { ...route, how: `${route.how} (Sales − Expenses gives ${se.toFixed(2)}: the file's cost lines don't add up to its profit, see Unreconciled)` };
+        return null;
+      }
+      return route;
     }),
   };
   F.op.reasons = F.op.cells.map((c, i) => (c ? null : opH.reasons[i] ?? null));
@@ -813,6 +822,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
     const t = buildScreenerPnl({
       ...inp,
       oneSource: null,
+      opFromPbt: Object.keys(plan),
       lines,
       // A layout's revenue or EBITDA row is a sum of lines: worked out again from the swapped lines.
       headline: oneSourceHeadline(inp, lines, plan, swap),
@@ -927,14 +937,8 @@ function oneSourceNotes(t: ScreenerPnl, periods: readonly string[], plan: OneSou
       const pc = parent.cells[i];
       if (pc && pc.value === null) pc.how = `Not in ${c.file}, the one file this column is read from; ${n.file} gives ${n.value.toFixed(2)}, shown below`;
     }
-    // An audited year's rows its statement doesn't give, taken from the MIS: each says so.
-    for (const [id, r] of Object.entries(c.rows)) {
-      const key = r?.f ? NOTE_ROW[lines.find((l) => l.id === id)?.std ?? ""] : undefined;
-      const cell = key ? t.rows.find((x) => x.id === `sc:${key}`)?.cells[i] : undefined;
-      if (cell && cell.value !== null) cell.how = `From ${c.other?.file ?? "the MIS"} (MIS): ${c.file} doesn't give it${cell.how ? `. ${cell.how}` : ""}`;
-    }
     const s = t.rows.find((r) => r.id === "sc:sales")?.cells[i];
-    if (s) s.how = `${s.how ? `${s.how}. ` : ""}${c.other ? `Audited statement for this column: ${c.file}; what it doesn't give is from ${c.other.file} (MIS)` : `One source for this column: ${c.file}`}`;
+    if (s) s.how = `${s.how ? `${s.how}. ` : ""}${c.other ? `Audited statement for this column: ${c.file}; ${c.other.file} (MIS) figures show as notes` : `One source for this column: ${c.file}`}`;
   }
 }
 

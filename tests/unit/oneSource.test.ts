@@ -98,7 +98,7 @@ describe("an audited year wins", () => {
     rev: { FY26: { ar: r(10), mis: r(10, "MIS") } }, emp: { FY26: { ar: r(3), mis: r(2, "MIS") } }, oth: { FY26: { ar: r(6), mis: r(1, "MIS") } }, cogs: { FY26: { mis: r(5, "MIS") } },
     tot: { FY26: { ar: r(9) } }, oi: { FY26: { ar: r(1), mis: r(1, "MIS") } }, tax: { FY26: { mis: r(0.5, "MIS") } }, pbt: { FY26: { ar: r(2), mis: r(3, "MIS") } }, pat: { FY26: { ar: r(1.5), mis: r(2.5, "MIS") } }, ebitda: { FY26: { mis: r(3, "MIS") } },
   };
-  it("reads the year from the audited statement; the MIS fills only what lies below its costs, labelled", () => {
+  it("reads the year from the audited statement alone, worked out from its lines; the MIS figures are notes", () => {
     const plan = planOneSource(ls, N, rd);
     expect(plan.FY26?.file).toBe(N.ar);
     expect(plan.FY26?.other?.file).toBe(N.mis);
@@ -107,9 +107,26 @@ describe("an audited year wins", () => {
     expect(c("sc:exp")?.value).toBe(9); // audited employee 3 + other 6; never the MIS's cost of materials on top
     expect(c("sc:op")?.value).toBe(1);
     expect(c("sc:pbt")?.value).toBe(2);
-    expect(c("sc:tax")?.value).toBe(0.5);
-    expect(c("sc:tax")?.how).toContain(`From ${N.mis} (MIS)`);
+    expect(c("sc:op")?.how).not.toContain(N.mis); // worked out from the statement, never the MIS's EBITDA
+    expect(c("sc:op:note")?.value).toBe(3);
+    expect(c("sc:tax")?.value).toBe(0.5); // PBT − PAT, the statement's own
+    expect(c("sc:tax")?.how ?? "").not.toContain("(MIS)");
     expect(c("sc:pbt:note")?.value).toBe(3);
+    expect(Object.values(plan.FY26?.rows ?? {}).every((x) => !x || x.s === "STATEMENT")).toBe(true);
+  });
+});
+
+describe("a one-source column whose cost lines leave a cost out", () => {
+  it("works Operating profit out from PBT, and the gap shows as Unreconciled", () => {
+    const L = (id: string, std: string, v: number): StatementLine => ({ id, section: "P&L", label: id, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values: { FY26: v }, sources: { FY26: "STATEMENT" }, files: { FY26: "ar" } });
+    // Sales 100 − costs 70 = 30, but PBT 12 + interest 5 + depreciation 4 − other income 1 = 20: a 10 cost isn't read.
+    const ls = [L("rev", "REV_OPS", 100), L("cogs", "COGS", 50), L("emp", "EMPLOYEE", 10), L("oth", "OTHER_EXP", 10), L("oi", "OTHER_INC", 1), L("int", "FIN_COST", 5), L("dep", "DEP", 4), L("pbt", "PBT", 12), L("pat", "PAT", 9)];
+    const base = { lines: ls, spec: null, headline: headlineLines(ls, null), periods: ["FY26"], issues: new Set<string>() };
+    const c = (t: ReturnType<typeof buildScreenerPnl>, id: string) => t.rows.find((x) => x.id === id)?.cells[0];
+    expect(c(buildScreenerPnl(base), "sc:op")?.value).toBe(30);
+    const t = buildScreenerPnl({ ...base, opFromPbt: ["FY26"] });
+    expect(c(t, "sc:op")?.value).toBe(20);
+    expect(c(t, "sc:op:unrec")?.value).toBeCloseTo(10);
   });
 });
 
