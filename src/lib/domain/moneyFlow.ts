@@ -5,7 +5,8 @@
 
 import { figure, periodsFor, type Grain, type StatementLine } from "./statements";
 import { specRows, specValue, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
-import type { Headline } from "./headline";
+import { headlineLines, type Headline } from "./headline";
+import { applyOneSource, type OneSourcePlan } from "./oneSource";
 import { isQuarterKey, quarterLabel, quarterRange } from "./quarters";
 import { flowMapFor, normName, SEASONAL, STANDARD_MAP, type BusinessModel, type CostRole, type FlowMap, type FlowPartMap, type FlowSplitMap } from "./moneyFlowMaps";
 
@@ -223,6 +224,8 @@ export interface Tie {
   byDesign: boolean;
   /** Why an unchecked period has nothing to check against */
   note: string | null;
+  /** What the flow is checked against: the map's EBITDA label, or Numbers' Operating profit for a year read from one file */
+  against: string;
 }
 export interface Flow {
   period: string;
@@ -319,8 +322,11 @@ function missWhy(map: FlowMap, get: Resolver, periods: string[], miss: number, t
   return { prefix, line };
 }
 
-/** The flow for one period, or null when the period has no revenue. */
-export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | null {
+/**
+ * The flow for one period, or null when the period has no revenue. check: the figure to tie to in place of the map's
+ * EBITDA line (a year Numbers reads from one file is checked against its own Operating profit for that column).
+ */
+export function buildFlow(map: FlowMap, get: Resolver, period: string, check?: { value: number | null; label: string }): Flow | null {
   const issues: string[] = [];
   const missing = new Set<string>();
   const seen: number[] = [];
@@ -330,7 +336,8 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
     const g = get(n);
     return !!g && quartersOf(period).every((q) => g(q) !== null);
   };
-  const fromQuarters = yearly && map.yearsFromQuarters !== false && map.revenue.every(all4) && all4(map.ebitda);
+  // A year checked against Numbers' one-file column is that file's year, never its quarters (other files).
+  const fromQuarters = yearly && !check && map.yearsFromQuarters !== false && map.revenue.every(all4) && all4(map.ebitda);
   const basis: Flow["basis"] = !yearly ? "period" : fromQuarters ? "quarters" : "year";
   const at = (g: Getter): number | null => {
     if (!fromQuarters) return g(period);
@@ -452,7 +459,8 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
   });
 
   const before = revenue - steps.reduce((a, s) => a + s.total, 0);
-  const reported = val(map.ebitda);
+  const reported = check ? check.value : val(map.ebitda);
+  const label = check?.label ?? map.ebitdaLabel;
   const miss = reported === null ? 0 : before - reported;
   let worked = 0;
   const gap = gapAt as { step: number; name: string } | null;
@@ -479,7 +487,7 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
   const rounded = seen.length > 0 && seen.every((v) => Math.abs(v - Math.round(v)) < 1e-6);
   // No reported EBITDA for the period (the line exists, or the MIS has none) is not a data issue: the flow draws,
   // with a grey "not checked" note. A map naming an EBITDA line PE Desk doesn't hold is one.
-  const unchecked = reported === null && (!missing.has(map.ebitda) || !!map.noEbitdaLine);
+  const unchecked = reported === null && (!!check || !missing.has(map.ebitda) || !!map.noEbitdaLine);
   if (!kept.length) (unchecked ? notes : issues).push(unchecked ? "No cost lines have a figure for this period, so only revenue is shown" : "No cost lines have a figure for this period");
   for (const n of missing) issues.push(`No line called "${n.replace(/^line:/, "")}"`);
   if (reported === null && !unchecked) issues.push(`${map.ebitdaLabel} has no figure, so the flow can't be checked`);
@@ -488,12 +496,14 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string): Flow | n
   const status: TieStatus = reported === null ? (unchecked ? "unchecked" : "issue") : Math.abs(miss) <= tol ? "ok" : worked && Math.abs(miss) <= workedTolerance(revenue) ? "worked" : "issue";
   const why = rounded ? "; source figures rounded to whole crores" : "";
   if (reported !== null && status === "issue") {
-    const told = missWhy(map, get, fromQuarters ? quartersOf(period) : [period], miss, tol);
+    const why0 = missWhy(map, get, fromQuarters ? quartersOf(period) : [period], miss, tol);
+    // Checked against Numbers' column, the EBITDA line's basis says nothing about the miss.
+    const told = check ? { prefix: "", line: why0.line } : why0;
     issues.push(told.prefix + (worked
-      ? `The lines miss ${map.ebitdaLabel} by ${signedCr(miss)}, carried as "${gap?.name ?? ""}". That is more than the ${signedCr(workedTolerance(revenue))} a worked-out line may close (the larger of ₹0.50 Cr or 1% of revenue), so it stays a data issue`
-      : `The flow misses ${map.ebitdaLabel} by ${signedCr(miss)}${told.line ? `, the size of "${told.line}", which the flow doesn't use` : ""}`) + why);
+      ? `The lines miss ${label} by ${signedCr(miss)}, carried as "${gap?.name ?? ""}". That is more than the ${signedCr(workedTolerance(revenue))} a worked-out line may close (the larger of ₹0.50 Cr or 1% of revenue), so it stays a data issue`
+      : `The flow misses ${label} by ${signedCr(miss)}${told.line ? `, the size of "${told.line}", which the flow doesn't use` : ""}`) + why);
   }
-  return { period, basis, revenue, split, splits, steps: kept, ebitda: run, tie: { status, reported, miss, tolerance: tol, worked, workedName: gap?.name ?? null, rounded, byDesign: reported === null && !!map.noEbitdaLine, note: status === "unchecked" ? ["Not checked: no reported EBITDA for this period", map.noEbitdaLine].filter(Boolean).join(". ") : null }, issues, notes };
+  return { period, basis, revenue, split, splits, steps: kept, ebitda: run, tie: { status, reported, miss, tolerance: tol, worked, workedName: gap?.name ?? null, rounded, byDesign: reported === null && !check && !!map.noEbitdaLine, note: status === "unchecked" ? (check ? `Not checked: ${check.label} has no figure for this period` : ["Not checked: no reported EBITDA for this period", map.noEbitdaLine].filter(Boolean).join(". ")) : null, against: label }, issues, notes };
 }
 
 /** The tie line's text after its mark: "Ties to EBITDA (MIS), −₹1.23 Cr, within ₹0.00 Cr." and the amber form. */
@@ -793,6 +803,12 @@ export function standardSplits(lines: readonly StatementLine[]): FlowSplitMap[] 
   return out.map((x, i) => (out.some((y, j) => j !== i && y.label === x.label) ? { ...x, label: `${x.label} (${tidy(x.parts[0]?.lines[0]?.split(" › ")[0] ?? "")})` } : x));
 }
 
+/** The year columns Numbers reads from one file (SPEC §15.20) and its Operating profit for each, for the group view. */
+export interface OneSourceYears {
+  plan: OneSourcePlan;
+  op: Readonly<Record<string, number | null>>;
+}
+
 export function companyFlows(
   own: FlowMap | null,
   lines: readonly StatementLine[],
@@ -800,10 +816,16 @@ export function companyFlows(
   headline: Headline | null,
   grain: Grain,
   upTo: string,
+  years?: OneSourceYears,
 ): { flows: Flow[]; map: FlowMap; standard: boolean; unmapped: boolean } {
+  const plan: OneSourcePlan = Object.fromEntries(Object.entries(years?.plan ?? {}).filter(([p]) => /^FY\d{2}$/.test(p)));
+  const one = Object.keys(plan).length > 0 ? applyOneSource(lines, plan) : null;
   const run = (m: FlowMap) => {
     const get = makeResolver(lines, spec, headline, { monthsOverResults: m.monthsOverResults });
-    const build = (ps: string[]) => ps.map((p) => buildFlow(m, get, p)).filter((f): f is Flow => f !== null);
+    const oneGet = one ? makeResolver(one, spec, headlineLines(one, spec, ""), { monthsOverResults: m.monthsOverResults }) : null;
+    // A year Numbers reads from one file: the flow from that file's lines, checked against Numbers' Operating profit.
+    const flowAt = (p: string) => (oneGet && plan[p] ? buildFlow(m, oneGet, p, { value: years?.op[p] ?? null, label: "Operating profit (Numbers)" }) : buildFlow(m, get, p));
+    const build = (ps: string[]) => ps.map(flowAt).filter((f): f is Flow => f !== null);
     const q = grain === "Y" ? [] : build(periodsFor("Q", [...lines], upTo));
     return q.length ? q : build(periodsFor("Y", [...lines], upTo));
   };
