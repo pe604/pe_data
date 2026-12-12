@@ -626,3 +626,52 @@ describe("a year Numbers reads from one file", () => {
     expect(f?.tie.against).toBe("EBITDA (MIS)");
   });
 });
+
+describe("a quarter Numbers reads from one file", () => {
+  const qs = (v: number) => ({ "FY26-Q1": v, "FY26-Q2": v, "FY26-Q3": v, "FY26-Q4": v });
+  const lines = () => [
+    pl("Net sales", { ...qs(25) }, { id: "rev", std: "REV_OPS" }),
+    pl("Materials used", { ...qs(15) }, { id: "mat" }),
+    pl("Staff", { ...qs(5) }, { id: "staff" }),
+    pl("Overheads total", { ...qs(5) }, { id: "oh" }),
+    pl("EBITDA", { ...qs(5) }, { id: "e", std: "EBITDA" }),
+  ];
+  const row = (v: number) => ({ v, s: "RESULT" });
+  const plan = { "FY26-Q1": { fileId: "f1", file: "Results", rows: { rev: row(30), mat: row(17), staff: row(5), oh: row(6), e: null }, notes: [] } };
+  const run = (op: number | null) => {
+    const ls = lines();
+    return companyFlows(MAP, ls, null, { revenue: ls[0], ebitda: ls[4] }, "Q", "2026-12", { plan, op: { "FY26-Q1": op } }).flows;
+  };
+
+  it("builds the quarter from that file and ties it to Numbers' Operating profit; other quarters as before", () => {
+    const fs = run(7);
+    const q1 = fs.find((x) => x.period === "FY26-Q1");
+    expect(q1?.revenue).toBe(30);
+    expect(q1?.tie.status).toBe("ok");
+    expect(q1?.tie.against).toBe("Operating profit (Numbers)");
+    const q2 = fs.find((x) => x.period === "FY26-Q2");
+    expect(q2?.revenue).toBe(25);
+    expect(q2?.tie.against).toBe("EBITDA (MIS)");
+  });
+
+  it("a year built from its quarters adds up the quarters Numbers shows", () => {
+    const ls = lines();
+    const y = companyFlows(MAP, ls, null, { revenue: ls[0], ebitda: ls[4] }, "Y", "2026-12", { plan: { ...plan, "FY26-Q1": { ...plan["FY26-Q1"], rows: { ...plan["FY26-Q1"].rows, e: row(7) } } }, op: { "FY26-Q1": 7 } }).flows.find((x) => x.period === "FY26");
+    expect(y?.basis).toBe("quarters");
+    expect(y?.revenue).toBe(105);
+  });
+});
+
+describe("netted lines that are the part's own breakdown", () => {
+  it("purchases and direct expenses that add up to the cost of goods are not added on top", () => {
+    const src = { sources: { "FY27-Q1": "RESULT" } };
+    const rev = pl("Revenue from operations", { "FY27-Q1": 70 }, { std: "REV_OPS", ...src });
+    const e = pl("EBITDA", { "FY27-Q1": 13.5 }, { std: "EBITDA", ...src });
+    const mk = (purchases: number) => [rev, pl("Cost of materials consumed", { "FY27-Q1": 56.2 }, { std: "COGS", ...src }), pl("Purchases", { "FY27-Q1": purchases }, src), pl("Direct expenses", { "FY27-Q1": 1.3 }, src), e];
+    const parts0 = (f: ReturnType<typeof buildFlow>) => f?.steps[0]?.parts ?? [];
+    const at = (ls: StatementLine[]) => buildFlow(STANDARD_MAP, makeResolver(ls, null, { revenue: rev, ebitda: e }), "FY27-Q1");
+    expect(parts0(at(mk(55.1)))).toEqual([{ name: "Materials", value: 56.2, worked: false }]);
+    // purchases on top of the materials consumed (not their breakdown) are still netted
+    expect(parts0(at(mk(10)))[0]?.value).toBeCloseTo(67.5);
+  });
+});

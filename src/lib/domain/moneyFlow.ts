@@ -437,13 +437,21 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string, check?: {
           const a = get.ownSource?.(line, q) ?? null;
           return a !== null && a === (get.ownSource?.(base, q) ?? null);
         });
+      const nets: [string | undefined, number][] = [];
       for (const n of p.netOf ?? []) {
         if (!sameBasis(n.line)) continue;
         const v = optional(n.line);
-        if (v === null) continue;
-        value += v;
-        if (n.name && Math.abs(v) > SPECK) named.push(n.name);
+        if (v !== null) nets.push([n.name, v]);
       }
+      // Lines that add up to the part's own line (purchases and direct expenses under a cost of goods that already
+      // holds them) are its breakdown, not costs on top: within ₹0.50 Cr or 1% of it, nothing is netted.
+      const sum = nets.reduce((a, [, v]) => a + v, 0);
+      const breakdown = nets.length > 0 && Math.abs(sum - value) <= Math.max(0.5, Math.abs(value) * 0.01);
+      if (!breakdown)
+        for (const [nm, v] of nets) {
+          value += v;
+          if (nm && Math.abs(v) > SPECK) named.push(nm);
+        }
       return { name: netName(p.name, named), value, worked: false };
     };
     const late: [FlowPartMap, number][] = [];
@@ -811,8 +819,8 @@ export function standardSplits(lines: readonly StatementLine[]): FlowSplitMap[] 
   return out.map((x, i) => (out.some((y, j) => j !== i && y.label === x.label) ? { ...x, label: `${x.label} (${tidy(x.parts[0]?.lines[0]?.split(" › ")[0] ?? "")})` } : x));
 }
 
-/** The year columns Numbers reads from one file (SPEC §15.20) and its Operating profit for each, for the group view. */
-export interface OneSourceYears {
+/** The year and quarter columns Numbers reads from one file (SPEC §15.20) and its Operating profit for each, for the group view. */
+export interface OneSourceColumns {
   plan: OneSourcePlan;
   op: Readonly<Record<string, number | null>>;
 }
@@ -824,15 +832,18 @@ export function companyFlows(
   headline: Headline | null,
   grain: Grain,
   upTo: string,
-  years?: OneSourceYears,
+  oneFile?: OneSourceColumns,
 ): { flows: Flow[]; map: FlowMap; standard: boolean; unmapped: boolean } {
-  const plan: OneSourcePlan = Object.fromEntries(Object.entries(years?.plan ?? {}).filter(([p]) => /^FY\d{2}$/.test(p)));
+  const plan: OneSourcePlan = Object.fromEntries(Object.entries(oneFile?.plan ?? {}).filter(([p]) => /^FY\d{2}(-Q[1-4])?$/.test(p)));
   const one = Object.keys(plan).length > 0 ? applyOneSource(lines, plan) : null;
   const run = (m: FlowMap) => {
-    const get = makeResolver(lines, spec, headline, { monthsOverResults: m.monthsOverResults });
+    // With a one-file plan every period reads the planned lines: a planned column is that file's; a year built from its
+    // quarters adds up the quarters Numbers shows; an unplanned column is as before.
     const oneGet = one ? makeResolver(one, spec, headlineLines(one, spec, ""), { monthsOverResults: m.monthsOverResults }) : null;
-    // A year Numbers reads from one file: the flow from that file's lines, checked against Numbers' Operating profit.
-    const flowAt = (p: string) => (oneGet && plan[p] ? buildFlow(m, oneGet, p, { value: years?.op[p] ?? null, label: "Operating profit (Numbers)" }) : buildFlow(m, get, p));
+    const get = oneGet ?? makeResolver(lines, spec, headline, { monthsOverResults: m.monthsOverResults });
+    // A year or quarter Numbers reads from one file: the flow from that file's lines, checked against Numbers' Operating
+    // profit for the column. A column Numbers leaves mixed is read as before.
+    const flowAt = (p: string) => (oneGet && plan[p] ? buildFlow(m, oneGet, p, { value: oneFile?.op[p] ?? null, label: "Operating profit (Numbers)" }) : buildFlow(m, get, p));
     const build = (ps: string[]) => ps.map(flowAt).filter((f): f is Flow => f !== null);
     const q = grain === "Y" ? [] : build(periodsFor("Q", [...lines], upTo));
     return q.length ? q : build(periodsFor("Y", [...lines], upTo));
