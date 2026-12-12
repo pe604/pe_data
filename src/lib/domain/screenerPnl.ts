@@ -14,7 +14,7 @@ import { marginPct } from "./numbersRules";
 import { specGap, specRows, specTableRows, specValue, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
 import { buildTable, endMonth, figure, issueChecker, periodBefore, type Cell, type LayoutItem, type StatementLine, type TableRow } from "./statements";
 import type { LinkItem } from "./lineLinks";
-import { applyOneSource, type OneSourcePlan } from "./oneSource";
+import { applyOneSource, NOTE_ROW, type OneSourcePlan } from "./oneSource";
 
 /** The standard rows with an amount (OPM % and Tax % are worked out from them). */
 export const PL_KEYS = ["sales", "exp", "cogs", "emp", "oexp", "op", "opinc", "oi", "int", "dep", "pbt", "tax", "pat", "oci", "tci"] as const;
@@ -819,7 +819,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
       allLines: inp.allLines?.map((l) => byId.get(l.id) ?? l),
       derivedTips: inp.derivedTips ? Object.fromEntries(Object.entries(inp.derivedTips).filter(([k]) => !touched.has(k))) : undefined,
     });
-    oneSourceNotes(t, inp.periods, plan);
+    oneSourceNotes(t, inp.periods, plan, inp.lines);
     return t;
   }
   const fills = inp.noYearFill ? null : yearFills(inp);
@@ -883,33 +883,42 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
 }
 
 /** Columns read from one file (G17): another file's figure for a row shows in a note row under it, not in it. */
-function oneSourceNotes(t: ScreenerPnl, periods: readonly string[], plan: OneSourcePlan) {
+function oneSourceNotes(t: ScreenerPnl, periods: readonly string[], plan: OneSourcePlan, lines: readonly StatementLine[]) {
   t.oneSource = {};
   for (const [p, c] of Object.entries(plan)) {
     const i = periods.indexOf(p);
     if (i < 0) continue;
     t.oneSource[p] = c.file;
     for (const n of c.notes) {
-      const parent = t.rows.find((r) => r.id === `sc:${n.row}`);
+      // A cost row the column's file has no line for isn't in the table: its note goes under Expenses, named.
+      const self = t.rows.find((r) => r.id === `sc:${n.row}`);
+      const cost = ["cogs", "emp", "oexp"].includes(n.row);
+      const parent = self ?? (cost ? t.rows.find((r) => r.id === "sc:exp") : undefined);
       // The same figure as the row's own (worked out from the file's other lines) needs no note.
-      const own = parent?.cells[i]?.value;
+      const own = self?.cells[i]?.value;
       if (!parent || (own !== null && own !== undefined && Math.abs(own - n.value) <= 0.005)) continue;
       const id = `sc:${n.row}:note`;
       let row = t.rows.find((r) => r.id === id);
       if (!row) {
-        row = { id, label: "Other source (not in this column)", unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: parent.depth + 1, key: false, children: [], parent: parent.id, group: "", cells: parent.cells.map(() => ({ value: null, how: null, issue: false })), ttm: null, note: "Another file's figure for this row: each column is read from one file (G17)" };
+        row = { id, label: self ? "Other source (not in this column)" : `${PL_LABELS[n.row as PlKey] ?? n.row}: other source (not in this column)`, unit: "INR_CR", unitLabel: null, kind: "FLOW", depth: parent.depth + 1, key: false, children: [], parent: parent.id, group: "", cells: parent.cells.map(() => ({ value: null, how: null, issue: false })), ttm: null, note: "Another file's figure for this row: each column is read from one file (G17)" };
         let at = t.rows.indexOf(parent) + 1;
         while (at < t.rows.length && (t.rows[at]?.depth ?? 0) > parent.depth) at++;
         t.rows.splice(at, 0, row);
         parent.children.push(id);
       }
-      row.cells[i] = { value: n.value, how: `${n.file} (${n.kind}) gives ${n.value.toFixed(2)}; this column is read from ${c.file} alone, so the two are not mixed`, issue: false };
+      row.cells[i] = { value: n.value, how: `${n.file} (${n.kind}) gives ${n.value.toFixed(2)}; ${c.other ? `this column is the audited statement's (${c.file})` : `this column is read from ${c.file} alone`}, so the two are not mixed`, issue: false };
       // A blank row says why: the column's one file doesn't give it; the other file's figure is the note below.
       const pc = parent.cells[i];
       if (pc && pc.value === null) pc.how = `Not in ${c.file}, the one file this column is read from; ${n.file} gives ${n.value.toFixed(2)}, shown below`;
     }
+    // An audited year's rows its statement doesn't give, taken from the MIS: each says so.
+    for (const [id, r] of Object.entries(c.rows)) {
+      const key = r?.f ? NOTE_ROW[lines.find((l) => l.id === id)?.std ?? ""] : undefined;
+      const cell = key ? t.rows.find((x) => x.id === `sc:${key}`)?.cells[i] : undefined;
+      if (cell && cell.value !== null) cell.how = `From ${c.other?.file ?? "the MIS"} (MIS): ${c.file} doesn't give it${cell.how ? `. ${cell.how}` : ""}`;
+    }
     const s = t.rows.find((r) => r.id === "sc:sales")?.cells[i];
-    if (s) s.how = `${s.how ? `${s.how}. ` : ""}One source for this column: ${c.file}`;
+    if (s) s.how = `${s.how ? `${s.how}. ` : ""}${c.other ? `Audited statement for this column: ${c.file}; what it doesn't give is from ${c.other.file} (MIS)` : `One source for this column: ${c.file}`}`;
   }
 }
 

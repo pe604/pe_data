@@ -1,7 +1,9 @@
 // One source per column (SPEC §15.20, G17, 2026-12-12): a year or quarter of the standard P&L never mixes an audited
 // statement with a provisional one (or an MIS, a results note), or a consolidated file with a standalone one, across
 // Sales and the costs. Where the shown figures do, the column is read from the one file that gives the most of the
-// period's P&L lines; another file's figure for a row shows as a note under that row, not in it. Pure: no React, no
+// period's P&L lines; another file's figure for a row shows as a note under that row, not in it. A year's audited
+// statement that gives revenue and a cost wins even where an MIS gives more lines (2026-12-12): the lines it doesn't
+// give come from the MIS, each cell saying so, and the MIS's other figures show as notes. Pure: no React, no
 // Prisma. The loader plans (planOneSource, with every file's readings for the mixed columns); the builder applies it.
 
 import type { StatementLine } from "./statements";
@@ -12,7 +14,7 @@ const QUARTER = /^FY\d{2}-Q[1-4]$/;
 const SALES_COST = new Set(["REV_OPS", "COGS", "EMPLOYEE", "OTHER_EXP"]);
 const COST_LABEL = /^(purchases?\b|(\(?increase\)?\s*\/?\s*)?(decrease|increase|changes?)\b.*\binventor|direct (project )?(costs?|expenses?)$)/i;
 /** Standard code → the standard P&L row a note goes under */
-export const NOTE_ROW: Record<string, string> = { REV_OPS: "sales", COGS: "cogs", EMPLOYEE: "emp", OTHER_EXP: "oexp", OTHER_INC: "oi", FIN_COST: "int", DEP: "dep", PBT: "pbt", TAX: "tax", PAT: "pat" };
+export const NOTE_ROW: Record<string, string> = { EBITDA: "op", REV_OPS: "sales", COGS: "cogs", EMPLOYEE: "emp", OTHER_EXP: "oexp", OTHER_INC: "oi", FIN_COST: "int", DEP: "dep", PBT: "pbt", TAX: "tax", PAT: "pat" };
 const RANK: Record<string, number> = { STATEMENT: 3, MIS: 2, RESULT: 1 };
 
 export interface FileClass {
@@ -30,12 +32,15 @@ const plMoney = (l: StatementLine) => l.entity === "" && l.section === "P&L" && 
 const salesCost = (l: StatementLine) => plMoney(l) && l.kind !== "RATIO" && (SALES_COST.has(l.std ?? "") || (!l.std && COST_LABEL.test(l.label.trim())));
 const stored = (l: StatementLine, p: string) => l.values[p] !== undefined && l.values[p] !== null;
 
-/** The year and quarter columns whose Sales and costs mix audited with provisional, or consolidated with standalone. */
-export function mixedColumns(lines: readonly StatementLine[], names: Readonly<Record<string, string>>): string[] {
+/**
+ * The year and quarter columns whose Sales and costs mix audited with provisional, or consolidated with standalone.
+ * skip: figures left out of the test (an audited year's lines taken from the MIS on purpose, labelled).
+ */
+export function mixedColumns(lines: readonly StatementLine[], names: Readonly<Record<string, string>>, skip?: (lineId: string, period: string) => boolean): string[] {
   const out = new Set<string>();
   const periods = new Set(lines.filter(salesCost).flatMap((l) => Object.keys(l.values)).filter((p) => ANNUAL.test(p) || QUARTER.test(p)));
   for (const p of periods) {
-    const cs = lines.filter((l) => salesCost(l) && stored(l, p) && l.files?.[p] && names[l.files[p] as string]).map((l) => fileClass(names[l.files?.[p] as string] as string, l.sources?.[p] ?? "", p));
+    const cs = lines.filter((l) => salesCost(l) && stored(l, p) && !skip?.(l.id, p) && l.files?.[p] && names[l.files[p] as string]).map((l) => fileClass(names[l.files?.[p] as string] as string, l.sources?.[p] ?? "", p));
     const audits = new Set(cs.map((c) => c.audit));
     const scopes = new Set(cs.flatMap((c) => (c.scope ? [c.scope] : [])));
     if (audits.size > 1 || scopes.size > 1) out.add(p);
@@ -43,8 +48,8 @@ export function mixedColumns(lines: readonly StatementLine[], names: Readonly<Re
   return [...out].sort();
 }
 
-/** A file's figure for one line: value and kind of source. */
-export type Reading = { v: number; s: string };
+/** A file's figure for one line: value and kind of source; f: the file, where not the column's own (from the MIS). */
+export type Reading = { v: number; s: string; f?: string };
 export interface OneSourceColumn {
   fileId: string;
   file: string;
@@ -52,6 +57,8 @@ export interface OneSourceColumn {
   rows: Record<string, Reading | null>;
   /** Another file's figure for a standard row, shown under it */
   notes: { row: string; file: string; kind: string; value: number }[];
+  /** An audited year's MIS: the file its missing lines come from (each such row says so) */
+  other?: { fileId: string; file: string };
 }
 export type OneSourcePlan = Record<string, OneSourceColumn>;
 
@@ -64,30 +71,53 @@ export function planOneSource(lines: readonly StatementLine[], names: Readonly<R
   const pl = lines.filter(plMoney);
   const all = lines.filter((l) => l.entity === "" && l.section === "P&L");
   for (const p of mixedColumns(lines, names)) {
-    const score = new Map<string, { n: number; rank: number; sales: boolean }>();
+    const score = new Map<string, { n: number; rank: number; sales: boolean; cost: boolean; src: string }>();
     for (const l of pl) {
       if (l.kind === "RATIO") continue;
       for (const [fid, r] of Object.entries(readings[l.id]?.[p] ?? {})) {
-        const s = score.get(fid) ?? { n: 0, rank: RANK[r.s] ?? 0, sales: false };
+        const s = score.get(fid) ?? { n: 0, rank: RANK[r.s] ?? 0, sales: false, cost: false, src: r.s };
         s.n++;
         if (l.std === "REV_OPS") s.sales = true;
+        else if (salesCost(l)) s.cost = true;
         score.set(fid, s);
       }
     }
-    const pick = [...score.entries()].filter(([, s]) => s.sales).sort((a, b) => b[1].n - a[1].n || b[1].rank - a[1].rank || a[0].localeCompare(b[0]))[0];
+    const most = (a: [string, { n: number; rank: number }], b: [string, { n: number; rank: number }]) => b[1].n - a[1].n || b[1].rank - a[1].rank || a[0].localeCompare(b[0]);
+    // A year's audited statement that gives revenue and a cost wins; else the file that gives the most lines.
+    const audited = [...score.entries()].filter(([fid, s]) => s.sales && s.cost && fileClass(names[fid] ?? "", s.src, p).audit === "audited").sort(most)[0];
+    const pick = audited ?? [...score.entries()].filter(([, s]) => s.sales).sort(most)[0];
     if (!pick) continue;
     const [fid] = pick;
-    const col: OneSourceColumn = { fileId: fid, file: names[fid] ?? "a file", rows: {}, notes: [] };
+    // The MIS for the lines an audited statement doesn't give: the one that gives the most lines.
+    const mis = audited ? [...score.entries()].filter(([f, s]) => f !== fid && s.src === "MIS").sort(most)[0]?.[0] : undefined;
+    // The audited statement's costs are whole where its total expenses is its own cost lines + interest + depreciation:
+    // then the MIS fills only what lies below them; else the costs it lacks and EBITDA too, each labelled.
+    const own = (l: StatementLine) => readings[l.id]?.[p]?.[fid]?.v;
+    const total = pl.find((l) => l.std === "TOTAL_EXP" && own(l) !== undefined);
+    const parts = pl.filter((l) => l.kind !== "RATIO" && (salesCost(l) && l.std !== "REV_OPS" || l.std === "FIN_COST" || l.std === "DEP") && own(l) !== undefined).reduce((a, l) => a + (own(l) as number), 0);
+    const whole = !!total && Math.abs((own(total) as number) - parts) <= 0.02;
+    const fills = (l: StatementLine) => (whole ? !salesCost(l) && !!l.std && !!NOTE_ROW[l.std] && l.std !== "EBITDA" : salesCost(l) || (!!l.std && !!NOTE_ROW[l.std]));
+    const col: OneSourceColumn = { fileId: fid, file: names[fid] ?? "a file", rows: {}, notes: [], ...(mis ? { other: { fileId: mis, file: names[mis] ?? "the MIS" } } : {}) };
     for (const l of all) {
-      // Every line (margins too): one the file doesn't give has no figure here, not even one worked out from other files' periods.
+      // Every line (margins too): one the file doesn't give has no figure here (not even one worked out from other
+      // files' periods), unless the year is audited and its MIS gives it.
       const mine = readings[l.id]?.[p]?.[fid] ?? null;
-      col.rows[l.id] = mine;
+      const fromMis = !mine && mis && fills(l) ? (readings[l.id]?.[p]?.[mis] ?? null) : null;
+      col.rows[l.id] = mine ?? (fromMis ? { ...fromMis, f: mis } : null);
       const row = l.std ? NOTE_ROW[l.std] : undefined;
+      if (!row || !mine) {
+        // A row the file doesn't give: the previous figure shows as a note only where nothing else fills it.
+        const was = stored(l, p) ? (l.values[p] as number) : null;
+        const wasFile = l.files?.[p];
+        if (row && !fromMis && was !== null && wasFile && wasFile !== fid) col.notes.push({ row, file: names[wasFile] ?? "another file", kind: classWords(fileClass(names[wasFile] ?? "", l.sources?.[p] ?? "", p)), value: was });
+        continue;
+      }
+      // The MIS's figure (an audited year), else the one shown before, where it differs.
+      const alt = mis ? readings[l.id]?.[p]?.[mis] : undefined;
       const was = stored(l, p) ? (l.values[p] as number) : null;
       const wasFile = l.files?.[p];
-      if (row && was !== null && wasFile && wasFile !== fid && (!mine || Math.abs(mine.v - was) > 0.005)) {
-        col.notes.push({ row, file: names[wasFile] ?? "another file", kind: classWords(fileClass(names[wasFile] ?? "", l.sources?.[p] ?? "", p)), value: was });
-      }
+      if (alt && mis && Math.abs(alt.v - mine.v) > 0.005) col.notes.push({ row, file: names[mis] ?? "the MIS", kind: classWords(fileClass(names[mis] ?? "", alt.s, p)), value: alt.v });
+      else if (!alt && was !== null && wasFile && wasFile !== fid && Math.abs(mine.v - was) > 0.005) col.notes.push({ row, file: names[wasFile] ?? "another file", kind: classWords(fileClass(names[wasFile] ?? "", l.sources?.[p] ?? "", p)), value: was });
     }
     plan[p] = col;
   }
@@ -114,7 +144,7 @@ export function applyOneSource<T extends StatementLine>(lines: readonly T[], pla
       if (r) {
         values[p] = r.v;
         sources[p] = r.s;
-        files[p] = c.fileId;
+        files[p] = r.f ?? c.fileId;
       } else {
         delete values[p];
         delete sources[p];
