@@ -902,6 +902,9 @@ function oneSourceNotes(t: ScreenerPnl, periods: readonly string[], plan: OneSou
         parent.children.push(id);
       }
       row.cells[i] = { value: n.value, how: `${n.file} (${n.kind}) gives ${n.value.toFixed(2)}; this column is read from ${c.file} alone, so the two are not mixed`, issue: false };
+      // A blank row says why: the column's one file doesn't give it; the other file's figure is the note below.
+      const pc = parent.cells[i];
+      if (pc && pc.value === null) pc.how = `Not in ${c.file}, the one file this column is read from; ${n.file} gives ${n.value.toFixed(2)}, shown below`;
     }
     const s = t.rows.find((r) => r.id === "sc:sales")?.cells[i];
     if (s) s.how = `${s.how ? `${s.how}. ` : ""}One source for this column: ${c.file}`;
