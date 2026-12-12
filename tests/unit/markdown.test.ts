@@ -3,11 +3,11 @@ import { buildMarkdown, cleanStr, wordCount } from "@/lib/summary/markdown";
 import { renderMarkdown } from "@/lib/summary/render";
 
 const full = {
-  company: "FreshBus",
+  company: "Larkspur Mobility",
   sector: "Mobility & Logistics",
   subSector: "Intercity electric buses",
   round: "Series B",
-  advisor: "Avendus",
+  advisor: "Quillfield Capital",
   location: "Bengaluru",
   deckDate: "May 2026",
   business: ["Runs electric intercity bus routes in South India", "Sells tickets direct and via OTAs"],
@@ -21,11 +21,11 @@ const full = {
     ],
   },
   dealAsk: "Raising ₹250 Cr Series B for fleet expansion.",
-  founders: "Sudhakar Chirra (ex-Ola). Existing investors: Shepherd's Hill.",
+  founders: "Arin Velcott (ex-ride-hailing). Existing investors: Bramblewood Ventures.",
   customers: "2.1 lakh riders a month.",
   differentiation: "Claims the lowest cost per km among intercity operators.",
   sectorPoints: ["Intercity bus market of ₹60,000 Cr", "Fragmented, mostly diesel"],
-  tailwinds: ["FAME subsidies", "Falling battery prices"],
+  tailwinds: ["EV purchase subsidies", "Falling battery prices"],
 };
 
 describe("buildMarkdown (SPEC §9.4)", () => {
@@ -50,8 +50,8 @@ describe("buildMarkdown (SPEC §9.4)", () => {
   });
 
   it("writes Business as bullets, one sentence each", () => {
-    const md = buildMarkdown({ business: ["Runs 22 menswear stores.", "Sells online via its app and Myntra."] });
-    expect(md).toBe("## Business\n- Runs 22 menswear stores.\n- Sells online via its app and Myntra.");
+    const md = buildMarkdown({ business: ["Runs 22 menswear stores.", "Sells online via its app and a fashion marketplace."] });
+    expect(md).toBe("## Business\n- Runs 22 menswear stores.\n- Sells online via its app and a fashion marketplace.");
   });
 
   it("drops placeholder text like 'not in deck'", () => {
