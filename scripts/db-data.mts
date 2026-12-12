@@ -26,6 +26,8 @@ const ORDER = [
   "AskThread", "AskLog", "ConnectorCall",
   // Running costs (SPEC §15.21)
   "AiCall",
+  // Bankers (SPEC §15.23)
+  "BankerFirm", "Banker", "DealFirm", "DealBanker", "BankerCheck",
 ];
 // Sign-in (SPEC §3.1): sessions and codes are short-lived secrets, never copied between databases. After an import
 // everyone signs in again; the allow list (User.canLogin) travels with User. The connector's OAuth rows (SPEC §18.4.1)
