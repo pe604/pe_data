@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFlow, comparePeriod, flowGraph, flowHeadline, insights, makeResolver, tieText, tieTolerance, workedTolerance } from "@/lib/domain/moneyFlow";
+import { buildFlow, comparePeriod, flowGraph, flowHeadline, insights, makeResolver, splitChoiceName, splitChoices, tieText, tieTolerance, workedTolerance } from "@/lib/domain/moneyFlow";
 import { flowMapFor, normName, parseFlowMap, STANDARD_MAP, type FlowMap } from "@/lib/domain/moneyFlowMaps";
 import type { StatementLine } from "@/lib/domain/statements";
 import type { PnlSpec } from "@/lib/domain/pnlSpec";
@@ -300,6 +300,31 @@ describe("money flow", () => {
       const derived = flow({ costs: "STATEMENT", ebitda: "DERIVED" });
       expect(derived?.issues).toEqual(["The flow misses EBITDA by ₹5.00 Cr"]);
     });
+  });
+
+  it("revenue that opens more than one way: every way that works is offered, by category first", () => {
+    const two: FlowMap = {
+      ...MAP,
+      splits: [
+        { kind: "mix", label: "Revenue by channel", parts: [{ name: "Online", lines: ["Online"] }, { name: "Stores", lines: ["Stores"] }] },
+        { kind: "category", label: "Revenue by category", parts: [{ name: "Widgets", lines: ["Widgets"] }], rest: "Others" },
+      ],
+    };
+    const lines = [...company(), pl("Online", { "FY27-Q1": 40, "FY27-Q2": 50 }), pl("Stores", { "FY27-Q1": 60 })];
+    const get = makeResolver(lines, null);
+    const q1 = buildFlow(two, get, "FY27-Q1");
+    expect(q1?.splits.map((x) => x.label)).toEqual(["Revenue by channel", "Revenue by category"]);
+    expect(q1?.split?.label).toBe("Revenue by channel"); // the flow's own stays the map's first
+    expect(splitChoices(q1!).map((x) => x.label)).toEqual(["Revenue by category", "Revenue by channel"]); // ! : Q1 draws
+    expect(splitChoices(q1!)[0]?.parts).toEqual([{ name: "Widgets", value: 70 }, { name: "Others", value: 30 }]); // ! : as above
+    // Q2 has no stores figure, so the channel way doesn't add up: only by category is offered
+    const q2 = buildFlow(two, get, "FY27-Q2");
+    expect(q2?.splits.map((x) => x.label)).toEqual(["Revenue by category"]);
+    // no category way: the map's first
+    expect(splitChoices({ splits: [q1!.splits[0]!] }).map((x) => x.label)).toEqual(["Revenue by channel"]); // ! : Q1 has both
+    expect(splitChoices({ splits: [] })).toEqual([]);
+    expect(splitChoiceName("Revenue by channel")).toBe("By channel");
+    expect(splitChoiceName("Channel mix")).toBe("Channel mix");
   });
 
   it("resolves P&L rows the team set before lines, sums included", () => {

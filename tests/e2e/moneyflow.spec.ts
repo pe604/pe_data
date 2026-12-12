@@ -61,3 +61,69 @@ test("money flow: its own section after key figures, a headline, and a data issu
   await page.getByRole("radio", { name: "Monthly" }).click();
   await expect(sec.locator(".mf-h")).toContainText("Q2 FY27");
 });
+
+// Revenue that opens two ways (2026-12-12), on a second made-up company: + Revenue offers by category (first) and by
+// channel; the chosen one opens and stays switchable until Revenue is closed.
+const CO2 = "e2e-flow-two";
+const MAP2 = {
+  model: "d2c_brand",
+  revenue: ["Revenue from operations"],
+  splits: [
+    { kind: "mix", label: "Revenue by channel", parts: [{ name: "Online", lines: ["Online"] }, { name: "Stores", lines: ["Stores"] }] },
+    { kind: "category", label: "Revenue by category", parts: [{ name: "Bags", lines: ["Bags"] }, { name: "Shoes", lines: ["Shoes"] }] },
+  ],
+  steps: [{ block: "Materials", after: "EBITDA", role: "variable", parts: [{ name: "Materials", lines: ["Raw materials"] }] }],
+  ebitda: "EBITDA",
+  ebitdaLabel: "EBITDA",
+  below: [],
+};
+
+test("money flow: revenue that opens two ways offers the choice, by category first", async ({ page }) => {
+  const cfg = dbConfig(E2E_DB_ENV);
+  const db = new Client({ connectionString: cfg.url, ssl: pgSsl(cfg) });
+  await db.connect();
+  try {
+    const user = (await db.query(`select id from "User" limit 1`)).rows[0].id as string;
+    await db.query(`delete from "Company" where id = $1`, [CO2]);
+    await db.query(`insert into "Company"(id, name, stage, status, "createdById", "updatedAt") values ($1, 'Twoway Goods', 'NOT_ASSIGNED', 'INVESTED', $2, now())`, [CO2, user]);
+    const lines: [string, string, string | null, number][] = [
+      ["e2e-two-rev", "Revenue from operations", "REV_OPS", 10],
+      ["e2e-two-online", "Online", null, 4],
+      ["e2e-two-stores", "Stores", null, 6],
+      ["e2e-two-bags", "Bags", null, 7],
+      ["e2e-two-shoes", "Shoes", null, 3],
+      ["e2e-two-raw", "Raw materials", null, 8],
+      ["e2e-two-ebitda", "EBITDA", "EBITDA", 2],
+    ];
+    for (const [i, [id, label, std, v]] of lines.entries()) {
+      await db.query(
+        `insert into "MisLine"(id, "companyId", label, key, section, unit, kind, "sortOrder", aliases, std, entity, "updatedAt") values ($1, $2, $3, lower($3), 'P&L', 'INR_CR', 'FLOW', $4, '{}', $5, '', now())`,
+        [id, CO2, label, i, std],
+      );
+      for (const m of ["2026-04", "2026-05", "2026-06"])
+        await db.query(`insert into "MisValue"(id, "lineId", period, value, source, "updatedById", "updatedAt") values ($1, $2, $3, $4, 'MIS', $5, now())`, [`${id}-${m}`, id, m, v, user]);
+    }
+    await db.query(`insert into "AppSetting"(key, value, "updatedAt") values ($1, $2, now()) on conflict (key) do update set value = $2`, [`moneyflow:${CO2}`, JSON.stringify(MAP2)]);
+  } finally {
+    await db.end();
+  }
+
+  await page.goto(`/?view=numbers&co=${CO2}`);
+  const sec = page.locator("#np-flow");
+  await expect(sec.locator(".mf-tie")).toContainText("✓");
+  const rev = sec.getByRole("button", { name: "Revenue" });
+  const ways = sec.getByRole("radiogroup", { name: "Break revenue down" });
+  await expect(ways).toHaveCount(0);
+  await rev.click();
+  await expect(ways.getByRole("radio")).toHaveText(["By category", "By channel"]);
+  await expect(ways.getByRole("radio", { checked: true })).toHaveCount(0);
+  await ways.getByRole("radio", { name: "By channel" }).click();
+  await expect(rev).toHaveAttribute("aria-pressed", "true");
+  await expect(ways.getByRole("radio", { name: "By channel" })).toHaveAttribute("aria-checked", "true");
+  await ways.getByRole("radio", { name: "By category" }).click();
+  await expect(ways.getByRole("radio", { name: "By category" })).toHaveAttribute("aria-checked", "true");
+  await expect(ways.getByRole("radio", { name: "By channel" })).toHaveAttribute("aria-checked", "false");
+  await rev.click();
+  await expect(rev).toHaveAttribute("aria-pressed", "false");
+  await expect(ways).toHaveCount(0);
+});
