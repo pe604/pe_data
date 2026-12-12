@@ -68,6 +68,15 @@ describe("one source per column", () => {
     expect(v("sc:tax")).toBe(5);
     expect(v("sc:sales:note")).toBe(120);
     expect(t.oneSource?.FY26).toBe(NAMES.prov);
+  });
+  it("says why a row the one file doesn't give is blank", () => {
+    const plan = planOneSource([...lines, line("oi", "OTHER_INC", 2, "STATEMENT", "ar")], NAMES, readings);
+    const all = [...lines, line("oi", "OTHER_INC", 2, "STATEMENT", "ar")];
+    const t = buildScreenerPnl({ lines: all, spec: null, headline: headlineLines(all, null), periods: ["FY26"], issues: new Set(), oneSource: plan });
+    const oi = t.rows.find((r) => r.id === "sc:oi")?.cells[0];
+    expect(oi?.value).toBeNull();
+    expect(oi?.how).toContain(`Not in ${NAMES.prov}`);
+    expect(t.rows.find((r) => r.id === "sc:oi:note")?.cells[0]?.value).toBe(2);
     // Without the plan, the year mixes (the check this rule replaces)
     const mixed = buildScreenerPnl({ lines, spec: null, headline: headlineLines(lines, null), periods: ["FY26"], issues: new Set() });
     expect(mixed.rows.find((r) => r.id === "sc:sales")?.cells[0]?.value).toBe(120);
