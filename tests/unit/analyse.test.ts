@@ -14,7 +14,7 @@ const flow = (period: string, revenue: number, cogs: number, people: number, sta
     { block: "Overheads", after: "EBITDA", role: "fixed", parts: [{ name: "People", value: people, worked: false }], total: people, sub: revenue - cogs - people },
   ],
   ebitda: revenue - cogs - people,
-  tie: { status, reported: revenue - cogs - people, miss: 0, tolerance: 0.06, worked: 0, workedName: null, rounded: false, byDesign: false, note: null },
+  tie: { status, reported: revenue - cogs - people, miss: 0, tolerance: 0.06, worked: 0, workedName: null, rounded: false, byDesign: false, note: null, against: "EBITDA" },
   issues: [],
   notes: [],
 });

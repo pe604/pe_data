@@ -566,3 +566,43 @@ describe("money flow", () => {
     expect(on.notes.join()).toContain("Q1 FY27 adds up the MIS months");
   });
 });
+
+describe("a year Numbers reads from one file", () => {
+  const qs = (v: number) => ({ "FY26-Q1": v, "FY26-Q2": v, "FY26-Q3": v, "FY26-Q4": v });
+  const lines = () => [
+    pl("Net sales", { ...qs(25), FY26: 108 }, { id: "rev", std: "REV_OPS" }),
+    pl("Materials used", { ...qs(15), FY26: 61 }, { id: "mat" }),
+    pl("Staff", { ...qs(5), FY26: 21 }, { id: "staff" }),
+    pl("Overheads total", { ...qs(5), FY26: 21 }, { id: "oh" }),
+    pl("EBITDA", { ...qs(5), FY26: 26 }, { id: "e", std: "EBITDA" }),
+  ];
+  const row = (v: number) => ({ v, s: "STATEMENT" });
+  const plan = { FY26: { fileId: "f1", file: "Audit report", rows: { rev: row(110), mat: row(66), staff: row(20), oh: row(24), e: null }, notes: [] } };
+  const flowsAt = (op: number | null) => {
+    const ls = lines();
+    return companyFlows(MAP, ls, null, { revenue: ls[0], ebitda: ls[4] }, "Y", "2026-12", { plan, op: { FY26: op } }).flows;
+  };
+
+  it("builds the year from that file's lines alone, not its quarters, and ties it to Numbers' Operating profit", () => {
+    const f = flowsAt(20).find((x) => x.period === "FY26");
+    expect(f?.basis).toBe("year");
+    expect(f?.revenue).toBe(110);
+    expect(f?.ebitda).toBeCloseTo(20);
+    expect(f?.tie.status).toBe("ok");
+    expect(f?.tie.against).toBe("Operating profit (Numbers)");
+    expect(tieText(f!.tie, f!.tie.against)).toContain("Ties to Operating profit (Numbers)"); // found above
+  });
+
+  it("is a data issue, named against Numbers, when the file's lines miss its Operating profit", () => {
+    const f = flowsAt(25).find((x) => x.period === "FY26");
+    expect(f?.tie.status).toBe("issue");
+    expect(f?.issues.join(" ")).toContain("misses Operating profit (Numbers)");
+  });
+
+  it("without a plan, the year is still its four quarters checked against the EBITDA line", () => {
+    const ls = lines();
+    const f = companyFlows(MAP, ls, null, { revenue: ls[0], ebitda: ls[4] }, "Y", "2026-12").flows.find((x) => x.period === "FY26");
+    expect(f?.basis).toBe("quarters");
+    expect(f?.tie.against).toBe("EBITDA (MIS)");
+  });
+});
