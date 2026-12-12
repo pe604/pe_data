@@ -17,7 +17,7 @@ import type { LinkItem } from "./lineLinks";
 import { applyOneSource, NOTE_ROW, type OneSourcePlan } from "./oneSource";
 
 /** The standard rows with an amount (OPM % and Tax % are worked out from them). */
-export const PL_KEYS = ["sales", "exp", "cogs", "emp", "oexp", "op", "opinc", "oi", "int", "dep", "pbt", "tax", "pat", "oci", "tci"] as const;
+export const PL_KEYS = ["sales", "exp", "cogs", "emp", "oexp", "op", "opinc", "oi", "int", "dep", "exc", "pbt", "tax", "pat", "oci", "tci"] as const;
 export type PlKey = (typeof PL_KEYS)[number];
 
 export const PL_LABELS: Record<PlKey | "opm" | "taxpct", string> = {
@@ -32,6 +32,7 @@ export const PL_LABELS: Record<PlKey | "opm" | "taxpct", string> = {
   oi: "Other income",
   int: "Interest",
   dep: "Depreciation",
+  exc: "Exceptional / extraordinary / prior-period items",
   pbt: "Profit before tax",
   taxpct: "Tax %",
   tax: "Tax",
@@ -127,6 +128,11 @@ const PURCHASES = "^(purchases? of (stock in trade|traded goods|trading goods)|p
 const INVENTORY = "^((increase|decrease) (or )?)?((increase|decrease) )?in inventor|^changes? in (the )?(inventor|finished goods|stock in trade|work in progress)";
 const DIRECT = "^direct project costs?";
 export const MATERIAL_EXTRAS: PlSource[] = [{ label: PURCHASES, opt: true }, { label: INVENTORY, opt: true }, { label: DIRECT, opt: true }];
+// Exceptional, extraordinary and prior-period items (2026-12-12): below the operating line, above PBT. A statement's
+// profit before them, and the items' own lines (labels tidied by lineKey).
+const BEFORE_EXC = /^profit( loss)? (before|bef) (tax (and )?)?(exceptional|extraordinary|prior period)/;
+const NOT_BEFORE_EXC = /other income|finance|depreciation|interest/;
+export const EXC_ITEM = /^(less |add )?(exceptional|extraordinary|prior period)( items?)?( net)?$|^adjust(ments?)? for prior period items?$/;
 const STD_CODE: Partial<Record<PlKey, string>> = { cogs: "COGS", emp: "EMPLOYEE", oexp: "OTHER_EXP", oi: "OTHER_INC", int: "FIN_COST", dep: "DEP", pbt: "PBT", tax: "TAX", pat: "PAT" };
 const DEFAULTS: Record<Exclude<PlKey, "sales" | "op" | "exp">, PlSource[]> = {
   opinc: [],
@@ -147,7 +153,9 @@ const DEFAULTS: Record<Exclude<PlKey, "sales" | "op" | "exp">, PlSource[]> = {
     // A results note whose one "other expenses" line holds the employee cost too (taken only where it ties)
     { all: [{ std: "OTHER_EXP" }, { std: "EMPLOYEE", sign: -1, ref: true }] },
   ],
-  oi: [{ all: [{ std: "OTHER_INC" }, { std: "EXCEPTIONAL", sign: -1, opt: true }] }, { std: "OTHER_INC" }],
+  oi: [{ std: "OTHER_INC" }],
+  // Worked out on its own (buildCore): PBT less the statement's profit before these items, else the items' lines.
+  exc: [],
   int: [{ std: "FIN_COST" }],
   dep: [{ all: [{ std: "DEP" }, { label: "^amorti[sz]ation( expenses?)?$", opt: true }] }, { std: "DEP" }],
   pbt: [{ std: "PBT" }],
@@ -414,10 +422,47 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
   const at = (k: PlKey, i: number) => F[k]?.cells[i]?.value ?? null;
   // Operating profit is the page's one EBITDA; where it has none, PBT + interest + depreciation − other income.
   const opH = headlineFill(headline.ebitda, ebitdaSpecId);
+  // Exceptional, extraordinary and prior-period items, + where they add to PBT: PBT less the same file's profit before
+  // them; else the items' own lines (a "Less:" line or a standard exceptional line is a charge, an adjustment adds),
+  // the other sign only where that one ties to the operating profit and this one doesn't.
+  {
+    const before = lines.filter((l) => money(l) && !l.std && BEFORE_EXC.test(lineKey(l.label)) && !NOT_BEFORE_EXC.test(lineKey(l.label)));
+    const items = lines.filter((l) => money(l) && (l.std === "EXCEPTIONAL" || (!l.std && EXC_ITEM.test(lineKey(l.label)))));
+    const costParts = (["cogs", "emp", "oexp"] as const).filter((k) => F[k]?.cells.some((c) => c));
+    F.exc = {
+      cells: periods.map((p, i) => {
+        const pbt = F.pbt?.cells[i];
+        const pbtFile = pbt?.inputs.length === 1 ? byLine.get(pbt.inputs[0] ?? "")?.files?.[p] : undefined;
+        for (const l of pbt ? before : []) {
+          const g = lineGot(l, p);
+          if (!g || !pbt || (pbtFile && l.files?.[p] && l.files[p] !== pbtFile)) continue;
+          return { value: pbt.value - g.value, inputs: [...pbt.inputs, l.id], derived: true, how: `Derived: Profit before tax − ${l.label}`, src: mix(pbt, g) };
+        }
+        const got = items.flatMap((l) => { const g = lineGot(l, p); return g ? [{ l, g, sign: /^(add|adjust)/.test(lineKey(l.label)) ? 1 : -1 }] : []; });
+        if (!got.length) return null;
+        const value = got.reduce((a, x) => a + x.sign * x.g.value, 0);
+        const op = opH.cells[i]?.value ?? (F.sales?.cells[i] && costParts.length && costParts.every((k) => F[k]?.cells[i]) ? (F.sales.cells[i]?.value ?? 0) - costParts.reduce((a, k) => a + (F[k]?.cells[i]?.value ?? 0), 0) : null);
+        const [oi, int, dep, pb] = (["oi", "int", "dep", "pbt"] as const).map((k) => at(k, i));
+        const off = (v: number) => (op === null || int === null || dep === null || pb === null ? null : Math.abs(op + (oi ?? 0) - int - dep + v - pb));
+        const names = got.map((x) => x.l.label).join(" + ");
+        // Already inside the operating profit (an MIS's EBITDA after them): it ties without them, so nothing more here.
+        if (value !== 0 && (off(value) ?? 0) > TIE && (off(-value) ?? 0) > TIE && (off(0) ?? Infinity) <= TIE)
+          return { value: 0, inputs: got.flatMap((x) => x.g.inputs), derived: true, how: `${names} (${value.toFixed(2)}) is already inside Operating profit: the figures tie without it, so it isn't counted again here`, src: mix(...got.map((x) => x.g)) };
+        const flip = value !== 0 && (off(value) ?? 0) > TIE && (off(-value) ?? Infinity) <= TIE;
+        const v = flip ? -value : value;
+        return { value: v, inputs: got.flatMap((x) => x.g.inputs), derived: got.length > 1 || v !== got[0]?.g.value, how: `${names}${v === got[0]?.g.value && got.length === 1 ? "" : ` (${v < 0 ? "a charge" : "added"} to profit before tax)`}`, src: mix(...got.map((x) => x.g)) };
+      }),
+      feeds: periods.map((p) => [...before, ...items].some((l) => figure(l, p) !== null)),
+      reasons: periods.map(() => "No exceptional, extraordinary or prior-period item in the files for this period"),
+      claim: null,
+    };
+    F.exc.reasons = F.exc.reasons.map((r, i) => (F.exc?.cells[i] ? null : r));
+  }
+  const exc = (i: number) => at("exc", i) ?? 0;
   periods.forEach((_, i) => {
     const op = opH.cells[i]?.value ?? null;
     const pbt = at("pbt", i);
-    if (op !== null && pbt !== null) choose(["oi", "int", "dep"], i, (v) => op + (v.oi ?? 0) - (v.int ?? 0) - (v.dep ?? 0) - pbt);
+    if (op !== null && pbt !== null) choose(["oi", "int", "dep"], i, (v) => op + (v.oi ?? 0) - (v.int ?? 0) - (v.dep ?? 0) + exc(i) - pbt);
   });
   // Expenses = the three cost rows; a part the files never give (any period) is nil, so a services company has no COGS.
   const nil = new Set<string>(recipe?.nil ?? []);
@@ -428,7 +473,8 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
     cells: opH.cells.map((c, i) => {
       if (c) return c;
       const [pbt, int, dep, oi] = (["pbt", "int", "dep", "oi"] as const).map((k) => F[k]?.cells[i] ?? null);
-      const route = pbt && int && dep && oi ? { value: pbt.value + int.value + dep.value - oi.value, inputs: [...pbt.inputs, ...int.inputs, ...dep.inputs, ...oi.inputs], derived: true, how: "Derived: Profit before tax + Interest + Depreciation − Other income", src: mix(pbt, int, dep, oi) } : null;
+      const x = F.exc?.cells[i] ?? null;
+      const route = pbt && int && dep && oi ? { value: pbt.value + int.value + dep.value - oi.value - (x?.value ?? 0), inputs: [...pbt.inputs, ...int.inputs, ...dep.inputs, ...oi.inputs, ...(x?.inputs ?? [])], derived: true, how: `Derived: Profit before tax + Interest + Depreciation − Other income${x && x.value !== 0 ? ` − ${PL_LABELS.exc}` : ""}`, src: x ? mix(pbt, int, dep, oi, x) : mix(pbt, int, dep, oi) } : null;
       // Sales − Expenses where Sales and every cost part are there (below); PBT's route only where they are not. A
       // column read from one file (G17) takes PBT's route where Sales − Expenses doesn't tie to it: the file's cost
       // lines then leave a cost out, and the gap shows in the Unreconciled row.
@@ -656,7 +702,7 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
   const more: TableRow[] = [];
   if (!spec) {
     const KEY_OF: Record<string, PlKey> = { REV_OPS: "sales", EBITDA: "op", ...STD_KEY };
-    const EXTRA: Record<string, PlKey> = { TOTAL_INC: "oi", EXCEPTIONAL: "oi", TOTAL_EXP: "exp", GROSS_PROFIT: "cogs", GROSS_PCT: "cogs", EBITDA_PCT: "op", PAT_PCT: "pat" };
+    const EXTRA: Record<string, PlKey> = { TOTAL_INC: "oi", EXCEPTIONAL: "exc", TOTAL_EXP: "exp", GROSS_PROFIT: "cogs", GROSS_PCT: "cogs", EBITDA_PCT: "op", PAT_PCT: "pat" };
     const self = new Map<string, PlKey>();
     const blockOf = new Map<string, TableRow[]>();
     const skip = new Set<string>();
@@ -689,6 +735,11 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
       }
       if (std && EXTRA[std]) {
         start(EXTRA[std] as PlKey, r);
+        continue;
+      }
+      // The items' own lines and a statement's profit before them open under their row.
+      if (!std && zone !== "after" && (EXC_ITEM.test(lineKey(r.label)) || (BEFORE_EXC.test(lineKey(r.label)) && !NOT_BEFORE_EXC.test(lineKey(r.label))))) {
+        start("exc", r);
         continue;
       }
       const inBlock = r.parent ? blockOf.get(r.parent) : undefined;
@@ -774,12 +825,19 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
   pctRow("sc:opm", PL_LABELS.opm, "op", "sales", null, (n, d) => marginPct(n, d));
   push("sc:oi", PL_LABELS.oi, F.oi ?? null, { depth: 0, parent: null });
   nest("oi", "sc:oi", 1);
+  // Exceptional items: a row of their own only where a period has some; else their lines (all nil) open under Other income.
+  const hasExc = !!F.exc?.cells.some((c) => c && Math.abs(c.value) > TIE);
+  if (!hasExc) nest("exc", "sc:oi", 1);
   push("sc:int", PL_LABELS.int, F.int ?? null, { depth: 0, parent: null });
   nest("int", "sc:int", 1);
   push("sc:dep", PL_LABELS.dep, F.dep ?? null, { depth: 0, parent: null });
   nest("dep", "sc:dep", 1);
+  if (hasExc) {
+    push("sc:exc", PL_LABELS.exc, F.exc ?? null, { depth: 0, parent: null, note: "Below the operating line: + adds to profit before tax, − is a charge" });
+    nest("exc", "sc:exc", 1);
+  }
   push("sc:pbt", PL_LABELS.pbt, F.pbt ?? null, { depth: 0, parent: null, key: true });
-  gapRow("sc:pbt", "Unreconciled (Operating profit to PBT)", (i) => { const x = v3(i, "op", "oi", "int", "dep", "pbt"); if (!x) return null; const [a = 0, b = 0, c = 0, d = 0, e = 0] = x; return a + b - c - d - e; }, "The company's figures don't tie: Operating profit + Other income − Interest − Depreciation − Profit before tax", ["op", "oi", "int", "dep", "pbt"]);
+  gapRow("sc:pbt", "Unreconciled (Operating profit to PBT)", (i) => { const x = v3(i, "op", "oi", "int", "dep", "pbt"); if (!x) return null; const [a = 0, b = 0, c = 0, d = 0, e = 0] = x; return a + b - c - d + exc(i) - e; }, `The company's figures don't tie: Operating profit + Other income − Interest − Depreciation${hasExc ? ` + ${PL_LABELS.exc}` : ""} − Profit before tax`, ["op", "oi", "int", "dep", "exc", "pbt"]);
   nest("pbt", "sc:pbt", 1);
   pctRow("sc:taxpct", PL_LABELS.taxpct, "tax", "pbt", null, (n, d) => (d <= 0 ? "nm" : (n / d) * 100));
   push("sc:tax", PL_LABELS.tax, F.tax ?? null, { depth: 1, parent: "sc:taxpct" });

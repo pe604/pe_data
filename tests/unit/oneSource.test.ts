@@ -143,3 +143,28 @@ describe("notes are files' own figures", () => {
     expect(plan.FY26?.notes.map((n) => n.row)).toEqual(["sales"]);
   });
 });
+
+describe("exceptional, extraordinary and prior-period items", () => {
+  const L = (id: string, std: string | null, label: string, v: number): StatementLine => ({ id, section: "P&L", label, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values: { FY26: v }, sources: { FY26: "STATEMENT" }, files: { FY26: "f" } });
+  const base = [L("rev", "REV_OPS", "Revenue from operations", 100), L("cogs", "COGS", "Cost of materials consumed", 70), L("emp", "EMPLOYEE", "Employee benefits expense", 10), L("oth", "OTHER_EXP", "Other expenses", 5), L("oi", "OTHER_INC", "Other income", 2), L("int", "FIN_COST", "Finance costs", 3), L("dep", "DEP", "Depreciation", 1)];
+  const c = (ls: StatementLine[], id: string) => buildScreenerPnl({ lines: ls, spec: null, headline: headlineLines(ls, null), periods: ["FY26"], issues: new Set(), opFromPbt: ["FY26"] }).rows.find((x) => x.id === id)?.cells[0];
+  it("is PBT less the statement's profit before them, in a row of its own; OP's PBT side starts above them", () => {
+    // OP 15; 15 + 2 − 3 − 1 = 13 before the item; an extraordinary charge of 1 → PBT 12.
+    const ls = [...base, L("pbe", null, "Profit before Extraordinary Item & Tax", 13), L("ext", null, "Extraordinary items", 1), L("pbt", "PBT", "Profit before tax", 12)];
+    expect(c(ls, "sc:exc")?.value).toBe(-1);
+    expect(c(ls, "sc:op")?.value).toBe(15);
+    expect(c(ls, "sc:op:unrec")).toBeUndefined();
+    expect(c(ls, "sc:pbt:unrec")).toBeUndefined();
+  });
+  it("from the items' lines where no profit before them is given: an adjustment adds to PBT", () => {
+    const ls = [...base, L("adj", null, "Adjust for prior period items", 1.5), L("pbt", "PBT", "Profit before tax", 14.5)];
+    expect(c(ls, "sc:exc")?.value).toBe(1.5);
+    expect(c(ls, "sc:op")?.value).toBe(15);
+    expect(c(ls, "sc:pbt:unrec")).toBeUndefined();
+  });
+  it("never nets them into other income", () => {
+    const ls = [...base, L("exc", "EXCEPTIONAL", "Exceptional items", 4), L("pbt", "PBT", "Profit before tax", 9)];
+    expect(c(ls, "sc:oi")?.value).toBe(2);
+    expect(c(ls, "sc:exc")?.value).toBe(-4);
+  });
+});

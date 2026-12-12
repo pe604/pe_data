@@ -171,7 +171,8 @@ for (const c of companies) {
       // Income the company's EBITDA counts and its revenue line doesn't shows under Operating profit, and counts here.
       proof("Sales − Expenses (+ other operating income) = Operating profit", a ? a[0] - a[1] + (v("opinc") ?? 0) : null, v("op"), "op");
       const b = all(v("op"), v("oi") ?? v("oi:other"), v("int"), v("dep"));
-      proof("OP + Other income − Interest − Depreciation = PBT", b ? b[0] + b[1] - b[2] - b[3] : null, v("pbt"), "pbt");
+      // Exceptional, extraordinary and prior-period items (their own row, + adds to PBT) count where shown.
+      proof("OP + Other income − Interest − Depreciation (+ exceptional items) = PBT", b ? b[0] + b[1] - b[2] - b[3] + (v("exc") ?? 0) : null, v("pbt"), "pbt");
       const e = all(v("pbt"), v("tax"));
       proof("PBT − Tax = Net profit", e ? e[0] - e[1] : null, v("pat"), "pat");
       const f = all(v("pat"), v("oci"));
