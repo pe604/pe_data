@@ -31,7 +31,12 @@ export const summarySchema = z.object({
         .max(40)
         .nullable()
         .optional(),
-      growth: str,
+      /** Revenue CAGRs the deck itself prints; the growth line is worked out in code (SPEC §9.2, src/lib/summary/growth.ts). */
+      statedCagrs: z
+        .array(z.object({ percent: z.string().nullable(), from: z.string().nullable(), to: z.string().nullable() }))
+        .max(6)
+        .nullable()
+        .optional(),
       /** The deck's own stated reasons for a change in the figures, attributed to the deck (SPEC §9.3). */
       note: str,
     })
@@ -86,14 +91,28 @@ export function responseJsonSchema(sectors: string[]) {
               additionalProperties: false,
             },
           },
-          growth: { ...s, description: '"X% CAGR actual (FYa–FYb) vs Y% projected (FYc–FYd)", never using a part-year column' },
+          statedCagrs: {
+            type: "array",
+            description:
+              "Only a CAGR of the company's own revenue that the deck itself prints, copied as printed, with the years it gives for it. Never a market, TAM, sector or peer CAGR, and never one you work out. Empty if the deck prints none",
+            items: {
+              type: "object",
+              properties: {
+                percent: { ...s, description: 'As printed, e.g. "45%"' },
+                from: { ...s, description: 'Start year as FY + two digits, e.g. "FY22"' },
+                to: { ...s, description: 'End year as FY + two digits, with E or P if projected, e.g. "FY25" or "FY30E"' },
+              },
+              required: ["percent", "from", "to"],
+              additionalProperties: false,
+            },
+          },
           note: {
             ...s,
             description:
               "Only the deck's own stated reasons for a change in these figures, attributed: \"The deck attributes the FY24 dip to ...\". Null if the deck gives none; never a reason of your own",
           },
         },
-        required: ["unit", "columns", "rows", "growth", "note"],
+        required: ["unit", "columns", "rows", "statedCagrs", "note"],
         additionalProperties: false,
       },
       dealAsk: { ...s, description: "Raise size, round, use of funds, and the target close date and runway when the deck gives them; one or two sentences" },

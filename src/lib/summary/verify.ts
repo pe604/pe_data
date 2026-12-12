@@ -1,6 +1,9 @@
 // Checks the financials table of an AI summary against the deck's own text, so misread or rescaled figures
 // (e.g. ₹ 2,080 Cr written as 208.0) are caught instead of shown as fact. Pure: unit-tested in tests/unit/verify.test.ts.
+import { isPartYear, PROJECTED } from "./growth";
 import { MAX_COLUMNS, MAX_ROWS, type SummaryJson } from "./markdown";
+
+export { isPartYear };
 
 /** Too little text (e.g. a scanned PDF) to check anything against. */
 const MIN_TEXT = 300;
@@ -66,13 +69,6 @@ export function cleanFinancials<T extends SummaryJson>(j: T): T {
     },
   };
 }
-
-/** Projected year: "FY27E", "FY28P", "2027E", "FY29 (P)", "FY30 Proj". */
-const PROJECTED = /(\d)\s*\(?\s*(e|p|f|est|proj|plan|bp)\b\.?\)?\s*$/i;
-
-/** Part-year actual: "H1 FY27", "9M FY26", "Q1 FY27" (an actual, not a projection). */
-const PART_YEAR = /^(?:H[12]|[1-9]M|Q[1-4])\s*FY\s*'?\d{2}\b/i;
-export const isPartYear = (label: string) => PART_YEAR.test(label.trim()) && !PROJECTED.test(label.trim());
 
 /**
  * Indices of the columns to keep, in order (SPEC §9.2). At most one part-year actual (the latest). Within `max`:
@@ -200,4 +196,20 @@ export function unverifiedFigures(j: SummaryJson, deckText: string): string[] | 
     });
   });
   return out;
+}
+
+/**
+ * Keeps only the CAGRs the deck states (financials.statedCagrs) whose percentage is printed in the deck's text, so a
+ * misread one never replaces the computed growth (SPEC §9.2). A deck with too little text keeps none: the growth line
+ * is then worked out from the table.
+ */
+export function statedInDeck<T extends SummaryJson>(j: T, deckText: string): T {
+  const f = j.financials;
+  if (!f?.statedCagrs?.length) return j;
+  const nums = hasTextLayer(deckText) ? deckNumbers(deckText) : [];
+  const kept = f.statedCagrs.filter((c) => {
+    const v = parseFigure(c?.percent);
+    return v !== null && nums.some((n) => close(n, v));
+  });
+  return { ...j, financials: { ...f, statedCagrs: kept } };
 }
