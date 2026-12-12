@@ -94,22 +94,28 @@ function useThemeTick(): number {
   return tick;
 }
 
+/** What a click or hover on a chart item tells: the item, and where the pointer is inside the chart. */
+export type EChartEvent = { dataType?: string; name?: string; event?: { offsetX?: number; offsetY?: number } };
+
 /**
- * Draws `build(tokens, width)` into the element; `onClick` gets ECharts' click params. The option is rebuilt when
- * `deps` change, the theme changes or the width changes.
+ * Draws `build(tokens, width)` into the element; `onClick` gets ECharts' click params, `onHover` the item the pointer
+ * goes onto (null when it leaves one). The option is rebuilt when `deps` change, the theme changes or the width changes.
  */
 export function useEChart(
   ref: RefObject<HTMLDivElement | null>,
   build: (t: Tokens, width: number) => Record<string, unknown> | null,
   deps: readonly unknown[],
-  onClick?: (p: { dataType?: string; name?: string }) => void,
+  onClick?: (p: EChartEvent) => void,
+  onHover?: (p: EChartEvent | null) => void,
 ): void {
   const chart = useRef<EChartsType | null>(null);
   const [width, setWidth] = useState(0);
   const theme = useThemeTick();
   const click = useRef(onClick);
+  const hover = useRef(onHover);
   useEffect(() => {
     click.current = onClick;
+    hover.current = onHover;
   });
   useEffect(() => {
     const el = ref.current;
@@ -130,7 +136,9 @@ export function useEChart(
       if (!c || c.isDisposed()) {
         c = ec.init(el, null, { renderer: "svg" });
         chart.current = c;
-        c.on("click", (p) => click.current?.(p as { dataType?: string; name?: string }));
+        c.on("click", (p) => click.current?.(p as EChartEvent));
+        c.on("mouseover", (p) => hover.current?.(p as EChartEvent));
+        c.on("mouseout", () => hover.current?.(null));
       }
       c.setOption(opt, { notMerge: true });
       c.resize();
