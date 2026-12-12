@@ -26,6 +26,9 @@
 // G15 no negative Sales.
 // G16 no holes: Sales, Operating profit and Net profit are not blank between filled periods unless BLOCKED says why
 //    they can't be worked out; Q4 = the year − Q1–Q3 wherever all are on one basis.
+// G17 one source per column: a year or quarter never mixes audited with provisional, or consolidated with standalone,
+//    across Sales and the costs; such a column is read from the one file that gives the most of its P&L lines, another
+//    file's figure showing as a note under its row (src/lib/domain/oneSource.ts).
 // Results go to thesis/pl-gates.json and thesis/pl-gates.md (git-ignored: they carry company figures). Cells the team
 // has accepted as blank (the files have a part of a row but not all of it) are listed in thesis/pl-blocked.json as
 // [{ "company": "<id>", "row": "<key>", "period": "<key>", "why": "…" }] and reported as BLOCKED, not hidden.
@@ -44,6 +47,7 @@ import { recipeFor } from "../src/lib/domain/plRecipes";
 import { buildScreenerPnl, FLOW_KEYS, PL_LABELS } from "../src/lib/domain/screenerPnl";
 import { defaultGrain, endMonth, figure, periodBefore, periodsFor } from "../src/lib/domain/statements";
 import { loadStatements } from "../src/lib/numbers/statementsData";
+import { applyOneSource, mixedColumns } from "../src/lib/domain/oneSource";
 
 const arg = (name) => {
   const i = process.argv.indexOf(name);
@@ -109,6 +113,7 @@ for (const c of companies) {
       links: d.links,
       allLines: d.lines,
       basis: d.basis,
+      oneSource: d.oneSource,
     });
   const val = (t, key, i) => t.rows.find((r) => r.id === `sc:${key}`)?.cells[i]?.value ?? null;
   const inRange = (p) => (endMonth(p) ?? "") >= FROM;
@@ -174,7 +179,7 @@ for (const c of companies) {
     });
     // G3
     const sales = t.rows.find((r) => r.id === "sc:sales");
-    const kids = t.rows.filter((r) => r.parent === "sc:sales" && r.id !== "sc:sales:unrec" && r.id !== "sc:sales:qsum" && r.unit === "INR_CR" && r.kind !== "MARGIN" && r.kind !== "RATIO");
+    const kids = t.rows.filter((r) => r.parent === "sc:sales" && r.id !== "sc:sales:unrec" && r.id !== "sc:sales:qsum" && r.id !== "sc:sales:note" && r.unit === "INR_CR" && r.kind !== "MARGIN" && r.kind !== "RATIO");
     if (sales && kids.length) {
       const unrec = kids.some((r) => /^unreconciled/i.test(r.label));
       periods.forEach((p, i) => {
@@ -286,9 +291,38 @@ for (const c of companies) {
           const same = t.rows.filter((r) => r.id === id || r.id === t.claims?.[id] || r.id.endsWith(`:${id}`) || (line && (r.line === line || r.id.endsWith(`:${line}`))));
           if (same.some((r) => r.cells[i]?.value !== null && r.cells[i]?.value !== undefined)) return;
           if (t.rows.some((r) => r.cells[i]?.value !== null && r.cells[i]?.value !== undefined && Math.abs(r.cells[i].value - was) <= 0.011)) return;
+          // A line the column's one file doesn't give (G17): gone from that column on purpose.
+          if (d.oneSource?.[p] && ((line && d.oneSource[p].rows?.[line] === null) || /%\s*$/.test(label))) return void out.flagged.push({ gate: "G12", period: p, detail: `${label}: was ${was}, not in ${d.oneSource[p].file} (one source per column, G17)` });
           fail("G12", p, `${label}: was ${was}, now blank`);
         });
       }
+    }
+  }
+  // G17: one source per column. The stored lines' mixed columns, read through the plan, mix no more; each planned
+  // column in range is built from its file, with a note under every row another file gave a different figure for.
+  {
+    const ids = [...new Set(d.lines.flatMap((l) => Object.values(l.files ?? {})))];
+    const names = Object.fromEntries((await db.file.findMany({ where: { id: { in: ids } }, select: { id: true, originalName: true } })).map((f) => [f.id, f.originalName]));
+    const before = mixedColumns(d.lines, names).filter(inRange);
+    const after = new Set(mixedColumns(applyOneSource(d.lines, d.oneSource ?? {}), names));
+    out.oneSource = {};
+    for (const p of before) {
+      const plan = d.oneSource?.[p];
+      if (!plan) { fail("G17", p, "Sales and costs mix audited with provisional (or consolidated with standalone), and no one file gives Sales"); continue; }
+      if (after.has(p)) { fail("G17", p, `still mixed after reading it from ${plan.file}`); continue; }
+      const grain = /-Q/.test(p) ? "Q" : "Y";
+      const tt = T[grain];
+      const i = tt ? tt.periods.indexOf(p) : -1;
+      if (i < 0) continue;
+      out.oneSource[p] = plan.file;
+      if (tt.t.oneSource?.[p] !== plan.file) fail("G17", p, `the table does not read the column from ${plan.file}`);
+      for (const n of plan.notes) {
+        const cell = val(tt.t, n.row, i);
+        if (cell !== null && Math.abs(cell - n.value) <= 0.005) continue;
+        const note = tt.t.rows.find((r) => r.id === `sc:${n.row}:note`)?.cells[i]?.value ?? null;
+        if (note === null || Math.abs(note - n.value) > 0.005) fail("G17", p, `${PL_LABELS[n.row] ?? n.row}: ${n.file}'s ${r2(n.value)} not shown as a note under the row`);
+      }
+      out.flagged.push({ gate: "G17", period: p, detail: `read from ${plan.file} alone; ${plan.notes.length} other figures as notes` });
     }
   }
   // G13: a negative worked-out other income.
@@ -445,7 +479,7 @@ if (!skipTests) {
   if (!testsOk) for (const r of results.filter((x) => !x.skipped)) r.fails.push({ gate: "G8", period: null, detail: "unit tests fail" });
 }
 
-const GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16"];
+const GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17"];
 for (const r of results) for (const g of GATES) r.gates[g] = r.skipped ? "skip" : r.fails.some((f) => f.gate === g) ? "FAIL" : r.flagged.some((f) => f.gate === g) ? "flag" : "pass";
 writeFileSync("thesis/pl-gates.json", JSON.stringify({ at: new Date().toISOString(), testsOk, results }, null, 1));
 const md = [
