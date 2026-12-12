@@ -1922,14 +1922,8 @@ table.grid{min-width:1240px}
 .an-next{height:auto;min-height:34px;max-width:100%;padding:6px 13px;white-space:normal;text-align:left}
 .np-head .seg-switch{margin:0}
 .np .seg-switch button[aria-checked="true"]{background:var(--green);color:var(--on-green);box-shadow:none}
-/* Money flow (2026-12-12): + Revenue shows the ways to open revenue (by category, by channel) as a floating list on hover, focus or tap, from the chip or the chart */
-.mf-rev{position:relative;display:inline-flex}
-.mf-stage{position:relative}
-.mf-menu{position:absolute;z-index:30;min-width:170px;display:flex;flex-direction:column;gap:2px;padding:4px;background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);box-shadow:0 8px 22px rgba(22,36,26,.16)}
-.mf-rev .mf-menu{top:calc(100% + 4px);left:0}
-.mf-rev .mf-menu::before{content:"";position:absolute;left:0;right:0;top:-6px;height:6px}
-.mf-stage .mf-menu{position:static}
-.mf-chips .mf-menu button,.mf-stage .mf-menu button{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;min-height:34px;padding:0 10px;border:0;border-radius:6px;background:none;color:var(--ink);font-weight:500;font-size:13px;text-align:left;cursor:pointer}
-.mf-chips .mf-menu button:hover,.mf-stage .mf-menu button:hover,.mf-menu button:focus-visible{background:var(--green-soft)}
-.mf-menu button[aria-checked="true"]{color:var(--green);font-weight:600}
-.mf-menu button:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
+/* Revenue that opens more than one way: + Revenue, then the ways as a segmented switch beside it (2026-12-12) */
+.mf-chips .mf-ways{display:inline-flex;margin:0;gap:2px;padding:2px}
+.mf-chips .mf-ways button{border:0;background:none;min-height:28px;padding:0 10px;font-weight:500;font-size:12.5px;color:var(--ink-2);white-space:nowrap}
+.mf-chips .mf-ways button:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
+@media (max-width:760px){.mf-chips .mf-ways button{min-height:36px}}

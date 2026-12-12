@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { periodLabel } from "@/lib/domain/misHistory";
 import type { Headline } from "@/lib/domain/headline";
 import type { PnlSpec } from "@/lib/domain/pnlSpec";
@@ -29,7 +29,6 @@ import {
   mixOver,
   reducedMotion,
   useEChart,
-  type EChartEvent,
 } from "../charts/echarts";
 
 // Numbers → Money flow (2026-12-11): one period's revenue through each cost block to EBITDA, rebuilt from the lines
@@ -110,13 +109,6 @@ export function MoneyFlow({
   // where the period has it.
   const choices = useMemo(() => (own ? splitChoices(own) : []), [own]);
   const [by, setBy] = useState<string | null>(null);
-  // The floating list of ways, shown while the pointer is on + Revenue (the chip or the chart's Revenue) or it has focus
-  const [menu, setMenu] = useState<
-    null | { at: "chip" } | { at: "chart"; x: number; y: number }
-  >(null);
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const revWrap = useRef<HTMLSpanElement | null>(null);
-  const stage = useRef<HTMLDivElement | null>(null);
   const flow = useMemo(
     () =>
       own
@@ -136,41 +128,11 @@ export function MoneyFlow({
       return n;
     });
 
-  const showMenu = (m: NonNullable<typeof menu>) => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    if (choices.length > 1) setMenu(m);
-  };
-  const hideSoon = () => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => setMenu(null), 220);
-  };
-  useEffect(
-    () => () => {
-      if (hideTimer.current) clearTimeout(hideTimer.current);
-    },
-    [],
-  );
-  // A tap or click elsewhere closes it (phones have no pointer to move away)
-  useEffect(() => {
-    if (!menu) return;
-    const away = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!revWrap.current?.contains(t) && !stage.current?.contains(t))
-        setMenu(null);
-    };
-    document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
-  }, [menu]);
-  // + Revenue opens the first way (by category where there is one); − Revenue closes it
-  const clickRevenue = () => {
-    if (open.has("rev")) {
-      toggle("rev");
-      setMenu(null);
-    } else toggle("rev");
-  };
+  // + Revenue opens the first way (by category where there is one); − Revenue closes it. The switch beside it picks a
+  // way and opens revenue that way.
+  const clickRevenue = () => toggle("rev");
   const choose = (label: string) => {
     setBy(label);
-    setMenu(null);
     setOpen((s) => new Set(s).add("rev"));
   };
 
@@ -279,8 +241,6 @@ export function MoneyFlow({
               name: n.name,
               depth: n.depth,
               itemStyle: { color: colour(n), borderWidth: 0 },
-              // Revenue that opens more than one way shows the floating list of ways instead of a tooltip
-              ...(n.kind === "revenue" && choices.length > 1 ? { tooltip: { show: false } } : {}),
             })),
             links: graph.links,
             lineStyle: { color: "gradient", opacity: 0.28, curveness: 0.5 },
@@ -337,55 +297,13 @@ export function MoneyFlow({
         ],
       };
     },
-    [flow, graph, open, choices],
+    [flow, graph, open],
     (p) => {
       if (p.dataType !== "node" || !p.name) return;
       const e = expandable(graph?.nodes.find((n) => n.name === p.name));
       if (e === "rev") clickRevenue();
       else if (e) toggle(e);
     },
-    (p: EChartEvent | null) => {
-      const n =
-        p?.dataType === "node" && p.name
-          ? graph?.nodes.find((x) => x.name === p.name)
-          : undefined;
-      if (n?.kind === "revenue" && choices.length > 1) {
-        const w = stage.current?.clientWidth ?? 0;
-        showMenu({
-          at: "chart",
-          x: Math.min(
-            Math.max(0, (p?.event?.offsetX ?? 0) + 14),
-            Math.max(0, w - 190),
-          ),
-          y: Math.max(0, (p?.event?.offsetY ?? 0) - 12),
-        });
-      } else if (menu?.at === "chart") hideSoon();
-    },
-  );
-  const ways = (
-    <div
-      className="mf-menu"
-      role="menu"
-      aria-label="Break revenue down"
-      onMouseEnter={() => hideTimer.current && clearTimeout(hideTimer.current)}
-      onMouseLeave={hideSoon}
-    >
-      {choices.map((x) => {
-        const on = open.has("rev") && x.label === flow?.split?.label;
-        return (
-          <button
-            key={x.label}
-            type="button"
-            role="menuitemradio"
-            aria-checked={on}
-            onClick={() => choose(x.label)}
-          >
-            {splitChoiceName(x.label)}
-            {on && <span aria-hidden="true">✓</span>}
-          </button>
-        );
-      })}
-    </div>
   );
 
   if (!flow) {
@@ -450,32 +368,35 @@ export function MoneyFlow({
             </button>
           )}
           {choices.length > 1 && (
-            <span
-              ref={revWrap}
-              className="mf-rev"
-              onMouseEnter={() => showMenu({ at: "chip" })}
-              onMouseLeave={hideSoon}
-              onFocus={() => showMenu({ at: "chip" })}
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null))
-                  setMenu(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") setMenu(null);
-              }}
-            >
+            <>
               <button
                 type="button"
                 aria-pressed={open.has("rev")}
-                aria-haspopup="menu"
-                aria-expanded={menu?.at === "chip"}
                 onClick={clickRevenue}
               >
                 <i aria-hidden="true">{open.has("rev") ? "−" : "+"}</i>
-                {open.has("rev") && flow.split ? flow.split.label : "Revenue"}
+                Revenue
               </button>
-              {menu?.at === "chip" && ways}
-            </span>
+              <span
+                className="seg-switch sm mf-ways"
+                role="radiogroup"
+                aria-label="Break revenue down"
+              >
+                {choices.map((x) => (
+                  <button
+                    key={x.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={
+                      open.has("rev") && x.label === flow.split?.label
+                    }
+                    onClick={() => choose(x.label)}
+                  >
+                    {splitChoiceName(x.label)}
+                  </button>
+                ))}
+              </span>
+            </>
           )}
           {flow.steps.map((s, k) =>
             s.parts.length > 1 ? (
@@ -492,19 +413,12 @@ export function MoneyFlow({
           )}
         </div>
       )}
-      <div ref={stage} className="mf-stage">
-        <div
-          ref={el}
-          className="mf-chart"
-          role="img"
-          aria-label={`Money flow for ${label}: revenue ${fCr(flow.revenue)} through ${flow.steps.map((s) => `${s.block} ${fCr(s.total)}`).join(", ")} to ${flow.ebitda < 0 ? `a loss of ${fCr(-flow.ebitda)}` : `EBITDA of ${fCr(flow.ebitda)}`}`}
-        />
-        {menu?.at === "chart" && (
-          <div style={{ position: "absolute", left: menu.x, top: menu.y }}>
-            {ways}
-          </div>
-        )}
-      </div>
+      <div
+        ref={el}
+        className="mf-chart"
+        role="img"
+        aria-label={`Money flow for ${label}: revenue ${fCr(flow.revenue)} through ${flow.steps.map((s) => `${s.block} ${fCr(s.total)}`).join(", ")} to ${flow.ebitda < 0 ? `a loss of ${fCr(-flow.ebitda)}` : `EBITDA of ${fCr(flow.ebitda)}`}`}
+      />
       {negatives.length > 0 && (
         <p className="mf-note">
           {negatives.map((p) => `${p.name} (${fCr(p.value, 2)})`).join(", ")} is
