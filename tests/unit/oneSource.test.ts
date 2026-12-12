@@ -82,3 +82,33 @@ describe("one source per column", () => {
     expect(mixed.rows.find((r) => r.id === "sc:sales")?.cells[0]?.value).toBe(120);
   });
 });
+
+describe("an audited year wins", () => {
+  // The audited statement gives revenue and its costs (whole: total expenses ties); the MIS gives more lines.
+  const N = { ar: "Audited statements FY26.pdf", mis: "Monthly MIS FY26.xlsx" };
+  const L = (id: string, std: string | null, v: number, src: string, file: string): StatementLine => ({
+    id, section: "P&L", label: id, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0, values: { FY26: v }, sources: { FY26: src }, files: { FY26: file },
+  });
+  const ls = [
+    L("rev", "REV_OPS", 10, "STATEMENT", "ar"), L("emp", "EMPLOYEE", 2, "MIS", "mis"), L("oth", "OTHER_EXP", 1, "MIS", "mis"), L("cogs", "COGS", 5, "MIS", "mis"),
+    L("tot", "TOTAL_EXP", 9, "STATEMENT", "ar"), L("oi", "OTHER_INC", 1, "STATEMENT", "ar"), L("tax", "TAX", 0.5, "MIS", "mis"), L("pbt", "PBT", 2, "STATEMENT", "ar"), L("pat", "PAT", 1.5, "STATEMENT", "ar"), L("ebitda", "EBITDA", 3, "MIS", "mis"),
+  ];
+  const r = (v: number, s = "STATEMENT"): Reading => ({ v, s });
+  const rd: Record<string, Record<string, Record<string, Reading>>> = {
+    rev: { FY26: { ar: r(10), mis: r(10, "MIS") } }, emp: { FY26: { ar: r(3), mis: r(2, "MIS") } }, oth: { FY26: { ar: r(6), mis: r(1, "MIS") } }, cogs: { FY26: { mis: r(5, "MIS") } },
+    tot: { FY26: { ar: r(9) } }, oi: { FY26: { ar: r(1), mis: r(1, "MIS") } }, tax: { FY26: { mis: r(0.5, "MIS") } }, pbt: { FY26: { ar: r(2), mis: r(3, "MIS") } }, pat: { FY26: { ar: r(1.5), mis: r(2.5, "MIS") } }, ebitda: { FY26: { mis: r(3, "MIS") } },
+  };
+  it("reads the year from the audited statement; the MIS fills only what lies below its costs, labelled", () => {
+    const plan = planOneSource(ls, N, rd);
+    expect(plan.FY26?.file).toBe(N.ar);
+    expect(plan.FY26?.other?.file).toBe(N.mis);
+    const t = buildScreenerPnl({ lines: ls, spec: null, headline: headlineLines(ls, null), periods: ["FY26"], issues: new Set(), oneSource: plan });
+    const c = (id: string) => t.rows.find((x) => x.id === id)?.cells[0];
+    expect(c("sc:exp")?.value).toBe(9); // audited employee 3 + other 6; never the MIS's cost of materials on top
+    expect(c("sc:op")?.value).toBe(1);
+    expect(c("sc:pbt")?.value).toBe(2);
+    expect(c("sc:tax")?.value).toBe(0.5);
+    expect(c("sc:tax")?.how).toContain(`From ${N.mis} (MIS)`);
+    expect(c("sc:pbt:note")?.value).toBe(3);
+  });
+});
