@@ -104,7 +104,8 @@ export function planOneSource(lines: readonly StatementLine[], names: Readonly<R
       const mine = readings[l.id]?.[p]?.[fid] ?? null;
       const fromMis = !mine && mis && fills(l) ? (readings[l.id]?.[p]?.[mis] ?? null) : null;
       col.rows[l.id] = mine ?? (fromMis ? { ...fromMis, f: mis } : null);
-      const row = l.std ? NOTE_ROW[l.std] : undefined;
+      // A note is a file's own figure: never one worked out (a derived EBITDA, a sum of periods).
+      const row = l.std && l.sources?.[p] !== "DERIVED" ? NOTE_ROW[l.std] : undefined;
       if (!row || !mine) {
         // A row the file doesn't give: the previous figure shows as a note only where nothing else fills it.
         const was = stored(l, p) ? (l.values[p] as number) : null;

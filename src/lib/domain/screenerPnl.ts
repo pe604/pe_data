@@ -815,7 +815,7 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
       oneSource: null,
       lines,
       // A layout's revenue or EBITDA row is a sum of lines: worked out again from the swapped lines.
-      headline: [inp.headline.revenue, inp.headline.ebitda].some((l) => l?.id.startsWith("spec:")) ? headlineLines(lines, inp.spec, "") : { revenue: swap(inp.headline.revenue), ebitda: swap(inp.headline.ebitda) },
+      headline: oneSourceHeadline(inp, lines, plan, swap),
       allLines: inp.allLines?.map((l) => byId.get(l.id) ?? l),
       derivedTips: inp.derivedTips ? Object.fromEntries(Object.entries(inp.derivedTips).filter(([k]) => !touched.has(k))) : undefined,
     });
@@ -880,6 +880,22 @@ export function buildScreenerPnl(inp: ScreenerInput): ScreenerPnl {
   quarterCheck(inp, out);
   otherItems(out);
   return out;
+}
+
+/**
+ * The page's revenue and EBITDA for a build with one-source columns (G17): a layout row (a sum of lines) is worked out
+ * again from the swapped lines, and has no figure of its own for such a column (never its halves' or quarters' sum).
+ */
+function oneSourceHeadline(inp: ScreenerInput, lines: StatementLine[], plan: OneSourcePlan, swap: (l: StatementLine | undefined) => StatementLine | undefined) {
+  if (![inp.headline.revenue, inp.headline.ebitda].some((l) => l?.id.startsWith("spec:"))) return { revenue: swap(inp.headline.revenue), ebitda: swap(inp.headline.ebitda) };
+  const h = headlineLines(lines, inp.spec, "");
+  const block = (l: StatementLine | undefined) => {
+    if (!l?.id.startsWith("spec:")) return l;
+    const none: Record<string, true> = { ...(l.none ?? {}) };
+    for (const p of Object.keys(plan)) if (l.values[p] === undefined) none[p] = true;
+    return { ...l, none };
+  };
+  return { revenue: block(h.revenue), ebitda: block(h.ebitda) };
 }
 
 /** Columns read from one file (G17): another file's figure for a row shows in a note row under it, not in it. */
