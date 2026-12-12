@@ -1443,7 +1443,9 @@ table.grid{min-width:1240px}
 /* Compare and the metric list (SPEC §15.18, 2026-12-04) */
 .cmp{display:flex;flex-direction:column;gap:12px}
 .cmp-pick{display:flex;flex-direction:column;gap:8px}
-.cmp-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
+.cmp-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;min-width:0;min-inline-size:0}
+/* A long line name never widens the page on a phone (2026-12-12): the picker shrinks to the screen */
+.cmp-row .sel{max-width:100%;min-width:0}
 .cmp-field{display:flex;flex-direction:column;gap:3px;min-width:200px;flex:1 1 220px;max-width:360px}
 .cmp-lbl{font-size:12px;color:var(--muted)}
 .cmp-ratio{border:0;margin:0;padding:0;align-items:center}
@@ -1472,7 +1474,7 @@ table.grid{min-width:1240px}
 .np-nav a:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
 .np-sec{scroll-margin-top:118px;display:flex;flex-direction:column;gap:8px;min-width:0;padding-top:8px}
 .np-sec-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 16px}
-.np-sec-tools{display:flex;gap:14px;font-size:13px}
+.np-sec-tools{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;min-width:0}
 .np-h{margin:0;font-family:var(--display);font-size:18px;font-weight:500;color:var(--ink);display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .np-h-sub{font-family:var(--sans);font-size:12.5px;font-weight:400;color:var(--muted)}
 .np .np-scroll{max-height:none}
