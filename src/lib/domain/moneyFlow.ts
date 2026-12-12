@@ -71,7 +71,8 @@ export type Resolver = ((name: string) => Getter | null) & {
  * the income-side sign and isn't matched.
  */
 const IND_ROWS: Record<string, (n: string, label: string) => boolean> = {
-  PURCHASES: (n) => n.startsWith("purchase") && /stockintrade|tradedgoods|tradinggoods/.test(n),
+  // "Purchases of stock-in-trade" (also misspelt "Purchsae"), or a line called just "Purchases"
+  PURCHASES: (n) => (/^purch(ase|sae)/.test(n) && /stockintrade|tradedgoods|tradinggoods/.test(n)) || /^purchases?$/.test(n),
   STOCK_CHANGE: (n, label) =>
     /^changes?in(inventor|stock|finishedgoods)/.test(n) ||
     /^\s*\(\s*increase\s*\)\s*\/?\s*decrease\s+in\s+(inventor|stock|finished goods)/i.test(label) ||

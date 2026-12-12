@@ -209,6 +209,20 @@ describe("money flow", () => {
       }
     });
 
+    it("purchases: also the misspelt wording and a line called just Purchases, the same way", () => {
+      for (const label of ["Purchsae of Stock in Trade", "Purchases", "Purchase"]) {
+        const f = base([pl(label, { "FY27-Q1": 3 })], 12)();
+        expect(materials(f)[0]?.value, label).toBe(33);
+        expect(f?.tie.status, label).toBe("ok");
+      }
+      for (const label of ["Purchases of raw materials", "Purchase of property, plant and equipment"]) {
+        expect(materials(base([pl(label, { "FY27-Q1": 3 })], 15)())[0]?.value, label).toBe(30);
+      }
+      // another kind of source than materials: not netted
+      const f = base([pl("Purchases", { "FY27-Q1": 3 }, { sources: { "FY27-Q1": "MIS" } })], 15, { sources: { "FY27-Q1": "RESULT" } })();
+      expect(materials(f)[0]?.value).toBe(30);
+    });
+
     it("lines that only look like a stock change are left alone", () => {
       for (const extra of [
         pl("Increase/(decrease) in stock", { "FY27-Q1": -3 }), // the income-side sign
