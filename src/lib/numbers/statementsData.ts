@@ -9,7 +9,7 @@ import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
 import { SOURCE_LABELS } from "@/lib/domain/figures";
 import { derivationZ, derivedTip } from "@/lib/domain/numbersRules";
 import type { DashPlan } from "@/lib/domain/dashPlan";
-import { workedEbitda, type StatementLine } from "@/lib/domain/statements";
+import { endMonth, workedEbitda, type StatementLine } from "@/lib/domain/statements";
 import type { LinkItem, UnitItem } from "@/lib/domain/lineLinks";
 import { aiConfigured } from "@/lib/env";
 import type { MisLayout } from "@/lib/domain/misLayout";
@@ -18,7 +18,7 @@ import { loadReadingProfile } from "@/lib/numbers/readingProfile";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { loadBsSetting } from "@/lib/numbers/bsMap";
 import { proposeBsSetting, withReadings, type BsSetting } from "@/lib/domain/balanceSheet";
-import { mixedColumns, planOneSource, type OneSourcePlan, type Reading } from "@/lib/domain/oneSource";
+import { mixedColumns, planOneSource, quarterMonths, withMonths, type OneSourcePlan, type Reading } from "@/lib/domain/oneSource";
 import { parseBasis, type BasisSetting } from "@/lib/domain/basis";
 import { recipeFor } from "@/lib/domain/plRecipes";
 import { storedPlan } from "@/lib/numbers/plan";
@@ -203,13 +203,17 @@ export async function loadStatements(cid: string, companyName: string): Promise<
       const names = Object.fromEntries((fileIds.length ? await db.file.findMany({ where: { id: { in: fileIds }, companyId: cid }, select: { id: true, originalName: true } }) : []).map((f) => [f.id, f.originalName]));
       const mixed = mixedColumns(all, names);
       if (mixed.length) {
-        const rs = await db.misReading.findMany({ where: { period: { in: mixed }, line: { companyId: cid, entity: "", section: "P&L" } }, select: { lineId: true, period: true, fileId: true, value: true, source: true, file: { select: { originalName: true } } } });
+        const rs = await db.misReading.findMany({ where: { period: { in: [...mixed, ...mixed.flatMap(quarterMonths)] }, line: { companyId: cid, entity: "", section: "P&L" } }, select: { lineId: true, period: true, fileId: true, value: true, source: true, file: { select: { originalName: true } } } });
         const readings: Record<string, Record<string, Record<string, Reading>>> = {};
         for (const r of rs) {
           ((readings[r.lineId] ??= {})[r.period] ??= {})[r.fileId] = { v: Number(r.value), s: r.source };
           names[r.fileId] = r.file.originalName;
         }
-        oneSource = planOneSource(all, names, readings);
+        oneSource = planOneSource(all, names, withMonths(all, readings, mixed));
+        // A company whose months and quarters are built from its first entity's part (a recipe's part) keeps those
+        // quarters as they are: the group's files don't give them (the gate lists them as mixed).
+        const until = recipeFor(cid)?.part?.until;
+        if (until) for (const p of Object.keys(oneSource)) if (/-Q[1-4]$/.test(p) && (endMonth(p) ?? "9999") <= until) delete oneSource[p];
       }
     }
     // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's where set, else read from the layout.

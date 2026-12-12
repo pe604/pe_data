@@ -13,6 +13,8 @@ const QUARTER = /^FY\d{2}-Q[1-4]$/;
 // The rows Sales and the costs are read from: the standard lines, and a statement's other material and direct lines.
 const SALES_COST = new Set(["REV_OPS", "COGS", "EMPLOYEE", "OTHER_EXP"]);
 const COST_LABEL = /^(purchases?\b|(\(?increase\)?\s*\/?\s*)?(decrease|increase|changes?)\b.*\binventor|direct (project )?(costs?|expenses?)$)/i;
+/** A company's own line that is a standard row by name (other comprehensive income, total comprehensive income). */
+export const noteRowOf = (label: string): string | undefined => (/^(tci|total comprehensive income)/i.test(label.trim()) ? "tci" : /^(oci|other comprehensive income)/i.test(label.trim()) ? "oci" : undefined);
 /** Standard code → the standard P&L row a note goes under */
 export const NOTE_ROW: Record<string, string> = { EBITDA: "op", REV_OPS: "sales", COGS: "cogs", EMPLOYEE: "emp", OTHER_EXP: "oexp", OTHER_INC: "oi", FIN_COST: "int", DEP: "dep", PBT: "pbt", TAX: "tax", PAT: "pat" };
 const RANK: Record<string, number> = { STATEMENT: 3, MIS: 2, RESULT: 1 };
@@ -33,12 +35,20 @@ const salesCost = (l: StatementLine) => plMoney(l) && l.kind !== "RATIO" && (SAL
 const stored = (l: StatementLine, p: string) => l.values[p] !== undefined && l.values[p] !== null;
 
 /**
- * The year and quarter columns whose Sales and costs mix audited with provisional, or consolidated with standalone.
+ * The year and quarter columns whose Sales and costs mix audited with provisional, or consolidated with standalone; and
+ * every quarter whose P&L lines come from more than one file.
  * skip: figures left out of the test (an audited year's lines taken from the MIS on purpose, labelled).
  */
 export function mixedColumns(lines: readonly StatementLine[], names: Readonly<Record<string, string>>, skip?: (lineId: string, period: string) => boolean): string[] {
   const out = new Set<string>();
   const periods = new Set(lines.filter(salesCost).flatMap((l) => Object.keys(l.values)).filter((p) => ANNUAL.test(p) || QUARTER.test(p)));
+  // A quarter (2026-12-12): read from one file wherever its P&L lines come from more than one (results working, results
+  // snapshot, MIS), not only where audited and provisional mix. Figures worked out from other periods don't count.
+  const qp = new Set(lines.filter((l) => plMoney(l) && l.kind !== "RATIO").flatMap((l) => Object.keys(l.values)).filter((p) => QUARTER.test(p)));
+  for (const p of qp) {
+    const fs = new Set(lines.filter((l) => plMoney(l) && l.kind !== "RATIO" && stored(l, p) && !skip?.(l.id, p) && l.sources?.[p] !== "DERIVED" && l.files?.[p]).map((l) => l.files?.[p] as string));
+    if (fs.size > 1) out.add(p);
+  }
   for (const p of periods) {
     const cs = lines.filter((l) => salesCost(l) && stored(l, p) && !skip?.(l.id, p) && l.files?.[p] && names[l.files[p] as string]).map((l) => fileClass(names[l.files?.[p] as string] as string, l.sources?.[p] ?? "", p));
     const audits = new Set(cs.map((c) => c.audit));
@@ -48,8 +58,59 @@ export function mixedColumns(lines: readonly StatementLine[], names: Readonly<Re
   return [...out].sort();
 }
 
-/** A file's figure for one line: value and kind of source. */
-export type Reading = { v: number; s: string };
+/** A quarter's three months ("FY25-Q1" → 2024-04, 2024-05, 2024-06); [] for any other period. */
+export function quarterMonths(p: string): string[] {
+  const m = /^FY(\d{2})-Q([1-4])$/.exec(p);
+  if (!m) return [];
+  const fy = 2000 + Number(m[1]), q = Number(m[2]);
+  return [0, 1, 2].map((k) => {
+    const n = 3 + (q - 1) * 3 + k; // months from January of the year before the FY ends: April is 3
+    const y = fy - 1 + Math.floor(n / 12);
+    return `${y}-${String((n % 12) + 1).padStart(2, "0")}`;
+  });
+}
+
+/**
+ * A file gives a quarter's figure for a line also where it gives all three of its months (an MIS read by month): the
+ * months' sum is added as that file's quarter reading (adding up lines only, never a ratio or a balance).
+ */
+export function withMonths(lines: readonly StatementLine[], readings: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, Reading>>>>>>, quarters: readonly string[]): Record<string, Record<string, Record<string, Reading>>> {
+  const out: Record<string, Record<string, Record<string, Reading>>> = {};
+  for (const [lid, ps] of Object.entries(readings)) out[lid] = Object.fromEntries(Object.entries(ps).map(([p, fs]) => [p, { ...fs }]));
+  for (const l of lines) {
+    if (l.kind !== "FLOW" || !readings[l.id]) continue;
+    for (const q of quarters) {
+      const ms = quarterMonths(q);
+      if (!ms.length) continue;
+      const files = new Set(ms.flatMap((m) => Object.keys(readings[l.id]?.[m] ?? {})));
+      for (const f of files) {
+        if (out[l.id]?.[q]?.[f]) continue;
+        const rs = ms.map((m) => readings[l.id]?.[m]?.[f]);
+        if (rs.some((r) => !r)) continue;
+        ((out[l.id] ??= {})[q] ??= {})[f] = { v: rs.reduce((a, r) => a + (r as Reading).v, 0), s: (rs[0] as Reading).s };
+      }
+    }
+  }
+  return out;
+}
+
+/** A quarter of a year whose other quarters leave a standard row the year gives (so one is worked out from the rest). */
+function workedFrom(lines: readonly StatementLine[], p: string): boolean {
+  const m = /^FY(\d{2})-Q([1-4])$/.exec(p);
+  if (!m) return false;
+  const year = `FY${m[1]}`;
+  const others = [1, 2, 3, 4].filter((n) => String(n) !== m[2]).map((n) => `${year}-Q${n}`);
+  return lines.some((l) => plMoney(l) && l.std && NOTE_ROW[l.std] && stored(l, year) && others.some((o) => !stored(l, o) && !l.none?.[o]) && others.some((o) => stored(l, o)));
+}
+
+/** A file named for a quarter ("Results Working_Q4FY25", "Q4 FY25"): that quarter's own results. */
+export function namedFor(name: string, p: string): boolean {
+  const m = /^FY(\d{2})-Q([1-4])$/.exec(p);
+  return !!m && new RegExp(`\\bQ${m[2]}\\s*[-_ ]?\\s*FY\\s*'?${m[1]}(?!\\d)`, "i").test(name.replace(/_/g, " "));
+}
+
+/** A file's figure for one line: value and kind of source; w: how it was worked out from that file's own lines. */
+export type Reading = { v: number; s: string; w?: string };
 export interface OneSourceColumn {
   fileId: string;
   file: string;
@@ -71,18 +132,46 @@ export function planOneSource(lines: readonly StatementLine[], names: Readonly<R
   const pl = lines.filter(plMoney);
   const all = lines.filter((l) => l.entity === "" && l.section === "P&L");
   for (const p of mixedColumns(lines, names)) {
-    const score = new Map<string, { n: number; rank: number; sales: boolean; cost: boolean; src: string }>();
+    const q = QUARTER.test(p);
+    // A quarter another quarter of its year is worked out from (the year less the other quarters, G16) stays as it is,
+    // so the worked-out quarter stays on one basis (the gate lists it as mixed).
+    if (q && workedFrom(lines, p)) continue;
+    const score = new Map<string, { n: number; std: number; ties: number; rank: number; sales: boolean; cost: boolean; src: string }>();
     for (const l of pl) {
       if (l.kind === "RATIO") continue;
       for (const [fid, r] of Object.entries(readings[l.id]?.[p] ?? {})) {
-        const s = score.get(fid) ?? { n: 0, rank: RANK[r.s] ?? 0, sales: false, cost: false, src: r.s };
+        const s = score.get(fid) ?? { n: 0, std: 0, ties: 0, rank: RANK[r.s] ?? 0, sales: false, cost: false, src: r.s };
         s.n++;
+        if (l.std && NOTE_ROW[l.std]) s.std++;
         if (l.std === "REV_OPS") s.sales = true;
         else if (salesCost(l)) s.cost = true;
         score.set(fid, s);
       }
     }
-    const most = (a: [string, { n: number; rank: number }], b: [string, { n: number; rank: number }]) => b[1].n - a[1].n || b[1].rank - a[1].rank || a[0].localeCompare(b[0]);
+    // Whether a file's own figures add up (PBT − tax = net profit; EBITDA + other income − interest − depreciation = PBT).
+    const by = (fid: string, code: string) => { const l = pl.find((x) => x.std === code && readings[x.id]?.[p]?.[fid]); return l ? readings[l.id]?.[p]?.[fid]?.v : undefined; };
+    for (const [fid, s] of score) {
+      const [ebitda, oi, int, dep, pbt, tax, pat] = ["EBITDA", "OTHER_INC", "FIN_COST", "DEP", "PBT", "TAX", "PAT"].map((c) => by(fid, c));
+      if (pbt !== undefined && tax !== undefined && pat !== undefined && Math.abs(pbt - tax - pat) <= 0.05) s.ties++;
+      if (ebitda !== undefined && int !== undefined && dep !== undefined && pbt !== undefined && Math.abs(ebitda + (oi ?? 0) - int - dep - pbt) <= 0.05) s.ties++;
+    }
+    // The file that gives the most standard P&L rows, then the most lines, then whose figures add up.
+    type S = { n: number; std: number; ties: number; rank: number };
+    const named = (f: string) => (q && namedFor(names[f] ?? "", p) ? 1 : 0);
+    const most = (a: [string, S], b: [string, S]) => b[1].n - a[1].n || named(b[0]) - named(a[0]) || (q ? b[1].ties - a[1].ties : 0) || (q ? b[1].std - a[1].std : 0) || b[1].rank - a[1].rank || a[0].localeCompare(b[0]);
+    // A quarter is read from one of the files it shows now (each won its lines by the usual order: the latest MIS,
+    // then results notes), never a superseded file that still has a reading for it.
+    // And only from a file that gives the whole quarter: Sales, an operating profit (EBITDA, or two of the three cost
+    // rows), PBT or net profit, and every standard row the quarter shows now. Where none does, the quarter stays as it
+    // is (the gate lists it).
+    if (q) {
+      const shown = new Set(pl.flatMap((l) => (stored(l, p) && l.sources?.[p] !== "DERIVED" && l.files?.[p] ? [l.files[p] as string] : [])));
+      const has = (fid: string, code: string) => by(fid, code) !== undefined;
+      // Every standard row the quarter shows now (never a row left blank for want of the file).
+      const need = [...new Set(pl.flatMap((l) => (l.std && NOTE_ROW[l.std] && stored(l, p) && l.sources?.[p] !== "DERIVED" ? [l.std] : [])))];
+      const whole = (fid: string) => has(fid, "REV_OPS") && (has(fid, "EBITDA") || ["COGS", "EMPLOYEE", "OTHER_EXP"].filter((c) => has(fid, c)).length >= 2) && (has(fid, "PBT") || has(fid, "PAT")) && need.every((c) => has(fid, c));
+      for (const fid of [...score.keys()]) if (!whole(fid) || !(shown.has(fid) || namedFor(names[fid] ?? "", p))) score.delete(fid);
+    }
     // A year's audited statement that gives revenue and a cost wins; else the file that gives the most lines.
     const audited = [...score.entries()].filter(([fid, s]) => s.sales && s.cost && fileClass(names[fid] ?? "", s.src, p).audit === "audited").sort(most)[0];
     const pick = audited ?? [...score.entries()].filter(([, s]) => s.sales).sort(most)[0];
@@ -96,7 +185,7 @@ export function planOneSource(lines: readonly StatementLine[], names: Readonly<R
       // lines by the builder (Operating profit from PBT, say), never taken from another file or period.
       const mine = readings[l.id]?.[p]?.[fid] ?? null;
       col.rows[l.id] = mine;
-      const row = l.std ? NOTE_ROW[l.std] : undefined;
+      const row = l.std ? NOTE_ROW[l.std] : noteRowOf(l.label);
       if (!row) continue;
       const kindOf = (f: string, s: string) => classWords(fileClass(names[f] ?? "", s, p));
       // An audited year: the MIS's figure, where it gives one the statement doesn't, or a different one.
@@ -110,6 +199,29 @@ export function planOneSource(lines: readonly StatementLine[], names: Readonly<R
       const was = stored(l, p) ? (l.values[p] as number) : null;
       const wasFile = l.files?.[p];
       if (was !== null && wasFile && wasFile !== fid && (!mine || Math.abs(mine.v - was) > 0.005)) col.notes.push({ row, file: names[wasFile] ?? "another file", kind: kindOf(wasFile, l.sources?.[p] ?? ""), value: was });
+    }
+    // Margin rows the file doesn't give, worked out from its own lines (as Operating profit is): gross profit = revenue −
+    // cost of materials; a margin % = its line ÷ revenue. Blank only where the file lacks those lines.
+    const rev = by(fid, "REV_OPS"), cogs = by(fid, "COGS"), gp = by(fid, "GROSS_PROFIT");
+    const pct = (n: number | undefined) => (n !== undefined && rev ? (n / rev) * 100 : undefined);
+    const fname = names[fid] ?? "the file";
+    for (const l of all) {
+      if (col.rows[l.id]) continue;
+      // A company's own material or gross margin line (an amount): revenue − cost of materials, the way the team reads it.
+      if (!l.std && l.unit === "INR_CR" && /^(material|gross) (margin|profit)\b/i.test(l.label.trim()) && rev !== undefined && cogs !== undefined) {
+        col.rows[l.id] = { v: rev - cogs, s: "DERIVED", w: `Worked out from ${fname}: Revenue − Cost of materials (the file gives no split of its own)` };
+        continue;
+      }
+      if (!l.std) continue;
+      const g = gp ?? (rev !== undefined && cogs !== undefined ? rev - cogs : undefined);
+      const w: Record<string, [number | undefined, string]> = {
+        GROSS_PROFIT: [rev !== undefined && cogs !== undefined ? rev - cogs : undefined, "Revenue − Cost of materials"],
+        GROSS_PCT: [pct(g), gp !== undefined ? "Gross profit ÷ Revenue" : "(Revenue − Cost of materials) ÷ Revenue"],
+        EBITDA_PCT: [pct(by(fid, "EBITDA")), "EBITDA ÷ Revenue"],
+        PAT_PCT: [pct(by(fid, "PAT")), "Net profit ÷ Revenue"],
+      };
+      const x = w[l.std];
+      if (x && x[0] !== undefined && Number.isFinite(x[0])) col.rows[l.id] = { v: x[0], s: "DERIVED", w: `Worked out from ${fname}: ${x[1]}` };
     }
     plan[p] = col;
   }

@@ -310,6 +310,8 @@ for (const c of companies) {
     out.oneSource = {};
     for (const p of before) {
       const plan = d.oneSource?.[p];
+      // A quarter whose lines come from several files where no one file gives the whole quarter stays as it is: listed.
+      if (!plan && /-Q/.test(p)) { out.flagged.push({ gate: "G17", period: p, detail: "lines from several files, left as they are: no one file gives the whole quarter, or another quarter of the year is worked out from this one" }); continue; }
       if (!plan) { fail("G17", p, "Sales and costs mix audited with provisional (or consolidated with standalone), and no one file gives Sales"); continue; }
       if (after.has(p)) { fail("G17", p, `still mixed after reading it from ${plan.file}`); continue; }
       const grain = /-Q/.test(p) ? "Q" : "Y";
