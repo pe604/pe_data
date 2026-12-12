@@ -304,7 +304,8 @@ for (const c of companies) {
     const ids = [...new Set(d.lines.flatMap((l) => Object.values(l.files ?? {})))];
     const names = Object.fromEntries((await db.file.findMany({ where: { id: { in: ids } }, select: { id: true, originalName: true } })).map((f) => [f.id, f.originalName]));
     const before = mixedColumns(d.lines, names).filter(inRange);
-    const after = new Set(mixedColumns(applyOneSource(d.lines, d.oneSource ?? {}), names));
+    // An audited year's lines taken from its MIS are labelled, and left out of the test.
+    const after = new Set(mixedColumns(applyOneSource(d.lines, d.oneSource ?? {}), names, (id, p) => !!d.oneSource?.[p]?.rows?.[id]?.f));
     out.oneSource = {};
     for (const p of before) {
       const plan = d.oneSource?.[p];
@@ -322,7 +323,7 @@ for (const c of companies) {
         const note = tt.t.rows.find((r) => r.id === `sc:${n.row}:note`)?.cells[i]?.value ?? null;
         if (note === null || Math.abs(note - n.value) > 0.005) fail("G17", p, `${PL_LABELS[n.row] ?? n.row}: ${n.file}'s ${r2(n.value)} not shown as a note under the row`);
       }
-      out.flagged.push({ gate: "G17", period: p, detail: `read from ${plan.file} alone; ${plan.notes.length} other figures as notes` });
+      out.flagged.push({ gate: "G17", period: p, detail: plan.other ? `audited ${plan.file}, its missing lines from ${plan.other.file}; ${plan.notes.length} other figures as notes` : `read from ${plan.file} alone; ${plan.notes.length} other figures as notes` });
     }
   }
   // G13: a negative worked-out other income.
