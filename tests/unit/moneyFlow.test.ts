@@ -194,6 +194,26 @@ describe("money flow", () => {
       expect(f?.tie.status).toBe("ok");
     });
 
+    it("a map naming its materials line plainly nets lines by the same rule as one naming it std:", () => {
+      const src = (s: string) => ({ sources: { "FY27-Q1": s } });
+      const own: FlowMap = {
+        ...STANDARD_MAP,
+        revenue: ["Revenue from operations"],
+        ebitda: "EBITDA",
+        steps: [{ block: "Materials", after: "EBITDA", role: "variable", parts: [{ name: "Materials", lines: ["Cost of materials consumed"], netOf: [{ line: "ind:STOCK_CHANGE", name: "Materials, net of stock change" }] }] }],
+        splits: [],
+      };
+      const flow = (stockSource: string) => {
+        const rev = pl("Revenue from operations", { "FY27-Q1": 50 }, { std: "REV_OPS", ...src("STATEMENT") });
+        const e = pl("EBITDA", { "FY27-Q1": 24 }, { std: "EBITDA", ...src("STATEMENT") });
+        const ls = [rev, pl("Cost of materials consumed", { "FY27-Q1": 30 }, { std: "COGS", ...src("STATEMENT") }), pl("Changes in inventories of finished goods", { "FY27-Q1": -4 }, src(stockSource)), e];
+        return buildFlow(own, makeResolver(ls, null, { revenue: rev, ebitda: e }), "FY27-Q1");
+      };
+      expect(materials(flow("STATEMENT"))).toEqual([{ name: "Materials, net of stock change", value: 26, worked: false }]);
+      expect(flow("STATEMENT")?.tie.status).toBe("ok");
+      expect(materials(flow("RESULT"))).toEqual([{ name: "Materials", value: 30, worked: false }]);
+    });
+
     it("other wordings of the stock change are netted the same way, the expense-side sign only", () => {
       for (const label of [
         "Change in Finished Goods",
