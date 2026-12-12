@@ -12,7 +12,7 @@ import { headlineLines } from "./headline";
 import { lineKey, periodLabel } from "./misHistory";
 import { marginPct } from "./numbersRules";
 import { specGap, specRows, specTableRows, specValue, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
-import { buildTable, endMonth, figure, periodBefore, type Cell, type LayoutItem, type StatementLine, type TableRow } from "./statements";
+import { buildTable, endMonth, figure, issueChecker, periodBefore, type Cell, type LayoutItem, type StatementLine, type TableRow } from "./statements";
 import type { LinkItem } from "./lineLinks";
 import { applyOneSource, type OneSourcePlan } from "./oneSource";
 
@@ -535,7 +535,9 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
   const out: TableRow[] = [];
   const feeds: PlFeeds = {};
   const srcs: Record<string, (string | null)[]> = {};
-  const issueAt = (g: Got | null, p: string) => !!g && g.inputs.some((id) => issues.has(`${id}|${p}`));
+  // An issue on a month shows on the quarter and year it falls in too, as in the files' own tables.
+  const hasIssue = issueChecker(issues);
+  const issueAt = (g: Got | null, p: string) => !!g && g.inputs.some((id) => hasIssue(id, p));
   const cellOf = (g: Got | null, why: string | null, p: string): Cell => {
     if (!g) return { value: null, how: why, issue: false };
     return { value: g.value, how: g.how, issue: issueAt(g, p), ...(g.derived ? { derived: true } : {}) };
