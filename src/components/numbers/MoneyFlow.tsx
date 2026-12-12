@@ -22,7 +22,7 @@ import {
   splitChoiceName,
   splitChoices,
   tieText,
-  type OneSourceYears,
+  type OneSourceColumns,
   type FlowNode,
 } from "@/lib/domain/moneyFlow";
 import {
@@ -56,7 +56,7 @@ export function MoneyFlow({
   headline,
   grain,
   shown,
-  years,
+  oneFile,
 }: {
   company: string;
   /** The company's stored map (AppSetting "moneyflow:<id>"); null for none, "unreadable" when it doesn't read */
@@ -67,8 +67,8 @@ export function MoneyFlow({
   grain: Grain;
   /** The periods in the page's From/To range */
   shown: string[];
-  /** The year columns Numbers reads from one file, with its Operating profit for each (group view only) */
-  years?: OneSourceYears | null;
+  /** The columns Numbers reads from one file, with its Operating profit for each (group view only) */
+  oneFile?: OneSourceColumns | null;
 }) {
   // Quarters (years on Annual, or where the company has only years), each with a flow. A map whose revenue PE Desk
   // doesn't hold yet falls back to the standard lines, so every company gets a money flow.
@@ -81,9 +81,9 @@ export function MoneyFlow({
         headline,
         grain,
         todayISO().slice(0, 7),
-        years ?? undefined,
+        oneFile ?? undefined,
       ),
-    [ownMap, lines, spec, headline, grain, years],
+    [ownMap, lines, spec, headline, grain, oneFile],
   );
   const periods = useMemo(() => flows.map((f) => f.period), [flows]);
   // The page's period: the latest in range; on Monthly the quarter of the last month in range.

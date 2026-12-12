@@ -11,7 +11,7 @@ import { buildCashFlow, cashFlowEntity, cashFlowNote, ebitdaForCashFlow, hasCash
 import { balanceSheetNote, buildBalanceSheet, withBalanceMemo } from "@/lib/domain/balanceSheet";
 import { isContribution, unitRows } from "@/lib/domain/lineLinks";
 import { buildScreenerPnl, plFigures } from "@/lib/domain/screenerPnl";
-import type { OneSourceYears } from "@/lib/domain/moneyFlow";
+import type { OneSourceColumns } from "@/lib/domain/moneyFlow";
 import { recipeFor } from "@/lib/domain/plRecipes";
 import { headlineLines } from "@/lib/domain/headline";
 import { dropEmptyColumns, dropEmptyRows, markDerived, startAtFirstData } from "@/lib/domain/numbersRules";
@@ -164,17 +164,21 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   // The one revenue and EBITDA of the page: the tiles, the chip, the charts, Compare and the P&L read these (SPEC §15.20).
   const headlines = useMemo(() => (d ? headlineLines(lines, d.pnlSpec, entity) : null), [d, entity, lines]);
   const inView = useMemo(() => inRange(periods, state.from, state.to, grain), [periods, state.from, state.to, grain]);
-  // The quarterly view starts at the first quarter where revenue or any of its parts in the P&L has a figure (2026-12-11).
-  // The money flow reads a year Numbers takes from one file from that file too, and ties it to Numbers' Operating
-  // profit for the column (2026-12-12).
-  const flowYears = useMemo((): OneSourceYears | null => {
+  // The money flow reads a year or quarter Numbers takes from one file from that file too, and ties it to Numbers'
+  // Operating profit for the column (2026-12-12).
+  const flowOneFile = useMemo((): OneSourceColumns | null => {
     if (!d?.oneSource || entity !== "") return null;
-    const plan = Object.fromEntries(Object.entries(d.oneSource).filter(([p]) => /^FY\d{2}$/.test(p)));
-    const ps = Object.keys(plan).sort();
-    if (!ps.length) return null;
-    const rows = screenerRows(state.companyId, d, entity, lines, headlines, ps, new Set(), false);
-    return { plan, op: Object.fromEntries(ps.map((p, i) => [p, plFigures(rows, i).op ?? null])) };
+    const plan = Object.fromEntries(Object.entries(d.oneSource).filter(([p]) => /^FY\d{2}(-Q[1-4])?$/.test(p)));
+    const op: Record<string, number | null> = {};
+    // Years and quarters each in a table of their own grain
+    for (const ps of [Object.keys(plan).filter((p) => !p.includes("-Q")).sort(), Object.keys(plan).filter((p) => p.includes("-Q")).sort()]) {
+      if (!ps.length) continue;
+      const rows = screenerRows(state.companyId, d, entity, lines, headlines, ps, new Set(), false);
+      ps.forEach((p, i) => (op[p] = plFigures(rows, i).op ?? null));
+    }
+    return Object.keys(plan).length ? { plan, op } : null;
   }, [d, entity, lines, headlines, state.companyId]);
+  // The quarterly view starts at the first quarter where revenue or any of its parts in the P&L has a figure (2026-12-11).
   const shown = useMemo(() => {
     if (grain !== "Q" || !d) return inView;
     const rows = screenerRows(state.companyId, d, entity, lines, headlines, inView, new Set(), false);
@@ -463,7 +467,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 {TAB_LABELS.flow}
                 <span className="np-h-sub">revenue to EBITDA, checked against the EBITDA line</span>
               </h3>
-              <MoneyFlow company={d.company} ownMap={entity === "" ? d.flowMap : null} lines={lines} spec={entity === "" ? d.pnlSpec : null} headline={headlines} grain={grain} shown={shown} years={flowYears} />
+              <MoneyFlow company={d.company} ownMap={entity === "" ? d.flowMap : null} lines={lines} spec={entity === "" ? d.pnlSpec : null} headline={headlines} grain={grain} shown={shown} oneFile={flowOneFile} />
             </section>
           )}
 
