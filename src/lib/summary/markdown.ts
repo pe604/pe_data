@@ -20,6 +20,8 @@ export interface SummaryJson {
     statedCagrs?: (StatedCagr | null)[] | null;
     /** The deck's own stated reasons for a change in the figures, attributed to the deck. */
     note?: string | null;
+    /** Set in code, never by the AI (SPEC §9.7): "Figures from the model (<file>)" when the table came from the Excel model. */
+    source?: string | null;
   } | null;
   dealAsk?: string | null;
   founders?: string | null;
@@ -92,9 +94,17 @@ export function buildMarkdown(j: SummaryJson, unverified: string[] = []): string
     );
     const growth = growthLine({ columns: cols, rows: f.rows }, (f.statedCagrs ?? []).filter((c): c is StatedCagr => !!c));
     if (growth) out.push("", "Growth: " + growth);
+    const source = cleanStr(f.source);
+    if (source) out.push("", source);
     const note = cleanStr(f.note);
     if (note) out.push("", note);
-    if (unverified.length) out.push("", `Check against the deck (not found in its text, or not on a page with their year): ${unverified.map(cell).join(", ")}`);
+    if (unverified.length)
+      out.push(
+        "",
+        source
+          ? `Check against the model and the deck (not found in either): ${unverified.map(cell).join(", ")}`
+          : `Check against the deck (not found in its text, or not on a page with their year): ${unverified.map(cell).join(", ")}`,
+      );
     out.push("");
   }
 

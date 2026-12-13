@@ -40,7 +40,8 @@ export const rowInclude = {
   // never sent to the table. `overall` (schema 1) is not selected: no number from a read reaches the page.
   activeRead: { select: { stage: true, reason: true, readAt: true, loadedAt: true, thesisVersion: true, body: true } },
   // The newest deck, for staleness and the waiting list (SPEC §17.3, §17.7).
-  files: { where: { kind: "DECK" }, select: { uploadedAt: true }, orderBy: { uploadedAt: "desc" }, take: 1 },
+  // The newest deck and the newest model: a read is out of date after either (SPEC §17.7).
+  files: { where: { kind: { in: ["DECK", "MODEL"] } }, select: { uploadedAt: true, kind: true }, orderBy: { uploadedAt: "desc" } },
 } satisfies Prisma.CompanyInclude;
 
 /** What a row needs beyond the company: the current thesis version and priority themes, and today (Asia/Kolkata). */
@@ -97,7 +98,8 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
   const r = c.activeRead;
   const parsed = r ? rowReadBodyZ.safeParse(r.body) : null;
   const body = parsed?.success ? parsed.data : null;
-  const lastDeck = c.files[0]?.uploadedAt ?? null;
+  const lastDeck = c.files.find((f) => f.kind === "DECK")?.uploadedAt ?? null;
+  const lastModel = c.files.find((f) => f.kind === "MODEL")?.uploadedAt ?? null;
   return {
     id: c.id,
     name: c.name,
@@ -145,7 +147,7 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
           hidden: viewHidden(c.priority),
           stale: readStale(
             { readAt: dateToISO(r.readAt) ?? ctx.today, loadedAt: r.loadedAt.toISOString(), thesisVersion: r.thesisVersion },
-            { lastDeckAt: lastDeck?.toISOString() ?? null, thesisVersion: ctx.thesisVersion, today: ctx.today },
+            { lastDeckAt: lastDeck?.toISOString() ?? null, lastModelAt: lastModel?.toISOString() ?? null, thesisVersion: ctx.thesisVersion, today: ctx.today },
           ),
         }
       : null,
@@ -194,6 +196,7 @@ async function loadRowSources(ids: string[] | null, tx: Tx | typeof db): Promise
   return companies.map((c) => {
     const f = filesBy.get(c.id) ?? [];
     const lastDeck = f.find((x) => x.kind === "DECK")?._max.uploadedAt ?? null;
+    const lastModel = f.find((x) => x.kind === "MODEL")?._max.uploadedAt ?? null;
     const r = readBy.get(c.id);
     return {
       ...c,
@@ -203,7 +206,10 @@ async function loadRowSources(ids: string[] | null, tx: Tx | typeof db): Promise
       rounds: roundsBy.get(c.id) ?? [],
       updates: updatesBy.get(c.id) ?? [],
       activeRead: r ? { ...r, body: (bodyBy.get(c.id) ?? null) as Prisma.JsonValue } : null,
-      files: lastDeck ? [{ uploadedAt: lastDeck }] : [],
+      files: [
+        ...(lastDeck ? [{ uploadedAt: lastDeck, kind: "DECK" as const }] : []),
+        ...(lastModel ? [{ uploadedAt: lastModel, kind: "MODEL" as const }] : []),
+      ],
     };
   });
 }

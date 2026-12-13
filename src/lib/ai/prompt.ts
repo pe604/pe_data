@@ -1,7 +1,26 @@
 // System prompt enforcing SPEC §9.3.
 import type { DeckInput } from "./provider";
 
-export function systemPrompt(sectors: string[]): string {
+/** The company's Excel model as text (SPEC §9.7), sent with the deck. */
+export interface ModelInput {
+  fileName: string;
+  text: string;
+  /** Some sheets were left out to stay under the size cap. */
+  cut: boolean;
+}
+
+/** Rules added when a model is given (SPEC §9.7): the model fills the Financials table, everything else stays deck-only. */
+export const modelRules = [
+  "",
+  "Excel model (given after the deck):",
+  "- The company's own Excel financial model is also given, as sheet rows (\"R12: A=Revenue | C=123.5\", values as the sheet shows them).",
+  "- For the Financials table ONLY, take the rows and years from the model: its summary or P&L sheet, the company's own Revenue, EBITDA or PAT and margin. Use the deck only for a row or year the model does not have. Every other section stays deck-only: never take anything else from the model.",
+  "- Find the model's unit (a header such as \"INR Lakhs\", \"Rs Mn\" or \"in Crores\"; whole rupees when none is stated) and convert to ₹ Cr: Lakh ÷ 100, Mn ÷ 10, Bn × 100, whole rupees ÷ 1,00,00,000. Round to one decimal (whole numbers for 1,000 Cr and above), losses in brackets.",
+  "- Actual years are those the model marks as actual (A, Actual, Audited) or, when it marks none, the years up to its last actual year; every later year is a projection and gets E (FY28E), even where the model writes no suffix.",
+  "- financials.note: start with the unit the model was read in (\"The model is in ₹ Lakh.\"). Where the deck prints a different figure for the same row and year, add it plainly (\"The deck shows FY26 revenue as 48.2.\"), with no judgement of which is right. Then the deck's own stated reasons, as above. At most 60 words.",
+].join("\n");
+
+export function systemPrompt(sectors: string[], withModel = false): string {
   return [
     "You are an investment analyst at Niveshaay, an Indian private equity fund (SEBI Category II AIF).",
     "Read the company pitch deck and extract a short, factual summary a partner can read in 60 to 90 seconds.",
@@ -54,16 +73,33 @@ export function systemPrompt(sectors: string[]): string {
     "- Hard word limits (count them before answering and cut until each section fits): each business bullet 30, revenueMix 30, financials.note 45, dealAsk 40, founders 12 per founder, customers 40, differentiation 30, each sectorPoints bullet 25, each tailwinds bullet 20.",
     "- Plain, factual wording. No marketing adjectives. Keep the whole summary under about 500 words in total: keep every other section short (one or two sentences, or short bullets) so the business model and the deck's key facts get the room.",
     "- Do not use em dashes. Use commas, colons or en dashes in ranges.",
+    ...(withModel ? [modelRules] : []),
   ].join("\n");
 }
 
-export function userPrompt(deck: DeckInput): string {
+export function userPrompt(deck: DeckInput, model?: ModelInput | null): string {
+  return deckPart(deck) + (model ? modelPart(model) : "");
+}
+
+function deckPart(deck: DeckInput): string {
   if (deck.kind === "text") {
     return `Deck file: ${deck.fileName}\nThe deck is a PowerPoint file; its slide text follows in slide order.\n---\n${deck.text}`;
   }
   const base = `Deck file: ${deck.fileName}\nThe deck is attached as a PDF. Read every page, including charts, tables and scanned pages.`;
   if (!deck.text.trim()) return base;
   return `${base}\n\nThe PDF's text layer follows, page by page. Use it for exact figures and units.\n---\n${deck.text}`;
+}
+
+function modelPart(model: ModelInput): string {
+  return [
+    "",
+    "",
+    "===",
+    `Excel model file: ${model.fileName}`,
+    `The model's visible sheets follow, the financial ones first${model.cut ? " (some sheets left out for length)" : ""}. Use it for the Financials table only.`,
+    "---",
+    model.text,
+  ].join("\n");
 }
 
 /** Second, independent check that a financials table is the company's own figures (not peers, market, orders). */
@@ -98,13 +134,17 @@ export function ownershipPrompt(company: string | null | undefined, table: strin
 }
 
 /** Follow-up when figures in the first answer could not be found in the deck. */
-export function correctionPrompt(deck: DeckInput, unverified: string[]): string {
+export function correctionPrompt(deck: DeckInput, unverified: string[], model?: ModelInput | null): string {
   return [
-    userPrompt(deck),
+    userPrompt(deck, model),
     "",
     "---",
-    "A previous answer contained financial figures that do not appear in the deck, or not on a page that shows their year label:",
+    model
+      ? "A previous answer contained financial figures that appear in neither the model nor the deck:"
+      : "A previous answer contained financial figures that do not appear in the deck, or not on a page that shows their year label:",
     ...unverified.map((u) => `- ${u}`),
-    "Re-read the financial slides, their year labels and unit labels, and copy each figure exactly as printed in the deck's own unit, under the year the deck prints it against; leave out a figure the deck gives no year label for. Do not rescale figures that are already in ₹ Cr.",
+    model
+      ? "Re-read the model's summary or P&L sheet and its unit, and take each figure from it, converted to ₹ Cr as the rules say, under the year the model gives it; use the deck only for a row or year the model lacks. Do not rescale figures that are already in ₹ Cr."
+      : "Re-read the financial slides, their year labels and unit labels, and copy each figure exactly as printed in the deck's own unit, under the year the deck prints it against; leave out a figure the deck gives no year label for. Do not rescale figures that are already in ₹ Cr.",
   ].join("\n");
 }

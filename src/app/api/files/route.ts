@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { createJob } from "@/lib/ai/jobs";
+import { createJob, queueModelSummary } from "@/lib/ai/jobs";
+import { isModelFile } from "@/lib/domain/modelText";
 import { after } from "next/server";
 import { isDeckFile } from "@/lib/ai/deck";
 import { readDeckBankersQuietly } from "@/lib/server/bankerIntake";
@@ -103,6 +104,9 @@ export async function POST(req: Request) {
         : null;
       if (!busy) jobId = (await createJob(saved.id, p.companyId, me.id)).id;
     }
+
+    // An Excel model for a company with a deck rewrites its summary with the model (SPEC §9.7).
+    if (p.kind === "MODEL" && p.companyId && !storeOnly && aiConfigured && isModelFile(name)) jobId = await queueModelSummary(p.companyId, me.id);
 
     // Bankers named in a deck (SPEC §15.23): read without AI after the response; never fails the upload.
     if (p.kind === "DECK" && p.companyId && !storeOnly && isDeckFile(name)) after(() => readDeckBankersQuietly(saved.id));
