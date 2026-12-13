@@ -529,14 +529,43 @@ export function shortOutlet(o: string | null): string {
 
 /** Days between two ISO dates. */
 const gap = (a: string, b: string) => Math.abs(utc(a).getTime() - utc(b).getTime()) / 86_400_000;
-type RoundId = { key: string; kind: string; date: string; amountUsdM: number | null; sector: string };
+type RoundId = { key: string; company?: string; kind: string; date: string; amountUsdM: number | null; sector: string; sources?: FundingSource[] };
+/** A headline naming two or more companies before the verb ("X, Y and Z pocket early-stage funding"): a roundup. */
+const ROUNDUP_HEAD = /^[^:]*?(,|\band\b|&)[^:]*?\b(raise|raises|raised|pocket|pockets|bag|bags|secure|secures|get|gets|draw|draws)\b/i;
+/** One of a's headlines, about one company only, names both companies ("X parent Y raises Rs 27 Cr"). */
+const headlineLinks = (a: RoundId, b: RoundId) =>
+  !!a.company && !!b.company && (a.sources ?? []).some((s) => !!s.title && !ROUNDUP_HEAD.test(s.title) && namesCompany(s.title, a.company as string) && namesCompany(s.title, b.company as string));
+/** The first word of one name sits inside the other's key ("Acme Mobility Solutions" and "myAcme"). */
+const firstWord = (name?: string) => (name ?? "").toLowerCase().split(/[^a-z0-9]+/).find((w) => w.length >= 3) ?? "";
+const nameLinks = (a: RoundId, b: RoundId) => {
+  const fa = firstWord(a.company), fb = firstWord(b.company);
+  return (!!fa && b.key.includes(fa)) || (!!fb && a.key.includes(fb));
+};
 /**
- * The same round: same company and kind within 30 days, or (outlets naming the company differently, "myTVS" and
- * "TVS Automobile Solutions") the same disclosed amount of $5M or more in the same sector and kind within 10 days.
+ * The same round (SPEC §15.16):
+ * - same company and kind within 30 days;
+ * - same company and kind with the same disclosed amount within 180 days (a later story about the same round, "Fund
+ *   invests in X" two months after "X raises $85M");
+ * - same company within 10 days with the same disclosed amount, or both undisclosed, filed under two kinds (one outlet
+ *   calls it debt, another equity; a majority stake read as both an acquisition and a round);
+ * - outlets naming the company differently, same kind and disclosed amount: within 10 days in the same sector when the
+ *   names are linked ("myAcme" and "Acme Mobility Solutions"), or within 30 days when one headline names both ("X
+ *   parent Y raises Rs 27 Cr"). The same amount alone is not enough: $10M or $20M rounds are common.
  */
-export const sameRound = (a: RoundId, b: RoundId) =>
-  a.kind === b.kind &&
-  ((sameCompany(a.key, b.key) && gap(a.date, b.date) <= 30) || (a.amountUsdM != null && a.amountUsdM >= 5 && a.amountUsdM === b.amountUsdM && a.sector === b.sector && gap(a.date, b.date) <= 10));
+export function sameRound(a: RoundId, b: RoundId): boolean {
+  const g = gap(a.date, b.date);
+  const company = sameCompany(a.key, b.key);
+  const sameAmount = a.amountUsdM != null && a.amountUsdM === b.amountUsdM;
+  if (a.kind === b.kind) {
+    if (company && (g <= 30 || (sameAmount && g <= 180))) return true;
+    if (sameAmount && a.sector === b.sector && g <= 10 && nameLinks(a, b)) return true;
+    return sameAmount && g <= 30 && (headlineLinks(a, b) || headlineLinks(b, a));
+  }
+  return company && g <= 10 && (sameAmount || (a.amountUsdM == null && b.amountUsdM == null));
+}
+
+/** Which reading wins when outlets disagree on the kind: a named equity round, then debt or an acquisition, then an equity round with no name. */
+const kindRank = (d: Pick<DealRowData, "kind" | "round">) => (d.kind === "EQUITY" ? (d.round === "Undisclosed round" ? 0 : 2) : 1);
 
 /**
  * Folds a new report into an existing deal: sources added, blanks filled, earliest date kept. A deal the team has
@@ -551,7 +580,10 @@ export function mergeDeal(
   if (cur.edited) return { sources };
   const out: Partial<DealRowData> = { sources };
   if (cur.amountUsdM == null && add.amountUsdM != null) out.amountUsdM = add.amountUsdM;
-  if (cur.round === "Undisclosed round" && add.round !== "Undisclosed round") {
+  if (add.kind !== cur.kind) {
+    // One round filed under two kinds: the stronger reading wins (kindRank).
+    if (kindRank(add) > kindRank(cur)) Object.assign(out, { kind: add.kind, round: add.round, stage: add.stage });
+  } else if (cur.round === "Undisclosed round" && add.round !== "Undisclosed round") {
     out.round = add.round;
     out.stage = add.stage;
   }
@@ -571,6 +603,37 @@ export function mergeDeal(
   if (inv.length !== cur.investors.length) out.investors = inv;
   if (add.date < cur.date) out.date = add.date;
   if (add.company.length < cur.company.length && sameCompany(fundingKey(add.company), cur.key)) out.company = add.company;
+  return out;
+}
+
+export type StoredRound = DealRowData & { id: string; edited: boolean; hidden: boolean; origin: string; createdAt: string };
+/**
+ * Rows already stored twice for one round (sameRound), each folded into the row that stays: the visible one, then the
+ * one the team edited, then the earlier one. Never removes a visible row the team edited, so two edited visible rows
+ * are left alone, and never touches Form D rows (one filing is one row). Rows are taken oldest first, so a chain of
+ * three folds into one.
+ */
+export function duplicateRounds(rows: StoredRound[]): { keep: StoredRound; drop: StoredRound; patch: Partial<DealRowData> }[] {
+  const order = (r: StoredRound) => [Number(r.hidden), Number(!r.edited), r.date, r.createdAt].join("|");
+  const list = rows.filter((r) => r.origin !== "FORM_D").sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+  const gone = new Set<string>();
+  const out: { keep: StoredRound; drop: StoredRound; patch: Partial<DealRowData> }[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i] as StoredRound; // i < length
+    if (gone.has(a.id)) continue;
+    for (let j = i + 1; j < list.length; j++) {
+      const b = list[j] as StoredRound; // j < length
+      if (gap(a.date, b.date) > 180) break; // sorted by date: nothing later can match
+      if (gone.has(b.id) || (a.region ?? "IN") !== (b.region ?? "IN") || !sameRound(a, b)) continue;
+      const [keep, drop] = order(a) <= order(b) ? [a, b] : [b, a];
+      if (drop.edited && !drop.hidden) continue;
+      const patch = mergeDeal(keep, drop);
+      Object.assign(keep, patch);
+      gone.add(drop.id);
+      out.push({ keep, drop, patch });
+      if (drop === a) break;
+    }
+  }
   return out;
 }
 

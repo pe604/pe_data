@@ -25,6 +25,7 @@ import { aiConfigured, appUrl, fundingModel, fundingWhatsappTo, whatsappConfigur
 import { sendDocument, sendText } from "@/lib/whatsapp/evolution";
 import { addDaysISO, errCode, headlines, readAndStore } from "./collect";
 import { dealsBetween, ourSectorCounts } from "./data";
+import { dedupeRounds } from "./dedupe";
 import { fillGaps } from "./fill";
 import { letterCaption, letterFileName, renderLetter } from "./letter";
 import { loadLetter } from "./letterData";
@@ -201,6 +202,14 @@ export async function fundingTick(now = new Date()): Promise<void> {
       await collectUsRecent(now, await loadTaxonomy());
     } catch (e) {
       console.error("[funding] us read failed", errCode(e));
+    }
+    // A round stored twice (reported again weeks later, under another kind or name) is folded into one (SPEC §15.16).
+    for (const region of ["IN", "US"] as const) {
+      try {
+        await dedupeRounds(region, today);
+      } catch (e) {
+        console.error("[funding] dedupe failed", region, errCode(e));
+      }
     }
   }
 

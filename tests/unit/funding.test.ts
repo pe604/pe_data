@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   allowedFigures,
   cleanRound,
+  duplicateRounds,
   dollarFigures,
   fillPatch,
   gapsOf,
@@ -28,6 +29,7 @@ import {
   weekRange,
   type ExtractedDeal,
   type FundingDealItem,
+  type StoredRound,
 } from "@/lib/domain/funding";
 
 // Made-up companies and figures only.
@@ -143,11 +145,58 @@ describe("funding: reading the news", () => {
     expect(mergeDeal({ ...a, edited: true }, b)).toEqual({ sources: m.sources });
     expect(sameRound(a, { ...b, date: "2026-12-20" })).toBe(false);
     expect(fundingKey("Zeta.ai")).toBe(fundingKey("Zeta AI"));
-    // Outlets naming one company two ways: same amount, sector and kind within 10 days.
-    const c = { ...a, company: "Other Name", key: "othername" };
+    // Outlets naming one company two ways: same amount, sector and kind within 10 days, names linked.
+    const c = { ...a, company: "MyAcme", key: "myacme" };
     expect(sameRound(a, c)).toBe(true);
     expect(sameRound(a, { ...c, sector: "Consumer" })).toBe(false);
     expect(sameRound(a, { ...c, amountUsdM: 3 })).toBe(false);
+    // The same amount alone is not enough: common round sizes would merge different companies.
+    expect(sameRound(a, { ...a, company: "Other Name", key: "othername" })).toBe(false);
+  });
+  it("finds one round stored twice, however it came back", () => {
+    const base = toDealRow(ex({ company: "Zorbex", amount: 85, currency: "USD", round: "Series E" }), { url: "https://example.com/z1", outlet: "Entrackr", title: "Zorbex raises $85 Mn", date: "2026-09-23" });
+    // A later story about the same round, two months on: same company, kind and amount.
+    const later = { ...base, date: "2026-11-19", sources: [{ outlet: "ET", url: "https://example.com/z2", title: "Fund Nine invests in Zorbex" }] };
+    expect(sameRound(base, later)).toBe(true);
+    expect(sameRound(base, { ...later, date: "2027-04-01" })).toBe(false); // past 180 days
+    expect(sameRound(base, { ...later, amountUsdM: 40 })).toBe(false); // a new round
+    // One round filed as equity and as debt: folded, and the named equity round wins over debt.
+    const debt = { ...base, kind: "DEBT" as const, round: "Debt", stage: "OTHER" as const, date: "2026-09-24" };
+    expect(sameRound(base, debt)).toBe(true);
+    expect(mergeDeal({ ...debt, edited: false }, base)).toMatchObject({ kind: "EQUITY", round: "Series E" });
+    expect(mergeDeal({ ...base, edited: false }, debt).kind).toBeUndefined();
+    // Debt wins over an equity round with no name ("raises Rs 125 Cr" read as equity, "in debt" by another outlet).
+    const vague = { ...base, round: "Undisclosed round", stage: "OTHER" as const };
+    expect(mergeDeal({ ...vague, edited: false }, debt)).toMatchObject({ kind: "DEBT", round: "Debt" });
+    expect(sameRound(base, { ...debt, date: "2026-11-01" })).toBe(false); // weeks apart: two deals
+    expect(sameRound(base, { ...debt, amountUsdM: 10 })).toBe(false);
+    // A parent's name in a headline about one company: same round.
+    const parent = { ...base, company: "Movo Labs", key: fundingKey("Movo Labs"), amountUsdM: 3, date: "2026-10-01", sources: [{ outlet: "Inc42", url: "https://example.com/m1", title: "Zorbex Parent Movo Labs Raises Rs 27 Cr" }] };
+    expect(sameRound({ ...base, amountUsdM: 3 }, parent)).toBe(true);
+    // A roundup naming both is not.
+    const roundup = { ...parent, sources: [{ outlet: "VCCircle", url: "https://example.com/r", title: "Zorbex, Movo Labs raise early-stage funding" }] };
+    expect(sameRound({ ...base, amountUsdM: 3 }, roundup)).toBe(false);
+  });
+  it("folds rows already stored twice", () => {
+    const row = (id: string, o: Partial<StoredRound>): StoredRound => ({
+      ...toDealRow(ex({ company: "Zorbex", amount: 85, currency: "USD", round: "Series E" }), { url: `https://example.com/${id}`, outlet: "Entrackr", title: `t ${id}`, date: "2026-09-23" }),
+      id, edited: false, hidden: false, origin: "NEWS", createdAt: `2026-09-23T0${id.length}:00:00Z`, ...o,
+    });
+    const a = row("a", {});
+    const b = row("bb", { date: "2026-11-19" });
+    const other = row("ccc", { company: "Quillo", key: "quillo", amountUsdM: 85 });
+    const out = duplicateRounds([b, other, a]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ keep: { id: "a" }, drop: { id: "bb" } });
+    expect(out[0]?.patch.sources).toHaveLength(2);
+    // The team's edit stays: an edited row is kept, and two edited rows are left alone.
+    expect(duplicateRounds([row("a", {}), row("bb", { date: "2026-11-19", edited: true })])[0]).toMatchObject({ keep: { id: "bb" }, drop: { id: "a" } });
+    expect(duplicateRounds([row("a", { edited: true }), row("bb", { date: "2026-11-19", edited: true })])).toHaveLength(0);
+    // A row the team left out goes before a visible one; Form D rows are never folded.
+    expect(duplicateRounds([row("a", { hidden: true }), row("bb", { date: "2026-11-19" })])[0]).toMatchObject({ keep: { id: "bb" } });
+    expect(duplicateRounds([row("a", { origin: "FORM_D" }), row("bb", {})])).toHaveLength(0);
+    // Three reports of one round fold into one.
+    expect(duplicateRounds([row("a", {}), row("bb", { date: "2026-10-01" }), row("ccc", { date: "2026-11-19" })])).toHaveLength(2);
   });
   it("reads a monthly report headline", () => {
     expect(parseBenchmark("Indian startup funding nosedives 47.5% to $678 Mn in October", "2026-10")).toEqual({ totalUsdM: 678, changePct: -47.5 });

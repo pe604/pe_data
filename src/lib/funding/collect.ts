@@ -75,7 +75,8 @@ export async function readAndStore(list: Headline[], region: Region, t: Taxonomy
   }
   if (!list.length) return done();
   const dates = list.map((h) => h.date).sort();
-  const near = await db.fundingDeal.findMany({ where: { region, date: { gte: day(addDaysISO(dates[0], -45)), lte: day(addDaysISO(dates[dates.length - 1], 45)) } } });
+  // 180 days: a later story about a round matches it on the same amount up to 180 days on (sameRound).
+  const near = await db.fundingDeal.findMany({ where: { region, date: { gte: day(addDaysISO(dates[0], -180)), lte: day(addDaysISO(dates[dates.length - 1], 180)) } } });
   const known: Known[] = near.map((r) => ({
     id: r.id,
     edited: r.edited,
