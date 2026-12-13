@@ -20,7 +20,9 @@ export function SummaryTab({
   goMaterials: () => void;
   setBusyEditing: (b: boolean) => void;
 }) {
-  const { toast, aiEnabled } = useStore();
+  const { toast, aiEnabled, access } = useStore();
+  // A Research login reads summaries but doesn't write, edit or switch them (SPEC §3.2).
+  const ro = !access.edit;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,7 +43,7 @@ export function SummaryTab({
   };
 
   const genControl = (small: boolean) => {
-    if (!aiEnabled || !decks.length || job) return null;
+    if (ro || !aiEnabled || !decks.length || job) return null;
     if (decks.length === 1)
       return (
         <button className={"btn " + (small ? "sm" : "primary")} type="button" onClick={() => generate(decks[0].id)}>
@@ -82,7 +84,7 @@ export function SummaryTab({
       <span className="grow">
         {job.step === "READING" ? "Reading" : "Writing a summary from"} {job.sourceFileName ?? "the deck"}…
       </span>
-      <button
+      {!ro && <button
         className="btn sm"
         type="button"
         onClick={async () => {
@@ -91,7 +93,7 @@ export function SummaryTab({
         }}
       >
         Stop
-      </button>
+      </button>}
     </div>
   );
 
@@ -129,12 +131,12 @@ export function SummaryTab({
           </p>
           <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
             {genControl(false)}
-            {!decks.length && aiEnabled && (
+            {!decks.length && aiEnabled && !ro && (
               <button className="btn" type="button" onClick={goMaterials}>
                 Go to Materials
               </button>
             )}
-            <button
+            {!ro && <button
               className="btn"
               type="button"
               onClick={() => {
@@ -143,7 +145,7 @@ export function SummaryTab({
               }}
             >
               Write by hand
-            </button>
+            </button>}
           </div>
         </div>
       </>
@@ -153,7 +155,7 @@ export function SummaryTab({
   return (
     <>
       {gen}
-      {newer && (
+      {newer && !ro && (
         <div className="banner info">
           <span style={{ flex: 1 }}>
             A newer summary was written from {latest.sourceFileName ?? "a deck"}. Your edited version is still showing.
@@ -176,6 +178,7 @@ export function SummaryTab({
           className="sel"
           aria-label="Summary version"
           value={cur.id}
+          disabled={ro}
           onChange={async (e) => {
             const r = await setActiveSummary(cid, e.target.value);
             if (!r.ok) return toast(r.error);
@@ -190,16 +193,18 @@ export function SummaryTab({
           ))}
         </select>
         <span className="grow" />
-        <button
-          className="btn sm"
-          type="button"
-          onClick={() => {
-            setDraft(cur.markdown);
-            setEditing(true);
-          }}
-        >
-          Edit
-        </button>
+        {!ro && (
+          <button
+            className="btn sm"
+            type="button"
+            onClick={() => {
+              setDraft(cur.markdown);
+              setEditing(true);
+            }}
+          >
+            Edit
+          </button>
+        )}
         {genControl(true)}
       </div>
       <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(cur.markdown) }} />

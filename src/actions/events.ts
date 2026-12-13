@@ -3,6 +3,7 @@
 // Events tracker. SPEC §15.14.
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { requireViewer } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { dateToISO, isISODate } from "@/lib/domain/dates";
 import { EVENT_KINDS, EVENT_STATUSES, EVENT_TIERS, safeEventUrl, type EventItem, type EventsView } from "@/lib/domain/events";
@@ -84,7 +85,7 @@ async function view(): Promise<EventsView> {
 
 export async function listEvents() {
   return run<EventsView>(async () => {
-    await requireRole();
+    await requireViewer(); // Events are open to Research logins (SPEC §3.2)
     return view();
   });
 }

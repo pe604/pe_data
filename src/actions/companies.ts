@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { STAGES, type PersonRole } from "@/lib/domain/constants";
 import { dateToISO, isISODate, isoToDate, todayISO } from "@/lib/domain/dates";
@@ -41,7 +42,7 @@ const stage = z.enum(STAGES);
 const priority = z.number().int().min(1).max(5).nullable();
 
 export async function getDashboard() {
-  return run<DashboardData>(async () => loadDashboard(await requireRole()));
+  return run<DashboardData>(async () => loadDashboard(await requireRole("RESEARCH")));
 }
 
 // ─── Inline field edits ──────────────────────────────────────────────────────
@@ -399,15 +400,17 @@ export async function deleteCompany(companyId: string, reason: string) {
 
 export async function getCompanyDetail(companyId: string) {
   return run<CompanyDetail>(async () => {
-    await requireRole();
-    return loadCompanyDetail(id.parse(companyId));
+    const cid = id.parse(companyId);
+    await requireCompany(cid);
+    return loadCompanyDetail(cid);
   });
 }
 
 /** The History section's pages (50 at a time): `after` is the last id already shown. */
 export async function listHistory(companyId: string, after: string | null = null) {
   return run<{ items: HistoryItem[]; more: boolean }>(async () => {
-    await requireRole();
-    return loadHistory(id.parse(companyId), after === null ? null : id.parse(after));
+    const cid = id.parse(companyId);
+    await requireCompany(cid);
+    return loadHistory(cid, after === null ? null : id.parse(after));
   });
 }

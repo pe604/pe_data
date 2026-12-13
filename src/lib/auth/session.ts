@@ -4,13 +4,14 @@ import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { env, fundingOnly } from "@/lib/env";
 import { COOKIE_DAYS, SESSION_COOKIE, SESSION_MS, touchedEnd } from "@/lib/domain/login";
+import type { AppRole } from "@/lib/domain/access";
 import type { Me } from "@/lib/domain/types";
 
-export type AppRole = "ADMIN" | "EDITOR";
+export type { AppRole };
 
 export class AuthError extends Error {
   constructor(
-    public status: 401 | 403,
+    public status: 401 | 403 | 404,
     message: string,
   ) {
     super(message);
@@ -106,21 +107,28 @@ export async function endSession(): Promise<void> {
   jar.delete(SESSION_COOKIE);
 }
 
-/** Every route handler and server action calls this first. Refused outright in the funding-only deployment. */
+/**
+ * Every route handler and server action calls this first. Refused outright in the funding-only deployment.
+ * "EDITOR" (the default) admits Admins and Editors only: a Research login (SPEC §3.2) is refused unless the caller
+ * asks for "RESEARCH" and then checks the company itself (`requireCompany` in src/lib/server/access.ts).
+ */
 export async function requireRole(min: AppRole = "EDITOR"): Promise<Me> {
   if (fundingOnly) throw new AuthError(403, "This page only shows the funding tracker.");
   const me = await currentUser();
   if (!me) throw new AuthError(401, "Your session has ended. Reload the page to sign in again.");
   if (min === "ADMIN" && me.role !== "ADMIN") throw new AuthError(403, "Only an admin can do that.");
+  if (min === "EDITOR" && me.role === "RESEARCH") throw new AuthError(403, "Your login can't do that.");
   return me;
 }
 
 /**
- * Reading the funding tracker (SPEC §15.16): allowed in both deployments. `shareable` is true in the funding-only one:
+ * Reading the funding tracker (SPEC §15.16): allowed in both deployments. `shareable` is true in the funding-only one
+ * and for a Research login:
  * the caller must then leave out anything private (our own pipeline) and allow no changes.
  */
 export async function requireFundingViewer(): Promise<{ shareable: boolean }> {
   if (fundingOnly) return { shareable: true };
-  await requireRole();
-  return { shareable: false };
+  // Research logins (SPEC §3.2) read Funding too, as the shareable view: read only, no link to our own companies.
+  const me = await requireRole("RESEARCH");
+  return { shareable: me.role === "RESEARCH" };
 }

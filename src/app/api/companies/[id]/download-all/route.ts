@@ -1,6 +1,6 @@
 import { ZipArchive } from "archiver";
 import { PassThrough, Readable } from "node:stream";
-import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { FILE_KIND_LABELS } from "@/lib/domain/constants";
 import { todayISO } from "@/lib/domain/dates";
@@ -13,8 +13,8 @@ export const runtime = "nodejs";
 /** All of a company's files as a zip, grouped into Deck/, Model/ and Other/. */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireRole();
     const { id } = await params;
+    await requireCompany(id.slice(0, 40)); // Research logins: their own companies only (SPEC §3.2)
     const c = await db.company.findUniqueOrThrow({
       where: { id: id.slice(0, 40) },
       include: { files: { orderBy: { uploadedAt: "asc" } } },

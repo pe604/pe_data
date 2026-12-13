@@ -3,6 +3,7 @@
 // Results generator (SPEC §15.12): a company's figures and saved result format; save, lock and unlock the format.
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { resultFormatZ, type LineData, type ResultFormat } from "@/lib/domain/resultFormat";
 import { run, UserError } from "@/lib/server/action";
@@ -48,8 +49,8 @@ async function setupOf(companyId: string): Promise<ResultSetup> {
 
 export async function getResultSetup(companyId: string) {
   return run<ResultSetup>(async () => {
-    await requireRole();
     const cid = id.parse(companyId);
+    await requireCompany(cid);
     await investedCompany(cid);
     return setupOf(cid);
   });

@@ -4,6 +4,7 @@
 // and a zod schema, and writes a History row in the same transaction. Never log figures or labels.
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { comparePeriods, periodLabel } from "@/lib/domain/misHistory";
 import { AiError } from "@/lib/ai/provider";
@@ -23,8 +24,8 @@ export type { IssueItem, StatementsData } from "@/lib/numbers/statementsData";
 /** Everything the full-page numbers view needs (SPEC §15.17): every entity's lines with the figures shown. */
 export async function getStatements(companyId: string) {
   return run<StatementsData>(async () => {
-    await requireRole();
     const cid = id.parse(companyId);
+    await requireCompany(cid);
     const c = await investedCompany(cid);
     const { replan, ...data } = await loadStatements(cid, c.name);
     // Missing or out of date: re-planned in the background; the page shows the stored plan and never waits on the AI.
@@ -37,8 +38,8 @@ export async function getStatements(companyId: string) {
 /** The company's data issues: open first (disagreements grouped), then the last closed ones. */
 export async function listIssues(companyId: string) {
   return run<IssueItem[]>(async () => {
-    await requireRole();
     const cid = id.parse(companyId);
+    await requireCompany(cid);
     await investedCompany(cid);
     const [open, closed] = await Promise.all([loadIssues(cid, true), loadIssues(cid, false)]);
     return [...toItems(open), ...toItems(closed)];

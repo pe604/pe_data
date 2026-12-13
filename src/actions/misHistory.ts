@@ -3,6 +3,7 @@
 // Figures history (SPEC §15.11): read an MIS for review, save reviewed figures, and view or edit the history.
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { stdFor } from "@/lib/domain/figures";
 import { comparePeriods, isPeriodKey, LINE_KINDS, LINE_UNITS, lineKey, matchLine, MONEY_SCALES, parsePastedTable, periodLabel, type LineKind, type LineUnit } from "@/lib/domain/misHistory";
@@ -66,8 +67,8 @@ async function historyOf(companyId: string): Promise<MisLineItem[]> {
 
 export async function getMisHistory(companyId: string) {
   return run<MisLineItem[]>(async () => {
-    await requireRole();
     const cid = id.parse(companyId);
+    await requireCompany(cid);
     await investedCompany(cid);
     return historyOf(cid);
   });
@@ -102,8 +103,8 @@ async function readsOf(companyId: string): Promise<MisReadJobItem[]> {
 
 export async function listMisReads(companyId: string) {
   return run<MisReadJobItem[]>(async () => {
-    await requireRole();
     const cid = id.parse(companyId);
+    await requireCompany(cid);
     await investedCompany(cid);
     return readsOf(cid);
   });

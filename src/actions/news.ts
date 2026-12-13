@@ -3,6 +3,7 @@
 // Portfolio news agent (SPEC §15.10): a company's news watch, and "Check now".
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { normaliseLinkedinUrl, normaliseWebsite } from "@/lib/domain/news";
 import { aiConfigured, apifyConfigured, whatsappConfigured } from "@/lib/env";
@@ -57,8 +58,8 @@ async function view(companyId: string, name: string): Promise<NewsWatchView> {
 
 export async function getNewsWatch(companyId: string) {
   return run<NewsWatchView>(async () => {
-    await requireRole();
     const cid = id.parse(companyId);
+    await requireCompany(cid);
     const c = await invested(cid);
     return view(cid, c.name);
   });

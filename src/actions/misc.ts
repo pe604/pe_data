@@ -1,7 +1,8 @@
 "use server";
 
 import { z } from "zod";
-import { requireRole } from "@/lib/auth/session";
+import { AuthError, requireRole } from "@/lib/auth/session";
+import { canSee, requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { nameKey, titleCase } from "@/lib/domain/names";
 import type { CommentItem, CompanyRow, SectorOption, TeamMemberOption } from "@/lib/domain/types";
@@ -14,8 +15,8 @@ const id = z.string().min(1).max(40);
 
 export async function addComment(companyId: string, text: string) {
   return run<{ row: CompanyRow; comment: CommentItem }>(async () => {
-    const me = await requireRole();
     const cid = id.parse(companyId);
+    const me = await requireCompany(cid); // Research logins comment on their own companies (SPEC §3.2)
     const t = z.string().trim().min(1).max(5000).parse(text);
     const c = await db.comment.create({ data: { companyId: cid, text: t, authorId: me.id } });
     return {
@@ -27,9 +28,14 @@ export async function addComment(companyId: string, text: string) {
 
 export async function editComment(commentId: string, text: string) {
   return run<{ row: CompanyRow }>(async () => {
-    const me = await requireRole();
+    const me = await requireRole("RESEARCH");
     const cmId = id.parse(commentId);
     const t = z.string().trim().min(1).max(5000).parse(text);
+    if (me.role === "RESEARCH") {
+      // A Research login edits only its own comments, on companies it can see (SPEC §3.2).
+      const c = await db.comment.findUnique({ where: { id: cmId }, select: { authorId: true, companyId: true } });
+      if (!c || c.authorId !== me.id || !(await canSee(me, c.companyId))) throw new AuthError(404, "That comment was not found.");
+    }
     return db.$transaction(async (tx) => {
       const c = await tx.comment.update({ where: { id: cmId }, data: { text: t, editedAt: new Date() } });
       await audit(tx, c.companyId, me.id, [{ note: "Edited a comment" }]);

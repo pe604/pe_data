@@ -5,6 +5,7 @@
 // Team scores were withdrawn on 2026-11-28 (§17.9): there is no score to adjust. FitInput rows stay, unread.
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { accessFor, requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { isViewStage, MIN_REASON, shownRead, storedAnyZ, type ShownRead, type StoredAny, type ViewStage } from "@/lib/domain/read";
 import type { CompanyRow } from "@/lib/domain/types";
@@ -51,8 +52,8 @@ async function view(r: ReadRecord): Promise<ReadView> {
 /** Everything the Read tab shows (SPEC §17.10). */
 export async function getReadDetail(companyId: string) {
   return run<ReadDetail>(async () => {
-    await requireRole();
     const cid = id.parse(companyId);
+    const me = await requireCompany(cid);
     const c = await db.company.findUnique({
       where: { id: cid },
       select: {
@@ -61,7 +62,8 @@ export async function getReadDetail(companyId: string) {
       },
     });
     if (!c) throw new UserError("That company no longer exists. Reload the page.");
-    const rows = await currentThesis();
+    // The thesis itself stays with the PE team (SPEC §3.2): a Research login sees the read without the principles' text.
+    const rows = (await accessFor(me)).thesis ? await currentThesis() : [];
     return {
       active: c.activeRead ? await view(c.activeRead) : null,
       earlier: c.reads
@@ -75,8 +77,9 @@ export async function getReadDetail(companyId: string) {
 /** An earlier read, shown read-only. */
 export async function getEarlierRead(companyId: string, readId: string) {
   return run<ReadView>(async () => {
-    await requireRole();
-    const r = await db.analystRead.findFirst({ where: { id: id.parse(readId), companyId: id.parse(companyId) }, include: { loadedBy: { select: { name: true } } } });
+    const cid = id.parse(companyId);
+    await requireCompany(cid);
+    const r = await db.analystRead.findFirst({ where: { id: id.parse(readId), companyId: cid }, include: { loadedBy: { select: { name: true } } } });
     if (!r) throw new UserError("That read no longer exists.");
     return view(r);
   });

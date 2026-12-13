@@ -1,3 +1,4 @@
+import type { Access, AppRole } from "./access";
 import type { BankerLinks } from "./bankers";
 import type { FileKind, Stage, Status } from "./constants";
 import type { Fund, Holding, RoundType } from "./portfolio";
@@ -89,7 +90,7 @@ export interface Me {
   id: string;
   name: string;
   email: string;
-  role: "ADMIN" | "EDITOR";
+  role: AppRole;
 }
 
 export interface DashboardData {
@@ -104,6 +105,8 @@ export interface DashboardData {
   maxUploadMb: number;
   /** Firms and people linked to deals, and Via names tied to a banker (SPEC §15.23). Empty while none are stored. */
   bankerLinks: BankerLinks;
+  /** What this login is shown (SPEC §3.2); the server enforces the same rule. */
+  access: Access;
 }
 
 export interface FileItem {
