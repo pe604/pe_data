@@ -30,8 +30,17 @@ const EMPTY = {
   invested: ["No investments yet", "Companies you invest in move here from the pipeline."],
 } as const;
 
+/** A Research login sees only its own companies (SPEC §3.2), so an empty list says so. */
+const EMPTY_RESEARCH = {
+  pipeline: ["No deals for you yet", "Deals where you're in Assigned Research show here."],
+  rejected: EMPTY.rejected,
+  invested: ["No portfolio companies for you yet", "Portfolio companies where you're in Assigned Research show here."],
+} as const;
+
 export function DealTable({ rows, view, setView, openId }: Props) {
-  const { mutate, openDrawer, openAdd, getRow } = useStore();
+  const { mutate, openDrawer, openAdd, getRow, access } = useStore();
+  // A Research login (SPEC §3.2) sees the cells but can't change them; the server refuses any change too.
+  const ro = !access.edit;
   const [pop, setPop] = useState<Pop | null>(null);
   const today = todayISO();
   const list = useMemo(() => sortRows(applyFilters(rows, view.f), view.sort, today), [rows, view.f, view.sort, today]);
@@ -43,13 +52,13 @@ export function DealTable({ rows, view, setView, openId }: Props) {
   useEffect(() => () => document.getElementById("app")?.classList.remove("table-scrolled"), []);
 
   if (!rows.length) {
-    const [h, p] = EMPTY[view.tab];
+    const [h, p] = (ro ? EMPTY_RESEARCH : EMPTY)[view.tab];
     return (
       <div className="table-wrap">
         <div className="empty">
           <h3>{h}</h3>
           <p>{p}</p>
-          {view.tab === "pipeline" && (
+          {view.tab === "pipeline" && !ro && (
             <button className="btn primary" type="button" onClick={openAdd}>
               Add company
             </button>
@@ -139,12 +148,15 @@ export function DealTable({ rows, view, setView, openId }: Props) {
           )}
           {list.map((c, i) => {
             const d = daysFor(c, today);
-            const editable = (kind: Pop["kind"]) => ({
-              role: "button",
-              tabIndex: 0,
-              onClick: openPop(kind, c.id),
-              onKeyDown: cellKey(kind, c.id),
-            });
+            const editable = (kind: Pop["kind"]) =>
+              ro
+                ? {}
+                : {
+                    role: "button",
+                    tabIndex: 0,
+                    onClick: openPop(kind, c.id),
+                    onKeyDown: cellKey(kind, c.id),
+                  };
             return (
               <tr key={c.id} className={c.id === openId ? "open" : undefined}>
                 <td className="c-co">
@@ -174,6 +186,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                       >
                         <CloudFill />
                       </a>
+                      {!ro && (
                       <button
                         className="od-edit"
                         type="button"
@@ -183,8 +196,9 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                       >
                         ✎
                       </button>
+                      )}
                     </span>
-                  ) : (
+                  ) : ro ? null : (
                     <button
                       className="od-btn"
                       type="button"
@@ -196,7 +210,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                     </button>
                   )}
                 </td>
-                <td className="c-sec editable" {...editable("sector")}>
+                <td className={"c-sec" + (ro ? "" : " editable")} {...editable("sector")}>
                   {c.sector || c.subSector ? (
                     <>
                       <div className="sec">{c.sector}</div>
@@ -218,6 +232,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                     className={"pri-sel p" + (c.priority ?? 0)}
                     aria-label={`Priority for ${c.name}`}
                     value={c.priority ?? ""}
+                    disabled={ro}
                     onChange={(e) => {
                       const p = e.target.value ? Number(e.target.value) : null;
                       void mutate(c.id, { priority: p }, () => updateCompany(c.id, { priority: p }));
@@ -237,10 +252,10 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                     <AiViewCell c={c} open={() => openDrawer(c.id, "read")} />
                   </td>
                 )}
-                <td className="c-pe editable" {...editable("PE")}>
+                <td className={"c-pe" + (ro ? "" : " editable")} {...editable("PE")}>
                   <Chips names={c.pe} />
                 </td>
-                <td className="c-re editable" {...editable("RESEARCH")}>
+                <td className={"c-re" + (ro ? "" : " editable")} {...editable("RESEARCH")}>
                   <Chips names={c.research} />
                 </td>
                 <td
@@ -253,7 +268,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                   <CommentCell c={c} />
                 </td>
                 {!invested && (
-                  <td className="c-via editable" {...editable("VIA")}>
+                  <td className={"c-via" + (ro ? "" : " editable")} {...editable("VIA")}>
                     <ViaChips c={c} />
                   </td>
                 )}
@@ -262,7 +277,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                     {c.holding?.firstDate ? fmtDate(c.holding.firstDate) : <span className="ph">–</span>}
                   </td>
                 ) : (
-                <td className="c-date editable" {...editable("date")}>
+                <td className={"c-date" + (ro ? "" : " editable")} {...editable("date")}>
                   {c.dateReceived ? fmtDate(c.dateReceived) : <span className="ph">Set date</span>}
                 </td>
                 )}
@@ -321,7 +336,8 @@ function DealCards({
   onStage: (c: CompanyRow, s: Stage) => void;
   onPriority: (c: CompanyRow, p: number | null) => void;
 }) {
-  const { openDrawer } = useStore();
+  const { openDrawer, access } = useStore();
+  const ro = !access.edit;
   if (!list.length)
     return (
       <div className="dcards">
@@ -351,6 +367,7 @@ function DealCards({
                   className={"pri-sel p" + (c.priority ?? 0)}
                   aria-label={`Priority for ${c.name}`}
                   value={c.priority ?? ""}
+                  disabled={ro}
                   onChange={(e) => onPriority(c, e.target.value ? Number(e.target.value) : null)}
                 >
                   <option value="">Set</option>
@@ -539,6 +556,7 @@ export function StageRail({ stage }: { stage: Stage }) {
 }
 
 function StageCell({ c, onChange }: { c: CompanyRow; onChange: (s: Stage) => void }) {
+  const { access } = useStore();
   if (c.status !== "PIPELINE") {
     const s = c.exitStage ?? c.stage;
     // Exit stamp (SPEC §11): the deal keeps its place with a stamp instead of vanishing.
@@ -552,7 +570,7 @@ function StageCell({ c, onChange }: { c: CompanyRow; onChange: (s: Stage) => voi
   return (
     <>
       <StageRail stage={c.stage} />
-      <select className="stage-sel" aria-label={`Stage for ${c.name}`} value={c.stage} onChange={(e) => onChange(e.target.value as Stage)}>
+      <select className="stage-sel" aria-label={`Stage for ${c.name}`} value={c.stage} disabled={!access.edit} onChange={(e) => onChange(e.target.value as Stage)}>
         {STAGES.map((s) => (
           <option key={s} value={s}>
             {STAGE_LABELS[s]}

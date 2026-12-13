@@ -55,11 +55,20 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   const [peMeta, setPeMeta] = useState(initial.peMeta);
   const [bankerLinks, setBankerLinks] = useState(initial.bankerLinks);
   // Pipeline tab sub-view (SPEC §15.23): Deals (the pipeline as it was) or Bankers, with a firm's or person's page.
-  const [pipeView, setPipeView] = useState<"deals" | "bankers">(() => (bankersFromQuery(query) ? "bankers" : "deals"));
+  // What this login is shown (SPEC §3.2): a Research login has no Rejected, Thesis or Bankers, and a Scuttlebutt member
+  // no Invested. A link to one of those opens Pipeline instead.
+  const access = initial.access;
+  const tabShown = (t: Tab) => (t === "rejected" ? access.rejected : t === "invested" ? access.invested : true);
+  const [pipeView, setPipeView] = useState<"deals" | "bankers">(() => (access.bankers && bankersFromQuery(query) ? "bankers" : "deals"));
   const [bankerPage, setBankerPage] = useState<BankerTarget | null>(() => bankersFromQuery(query)?.page ?? null);
   const [bankerSort, setBankerSort] = useState<FirmSort>(() => bankersFromQuery(query)?.sort ?? "sent");
   // "?view=bankers" is the Bankers view (SPEC §15.23), not the AI view filter that shares the key.
-  const [view, setView] = useState<ViewState>(() => queryToView(bankersFromQuery(query) ? "" : query));
+  const [view, setView] = useState<ViewState>(() => {
+    // Nor is "?view=thesis": for a login without the Thesis it must not become an AI view filter that hides every row.
+    const thesisLink = new URLSearchParams(query).get("view") === "thesis";
+    const v = queryToView(bankersFromQuery(query) || thesisLink ? "" : query);
+    return tabShown(v.tab) ? v : { ...v, tab: "pipeline" };
+  });
   const [openId, setOpenId] = useState<string | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("summary");
   const [addOpen, setAddOpen] = useState(false);
@@ -72,7 +81,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // (the link in the WhatsApp funding notes) opens Funding; "?view=thesis&theme=T06" opens a theme page.
   const [side, setSide] = useState<"events" | "funding" | "thesis" | "numbers" | null>(() => {
     const v = new URLSearchParams(query).get("view");
-    return v === "funding" ? "funding" : v === "thesis" ? "thesis" : (v === "numbers" || v === "analyse") && numbersFromQuery(query) ? "numbers" : null;
+    return v === "funding" ? "funding" : v === "thesis" && access.thesis ? "thesis" : (v === "numbers" || v === "analyse") && numbersFromQuery(query) ? "numbers" : null;
   });
   const [themePage, setThemePage] = useState<string | null>(() => thesisFromQuery(query) ?? null);
   // A company's full-page numbers (SPEC §15.17): "?view=numbers&co=<id>&g=Q&from=…&to=…&t=pnl".
@@ -225,6 +234,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   const store: Store = useMemo(
     () => ({
       me: initial.me,
+      access: initial.access,
       companies,
       sectors,
       themes,
@@ -279,7 +289,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     }),
     [companies],
   );
-  const bankersOn = view.tab === "pipeline" && pipeView === "bankers";
+  const bankersOn = view.tab === "pipeline" && pipeView === "bankers" && access.bankers;
   const showBars = view.tab === "pipeline" && counts.pipeline > 0 && !bankersOn;
 
   return (
@@ -293,7 +303,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
               ["rejected", "Rejected"],
               ["invested", "Invested"],
             ] as const
-          ).map(([k, l]) => (
+          ).filter(([k]) => tabShown(k)).map(([k, l]) => (
             <button key={k} className="tab" role="tab" type="button" aria-selected={!side && view.tab === k} onClick={() => setTab(k)}>
               {l}
               <span className="n">{counts[k]}</span>
@@ -305,21 +315,23 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           <button className="tab" role="tab" type="button" aria-selected={side === "funding"} onClick={() => setSide("funding")}>
             Funding
           </button>
-          <button className="tab" role="tab" type="button" aria-selected={side === "thesis"} onClick={() => setSide("thesis")}>
-            Thesis
-          </button>
+          {access.thesis && (
+            <button className="tab" role="tab" type="button" aria-selected={side === "thesis"} onClick={() => setSide("thesis")}>
+              Thesis
+            </button>
+          )}
         </nav>
         {side === "events" ? (
           <EventsView />
         ) : side === "funding" ? (
           <FundingView region={fundingRegion} setRegion={setFundingRegion} period={fundingPeriod} setPeriod={setFundingPeriod} />
-        ) : side === "thesis" ? (
+        ) : side === "thesis" && access.thesis ? (
           <ThesisView theme={themePage} setTheme={setThemePage} />
         ) : side === "numbers" && numbers ? (
           <NumbersPage state={numbers} setState={setNumbers} onBack={() => setTab("invested")} />
         ) : (
           <>
-        {view.tab === "pipeline" && (
+        {view.tab === "pipeline" && access.bankers && (
           <div className="seg-switch" role="tablist" aria-label="Pipeline views">
             {(
               [
@@ -345,7 +357,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         {showBars && (
           <>
             <StagesBar rows={inTab} view={view} setView={setView} />
-            <PeBar rows={inTab} view={view} setView={setView} />
+            {access.admin && <PeBar rows={inTab} view={view} setView={setView} />}
           </>
         )}
         {view.tab === "invested" && counts.invested > 0 && (

@@ -39,7 +39,9 @@ export function InvestmentTab({
   goUpdates: () => void;
   goNumbers: () => void;
 }) {
-  const { putRow, toast } = useStore();
+  const { putRow, toast, access } = useStore();
+  // A Research login sees rounds and contacts but doesn't change them (SPEC §3.2).
+  const ro = !access.edit;
   const c = detail.row;
   const h = c.holding ?? holdingOf([]);
   const [editing, setEditing] = useState<RoundItem | "new" | null>(detail.rounds.length ? null : "new");
@@ -112,7 +114,7 @@ export function InvestmentTab({
       <section>
         <div className="inv-head">
           <h3>Rounds</h3>
-          {editing === null && (
+          {editing === null && !ro && (
             <button className="btn sm" type="button" onClick={() => setEditing("new")}>
               Add round
             </button>
@@ -156,12 +158,16 @@ export function InvestmentTab({
                     <td className="num">{fmtCr(r.valuation) ?? "–"}</td>
                     <td className="num">{fmtPct(r.stakePct)}</td>
                     <td className="acts">
-                      <button className="btn-ghost sm" type="button" onClick={() => setEditing(r)}>
-                        Edit
-                      </button>
-                      <button className="btn-ghost sm danger-text" type="button" onClick={() => removeRound(r)}>
-                        {confirm === r.id ? "Confirm remove" : "Remove"}
-                      </button>
+                      {!ro && (
+                        <>
+                          <button className="btn-ghost sm" type="button" onClick={() => setEditing(r)}>
+                            Edit
+                          </button>
+                          <button className="btn-ghost sm danger-text" type="button" onClick={() => removeRound(r)}>
+                            {confirm === r.id ? "Confirm remove" : "Remove"}
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -392,7 +398,8 @@ function RoundForm({
 // ─── Contacts ────────────────────────────────────────────────────────────────
 
 function Contacts({ companyId, initial }: { companyId: string; initial: ContactItem[] }) {
-  const { toast } = useStore();
+  const { toast, access } = useStore();
+  const ro = !access.edit;
   const [list, setList] = useState(initial);
   const [editing, setEditing] = useState<ContactItem | "new" | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -401,7 +408,7 @@ function Contacts({ companyId, initial }: { companyId: string; initial: ContactI
     <section>
       <div className="inv-head">
         <h3>Contacts</h3>
-        {editing === null && (
+        {editing === null && !ro && (
           <button className="btn sm" type="button" onClick={() => setEditing("new")}>
             Add contact
           </button>
@@ -419,7 +426,7 @@ function Contacts({ companyId, initial }: { companyId: string; initial: ContactI
                   {[p.email, p.phone].filter(Boolean).join(" · ") || "No email or phone"}
                 </div>
               </div>
-              <div className="acts">
+              {!ro && <div className="acts">
                 <button className="btn-ghost sm" type="button" onClick={() => setEditing(p)}>
                   Edit
                 </button>
@@ -437,7 +444,7 @@ function Contacts({ companyId, initial }: { companyId: string; initial: ContactI
                 >
                   {confirm === p.id ? "Confirm remove" : "Remove"}
                 </button>
-              </div>
+              </div>}
             </li>
           ))}
         </ul>

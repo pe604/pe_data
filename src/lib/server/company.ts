@@ -1,5 +1,7 @@
 import "server-only";
 import { loadBankerLinks } from "./bankers";
+import { accessFor, visibleCompanyIds } from "./access";
+import { emptyBankerLinks } from "@/lib/domain/bankers";
 import { db, type Tx } from "@/lib/db";
 import { PERSON_ROLES, type PersonRole } from "@/lib/domain/constants";
 import { dateToISO } from "@/lib/domain/dates";
@@ -214,14 +216,20 @@ export async function getRow(id: string, tx: Tx | typeof db = db): Promise<Compa
 }
 
 /** Every company's row (the dashboard, the Excel export). */
-export async function loadAllRows(): Promise<CompanyRow[]> {
-  const [sources, ctx] = await Promise.all([loadRowSources(null, db), rowContext()]);
+export async function loadAllRows(ids: string[] | null = null): Promise<CompanyRow[]> {
+  const [sources, ctx] = await Promise.all([loadRowSources(ids, db), rowContext()]);
   return sources.map((c) => toRow(c, ctx));
 }
 
+/**
+ * Everything the page starts with. A Research login (SPEC §3.2) gets only its own companies, no themes and no banker
+ * links: what it can't see is never sent to its browser.
+ */
 export async function loadDashboard(me: Me): Promise<DashboardData> {
+  const [visible, access] = await Promise.all([visibleCompanyIds(me), accessFor(me)]);
+  const ids = visible ? [...visible] : null;
   const [companies, sectors, team, peLog, thesis, bankerLinks] = await Promise.all([
-    loadAllRows(),
+    loadAllRows(ids),
     db.sector.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }),
     db.teamMember.findMany({ orderBy: { name: "asc" } }),
     db.auditLog.findFirst({
@@ -229,19 +237,20 @@ export async function loadDashboard(me: Me): Promise<DashboardData> {
       orderBy: { at: "desc" },
       include: { actor: { select: { name: true } } },
     }),
-    currentThesis(),
-    loadBankerLinks(),
+    access.thesis ? currentThesis() : Promise.resolve(null),
+    access.bankers ? loadBankerLinks() : Promise.resolve(emptyBankerLinks()),
   ]);
   return {
     companies,
     sectors: sectors.map((s) => ({ id: s.id, name: s.name })),
-    themes: themeOptions(thesis),
+    themes: thesis ? themeOptions(thesis) : [],
     team: team.map(toTeamOption),
     peMeta: peLog ? { by: peLog.actor.name, at: peLog.at.toISOString() } : null,
     me,
     aiEnabled: aiConfigured,
     maxUploadMb: env.MAX_UPLOAD_MB,
     bankerLinks,
+    access,
   };
 }
 

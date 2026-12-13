@@ -10,7 +10,9 @@ import { useStore } from "../store";
 // Company file → Updates (SPEC §15.4): dated news about a portfolio company, newest first.
 
 export function UpdatesTab({ companyId }: { companyId: string }) {
-  const { toast, putRow } = useStore();
+  const { toast, putRow, access } = useStore();
+  // A Research login reads updates but doesn't add or change them (SPEC §3.2).
+  const ro = !access.edit;
   const [list, setList] = useState<UpdateItem[] | null>(null);
   const [editing, setEditing] = useState<UpdateItem | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -43,7 +45,7 @@ export function UpdatesTab({ companyId }: { companyId: string }) {
     <div className="inv">
       <div className="inv-head">
         <h3>Company updates</h3>
-        {!adding && !editing && (
+        {!adding && !editing && !ro && (
           <button className="btn sm primary" type="button" onClick={() => setAdding(true)}>
             Add update
           </button>
@@ -100,7 +102,7 @@ export function UpdatesTab({ companyId }: { companyId: string }) {
                   )}
                 </div>
               </div>
-              <div className="acts">
+              {!ro && <div className="acts">
                 <button className="btn-ghost sm" type="button" onClick={() => setEditing(u)}>
                   Edit
                 </button>
@@ -115,7 +117,7 @@ export function UpdatesTab({ companyId }: { companyId: string }) {
                 >
                   {confirm === u.id ? "Confirm remove" : "Remove"}
                 </button>
-              </div>
+              </div>}
             </li>
           ))}
         </ul>

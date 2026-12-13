@@ -3,7 +3,7 @@
 // Company file → Analyse (2026-12-11): the company's story, from its stored data file (AppSetting "analyse:<id>")
 // and its own money flow. Read only. Starts with requireRole() and a zod schema; never logs figures or words.
 import { z } from "zod";
-import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { analyseCo, analyseFileZ, story, type AnalyseCo, type AnalyseFile } from "@/lib/domain/analyse";
 import { todayISO } from "@/lib/domain/dates";
@@ -37,8 +37,8 @@ export interface AnalyseData {
  */
 export async function getAnalyse(companyId: string, standard = false) {
   return run<AnalyseData>(async () => {
-    await requireRole();
     const cid = id.parse(companyId);
+    await requireCompany(cid);
     const std = z.boolean().parse(standard);
     const c = await investedCompany(cid);
     const row = await db.appSetting.findUnique({ where: { key: fileKey(cid) } });

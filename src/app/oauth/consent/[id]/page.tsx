@@ -18,6 +18,7 @@ export default async function ConsentPage({ params }: { params: Promise<{ id: st
   const ok = requestIdZ.safeParse(id);
   const me = await currentUser();
   if (!me) redirect(ok.success ? `/login?next=/oauth/consent/${id}` : "/login");
+  if (me.role === "RESEARCH") redirect("/"); // no connector for Research logins (SPEC §3.2)
   const req = ok.success ? await pendingRequest(id, await bindNonce(id)) : null;
   return (
     <main className="login">

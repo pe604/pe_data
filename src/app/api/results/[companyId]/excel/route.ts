@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { quarterLabel } from "@/lib/domain/quarters";
 import { parseQuarter } from "@/lib/domain/resultCalc";
 import { buildResult, resultFormatZ } from "@/lib/domain/resultFormat";
@@ -19,8 +19,8 @@ const body = z.object({
 
 export async function POST(req: Request, ctx: { params: Promise<{ companyId: string }> }) {
   try {
-    await requireRole();
     const companyId = z.string().min(1).max(40).parse((await ctx.params).companyId);
+    await requireCompany(companyId); // Research logins: their own companies only (SPEC §3.2)
     const { base, format } = body.parse(await req.json().catch(() => null));
     const c = await investedCompany(companyId);
     const built = buildResult(format, await loadResultLines(companyId), base);

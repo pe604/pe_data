@@ -141,6 +141,8 @@ function DrawerBody({
 }) {
   const store = useStore();
   const { mutate, putRow, removeRow, toast, openNumbers } = store;
+  // A Research login (SPEC §3.2) reads the whole file and can comment and upload, but changes nothing else.
+  const ro = !store.access.edit;
   const [editName, setEditName] = useState(false);
   const [modal, setModal] = useState<"reject" | "delete" | null>(null);
   const [pop, setPop] = useState<{ kind: "sector" | "theme" | "od" | "date" | "more"; el: HTMLElement } | null>(null);
@@ -215,6 +217,7 @@ function DrawerBody({
           <button ref={closeBtn} className="icon-btn" type="button" onClick={onClose} aria-label="Close company file">
             <IconX />
           </button>
+          {!ro && (
           <div className="dh-actions">
             {st === "PIPELINE" ? (
               <>
@@ -239,6 +242,7 @@ function DrawerBody({
               Delete
             </button>
           </div>
+          )}
         </div>
         {editName ? (
           <input
@@ -256,6 +260,8 @@ function DrawerBody({
             }}
             onBlur={(e) => saveName(e.currentTarget.value)}
           />
+        ) : ro ? (
+          <h2 className="dh-name">{c.name || "Untitled"}</h2>
         ) : (
           <h2 className="dh-name">
             <button type="button" title="Rename" onClick={() => setEditName(true)}>
@@ -265,27 +271,36 @@ function DrawerBody({
         )}
         <div className="dh-meta">
           <span className={"badge " + st.toLowerCase()}>{st === "PIPELINE" ? "Pipeline" : st === "REJECTED" ? "Rejected" : "Invested"}</span>
-          <button className="meta-btn" type="button" onClick={(e) => setPop({ kind: "sector", el: e.currentTarget })}>
-            {c.sector || c.subSector ? [c.sector, c.subSector].filter(Boolean).join(", ") : "Add sector"}
-          </button>
-          <button className="meta-btn" type="button" title="The thesis theme this company sits in" onClick={(e) => setPop({ kind: "theme", el: e.currentTarget })}>
-            {themeLabel(c, store.themes)}
-          </button>
+          {ro ? (
+            (c.sector || c.subSector) && <span>{[c.sector, c.subSector].filter(Boolean).join(", ")}</span>
+          ) : (
+            <button className="meta-btn" type="button" onClick={(e) => setPop({ kind: "sector", el: e.currentTarget })}>
+              {c.sector || c.subSector ? [c.sector, c.subSector].filter(Boolean).join(", ") : "Add sector"}
+            </button>
+          )}
+          {store.access.thesis && (
+            <button className="meta-btn" type="button" title="The thesis theme this company sits in" onClick={(e) => setPop({ kind: "theme", el: e.currentTarget })}>
+              {themeLabel(c, store.themes)}
+            </button>
+          )}
           {c.oneDriveUrl ? (
             <>
               <a className="meta-btn" href={c.oneDriveUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--green)", fontWeight: 500 }}>
                 OneDrive folder
               </a>
-              <button className="meta-btn" type="button" style={{ color: "var(--muted)" }} onClick={(e) => setPop({ kind: "od", el: e.currentTarget })}>
-                Edit link
-              </button>
+              {!ro && (
+                <button className="meta-btn" type="button" style={{ color: "var(--muted)" }} onClick={(e) => setPop({ kind: "od", el: e.currentTarget })}>
+                  Edit link
+                </button>
+              )}
             </>
-          ) : (
+          ) : ro ? null : (
             <button className="meta-btn" type="button" onClick={(e) => setPop({ kind: "od", el: e.currentTarget })}>
               Add OneDrive link
             </button>
           )}
-          {!invested && (
+          {!invested && ro && c.dateReceived && <span>Received {fmtDate(c.dateReceived)}</span>}
+          {!invested && !ro && (
             <button
               className="meta-btn"
               type="button"

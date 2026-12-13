@@ -1,33 +1,109 @@
 // The sign-in allow list (SPEC §3.1). Only @niveshaay.com addresses.
 //   npx tsx --conditions=react-server scripts/users.mts list
 //   npx tsx --conditions=react-server scripts/users.mts add <email> "<Full Name>" [admin|editor]
+//   npx tsx --conditions=react-server scripts/users.mts add <email> "<Full Name>" research "<Research-list name>"
+//   npx tsx --conditions=react-server scripts/users.mts research <file.json> [--write]
 //   npx tsx --conditions=react-server scripts/users.mts remove <email>      (also ends their sessions at once)
+//
+// A Research login (SPEC §3.2) is linked to one person on the Research list: it sees the companies where that person
+// is in Assigned Research. `research` adds many at once from [{ "member": "<Research-list name>", "email": "…" }]:
+// a dry run unless --write.
 import "dotenv/config";
+import { readFileSync } from "node:fs";
 import { db } from "../src/lib/db";
 import { isFirmEmail, normEmail } from "../src/lib/domain/login";
+import { nameKey } from "../src/lib/domain/names";
 
-const [mode, emailIn, nameIn, roleIn] = process.argv.slice(2);
+const [mode, a1, a2, a3, a4] = process.argv.slice(2);
+
+/** The Research-list person called `name`, or an error naming it. */
+async function researchMember(name: string) {
+  const m = await db.teamMember.findUnique({ where: { nameKey: nameKey(name) }, select: { id: true, name: true, inResearch: true, login: { select: { email: true } } } });
+  if (!m) throw new Error(`No one called "${name}" on the team lists`);
+  if (!m.inResearch) throw new Error(`"${m.name}" is not on the Research list`);
+  return m;
+}
+
+/** "ajay.surya@…" → "Ajay Surya": the name History shows for a Research login. */
+const nameFromEmail = (email: string) =>
+  email
+    .split("@")[0]
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
+
 try {
   if (mode === "list") {
-    const users = await db.user.findMany({ where: { canLogin: true }, orderBy: { email: "asc" }, select: { email: true, name: true, role: true } });
-    for (const u of users) console.log(`${u.email}\t${u.name}\t${u.role}`);
+    const users = await db.user.findMany({
+      where: { canLogin: true },
+      orderBy: { email: "asc" },
+      select: { email: true, name: true, role: true, teamMember: { select: { name: true } } },
+    });
+    for (const u of users) console.log([u.email, u.name, u.role, u.teamMember ? `sees ${u.teamMember.name}'s companies` : ""].join("\t"));
     console.log(`${users.length} can sign in`);
-  } else if (mode === "add" && emailIn && nameIn) {
-    const email = normEmail(emailIn);
+  } else if (mode === "add" && a1 && a2) {
+    const email = normEmail(a1);
     if (!isFirmEmail(email)) throw new Error(`Only @niveshaay.com addresses can sign in: ${email}`);
-    const role = (roleIn ?? "editor").toLowerCase() === "admin" ? "ADMIN" : "EDITOR";
-    const name = nameIn.trim().replace(/\s+/g, " ");
-    await db.user.upsert({ where: { email }, create: { email, name, role, canLogin: true }, update: { name, role, canLogin: true } });
-    console.log(`added ${email} (${role.toLowerCase()})`);
-  } else if (mode === "remove" && emailIn) {
-    const email = normEmail(emailIn);
+    const roleArg = (a3 ?? "editor").toLowerCase();
+    const role = roleArg === "admin" ? "ADMIN" : roleArg === "research" ? "RESEARCH" : roleArg === "editor" ? "EDITOR" : null;
+    if (!role) throw new Error(`Role must be admin, editor or research: ${a3}`);
+    const name = a2.trim().replace(/\s+/g, " ");
+    // A Research login must be linked to a person on the Research list; an Admin or Editor is linked to no one.
+    const member = role === "RESEARCH" ? await researchMember(a4 ?? name) : null;
+    if (member?.login && member.login.email !== email) throw new Error(`"${member.name}" is already linked to another login`);
+    const data = { name, role, canLogin: true, teamMemberId: member?.id ?? null } as const;
+    await db.user.upsert({ where: { email }, create: { email, ...data }, update: data });
+    console.log(`added ${email} (${role.toLowerCase()}${member ? `, sees ${member.name}'s companies` : ""})`);
+  } else if (mode === "research" && a1) {
+    const write = a2 === "--write";
+    const rows = JSON.parse(readFileSync(a1, "utf8")) as { member: string; email: string }[];
+    const plan: { email: string; name: string; memberId: string; member: string; was: string }[] = [];
+    const problems: string[] = [];
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const email = normEmail(r.email);
+      if (!isFirmEmail(email)) problems.push(`not a firm address: ${email}`);
+      else if (seen.has(email)) problems.push(`listed twice: ${email}`);
+      seen.add(email);
+      try {
+        const m = await researchMember(r.member);
+        if (m.login && m.login.email !== email) problems.push(`"${m.name}" is already linked to another login`);
+        const u = await db.user.findUnique({ where: { email }, select: { role: true, canLogin: true } });
+        if (u && u.role !== "RESEARCH" && u.canLogin) problems.push(`${email} already signs in as ${u.role.toLowerCase()}: left as it is`);
+        plan.push({ email, name: nameFromEmail(email), memberId: m.id, member: m.name, was: u ? `${u.role.toLowerCase()}${u.canLogin ? "" : ", removed"}` : "new" });
+      } catch (e) {
+        problems.push((e as Error).message);
+      }
+    }
+    for (const p of plan) console.log(`${write ? "add" : "would add"}\t${p.name}\tresearch, sees ${p.member}'s companies\t(${p.was})`);
+    if (problems.length) {
+      console.log(`\n${problems.length} problem(s), nothing written:`);
+      for (const p of problems) console.log(`  ${p}`);
+      process.exitCode = 1;
+    } else if (write) {
+      await db.$transaction(
+        plan.map((p) =>
+          db.user.upsert({
+            where: { email: p.email },
+            create: { email: p.email, name: p.name, role: "RESEARCH", canLogin: true, teamMemberId: p.memberId },
+            update: { name: p.name, role: "RESEARCH", canLogin: true, teamMemberId: p.memberId },
+          }),
+        ),
+      );
+      console.log(`\n${plan.length} Research logins written`);
+    } else {
+      console.log(`\n${plan.length} Research logins would be written. Run again with --write.`);
+    }
+  } else if (mode === "remove" && a1) {
+    const email = normEmail(a1);
     const u = await db.user.findUnique({ where: { email }, select: { id: true } });
     if (!u) throw new Error(`Not on the list: ${email}`);
     // Kept as a user (their past changes stay attributed), but can no longer sign in, and is signed out everywhere.
     await db.$transaction([db.user.update({ where: { id: u.id }, data: { canLogin: false } }), db.session.deleteMany({ where: { userId: u.id } })]);
     console.log(`removed ${email}; their sessions are ended`);
   } else {
-    console.error('Usage: users.mts list | add <email> "<Full Name>" [admin|editor] | remove <email>');
+    console.error('Usage: users.mts list | add <email> "<Full Name>" [admin|editor|research "<Research-list name>"] | research <file.json> [--write] | remove <email>');
     process.exitCode = 1;
   }
 } finally {

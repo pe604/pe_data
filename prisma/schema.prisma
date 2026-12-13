@@ -20,10 +20,11 @@ datasource db {
 
 // ─── Enums ───────────────────────────────────────────────────────────────────
 
-/// No Viewer role for now (decided 2026-09-28): every signed-in domain user is at least an Editor.
+/// No Viewer role (decided 2026-09-28). RESEARCH (SPEC §3.2): sees only their own companies, plus Events and Funding.
 enum Role {
   ADMIN
   EDITOR
+  RESEARCH
 }
 
 /// Order matters: it is the pipeline order (SPEC §4).
@@ -81,6 +82,9 @@ model User {
   createdAt DateTime @default(now())
   /// On the sign-in allow list (SPEC §3.1). Only @niveshaay.com people; the shared Team user never.
   canLogin  Boolean  @default(false)
+  /// Research logins (SPEC §3.2): the person on the Research list whose companies this login sees.
+  teamMemberId String?     @unique
+  teamMember   TeamMember? @relation(fields: [teamMemberId], references: [id], onDelete: SetNull)
 
   sessions          Session[]
   companiesCreated  Company[]      @relation("CompanyCreatedBy")
@@ -163,6 +167,8 @@ model TeamMember {
   reminders   ReminderLog[]
   /// A Via name tied to a banker (SPEC §15.23)
   banker      Banker?
+  /// The Research login linked to this person (SPEC §3.2)
+  login       User?
 
   @@index([peRank])
 }

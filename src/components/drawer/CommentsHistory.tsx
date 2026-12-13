@@ -17,7 +17,7 @@ export function CommentsTab({
   reload: () => Promise<void>;
   setBusyEditing: (b: boolean) => void;
 }) {
-  const { toast, syncRow } = useStore();
+  const { toast, syncRow, access, me } = useStore();
   const [text, setText] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
@@ -95,16 +95,19 @@ export function CommentsTab({
                     {x.editedAt ? " (edited)" : ""}
                   </span>
                   <span className="grow" />
-                  <button
-                    className="btn-ghost sm"
-                    type="button"
-                    onClick={() => {
-                      setEditId(x.id);
-                      setEditText(x.text);
-                    }}
-                  >
-                    Edit
-                  </button>
+                  {/* A Research login edits only its own comments (SPEC §3.2). */}
+                  {(access.edit || x.authorId === me.id) && (
+                    <button
+                      className="btn-ghost sm"
+                      type="button"
+                      onClick={() => {
+                        setEditId(x.id);
+                        setEditText(x.text);
+                      }}
+                    >
+                      Edit
+                    </button>
+                  )}
                 </div>
                 <div className="ctext">{x.text}</div>
               </li>

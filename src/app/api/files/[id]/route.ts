@@ -1,4 +1,5 @@
 import { requireRole } from "@/lib/auth/session";
+import { canSee } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { errorResponse } from "@/lib/server/http";
 import { traced } from "@/lib/server/perf";
@@ -14,7 +15,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const { result: [me, f], perf } = await traced(
       "route:GET /api/files/[id]",
       async () => {
-        const me = await requireRole();
+        const me = await requireRole("RESEARCH");
         const { id } = await params;
         return [me, await db.file.findUniqueOrThrow({ where: { id: id.slice(0, 40) } })] as const;
       },
@@ -22,6 +23,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     );
     // A deck staged in someone's Add company flow is theirs until the company is saved.
     if (!f.companyId && f.uploadedById !== me.id) return Response.json({ error: "Not found." }, { status: 404 });
+    // A Research login opens files of its own companies only (SPEC §3.2).
+    if (f.companyId && !(await canSee(me, f.companyId))) return Response.json({ error: "Not found." }, { status: 404 });
     const download = new URL(req.url).searchParams.get("download") === "1";
     const inline = !download && INLINE_MIME.has(f.mime);
     return new Response(storage().stream(f.storageKey), {

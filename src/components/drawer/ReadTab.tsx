@@ -141,7 +141,9 @@ export function LoadRead({ onLoaded, label = "Load a read" }: { onLoaded?: () =>
  * decides, and no number from a read is shown. Every string from a read is rendered as text.
  */
 export function ReadTab({ c }: { c: CompanyRow }) {
-  const { toast, mutate, themes } = useStore();
+  const { toast, mutate, themes, access } = useStore();
+  // A Research login reads the read (SPEC §3.2): no theme (the thesis is the PE team's), no loading, no checking.
+  const ro = !access.edit;
   const [data, setData] = useState<{ id: string; d: ReadDetail } | null>(null);
   const [earlier, setEarlier] = useState<ReadView | null>(null);
   const [themePop, setThemePop] = useState<HTMLElement | null>(null);
@@ -169,7 +171,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
   if (!d) return <p className="muted">Loading…</p>;
 
   const theme = themes.find((t) => t.code === c.themeCode) ?? null;
-  const themeLine = (
+  const themeLine = !access.thesis ? null : (
     <div className="fit-theme">
       <span className="muted">Theme</span>
       <button type="button" className="meta-btn" onClick={(e) => setThemePop(e.currentTarget)}>
@@ -186,7 +188,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
         {themeLine}
         <div className="empty" style={{ padding: "40px 12px" }}>
           <p>No read yet.</p>
-          <LoadRead onLoaded={load} />
+          {!ro && <LoadRead onLoaded={load} />}
         </div>
       </div>
     );
@@ -255,7 +257,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
       {r.type && <p className="hint">Kind of business: {BUSINESS_TYPE_LABELS[r.type]}</p>}
       <div className="fit-means">
         <HighlightChips list={highlights} />
-        {!isEarlier && sweet && sweet.state !== "CHECKED" && !checking && (
+        {!isEarlier && !ro && sweet && sweet.state !== "CHECKED" && !checking && (
           <button className="linkbtn" type="button" onClick={() => setChecking(true)}>
             Mark small qualified vendor as checked
           </button>
@@ -442,7 +444,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
           Read by {r.author} on {fmtDate(r.readAt)}, thesis version {shown.thesisLabel}
           {r.deckFile ? `, from ${r.deckFile}` : ""}
         </span>
-        {!isEarlier && <LoadRead onLoaded={load} />}
+        {!isEarlier && !ro && <LoadRead onLoaded={load} />}
       </footer>
       {d.earlier.length > 0 && (
         <section aria-label="Earlier reads">

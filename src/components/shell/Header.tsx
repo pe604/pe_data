@@ -9,7 +9,7 @@ import { AskButton } from "../ask/AskPanel";
 import { CostsModal } from "../bars/CostsModal";
 
 export function Header() {
-  const { openAdd, toast, me } = useStore();
+  const { openAdd, toast, me, access } = useStore();
   const [busy, setBusy] = useState(false);
   const [costs, setCosts] = useState(false);
 
@@ -36,21 +36,28 @@ export function Header() {
         <span className="app">PE Desk</span>
       </div>
       <div className="top-right">
-        {/* Ask (SPEC §18.5): a panel that answers from the dashboard's own data. */}
-        <AskButton />
+        {/* Ask (SPEC §18.5): a panel that answers from the dashboard's own data. Ask, Costs, Export and Add company
+            are for the PE team only (SPEC §3.2). */}
+        {access.admin && <AskButton />}
         {/* Running costs (SPEC §15.21) */}
+        {access.admin && (
         <button className="btn btn-costs" type="button" onClick={() => setCosts(true)} aria-haspopup="dialog" aria-label="Running costs">
           <IconCoin />
           <span className="btn-label">Costs</span>
         </button>
+        )}
+        {access.admin && (
         <button className="btn btn-export" type="button" onClick={exportExcel} disabled={busy} aria-label={busy ? "Preparing the Excel file" : "Export to Excel"}>
           <IconDownload />
           <span className="btn-label">{busy ? "Preparing…" : "Export to Excel"}</span>
         </button>
+        )}
+        {access.edit && (
         <button className="btn primary btn-add" type="button" onClick={openAdd} aria-label="Add company">
           <IconPlus />
           <span className="btn-label">Add company</span>
         </button>
+        )}
         {/* Signed in for 10 days (SPEC §3.1); Sign out ends the session at once. */}
         <form action={signOut} className="signout">
           <span className="signout-name" title={me.email}>

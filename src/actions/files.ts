@@ -4,6 +4,7 @@ import { z } from "zod";
 import { attachJobToCompany, cancelJob, createJob } from "@/lib/ai/jobs";
 import { isDeckFile } from "@/lib/ai/deck";
 import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { FILE_KIND_LABELS, FILE_KINDS } from "@/lib/domain/constants";
 import type { CompanyRow, FileItem, JobItem } from "@/lib/domain/types";
@@ -21,8 +22,9 @@ const id = z.string().min(1).max(40);
 /** A company's files only, newest first: for lists that show nothing else (the Numbers page's Files tab). */
 export async function listCompanyFiles(companyId: string) {
   return run<FileItem[]>(async () => {
-    await requireRole();
-    return loadCompanyFiles(id.parse(companyId));
+    const cid = id.parse(companyId);
+    await requireCompany(cid);
+    return loadCompanyFiles(cid);
   });
 }
 

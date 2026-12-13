@@ -283,6 +283,7 @@ export async function personOf(token: string, resource: string): Promise<OAuthCa
   if (!t || t.kind !== "ACCESS" || t.expiresAt.getTime() <= now) return null;
   const g = t.grant;
   if (g.revokedAt || g.refreshExpiresAt.getTime() <= now || g.resource !== resource || !g.user.canLogin) return null;
+  if (g.user.role === "RESEARCH") return null; // no connector for Research logins (SPEC §3.2)
   if (now - g.lastUsedAt.getTime() > SLIDE_EVERY_MS) {
     await db.oAuthGrant.update({ where: { id: g.id }, data: { lastUsedAt: new Date(now), refreshExpiresAt: new Date(now + REFRESH_TTL_MS) } }).catch(() => undefined);
   }

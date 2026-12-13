@@ -24,7 +24,9 @@ function guessKind(name: string, chosen: FileKind): FileKind {
 }
 
 export function MaterialsTab({ detail, reload }: { detail: CompanyDetail; reload: () => Promise<void> }) {
-  const { toast, maxUploadMb } = useStore();
+  const { toast, maxUploadMb, access } = useStore();
+  // A Research login uploads, views and downloads, but doesn't retype or remove files (SPEC §3.2).
+  const ro = !access.edit;
   const [kind, setKind] = useState<FileKind>("OTHER");
   const [over, setOver] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
@@ -68,7 +70,11 @@ export function MaterialsTab({ detail, reload }: { detail: CompanyDetail; reload
         }}
       >
         <span className="txt">
-          {uploading ? `Uploading ${uploading}…` : "Drop files here or choose them. A new deck (PDF or .pptx) also refreshes the summary."}
+          {uploading
+            ? `Uploading ${uploading}…`
+            : ro
+              ? "Drop files here or choose them."
+              : "Drop files here or choose them. A new deck (PDF or .pptx) also refreshes the summary."}
         </span>
         <select className="sel" aria-label="File type" value={kind} onChange={(e) => setKind(e.target.value as FileKind)}>
           {FILE_KINDS.map((k) => (
@@ -131,7 +137,7 @@ export function MaterialsTab({ detail, reload }: { detail: CompanyDetail; reload
                     <button className="btn-ghost sm" type="button" onClick={() => downloadUrl(`/api/files/${f.id}?download=1`)}>
                       Download
                     </button>
-                    <button
+                    {!ro && <button
                       className="btn-ghost sm"
                       type="button"
                       title="Change file type"
@@ -141,10 +147,12 @@ export function MaterialsTab({ detail, reload }: { detail: CompanyDetail; reload
                       }}
                     >
                       Type
-                    </button>
-                    <button className="btn-ghost sm danger-text" type="button" onClick={() => setConfirmRm(f)}>
-                      Remove
-                    </button>
+                    </button>}
+                    {!ro && (
+                      <button className="btn-ghost sm danger-text" type="button" onClick={() => setConfirmRm(f)}>
+                        Remove
+                      </button>
+                    )}
                   </div>
                 </li>
               );

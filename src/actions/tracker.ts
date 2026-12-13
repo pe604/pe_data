@@ -3,6 +3,7 @@
 // Quarterly tracker and meetings for portfolio (Invested) companies. SPEC §15.
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { requireViewer, visibleCompanyIds } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { dateToISO, fmtDate, isISODate, todayISO } from "@/lib/domain/dates";
 import { defaultMisDue, isQuarterKey, MEETING_STATUS_LABELS, MEETING_STATUSES, MEETING_TYPES, quarterLabel } from "@/lib/domain/quarters";
@@ -78,8 +79,10 @@ async function loadQuarter(q: string): Promise<QuarterView> {
 
 export async function getQuarterView(q: string) {
   return run<QuarterView>(async () => {
-    await requireRole();
-    return loadQuarter(quarter.parse(q));
+    const me = await requireViewer({ invested: true });
+    const [view, visible] = await Promise.all([loadQuarter(quarter.parse(q)), visibleCompanyIds(me)]);
+    // A Research login sees only its own portfolio companies (SPEC §3.2).
+    return visible ? { ...view, rows: view.rows.filter((r) => visible.has(r.companyId)) } : view;
   });
 }
 export async function setQuarterRemarks(companyId: string, q: string, remarks: string | null) {
@@ -181,8 +184,9 @@ async function loadMeetings(): Promise<MeetingItem[]> {
 
 export async function listMeetings() {
   return run<MeetingItem[]>(async () => {
-    await requireRole();
-    return loadMeetings();
+    const me = await requireViewer({ invested: true });
+    const [items, visible] = await Promise.all([loadMeetings(), visibleCompanyIds(me)]);
+    return visible ? items.filter((m) => visible.has(m.companyId)) : items;
   });
 }
 

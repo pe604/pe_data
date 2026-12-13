@@ -3,7 +3,8 @@ import { createJob } from "@/lib/ai/jobs";
 import { after } from "next/server";
 import { isDeckFile } from "@/lib/ai/deck";
 import { readDeckBankersQuietly } from "@/lib/server/bankerIntake";
-import { requireRole } from "@/lib/auth/session";
+import { AuthError, requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { FILE_KIND_LABELS, FILE_KINDS, QUARTER_FILE_KINDS } from "@/lib/domain/constants";
 import { isReadableFigures } from "@/lib/domain/misHistory";
@@ -34,7 +35,10 @@ const fields = z.object({
  */
 export async function POST(req: Request) {
   try {
-    const me = await requireRole();
+    const me = await requireRole("RESEARCH");
+    // A Research login (SPEC §3.2) uploads only to a company it can see, and its upload is stored only: no summary,
+    // no figures read, no bankers read (no AI spend, and no change to Numbers or the summary).
+    const storeOnly = me.role === "RESEARCH";
     // Refuse oversized bodies before reading them into memory (browsers always send Content-Length).
     const len = Number(req.headers.get("content-length"));
     if (!Number.isFinite(len) || len <= 0) return Response.json({ error: "Upload size is missing." }, { status: 411 });
@@ -50,6 +54,10 @@ export async function POST(req: Request) {
       summarise: form.get("summarise") ?? "0",
       quarter: form.get("quarter") || null,
     });
+    if (storeOnly) {
+      if (!p.companyId) throw new AuthError(403, "Your login can't do that.");
+      await requireCompany(p.companyId);
+    }
     if (p.quarter) {
       if (!p.companyId || !(QUARTER_FILE_KINDS as readonly string[]).includes(p.kind)) throw new UserError("Only MIS, result-note and other quarterly files belong to a quarter.");
       const c = await db.company.findUnique({ where: { id: p.companyId }, select: { status: true } });
@@ -89,7 +97,7 @@ export async function POST(req: Request) {
 
     let jobId: string | null = null;
     const wantsSummary = p.kind === "DECK" && isDeckFile(name) && aiConfigured;
-    if (wantsSummary && (p.summarise === "1" || p.companyId)) {
+    if (wantsSummary && !storeOnly && (p.summarise === "1" || p.companyId)) {
       const busy = p.companyId
         ? await db.summaryJob.findFirst({ where: { companyId: p.companyId, status: { in: ["QUEUED", "RUNNING"] } } })
         : null;
@@ -97,12 +105,12 @@ export async function POST(req: Request) {
     }
 
     // Bankers named in a deck (SPEC §15.23): read without AI after the response; never fails the upload.
-    if (p.kind === "DECK" && p.companyId && isDeckFile(name)) after(() => readDeckBankersQuietly(saved.id));
+    if (p.kind === "DECK" && p.companyId && !storeOnly && isDeckFile(name)) after(() => readDeckBankersQuietly(saved.id));
 
     // An MIS, statements or a result note for a portfolio company is read into figures straight away, in the
     // background, and saved with no review (SPEC §15.17). A failure here never fails the upload.
     let reading = false;
-    if ((p.kind === "MIS" || p.kind === "RESULT_NOTE") && p.companyId && aiConfigured && isReadableFigures(name)) {
+    if ((p.kind === "MIS" || p.kind === "RESULT_NOTE") && p.companyId && !storeOnly && aiConfigured && isReadableFigures(name)) {
       try {
         const c = await db.company.findUnique({ where: { id: p.companyId }, select: { status: true } });
         if (c?.status === "INVESTED") {

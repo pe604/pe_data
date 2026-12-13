@@ -8,7 +8,7 @@ import { useStore } from "../store";
 // Company file → Overview → News watch (SPEC §15.10): what the news agent searches for, and Check now.
 
 export function NewsWatchCard({ companyId, onFound }: { companyId: string; onFound: () => Promise<void> }) {
-  const { toast } = useStore();
+  const { toast, access } = useStore();
   const [w, setW] = useState<NewsWatchView | null>(null);
   const [editing, setEditing] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -41,7 +41,7 @@ export function NewsWatchCard({ companyId, onFound }: { companyId: string; onFou
     <section>
       <div className="inv-head">
         <h3>News watch</h3>
-        {w && !editing && (
+        {w && !editing && access.edit && (
           <span className="acts">
             <button className="btn sm" type="button" onClick={() => setEditing(true)}>
               Edit

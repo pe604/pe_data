@@ -3,6 +3,7 @@
 // Company updates for portfolio companies (SPEC §15.4): a dated news log, newest first.
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
+import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { dateToISO, fmtDate, isISODate, todayISO } from "@/lib/domain/dates";
 import type { CompanyRow, UpdateItem } from "@/lib/domain/types";
@@ -48,8 +49,9 @@ async function listFor(companyId: string): Promise<UpdateItem[]> {
 
 export async function listUpdates(companyId: string) {
   return run<UpdateItem[]>(async () => {
-    await requireRole();
-    return listFor(id.parse(companyId));
+    const cid = id.parse(companyId);
+    await requireCompany(cid);
+    return listFor(cid);
   });
 }
 
