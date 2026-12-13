@@ -35,7 +35,7 @@ export function ViaChips({ c, placeholder = "Add" }: { c: CompanyRow; placeholde
             {n}
           </button>
         ) : (
-          <span className="chip" key={n}>
+          <span className="chip" key={n} title={n}>
             {n}
           </span>
         );
