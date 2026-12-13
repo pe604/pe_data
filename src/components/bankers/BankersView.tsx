@@ -150,9 +150,12 @@ function FirmView({ id, setPage }: { id: string; setPage: Props["setPage"] }) {
               <ul className="bk-people">
                 {firm.people.map((p) => (
                   <li key={p.id}>
-                    <button type="button" className="bk-link" onClick={() => setPage({ kind: "person", id: p.id })}>
-                      {p.name}
-                    </button>
+                    <span className="bk-pname">
+                      <button type="button" className="bk-link" onClick={() => setPage({ kind: "person", id: p.id })}>
+                        {p.name}
+                      </button>
+                      <LinkedInIcon url={p.linkedinUrl} name={p.name} />
+                    </span>
                     <span className="bk-ptitle">{[p.title, p.current ? null : "moved on"].filter(Boolean).join(" · ")}</span>
                     <span className="bk-pn">
                       {p.deals} deal{p.deals === 1 ? "" : "s"}
@@ -179,7 +182,10 @@ function PersonView({ id, setPage }: { id: string; setPage: Props["setPage"] }) 
       <div className="fd-head">
         <div>
           <p className="bk-kind">Banker</p>
-          <h1>{person.name}</h1>
+          <h1 className="bk-h1">
+            {person.name}
+            <LinkedInIcon url={person.linkedinUrl} name={person.name} />
+          </h1>
           <p className="fd-sub">
             {person.title && `${person.title} · `}
             {firm ? (
@@ -403,7 +409,7 @@ function ToConfirm({ onDone }: { onDone: () => void }) {
       <h2 className="bk-h">
         To confirm <span className="n">{items.length}</span>
       </h2>
-      <p className="hint bk-check-hint">Read from new decks. Check the name and firm, then add them, or mark them as not a banker.</p>
+      <p className="hint bk-check-hint">From new decks and LinkedIn searches. Check each one, then add it, or close it if it is wrong.</p>
       <ul className="bk-checks">
         {items.map((i) => (
           <CheckRow key={i.id} item={i} onDone={() => drop(i.id)} />
@@ -438,11 +444,12 @@ function CheckRow({ item, onDone }: { item: BankerCheckItem; onDone: () => void 
     void act(() => confirmBankerCheck(item.id, { name, title, firmName: firm }), name.trim() ? "Banker added." : "Firm added.");
   };
   const where = [item.fileName, item.page ? `page ${item.page}` : null].filter(Boolean).join(", ");
+  if (item.banker) return <LinkCheckRow item={item} banker={item.banker} name={name} setName={setName} title={title} setTitle={setTitle} busy={busy} act={act} />;
   return (
     <li className="bk-check">
       <div className="bk-check-meta">
-        {getRow(item.companyId) ? (
-          <button type="button" className="bk-link" onClick={() => openDrawer(item.companyId)}>
+        {item.companyId && getRow(item.companyId) ? (
+          <button type="button" className="bk-link" onClick={() => item.companyId && openDrawer(item.companyId)}>
             {item.company}
           </button>
         ) : (
@@ -473,6 +480,78 @@ function CheckRow({ item, onDone }: { item: BankerCheckItem; onDone: () => void 
             Not a banker
           </button>
           <button type="submit" className="btn primary sm" disabled={busy || firm.trim().length < 2}>
+            Add
+          </button>
+        </div>
+      </form>
+    </li>
+  );
+}
+
+const LINKEDIN_OK = /^https:\/\/([a-z0-9-]+\.)*linkedin\.com\//i;
+
+/** A small LinkedIn mark beside a person's name; opens the profile in a new tab. Nothing when there is no checked link. */
+export function LinkedInIcon({ url, name, label }: { url: string | null | undefined; name: string; label?: string }) {
+  if (!url || !LINKEDIN_OK.test(url)) return null;
+  return (
+    <a className="bk-li" href={url} target="_blank" rel="noopener noreferrer" aria-label={label ?? `${name} on LinkedIn (opens in a new tab)`} title={label ?? "LinkedIn profile"} onClick={(e) => e.stopPropagation()}>
+      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
+        <path
+          fill="currentColor"
+          d="M20.45 20.45h-3.56v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.48-.9 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.06 2.06 0 1 1 0-4.13 2.06 2.06 0 0 1 0 4.13zM7.12 20.45H3.56V9h3.56v11.45zM22.22 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.73V1.73C24 .77 23.2 0 22.22 0z"
+        />
+      </svg>
+    </a>
+  );
+}
+
+/** A LinkedIn profile to confirm for a stored person: Add stores the link (and any name or title fix); Wrong profile closes it. */
+function LinkCheckRow(props: {
+  item: BankerCheckItem;
+  banker: NonNullable<BankerCheckItem["banker"]>;
+  name: string;
+  setName: (v: string) => void;
+  title: string;
+  setTitle: (v: string) => void;
+  busy: boolean;
+  act: (fn: () => Promise<ActionResult<{ id: string }>>, done: string) => Promise<void>;
+}) {
+  const { item, banker, name, setName, title, setTitle, busy, act } = props;
+  const add = (e: React.FormEvent) => {
+    e.preventDefault();
+    void act(() => confirmBankerCheck(item.id, { name, title, firmName: "" }), "LinkedIn added.");
+  };
+  return (
+    <li className="bk-check">
+      <div className="bk-check-meta">
+        <span>LinkedIn for {banker.name}</span>
+        {banker.firm && <span className="muted"> · {banker.firm.name}</span>}
+        {item.reason && <span className="bk-check-why">{item.reason}</span>}
+      </div>
+      <form className="bk-check-form" onSubmit={add}>
+        <label>
+          <span>Name</span>
+          <input value={name} maxLength={120} required onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          <span>Title</span>
+          <input value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <div className="bk-check-profile">
+          {item.linkedinUrl ? (
+            <a className="bk-link" href={item.linkedinUrl} target="_blank" rel="noopener noreferrer">
+              Open candidate profile
+            </a>
+          ) : (
+            <span className="muted">No valid link</span>
+          )}
+        </div>
+        <div className="bk-check-contact">{item.email && <span>{item.email}</span>}</div>
+        <div className="bk-form-foot">
+          <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => void act(() => dismissBankerCheck(item.id), "Closed: wrong profile.")}>
+            Wrong profile
+          </button>
+          <button type="submit" className="btn primary sm" disabled={busy || name.trim().length < 2 || !item.linkedinUrl}>
             Add
           </button>
         </div>

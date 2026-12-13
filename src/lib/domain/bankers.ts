@@ -51,7 +51,8 @@ export interface ContactFields {
 export interface FirmPage extends ContactFields {
   id: string;
   name: string;
-  people: { id: string; name: string; title: string | null; deals: number; current: boolean }[];
+  /** `linkedinUrl` is checked (https linkedin.com) or null. */
+  people: { id: string; name: string; title: string | null; linkedinUrl: string | null; deals: number; current: boolean }[];
   deals: BankerDeal[];
   stats: BankerStats;
 }
@@ -203,8 +204,12 @@ export function bankersFromQuery(query: string): { page: BankerTarget | null; so
 /** A banker read from a new deck that a person has to confirm before it is stored (SPEC §15.23). */
 export interface BankerCheckItem {
   id: string;
-  companyId: string;
-  company: string;
+  /** Null for a LinkedIn profile to confirm (not tied to a deal). */
+  companyId: string | null;
+  company: string | null;
+  /** A LinkedIn check: the stored person, and the candidate profile (https linkedin.com only). */
+  banker: { id: string; name: string; firm: { id: string; name: string } | null } | null;
+  linkedinUrl: string | null;
   fileName: string | null;
   page: number | null;
   name: string | null;

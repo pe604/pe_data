@@ -160,6 +160,57 @@ test("a firm or person that no longer exists says so", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Made-up Advisory/ })).toBeVisible();
 });
 
+test("LinkedIn: an icon beside names with a link, and a profile to confirm", async ({ page }) => {
+  await sql(`update "Banker" set "linkedinUrl" = 'https://www.linkedin.com/in/ACwAAMadeUp-Asha_1' where id = 'e2e-bk-p1'`);
+  await page.goto("/?view=bankers&firm=e2e-bk-f1");
+  const firm = page.getByRole("region", { name: "Firm: Made-up Advisory" });
+  const icon = firm.getByRole("link", { name: "Asha Madeup on LinkedIn (opens in a new tab)" });
+  await expect(icon).toHaveAttribute("href", "https://www.linkedin.com/in/ACwAAMadeUp-Asha_1");
+  await expect(icon).toHaveAttribute("target", "_blank");
+  await expect(icon).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(firm.getByRole("link", { name: /Ravi Testname on LinkedIn/ })).toHaveCount(0);
+  // The click opens a new tab and leaves the page where it was (answered here: tests never reach LinkedIn).
+  await page.context().route(/linkedin\.com/, (r) => r.fulfill({ status: 200, contentType: "text/plain", body: "profile" }));
+  const [tab] = await Promise.all([page.context().waitForEvent("page"), icon.click()]);
+  expect(tab.url()).toContain("linkedin.com/in/ACwAAMadeUp-Asha_1");
+  await tab.close();
+  await expect(page).toHaveURL(/firm=e2e-bk-f1/);
+  await firm.getByRole("button", { name: "Asha Madeup" }).click();
+  await expect(page.getByRole("region", { name: "Banker: Asha Madeup" }).getByRole("heading", { level: 1 }).getByRole("link", { name: /on LinkedIn/ })).toBeVisible();
+
+  // A profile to confirm for a stored person: Add stores it (with a fixed name); Wrong profile stores nothing.
+  await sql(`insert into "BankerCheck"(id, key, "bankerId", "linkedinUrl", name, title, email, "firmName", reason) values
+    ('e2e-bk-l1', 'linkedin:e2e-bk-p2:a', 'e2e-bk-p2', 'https://www.linkedin.com/in/ravi-testname-full', 'Ravi Testname', 'Associate', null, 'Made-up Advisory', 'only first name known'),
+    ('e2e-bk-l2', 'linkedin:e2e-bk-p1:b', 'e2e-bk-p1', 'https://www.linkedin.com/in/someone-else', 'Asha Madeup', null, 'asha@madeup.example', 'Made-up Advisory', 'two profiles came up')`);
+  await page.goto("/?view=bankers");
+  const box = page.locator(".bk-check-box");
+  const r1 = box.locator(".bk-check").filter({ hasText: "LinkedIn for Ravi Testname" });
+  await expect(r1).toContainText("only first name known");
+  await expect(r1.getByRole("link", { name: "Open candidate profile" })).toHaveAttribute("href", "https://www.linkedin.com/in/ravi-testname-full");
+  await r1.getByLabel("Name").fill("Ravi K Testname");
+  await r1.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("LinkedIn added.");
+  await box.locator(".bk-check").filter({ hasText: "LinkedIn for Asha Madeup" }).getByRole("button", { name: "Wrong profile" }).click();
+  await expect(page.getByRole("status")).toContainText("Closed: wrong profile.");
+  await expect(box).toHaveCount(0);
+  const b = (await sql(`select name, "linkedinUrl" from "Banker" where id in ('e2e-bk-p1','e2e-bk-p2') order by id`)).rows;
+  expect(b).toEqual([
+    { name: "Asha Madeup", linkedinUrl: "https://www.linkedin.com/in/ACwAAMadeUp-Asha_1" },
+    { name: "Ravi K Testname", linkedinUrl: "https://www.linkedin.com/in/ravi-testname-full" },
+  ]);
+
+  // On a phone: the icon sits beside the name, nothing scrolls sideways.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?view=bankers&firm=e2e-bk-f1");
+  await expect(page.getByRole("link", { name: "Ravi K Testname on LinkedIn (opens in a new tab)" })).toBeVisible();
+  expect(await noSideScroll(page)).toBe(true);
+  await page.goto("/?view=bankers&person=e2e-bk-p2");
+  await expect(page.getByRole("heading", { level: 1 }).getByRole("link", { name: /on LinkedIn/ })).toBeVisible();
+  expect(await noSideScroll(page)).toBe(true);
+  await sql(`update "Banker" set name = 'Ravi Testname', "nameKey" = 'ravi testname', "linkedinUrl" = null where id = 'e2e-bk-p2'`);
+  await sql(`update "Banker" set "linkedinUrl" = null where id = 'e2e-bk-p1'`);
+});
+
 test("a new deck: a known banker is linked at once, a new one waits in To confirm", async ({ page }) => {
   // The made-up deck names two people at one firm; one of them is already stored (by email).
   await sql(`insert into "Banker"(id, name, "nameKey", "firmId", email, "updatedAt") values
