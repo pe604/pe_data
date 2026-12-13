@@ -2314,3 +2314,17 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 /* MIS on phones: read only */
 .mis-phone-note{margin:0 0 12px;padding:10px 12px;border-radius:8px;background:var(--surface-2,var(--bg));color:var(--muted);font-size:13.5px}
 @media (prefers-reduced-motion:reduce){.drawer.drawer-phone{transition:none}}
+/* ── Mobile Phase 3: two panes on unfolded foldables and tablets (medium and expanded, not held sideways). The list
+   keeps the left, the open company the right; no scrim, both scroll on their own. On a dual-screen device the split
+   sits on the hinge. Only #app[data-pane] and .drawer-pane, which only those layouts set. ── */
+:root{--pane-w:min(50vw,600px)}
+@media (max-width:839px){:root{--pane-w:54vw}}
+@media (horizontal-viewport-segments:2){:root{--pane-w:calc(100vw - env(viewport-segment-left 1 0, 50vw))}}
+#app[data-pane]{padding-right:var(--pane-w)}
+#app[data-pane] .fold-bar{right:var(--pane-w);width:auto}
+.drawer.drawer-pane{left:auto;right:0;width:var(--pane-w);transform:translateX(102%);border-left:1px solid var(--rule);box-shadow:none}
+.drawer.drawer-pane.open{transform:none}
+.drawer.drawer-pane.pane-bar{bottom:calc(56px + env(safe-area-inset-bottom,0px))}
+.drawer.drawer-pane.pane-bar .pd-bar{padding-bottom:8px}
+.drawer.drawer-pane .pd-band{padding-left:16px}
+@media (horizontal-viewport-segments:2){.drawer.drawer-pane{border-left:0}}

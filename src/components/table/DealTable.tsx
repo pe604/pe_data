@@ -388,6 +388,7 @@ function DealCards({
         return (
           <li
             key={c.id}
+            data-id={c.id}
             className={"drow dcard" + (c.id === openId ? " open" : "")}
             onClick={(e) => {
               if ((e.target as Element).closest("button,a,select,input")) return;

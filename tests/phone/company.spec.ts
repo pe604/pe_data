@@ -55,7 +55,11 @@ test("the sheet fills the screen: band header, meta line, four tabs and the acti
   // Full screen, the bar inside it, every bar button at least 44px tall
   const box = await d.boundingBox();
   const vp = page.viewportSize();
-  expect(box?.width ?? 0).toBeCloseTo(vp?.width ?? 0, 0);
+  // Full width on phones; beside the list (right edge on the screen's edge) on unfolded foldables and tablets (Phase 3)
+  if (await page.locator("#app[data-pane]").count()) {
+    await expect.poll(async () => Math.round(((await d.boundingBox())?.x ?? 0) + ((await d.boundingBox())?.width ?? 0))).toBe(vp?.width ?? 0);
+    expect(box?.width ?? 0).toBeLessThan((vp?.width ?? 0) * 0.7);
+  } else expect(box?.width ?? 0).toBeCloseTo(vp?.width ?? 0, 0);
   for (const b of await bar.getByRole("button").all()) expect((await b.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
   // Measured once the sheet has finished sliding up
   await expect

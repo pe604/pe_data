@@ -14,6 +14,7 @@ import { phoneTab, useStore, type DrawerTab } from "../store";
 import { IconX } from "../ui/icons";
 import { Sheet } from "../ui/sheet";
 import { AiViewCell } from "../read/AiView";
+import { readDraft, writeDraft } from "../phone/panes";
 import { StageRail } from "../table/DealTable";
 import { BankerNames } from "../bankers/ViaLinks";
 import { themeLabel } from "../thesis/ThemePicker";
@@ -68,7 +69,12 @@ export function PhoneDrawer({
   const { mutate, toast, openNumbers, syncRow } = store;
   const ro = !store.access.edit;
   const [sheet, setSheet] = useState<"stage" | "priority" | "comment" | "more" | "rename" | null>(null);
-  const [draft, setDraft] = useState("");
+  // The comment draft outlives the sheet, a fold and a reload (mobile Phase 3).
+  const [draft, setDraftState] = useState(() => readDraft("comment:" + c.id));
+  const setDraft = (v: string) => {
+    setDraftState(v);
+    writeDraft("comment:" + c.id, v);
+  };
   const [busy, setBusy] = useState(false);
   const st = c.status;
   const invested = st === "INVESTED";

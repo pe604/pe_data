@@ -10,7 +10,7 @@ Working folder: `~/Desktop/Halo/halo-mobile` (moved there with the other worktre
 | 0 | Foundation: phone shell, sheets, back button | DONE | `mobile/phase-0` | useLayout (compact/medium/expanded/desk + touch, short); bottom bar or rail with Funding as a tab; top-bar menu; every Popover and Modal is a sheet on phones, closed by back. Sign-in fits a Duo cover screen; 16 test projects in tests/phone. |
 | 1 | Pipeline: stage ladder, filter sheet, deal rows | DONE | `mobile/phase-1` | One-row stage ladder rising by step, PE chips, slim fold bar; one filter sheet with removable chips and a sort sheet. Dense rows with priority and stage quick sheets (2 taps); Rejected 50 at a time. |
 | 2 | Company sheet: 9 tabs become 4, plus an action bar | DONE | `mobile/phase-2` | Full-screen company sheet with band header and meta line; Overview, Read, Activity (comments + history), Files (Invested: Overview, Numbers, Updates, Files); sticky Stage, Priority, Comment, ⋯ bar; Back closes; old tab links map; MIS read only on phones. |
-| 3 | Unfolded and tablets: list and company side by side | not started | | |
+| 3 | Unfolded and tablets: list and company side by side | DONE | `mobile/phase-3` | Medium and expanded show the list with the company beside it (no scrim); split on the hinge for dual screens; arrow keys step through companies, Esc closes; folding keeps company, tab and comment draft (sessionStorage). |
 | 4 | Invested: portfolio, numbers, results to WhatsApp | not started | | |
 | 5 | Events, Funding, Thesis, Add company | not started | | |
 | 6 | Today screen and polish | not started | | |

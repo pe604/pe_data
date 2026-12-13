@@ -28,7 +28,8 @@ import { ReadTab } from "./ReadTab";
 import { AnalyseTab } from "../analyse/AnalyseTab";
 import { ThemePopover, themeLabel } from "../thesis/ThemePicker";
 import { BankerNames } from "../bankers/ViaLinks";
-import { usePhone } from "../phone/useLayout";
+import { useLayout } from "../phone/useLayout";
+import { twoPanes } from "../phone/panes";
 import { useBackClose } from "../ui/sheet";
 import { PhoneDrawer } from "./PhoneDrawer";
 
@@ -43,7 +44,10 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const reqId = useRef(0);
   // Phones and tablets (mobile Phase 2): the file fills the screen and Back closes it. The same element on every
   // layout, so a fold or rotation keeps the open company and tab.
-  const phone = usePhone();
+  const { layout, short } = useLayout();
+  const phone = layout !== "desk";
+  // Unfolded foldables and tablets (mobile Phase 3): the file sits beside the list instead of covering it.
+  const pane = twoPanes(layout, short);
 
   const reload = useCallback(async () => {
     if (!openId) return;
@@ -110,8 +114,9 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
 
   return (
     <>
-      <div className={"scrim" + (open ? " open" : "")} onClick={() => !busyEditing && onClose()} />
-      <aside className={"drawer" + (open ? " open" : "") + (phone ? " drawer-phone" : "")} aria-hidden={!open} aria-label="Company file">
+      <div className={"scrim" + (open && !pane ? " open" : "")} onClick={() => !busyEditing && onClose()} />
+      <aside
+        className={"drawer" + (open ? " open" : "") + (phone ? " drawer-phone" : "") + (pane ? " drawer-pane" + (layout === "medium" ? " pane-bar" : "") : "")} aria-hidden={!open} aria-label="Company file">
         {open && row && (
           <DrawerBody
             key={row.id}
@@ -147,7 +152,7 @@ function DrawerBody({
   setBusyEditing: (b: boolean) => void;
 }) {
   const store = useStore();
-  const phone = usePhone();
+  const phone = useLayout().layout !== "desk";
   const { mutate, putRow, removeRow, toast, openNumbers } = store;
   // A Research login (SPEC §3.2) reads the whole file and can comment and upload, but changes nothing else.
   const ro = !store.access.edit;

@@ -29,6 +29,7 @@ import { ResultsView } from "./results/ResultsView";
 import { QuarterlyTracker } from "./portfolio/QuarterlyTracker";
 import { Drawer } from "./drawer/Drawer";
 import { Header } from "./shell/Header";
+import { stepId, twoPanes } from "./phone/panes";
 import { DRAWER_TABS, StoreCtx, type DrawerTab, type Store } from "./store";
 import { DealTable } from "./table/DealTable";
 import { EventsView } from "./events/EventsView";
@@ -114,6 +115,31 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   const [menuOpen, setMenuOpen] = useState(false);
   // Today and Pipeline both show the pipeline until the Today screen exists (mobile Phase 6).
   const [navPick, setNavPick] = useState<"today" | "pipeline">("pipeline");
+
+  // Two panes (mobile Phase 3): the list stays on the left, the open company beside it. Up and down arrows step
+  // through the list while a company is open (not while typing, in a sheet, or reading the file's body).
+  const pane = twoPanes(layout, short);
+  useEffect(() => {
+    if (!pane || !openId) return;
+    const key = (e: KeyboardEvent) => {
+      if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.altKey || e.ctrlKey || e.metaKey) return;
+      const t = e.target as Element | null;
+      if (t?.closest("input,textarea,select,[contenteditable],.pd-body,.sheet-root")) return;
+      if (document.querySelector(".sheet-root, .modal-root")) return;
+      const rows = Array.from(document.querySelectorAll<HTMLElement>("#app .dcards > li.drow[data-id]"));
+      const next = stepId(
+        rows.map((r) => r.dataset.id ?? ""),
+        openId,
+        e.key === "ArrowDown" ? 1 : -1,
+      );
+      if (!next) return;
+      e.preventDefault();
+      setOpenId(next);
+      rows.find((r) => r.dataset.id === next)?.scrollIntoView({ block: "nearest" });
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [pane, openId]);
 
   const rowsRef = useRef(companies);
   useEffect(() => {
@@ -331,7 +357,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
 
   return (
     <StoreCtx.Provider value={store}>
-      <div id="app" data-layout={layout} data-short={short} data-touch={touch} data-nav={phone ? (rail ? "rail" : "bar") : undefined}>
+      <div id="app" data-layout={layout} data-short={short} data-touch={touch} data-nav={phone ? (rail ? "rail" : "bar") : undefined} data-pane={pane && openId ? "" : undefined}>
         <Header
           phone={
             phone
