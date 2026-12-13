@@ -1,0 +1,43 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Length 105 >>
+stream
+BT /F1 14 Tf 60 480 Td 18 TL (Project Madeup) Tj T* (Information memorandum (made-up test deck)) Tj T* ET
+endstream
+endobj
+3 0 obj
+<< /Type /Page /Parent 6 0 R /MediaBox [0 0 960 540] /Contents 2 0 R /Resources << /Font << /F1 1 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 282 >>
+stream
+BT /F1 14 Tf 60 480 Td 18 TL (Contact us) Tj T* (Testbank Advisory Services Pvt. Ltd.) Tj T* (Meera Testname Director meera.testname@testbank.example +91 90000 00011) Tj T* (Kabir Examplar Associate kexamplar@testbank.example +91 90000 00012) Tj T* (deals@testbank.example) Tj T* ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 6 0 R /MediaBox [0 0 960 540] /Contents 4 0 R /Resources << /Font << /F1 1 0 R >> >> >>
+endobj
+6 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>
+endobj
+7 0 obj
+<< /Type /Catalog /Pages 6 0 R >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000000235 00000 n 
+0000000361 00000 n 
+0000000694 00000 n 
+0000000820 00000 n 
+0000000883 00000 n 
+trailer
+<< /Size 8 /Root 7 0 R >>
+startxref
+932
+%%EOF

@@ -2,13 +2,14 @@
 
 // Pipeline → Bankers (SPEC §15.23): firms that send us deals, their people, and how those deals went.
 import { useEffect, useState } from "react";
-import { getBankers, getFirm, getPerson, updateFirmContact, updatePersonContact } from "@/actions/bankers";
+import { confirmBankerCheck, dismissBankerCheck, getBankers, getFirm, getPerson, listBankerChecks, updateFirmContact, updatePersonContact } from "@/actions/bankers";
 import {
   FIRM_SORTS,
   OUTCOME_LABELS,
   outcomeOf,
   sortFirms,
   stageToday,
+  type BankerCheckItem,
   type BankerDeal,
   type BankerStats,
   type BankerTarget,
@@ -54,7 +55,8 @@ function useLoad<T>(load: () => Promise<ActionResult<T>>): [T | null, string | n
 }
 
 function FirmList({ setPage, sort, setSort }: Omit<Props, "page">) {
-  const [firms, error] = useLoad(getBankers);
+  const [firms, error, setFirms] = useLoad(getBankers);
+  const refresh = () => void getBankers().then((r) => r.ok && setFirms(r.data)).catch(() => undefined);
   if (error) return <Notice text={error} />;
   if (!firms) return <Notice text="Loading…" />;
   const sent = firms.reduce((n, f) => n + f.stats.sent, 0);
@@ -80,6 +82,7 @@ function FirmList({ setPage, sort, setSort }: Omit<Props, "page">) {
           </div>
         )}
       </div>
+      <ToConfirm onDone={refresh} />
       {!firms.length ? (
         <div className="fd-card bk-empty">
           <h2 className="fd-empty-h">No bankers yet</h2>
@@ -383,3 +386,97 @@ function Contact<T extends ContactFields>({ value, save, onSaved }: { value: T; 
   );
 }
 
+
+/**
+ * To confirm (SPEC §15.23): people and firms read from new decks that aren't stored yet. Nothing is stored until a
+ * person adds it; "Not a banker" closes it. Hidden when there is nothing to confirm.
+ */
+function ToConfirm({ onDone }: { onDone: () => void }) {
+  const [items, , setItems] = useLoad(listBankerChecks);
+  if (!items?.length) return null;
+  const drop = (id: string) => {
+    setItems(items.filter((i) => i.id !== id));
+    onDone();
+  };
+  return (
+    <div className="fd-card bk-box bk-check-box">
+      <h2 className="bk-h">
+        To confirm <span className="n">{items.length}</span>
+      </h2>
+      <p className="hint bk-check-hint">Read from new decks. Check the name and firm, then add them, or mark them as not a banker.</p>
+      <ul className="bk-checks">
+        {items.map((i) => (
+          <CheckRow key={i.id} item={i} onDone={() => drop(i.id)} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function CheckRow({ item, onDone }: { item: BankerCheckItem; onDone: () => void }) {
+  const { toast, openDrawer, getRow } = useStore();
+  const [name, setName] = useState(item.name ?? "");
+  const [title, setTitle] = useState(item.title ?? "");
+  const [firm, setFirm] = useState(item.firmName ?? "");
+  const [busy, setBusy] = useState(false);
+  const act = async (fn: () => Promise<ActionResult<{ id: string }>>, done: string) => {
+    setBusy(true);
+    try {
+      const r = await fn();
+      if (r.ok) {
+        toast(done);
+        onDone();
+      } else toast(r.error);
+    } catch {
+      toast("Could not save that change. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = (e: React.FormEvent) => {
+    e.preventDefault();
+    void act(() => confirmBankerCheck(item.id, { name, title, firmName: firm }), name.trim() ? "Banker added." : "Firm added.");
+  };
+  const where = [item.fileName, item.page ? `page ${item.page}` : null].filter(Boolean).join(", ");
+  return (
+    <li className="bk-check">
+      <div className="bk-check-meta">
+        {getRow(item.companyId) ? (
+          <button type="button" className="bk-link" onClick={() => openDrawer(item.companyId)}>
+            {item.company}
+          </button>
+        ) : (
+          <span>{item.company}</span>
+        )}
+        {where && <span className="muted"> · {where}</span>}
+        {item.reason !== "new banker" && <span className="bk-check-why">{item.reason}</span>}
+      </div>
+      <form className="bk-check-form" onSubmit={add}>
+        <label>
+          <span>Name</span>
+          <input value={name} maxLength={120} placeholder="Leave empty to add the firm alone" onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          <span>Title</span>
+          <input value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label>
+          <span>Firm</span>
+          <input value={firm} maxLength={160} required onChange={(e) => setFirm(e.target.value)} />
+        </label>
+        <div className="bk-check-contact">
+          {item.email && <span>{item.email}</span>}
+          {item.phone && <span className="num">{item.phone}</span>}
+        </div>
+        <div className="bk-form-foot">
+          <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => void act(() => dismissBankerCheck(item.id), "Marked as not a banker.")}>
+            Not a banker
+          </button>
+          <button type="submit" className="btn primary sm" disabled={busy || firm.trim().length < 2}>
+            Add
+          </button>
+        </div>
+      </form>
+    </li>
+  );
+}

@@ -199,3 +199,19 @@ export function bankersFromQuery(query: string): { page: BankerTarget | null; so
   const sort = FIRM_SORTS.some(([k]) => k === s) ? (s as FirmSort) : "sent";
   return { page, sort };
 }
+
+/** A banker read from a new deck that a person has to confirm before it is stored (SPEC §15.23). */
+export interface BankerCheckItem {
+  id: string;
+  companyId: string;
+  company: string;
+  fileName: string | null;
+  page: number | null;
+  name: string | null;
+  title: string | null;
+  email: string | null;
+  phone: string | null;
+  firmName: string | null;
+  reason: string;
+  createdAt: string;
+}

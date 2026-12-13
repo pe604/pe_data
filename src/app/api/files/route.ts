@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { createJob } from "@/lib/ai/jobs";
+import { after } from "next/server";
 import { isDeckFile } from "@/lib/ai/deck";
+import { readDeckBankersQuietly } from "@/lib/server/bankerIntake";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { FILE_KIND_LABELS, FILE_KINDS, QUARTER_FILE_KINDS } from "@/lib/domain/constants";
@@ -93,6 +95,9 @@ export async function POST(req: Request) {
         : null;
       if (!busy) jobId = (await createJob(saved.id, p.companyId, me.id)).id;
     }
+
+    // Bankers named in a deck (SPEC §15.23): read without AI after the response; never fails the upload.
+    if (p.kind === "DECK" && p.companyId && isDeckFile(name)) after(() => readDeckBankersQuietly(saved.id));
 
     // An MIS, statements or a result note for a portfolio company is read into figures straight away, in the
     // background, and saved with no review (SPEC §15.17). A failure here never fails the upload.
