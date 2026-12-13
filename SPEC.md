@@ -50,6 +50,7 @@ Env vars:
 |---|---|
 | Admin | Everything, plus manage the sector master list |
 | Editor | Add and edit companies, upload files, comment, reject, invest, restore, permanently delete, manage the PE team list |
+| Research | Their own companies only, plus Events and Funding (§3.2) |
 
 - There is no read-only Viewer role for now.
 - **Login by emailed code** (2026-12-01; replaces open access, see §3.1).
@@ -69,6 +70,20 @@ Env vars:
 - **Permanent delete is open to Editors** (decision of 2026-10-01): drawer → Delete → reason → "Delete permanently". It removes the company, its files (from storage too), summaries, comments and history; a `DeletionLog` row keeps the name and reason.
 
 - Enforce roles on **every** API route and server action, not just in the UI.
+
+### 3.2 Research login (2026-12-13)
+
+A third role for the research team: they sign in the same way (§3.1) and see only what they work on, plus the public information the dashboard collects.
+
+- **Who:** an allow-list entry with role Research (`scripts/users.mts add <email> "<Name>" research`). The login is linked to one `TeamMember` on the Research list (`User.teamMemberId`); "their companies" are the ones where that person is in **Assigned Research**. A Research login with no linked person sees no companies.
+- **Pipeline:** only their companies, in the usual table, with the **whole company file**: deck and every other file (view and download, Download all), summary, comments, history, Read tab and AI view, OneDrive link.
+- **Invested:** only their portfolio companies, with the **full company file**, exactly as the PE team sees it: Overview, rounds and amounts, Numbers (every statement tab), Analyse (money flow and charts), MIS, updates, quarterly tracker, meetings, contacts, files. The Invested views (Portfolio, Quarterly, Meetings, Numbers, Results) work as usual but list only their companies, and the portfolio summary line and Sector allocation count only those companies.
+- **Scuttlebutt team (§15.9):** members (not the head) see their own Pipeline deals as above but **no Invested tab** at all. The head (Rohit) sees his own Pipeline deals plus his members' deals, and the Invested tab with **only the portfolio companies where he himself is in Assigned Research** (not his members'), in full as above.
+- **Events and Funding:** the whole tabs, live, as the PE team sees them (other public information the dashboard collects joins this list as it is added).
+- **Not shown:** the Thesis tab and theme pages, Rejected, any company they are not on, Export to Excel, Costs, the PE team bar and Manage, the WhatsApp panel, Add company, Bankers, connector access (§18), Ask.
+- **Losing access:** taken off a company's Assigned Research, or the company is rejected, and it disappears from their view at once.
+- **What they can do on their companies:** add comments and upload files. They cannot change any field (stage, priority, assignees, sector, OneDrive), reject, invest, restore, delete, or edit or regenerate a summary.
+- **Enforced on the server, not by hiding:** the page loader sends a Research login only their companies and the allowed tabs' data; every server action, file route, zip, export and `/api/mcp` call checks the same rule (`canSee(user, company)` in `src/lib/server/access.ts`) and answers 404 for anything outside it, so a guessed id reveals nothing. Unit tests cover the rule; E2E signs in as a Research login and checks that other companies, Thesis and Export are absent and their routes refused.
 
 ## 4. Data model (Prisma)
 
