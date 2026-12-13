@@ -553,10 +553,11 @@ export const canonicalRead = (read: Read): string => canonicalJson(read);
 
 // ─── Out of date (§17.7) ────────────────────────────────────────────────────
 
-export const STALE_REASONS = ["NEW_DECK", "THESIS_CHANGED", "OLD"] as const;
+export const STALE_REASONS = ["NEW_DECK", "NEW_MODEL", "THESIS_CHANGED", "OLD"] as const;
 export type StaleReason = (typeof STALE_REASONS)[number];
 export const STALE_LABELS: Record<StaleReason, string> = {
   NEW_DECK: "New deck since the read",
+  NEW_MODEL: "New model since the read",
   THESIS_CHANGED: "Thesis changed since the read",
   OLD: "Read is over 90 days old",
 };
@@ -569,9 +570,10 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T
  */
 export function readStale(
   read: { readAt: string; loadedAt: string; thesisVersion: number },
-  now: { lastDeckAt: string | null; thesisVersion: number | null; today: string },
+  now: { lastDeckAt: string | null; lastModelAt?: string | null; thesisVersion: number | null; today: string },
 ): StaleReason | null {
   if (now.lastDeckAt && now.lastDeckAt > read.loadedAt) return "NEW_DECK";
+  if (now.lastModelAt && now.lastModelAt > read.loadedAt) return "NEW_MODEL";
   if (now.thesisVersion !== null && now.thesisVersion !== read.thesisVersion) return "THESIS_CHANGED";
   if (daysBetween(read.readAt, now.today) > READ_MAX_AGE_DAYS) return "OLD";
   return null;

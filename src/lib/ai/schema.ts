@@ -39,6 +39,8 @@ export const summarySchema = z.object({
         .optional(),
       /** The deck's own stated reasons for a change in the figures, attributed to the deck (SPEC §9.3). */
       note: str,
+      /** Set in code after parsing, never asked of the AI (not in the response schema): the model line (SPEC §9.7). */
+      source: str,
     })
     .nullable()
     .optional(),

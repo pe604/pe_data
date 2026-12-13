@@ -2,6 +2,7 @@
 // (e.g. ₹ 2,080 Cr written as 208.0) are caught instead of shown as fact. Pure: unit-tested in tests/unit/verify.test.ts.
 import { isPartYear, PROJECTED } from "./growth";
 import { MAX_COLUMNS, MAX_ROWS, type SummaryJson } from "./markdown";
+import { modelScales } from "@/lib/domain/modelText";
 
 export { isPartYear };
 
@@ -158,15 +159,14 @@ export function yearOnPage(label: string, page: string): boolean | null {
  * A figure printed in the deck must also be on a page that shows its column's year label (SPEC §9.2, 2026-12-12);
  * one that isn't is listed as "FY24 Gross margin % 24.1% (year not on its page)".
  */
-export function unverifiedFigures(j: SummaryJson, deckText: string): string[] | null {
-  if (deckText.replace(/\s+/g, "").length < MIN_TEXT) return null;
+export function unverifiedFigures(j: SummaryJson, deckText: string, scales: number[] = allowedScales(deckText), minText = MIN_TEXT): string[] | null {
+  if (deckText.replace(/\s+/g, "").length < minText) return null;
   const f = j.financials;
   const cols = (f?.columns ?? []).map((c) => String(c ?? "").trim());
   const rows = (f?.rows ?? []).filter((r): r is NonNullable<typeof r> => !!r);
   if (!cols.length || !rows.length) return [];
 
   const nums = deckNumbers(deckText);
-  const scales = allowedScales(deckText);
   const inDeck = (v: number) => nums.some((n) => scales.some((s) => close(n * s, v)));
   const pages = deckPages(deckText).map((text) => ({ text, nums: deckNumbers(text) }));
   /** The figure is on a page that also shows the column's year (true when the label has no FY year to check). */
@@ -212,4 +212,39 @@ export function statedInDeck<T extends SummaryJson>(j: T, deckText: string): T {
     return v !== null && nums.some((n) => close(n, v));
   });
   return { ...j, financials: { ...f, statedCagrs: kept } };
+}
+
+// ─── The Excel model (SPEC §9.7) ─────────────────────────────────────────────
+
+const baseKey = (s: string) => s.replace(/ \(year not on its page\)$/, "");
+
+/**
+ * Figures found in neither the deck nor the model: with a model, the table's figures may come from either (the model
+ * first). Null when neither has text to check against.
+ */
+export function unverifiedAcross(j: SummaryJson, deckText: string, modelText: string | null): string[] | null {
+  const deck = unverifiedFigures(j, deckText);
+  if (!modelText) return deck;
+  // A model is checked however short it is (a small model is still the company's own sheet).
+  const model = unverifiedFigures(j, modelText, modelScales(modelText), 1);
+  if (deck === null) return model;
+  if (model === null) return deck;
+  const missingInModel = new Set(model.map(baseKey));
+  return deck.filter((s) => missingInModel.has(baseKey(s)));
+}
+
+/** Where the table's figures were found: "model", "both" (some from the model, some only in the deck), or null. */
+export function tableSource(j: SummaryJson, deckText: string, modelText: string | null): "model" | "both" | null {
+  if (!modelText) return null;
+  const values = (j.financials?.rows ?? [])
+    .flatMap((r) => r?.values ?? [])
+    .map(parseFigure)
+    .filter((v): v is number => v !== null && v !== 0);
+  if (!values.length) return null;
+  const mNums = deckNumbers(modelText);
+  const mScales = modelScales(modelText);
+  const inModel = (v: number) => mNums.some((n) => mScales.some((s) => close(n * s, v)));
+  const fromModel = values.filter(inModel).length;
+  if (!fromModel) return null;
+  return fromModel === values.length || !hasTextLayer(deckText) || !values.some((v) => !inModel(v) && figureInDeck(v, deckText)) ? "model" : "both";
 }

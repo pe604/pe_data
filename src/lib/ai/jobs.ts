@@ -5,7 +5,8 @@ import { norm } from "@/lib/domain/names";
 import { audit } from "@/lib/server/company";
 import { storage } from "@/lib/storage";
 import { buildMarkdown } from "@/lib/summary/markdown";
-import { prepareDeck } from "./deck";
+import { isDeckFile, prepareDeck } from "./deck";
+import { loadModel } from "./model";
 import { AiError, aiProvider } from "./provider";
 import type { SummaryOutput } from "./schema";
 import { summarise } from "./summarise";
@@ -55,7 +56,7 @@ export function matchSector(name: string | null | undefined, sectors: { id: stri
 type JobRow = Prisma.SummaryJobGetPayload<object>;
 
 /** Creates a new Summary version and applies the field update rules (SPEC §9.5). */
-async function writeSummary(tx: Tx, job: JobRow & { companyId: string }, actorId: string) {
+async function writeSummary(tx: Tx, job: JobRow & { companyId: string }, actorId: string, modelName: string | null = null) {
   const json = job.resultJson as SummaryOutput;
   const markdown = job.resultMarkdown ?? buildMarkdown(json);
   const company = await tx.company.findUniqueOrThrow({
@@ -70,7 +71,8 @@ async function writeSummary(tx: Tx, job: JobRow & { companyId: string }, actorId
       companyId: company.id,
       version,
       sourceFileId: file?.id ?? null,
-      sourceFileName: file?.originalName ?? null,
+      // With the Excel model (SPEC §9.7) the version list says both files.
+      sourceFileName: file ? (modelName ? `${file.originalName} + ${modelName}` : file.originalName) : null,
       json: json as Prisma.InputJsonValue,
       markdown,
       createdById: job.createdById,
@@ -102,7 +104,7 @@ async function writeSummary(tx: Tx, job: JobRow & { companyId: string }, actorId
   await tx.company.update({ where: { id: company.id }, data });
   await tx.summaryJob.update({ where: { id: job.id }, data: { summaryId: summary.id } });
   await audit(tx, company.id, actorId, [
-    { note: `Generated summary version ${version}` + (file ? ` from ${file.originalName}` : "") },
+    { note: `Generated summary version ${version}` + (file ? ` from ${file.originalName}` : "") + (modelName ? ` with the model ${modelName}` : "") },
     ...changes,
   ]);
 }
@@ -141,11 +143,13 @@ async function processJob(jobId: string) {
     await db.summaryJob.update({ where: { id: jobId }, data: { step: "READING" } });
     const bytes = await storage().read(job.sourceFile.storageKey);
     const deck = await prepareDeck(bytes, job.sourceFile.originalName, job.sourceFile.mime);
+    // The company's newest Excel model, when it has one (SPEC §9.7); a model that can't be read leaves the summary deck-only.
+    const model = job.companyId ? await loadModel(job.companyId) : null;
     if (ctl.signal.aborted) return;
 
     await db.summaryJob.update({ where: { id: jobId }, data: { step: "WRITING" } });
     const sectors = (await db.sector.findMany({ orderBy: { sortOrder: "asc" } })).map((s) => s.name);
-    const { parsed, markdown, unverified } = await forCompany(job.companyId, () => summarise(deck, sectors, ctl.signal));
+    const { parsed, markdown, unverified } = await forCompany(job.companyId, () => summarise(deck, sectors, ctl.signal, model));
     if (!markdown) throw new Error("no_text");
     if (unverified.length) console.warn("[summary-job] figures not found in deck text", jobId, unverified.length);
 
@@ -162,7 +166,7 @@ async function processJob(jobId: string) {
           resultMarkdown: markdown,
         },
       });
-      if (done.companyId) await writeSummary(tx, { ...done, companyId: done.companyId }, done.createdById);
+      if (done.companyId) await writeSummary(tx, { ...done, companyId: done.companyId }, done.createdById, model?.fileName ?? null);
     });
   } catch (e) {
     if (ctl.signal.aborted || (e instanceof AiError && e.code === "cancelled")) return;
@@ -235,4 +239,18 @@ export function startWorker() {
 export function kickWorker() {
   if (!g.__summaryWorker) startWorker();
   else void tick();
+}
+
+/**
+ * A model was added to a company (SPEC §9.7): rewrite its summary from the newest deck with the new model. Null when
+ * the company has no deck (a summary is always of a deck), AI isn't set up, or a summary is already being written.
+ */
+export async function queueModelSummary(companyId: string, userId: string): Promise<string | null> {
+  // A queued job reads the model when it starts, so it covers this one; a running one may have read the deck alone.
+  const queued = await db.summaryJob.findFirst({ where: { companyId, status: "QUEUED" }, select: { id: true } });
+  if (queued) return queued.id;
+  const decks = await db.file.findMany({ where: { companyId, kind: "DECK" }, orderBy: { uploadedAt: "desc" }, select: { id: true, originalName: true }, take: 20 });
+  const deck = decks.find((d) => isDeckFile(d.originalName));
+  if (!deck) return null;
+  return (await createJob(deck.id, companyId, userId)).id;
 }

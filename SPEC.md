@@ -323,7 +323,7 @@ A summary is generated:
 
 - on deck upload in Add company
 - on uploading a file of kind Deck (PDF/PPTX) in Materials
-- on uploading a file of kind Model (Excel) to a company that has a deck (§9.7), in Materials, Add company or from WhatsApp (§14.1)
+- on uploading a file of kind Model (Excel) to a company that has a deck (§9.7), in Materials or from WhatsApp (§14.1); and when a deck joins a company that already has a model (a duplicate in Add company or WhatsApp), the summary written before the company was known is rewritten with the model
 - manually, with Generate / Regenerate (from a chosen deck file)
 
 ### 9.7 The Excel model (2026-12-13)
