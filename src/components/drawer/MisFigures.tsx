@@ -35,7 +35,7 @@ type Pop =
   | { kind: "line"; line: MisLineItem | null; el: HTMLElement }
   | { kind: "period"; el: HTMLElement };
 
-export function MisFigures({ companyId, version, onChanged }: { companyId: string; version: number; onChanged: () => void }) {
+export function MisFigures({ companyId, version, onChanged, readOnly = false }: { companyId: string; version: number; onChanged: () => void; /** Phones (mobile Phase 2): figures only, no editing */ readOnly?: boolean }) {
   const { toast } = useStore();
   const [lines, setLines] = useState<MisLineItem[] | null>(null);
   const [type, setType] = useState<PeriodType | null>(null);
@@ -92,12 +92,16 @@ export function MisFigures({ companyId, version, onChanged }: { companyId: strin
           </div>
         )}
         <span className="tb-spacer" />
-        <button className="btn sm" type="button" onClick={(e) => setPop({ kind: "period", el: e.currentTarget })}>
-          Add period
-        </button>
-        <button className="btn sm" type="button" onClick={(e) => setPop({ kind: "line", line: null, el: e.currentTarget })}>
-          Add line
-        </button>
+        {!readOnly && (
+          <>
+            <button className="btn sm" type="button" onClick={(e) => setPop({ kind: "period", el: e.currentTarget })}>
+              Add period
+            </button>
+            <button className="btn sm" type="button" onClick={(e) => setPop({ kind: "line", line: null, el: e.currentTarget })}>
+              Add line
+            </button>
+          </>
+        )}
       </div>
       {!lines.length ? (
         <p className="muted">No figures yet. Use Read figures on an MIS above, or Add line to type them in.</p>
@@ -128,13 +132,23 @@ export function MisFigures({ companyId, version, onChanged }: { companyId: strin
                       .map((l) => (
                         <tr key={l.id}>
                           <td className="mf-line">
-                            <button className="mf-name" type="button" title="Edit or delete this line" onClick={(e) => setPop({ kind: "line", line: l, el: e.currentTarget })}>
-                              {l.label}
-                            </button>
+                            {readOnly ? (
+                              <span className="mf-name">{l.label}</span>
+                            ) : (
+                              <button className="mf-name" type="button" title="Edit or delete this line" onClick={(e) => setPop({ kind: "line", line: l, el: e.currentTarget })}>
+                                {l.label}
+                              </button>
+                            )}
                             <span className="mf-unit">{l.unit === "NUM" ? (l.unitLabel ?? "") : LINE_UNIT_LABELS[l.unit]}</span>
                           </td>
                           {cols.map((p) => {
                             const c = l.values[p];
+                            if (readOnly)
+                              return (
+                                <td key={p} className={"num mf-cell" + (c?.source === "MANUAL" ? " mf-manual" : c?.source === "DERIVED" ? " mf-derived" : "")}>
+                                  {c ? fmtLineValue(c.value, l.unit) : <span className="ph">–</span>}
+                                </td>
+                              );
                             return (
                               <td
                                 key={p}
@@ -157,7 +171,7 @@ export function MisFigures({ companyId, version, onChanged }: { companyId: strin
               </tbody>
             </table>
           </div>
-          <p className="hint">Money in ₹ Cr. Figures entered by hand are in italics. Click a figure to change it; click a line to rename, re-unit or delete it.</p>
+          <p className="hint">{readOnly ? "Money in ₹ Cr. Figures entered by hand are in italics." : <>Money in ₹ Cr. Figures entered by hand are in italics. Click a figure to change it; click a line to rename, re-unit or delete it.</>}</p>
         </>
       )}
 

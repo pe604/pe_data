@@ -1,5 +1,6 @@
 "use client";
 
+import { usePhone } from "../phone/useLayout";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { checkSweetSpot, getEarlierRead, getReadDetail, type ReadDetail, type ReadView } from "@/actions/read";
 import { fmtDate } from "@/lib/domain/dates";
@@ -149,6 +150,8 @@ export function ReadTab({ c }: { c: CompanyRow }) {
   const [themePop, setThemePop] = useState<HTMLElement | null>(null);
   const [checking, setChecking] = useState(false);
   const live = useRef(true);
+  // Phones (mobile Phase 2): the AI view and what was found lead; the later sections fold away, Sources stays open.
+  const phone = usePhone();
 
   const load = useCallback(async () => {
     const r = await getReadDetail(c.id).catch(() => null);
@@ -305,8 +308,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
       </section>
 
       {/* 5. Who else does this */}
-      <section aria-label="Who else does this">
-        <h3 className="sec-title">Who else does this</h3>
+      <Part phone={phone} label="Who else does this">
         <div className="rd-scroll">
           <table className="th-table">
             <thead>
@@ -329,12 +331,11 @@ export function ReadTab({ c }: { c: CompanyRow }) {
             </tbody>
           </table>
         </div>
-      </section>
+      </Part>
 
       {/* 6. How hard, where it ranks, market, public record */}
       {RESEARCH_LISTS.map((l) => (
-        <section key={l} aria-label={RESEARCH_TITLES[l]}>
-          <h3 className="sec-title">{RESEARCH_TITLES[l]}</h3>
+        <Part key={l} phone={phone} label={RESEARCH_TITLES[l]}>
           {r.research[l].length ? (
             <ul className="rd-points">
               {r.research[l].map((p, i) => (
@@ -346,13 +347,12 @@ export function ReadTab({ c }: { c: CompanyRow }) {
           ) : (
             <p className="muted">Nothing found. See Not checked.</p>
           )}
-        </section>
+        </Part>
       ))}
 
       {/* 7. Deck against the public record */}
       {r.deckVsPublic.length > 0 && (
-        <section aria-label="Deck against the public record">
-          <h3 className="sec-title">Deck against the public record</h3>
+        <Part phone={phone} label="Deck against the public record">
           <ul className="rd-points rd-checks">
             {r.deckVsPublic.map((x, i) => (
               <li key={i}>
@@ -366,13 +366,12 @@ export function ReadTab({ c }: { c: CompanyRow }) {
               </li>
             ))}
           </ul>
-        </section>
+        </Part>
       )}
 
       {/* 8. Against the thesis */}
       {r.thesis.length > 0 && (
-        <section aria-label="Against the thesis">
-          <h3 className="sec-title">Against the thesis</h3>
+        <Part phone={phone} label="Against the thesis">
           <ul className="rd-points rd-checks">
             {r.thesis.map((t, i) => (
               <li key={i}>
@@ -386,13 +385,12 @@ export function ReadTab({ c }: { c: CompanyRow }) {
               </li>
             ))}
           </ul>
-        </section>
+        </Part>
       )}
 
       {/* 9. Things to know */}
       {r.flags.length > 0 && (
-        <section aria-label="Things to know">
-          <h3 className="sec-title">Things to know</h3>
+        <Part phone={phone} label="Things to know">
           <dl className="fit-flags">
             {r.flags.map((f, i) => (
               <div key={i}>
@@ -403,28 +401,26 @@ export function ReadTab({ c }: { c: CompanyRow }) {
               </div>
             ))}
           </dl>
-        </section>
+        </Part>
       )}
 
       {/* 10. Questions and what was not checked */}
       {r.openQuestions.length > 0 && (
-        <section aria-label="Questions for the founder">
-          <h3 className="sec-title">Questions for the founder</h3>
+        <Part phone={phone} label="Questions for the founder">
           <ul className="rd-points">
             {r.openQuestions.map((q, i) => (
               <li key={i}>{q}</li>
             ))}
           </ul>
-        </section>
+        </Part>
       )}
-      <section aria-label="Not checked">
-        <h3 className="sec-title">Not checked</h3>
+      <Part phone={phone} label="Not checked">
         <ul className="rd-points">
           {r.notChecked.map((q, i) => (
             <li key={i}>{q}</li>
           ))}
         </ul>
-      </section>
+      </Part>
 
       {/* 11. Sources */}
       <section aria-label="Sources">
@@ -447,8 +443,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
         {!isEarlier && !ro && <LoadRead onLoaded={load} />}
       </footer>
       {d.earlier.length > 0 && (
-        <section aria-label="Earlier reads">
-          <h3 className="sec-title">Earlier reads</h3>
+        <Part phone={phone} label="Earlier reads">
           <ul className="rd-earlier">
             {d.earlier.map((e) => (
               <li key={e.id}>
@@ -467,7 +462,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
               </li>
             ))}
           </ul>
-        </section>
+        </Part>
       )}
     </div>
   );
@@ -549,5 +544,27 @@ function NoteForm({ label, placeholder, okLabel, onSave, onCancel }: { label: st
         </button>
       </div>
     </form>
+  );
+}
+
+/** A read section: a plain section on the desktop; on phones a heading that opens it (mobile Phase 2). */
+function Part({ label, phone, children }: { label: string; phone: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  if (!phone)
+    return (
+      <section aria-label={label}>
+        <h3 className="sec-title">{label}</h3>
+        {children}
+      </section>
+    );
+  return (
+    <section aria-label={label} className="rd-part">
+      <h3 className="sec-title rd-part-h">
+        <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {label}
+        </button>
+      </h3>
+      {open && children}
+    </section>
   );
 }

@@ -193,7 +193,8 @@ test("add a company and delete it with a reason, all in sheets", async ({ page }
   await expect(sheet(page)).toHaveCount(0);
   await page.getByRole("list", { name: "Companies" }).getByRole("button", { name, exact: true }).click();
   await expect(page.locator(".drawer.open .dh-name")).toHaveText(name);
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.locator(".drawer.open").getByRole("button", { name: "More actions" }).click();
+  await sheet(page).getByRole("button", { name: "Delete", exact: true }).click();
   await expect(sheet(page)).toBeVisible();
   await sheet(page).getByLabel("Reason for deleting").fill("Made-up test entry");
   await sheet(page).getByRole("button", { name: "Delete permanently" }).click();

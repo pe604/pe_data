@@ -87,7 +87,8 @@ test("change a deal's stage from the list in 3 taps or fewer, and it saves", asy
 
   // Clean up: delete it, so no other test's counts move.
   await list(page).getByRole("button", { name, exact: true }).click();
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.locator(".drawer.open").getByRole("button", { name: "More actions" }).click();
+  await sheet(page).getByRole("button", { name: "Delete", exact: true }).click();
   await sheet(page).getByLabel("Reason for deleting").fill("Made-up test entry");
   await sheet(page).getByRole("button", { name: "Delete permanently" }).click();
   await expect(page.getByRole("status")).toContainText(`${name} was deleted.`);

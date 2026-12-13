@@ -28,6 +28,24 @@ test("report screenshots", async ({ page }) => {
   await shot("funding");
 });
 
+test("report screenshots: company file", async ({ page }) => {
+  const project = test.info().project.name;
+  test.skip(!dir || !want.includes(project), "SHOTS not set, or not a report size");
+  const shot = (name: string) => page.screenshot({ path: path.join(dir ?? "", `${project}-${name}.png`) });
+  await page.goto("/");
+  const scope = project === "desk-1280" ? page.locator("table.grid") : page.getByRole("list", { name: "Companies" });
+  await scope.getByRole("button", { name: "Kestrel Foods", exact: true }).click();
+  await page.waitForTimeout(900);
+  await shot("company");
+  if (project === "desk-1280") return;
+  await page.locator(".drawer.open").getByRole("tab", { name: /^Activity/ }).click();
+  await page.waitForTimeout(800);
+  await shot("company-activity");
+  await page.locator(".drawer.open").getByRole("button", { name: "More actions" }).click();
+  await page.waitForTimeout(500);
+  await shot("company-more");
+});
+
 test.describe("signed out", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
   test("report screenshot: sign in", async ({ page }) => {

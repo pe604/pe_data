@@ -2270,3 +2270,47 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 #app .drow .av-chip{padding-top:1px;padding-bottom:1px;font-size:12px}
 #app .drow .dr-cm .cm-text{font-size:13.5px;line-height:1.35}
 #app .drow .dr-foot{font-size:12px;min-height:18px}
+/* ── Mobile Phase 2: the company sheet. Only drawn with .drawer-phone (set on phone, foldable and tablet layouts), so
+   the desktop drawer is untouched. Full screen, sliding up; band header, four tabs, a sticky action bar. ── */
+.drawer.drawer-phone{width:100%;left:0;transform:translateY(102%);padding-top:0;padding-bottom:0;box-shadow:none}
+.drawer.drawer-phone.open{transform:none}
+.pd{display:flex;flex-direction:column;height:100%;min-height:0}
+.pd-band{padding:calc(6px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 7px max(16px,env(safe-area-inset-left,0px));flex:none}
+.pd-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-left:-8px}
+.pd-top .icon-40{width:44px;height:44px;min-width:44px;justify-content:center}
+.pd-name{font:500 22px/1.2 var(--display);margin:2px 0 4px;overflow-wrap:anywhere}
+.pd-meta{margin:0 0 6px;color:var(--band-muted);font-size:13.5px;font-variant-numeric:tabular-nums}
+.pd-ai{margin:0 0 6px}
+.pd-ai .av-cell{background:var(--surface);border-radius:8px;padding:6px 10px;min-height:44px;text-align:left;width:100%}
+.pd-tabs{overflow-x:auto;scrollbar-width:none;flex-wrap:nowrap;margin-left:-10px}
+.pd-tabs .dtab{min-height:44px;white-space:nowrap;flex:none}
+.pd-body{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:16px max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px))}
+.pd-bar{flex:none;display:flex;gap:8px;padding:8px max(16px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));border-top:1px solid var(--rule);background:var(--surface)}
+.pd-act{min-height:44px;flex:1 1 0;min-width:0;justify-content:center;white-space:nowrap}
+.pd-act-l{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pd-pri,.pd-more{flex:0 0 auto;min-width:56px}
+.pd-fields{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 18px;font-size:14px}
+.pd-fields dt{color:var(--muted)}
+.pd-fields dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.pd-fields a{color:var(--green);font-weight:500}
+.pd-ta{width:100%;min-height:120px;margin:0 0 6px}
+.sheet-root :is(.pd-ta,.input){box-sizing:border-box}
+.sheet-root form .input{width:calc(100% - 40px);margin:0 20px}
+.sheet-root .pd-ta{width:calc(100% - 40px);margin:0 20px 6px}
+.sheet-root .hint{margin:0 20px}
+.pd-form-foot{display:flex;justify-content:flex-end;padding:12px 20px 0}
+.pd-act-list{list-style:none;margin:0;padding:0}
+.pd-act-list li{padding:10px 0;border-bottom:1px solid var(--rule)}
+.pd-act-list .chead{display:flex;gap:8px;align-items:baseline;font-size:13px}
+.pd-act-list .chead span{color:var(--muted)}
+.pd-act-list .what{color:var(--muted);font-size:13.5px}
+.pd-cm .ctext{white-space:pre-wrap;font-size:14.5px}
+.menu-list .danger-text{color:var(--brick)}
+/* Read tab on phones: the sections after the findings fold away */
+.rd-part-h{margin:0}
+.rd-part-h button{display:flex;width:100%;justify-content:space-between;align-items:center;min-height:44px;background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.rd-part-h button::after{content:"▸";color:var(--muted)}
+.rd-part-h button[aria-expanded="true"]::after{content:"▾"}
+/* MIS on phones: read only */
+.mis-phone-note{margin:0 0 12px;padding:10px 12px;border-radius:8px;background:var(--surface-2,var(--bg));color:var(--muted);font-size:13.5px}
+@media (prefers-reduced-motion:reduce){.drawer.drawer-phone{transition:none}}

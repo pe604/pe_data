@@ -14,6 +14,7 @@ import { uploadFile } from "../ui/upload";
 import { MisFigures } from "./MisFigures";
 import { MisPaste } from "./MisPaste";
 import { MisReview } from "./MisReview";
+import { useLayout } from "../phone/useLayout";
 
 /** "started just now", "started 3 min ago". */
 function minutesAgo(iso: string): string {
@@ -37,6 +38,8 @@ export function MisSection({
   onFiguresChanged?: () => void;
 }) {
   const { toast, aiEnabled } = useStore();
+  // Phones (mobile Phase 2): uploading and reviewing an MIS needs a computer; the figures are shown read only.
+  const compact = useLayout().layout === "compact";
   const today = todayISO();
   const [busy, setBusy] = useState<string | null>(null);
   const [uploadQuarter, setUploadQuarter] = useState(() => lastEndedQuarter(today));
@@ -134,6 +137,13 @@ export function MisSection({
     if (l.ok) takeReads(l.data);
   };
 
+  if (compact)
+    return (
+      <section>
+        <p className="mis-phone-note">Open PE Desk on a computer to upload or review MIS.</p>
+        <MisFigures companyId={companyId} version={version} onChanged={() => onFiguresChanged?.()} readOnly />
+      </section>
+    );
   return (
     <section>
       <div className="inv-head">

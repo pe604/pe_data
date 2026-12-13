@@ -28,6 +28,9 @@ import { ReadTab } from "./ReadTab";
 import { AnalyseTab } from "../analyse/AnalyseTab";
 import { ThemePopover, themeLabel } from "../thesis/ThemePicker";
 import { BankerNames } from "../bankers/ViaLinks";
+import { usePhone } from "../phone/useLayout";
+import { useBackClose } from "../ui/sheet";
+import { PhoneDrawer } from "./PhoneDrawer";
 
 type Props = { openId: string | null; tab: DrawerTab; setTab: (t: DrawerTab) => void; onClose: () => void };
 
@@ -38,6 +41,9 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const row = openId ? getRow(openId) : undefined;
   const closeBtn = useRef<HTMLButtonElement>(null);
   const reqId = useRef(0);
+  // Phones and tablets (mobile Phase 2): the file fills the screen and Back closes it. The same element on every
+  // layout, so a fold or rotation keeps the open company and tab.
+  const phone = usePhone();
 
   const reload = useCallback(async () => {
     if (!openId) return;
@@ -99,12 +105,13 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   }, [openId, onClose, busyEditing]);
 
   const open = !!openId && !!row;
+  useBackClose(open && phone, onClose, busyEditing);
   const d = detail && row && detail.row.id === row.id ? detail : null;
 
   return (
     <>
       <div className={"scrim" + (open ? " open" : "")} onClick={() => !busyEditing && onClose()} />
-      <aside className={"drawer" + (open ? " open" : "")} aria-hidden={!open} aria-label="Company file">
+      <aside className={"drawer" + (open ? " open" : "") + (phone ? " drawer-phone" : "")} aria-hidden={!open} aria-label="Company file">
         {open && row && (
           <DrawerBody
             key={row.id}
@@ -140,6 +147,7 @@ function DrawerBody({
   setBusyEditing: (b: boolean) => void;
 }) {
   const store = useStore();
+  const phone = usePhone();
   const { mutate, putRow, removeRow, toast, openNumbers } = store;
   // A Research login (SPEC §3.2) reads the whole file and can comment and upload, but changes nothing else.
   const ro = !store.access.edit;
@@ -210,6 +218,86 @@ function DrawerBody({
       ];
   const current = normaliseTab(tab, invested);
   const h = c.holding;
+  const popups = (
+    <>
+      {pop?.kind === "sector" && <SectorPopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {pop?.kind === "theme" && <ThemePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {pop?.kind === "od" && <OneDrivePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {pop?.kind === "date" && <DatePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+    </>
+  );
+  const modals = (
+    <>
+      {modal === "reject" && (
+        <ReasonModal
+          title={`Reject ${c.name}`}
+          sub="The company moves to Rejected with this reason. You can restore it later."
+          label="Reason for rejecting"
+          placeholder="e.g. Valuation too rich at ₹400 Cr pre-money on ₹55 Cr revenue"
+          okLabel="Reject company"
+          onCancel={() => setModal(null)}
+          onSubmit={async (reason) => {
+            const r = await rejectCompany(c.id, reason);
+            if (!r.ok) {
+              toast(r.error);
+              return false;
+            }
+            putRow(r.data);
+            setModal(null);
+            toast(`${c.name} moved to Rejected.`);
+            return true;
+          }}
+        />
+      )}
+      {modal === "delete" && (
+        <ReasonModal
+          title={`Delete ${c.name} permanently?`}
+          sub="This removes the company, its files and its history for everyone. Use Reject instead to keep a record."
+          label="Reason for deleting"
+          placeholder="e.g. Duplicate entry"
+          okLabel="Delete permanently"
+          onCancel={() => setModal(null)}
+          onSubmit={async (reason) => {
+            const r = await deleteCompany(c.id, reason);
+            if (!r.ok) {
+              toast(r.error);
+              return false;
+            }
+            setModal(null);
+            onClose();
+            removeRow(c.id);
+            toast(`${c.name} was deleted.`);
+            return true;
+          }}
+        />
+      )}
+    </>
+  );
+  if (phone)
+    return (
+      <>
+        <PhoneDrawer
+          c={c}
+          detail={detail}
+          tab={tab}
+          setTab={setTab}
+          onClose={onClose}
+          reload={reload}
+          setBusyEditing={setBusyEditing}
+          closeBtn={closeBtn}
+          act={{
+            invest: () => void invest(),
+            restore: () => void restore(),
+            reject: () => setModal("reject"),
+            remove: () => setModal("delete"),
+            rename: saveName,
+            pop: (kind, el) => setPop({ kind, el }),
+          }}
+        />
+        {popups}
+        {modals}
+      </>
+    );
   return (
     <>
       <div className="dh">
@@ -387,10 +475,7 @@ function DrawerBody({
         )}
       </div>
 
-      {pop?.kind === "sector" && <SectorPopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
-      {pop?.kind === "theme" && <ThemePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
-      {pop?.kind === "od" && <OneDrivePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
-      {pop?.kind === "date" && <DatePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {popups}
       {pop?.kind === "more" && (
         <Popover anchor={pop.el} onClose={() => setPop(null)} width={220} label="More actions">
           <div className="menu" role="menu">
@@ -419,49 +504,7 @@ function DrawerBody({
         </Popover>
       )}
 
-      {modal === "reject" && (
-        <ReasonModal
-          title={`Reject ${c.name}`}
-          sub="The company moves to Rejected with this reason. You can restore it later."
-          label="Reason for rejecting"
-          placeholder="e.g. Valuation too rich at ₹400 Cr pre-money on ₹55 Cr revenue"
-          okLabel="Reject company"
-          onCancel={() => setModal(null)}
-          onSubmit={async (reason) => {
-            const r = await rejectCompany(c.id, reason);
-            if (!r.ok) {
-              toast(r.error);
-              return false;
-            }
-            putRow(r.data);
-            setModal(null);
-            toast(`${c.name} moved to Rejected.`);
-            return true;
-          }}
-        />
-      )}
-      {modal === "delete" && (
-        <ReasonModal
-          title={`Delete ${c.name} permanently?`}
-          sub="This removes the company, its files and its history for everyone. Use Reject instead to keep a record."
-          label="Reason for deleting"
-          placeholder="e.g. Duplicate entry"
-          okLabel="Delete permanently"
-          onCancel={() => setModal(null)}
-          onSubmit={async (reason) => {
-            const r = await deleteCompany(c.id, reason);
-            if (!r.ok) {
-              toast(r.error);
-              return false;
-            }
-            setModal(null);
-            onClose();
-            removeRow(c.id);
-            toast(`${c.name} was deleted.`);
-            return true;
-          }}
-        />
-      )}
+      {modals}
     </>
   );
 }

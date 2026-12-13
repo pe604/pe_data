@@ -29,7 +29,7 @@ import { ResultsView } from "./results/ResultsView";
 import { QuarterlyTracker } from "./portfolio/QuarterlyTracker";
 import { Drawer } from "./drawer/Drawer";
 import { Header } from "./shell/Header";
-import { StoreCtx, type DrawerTab, type Store } from "./store";
+import { DRAWER_TABS, StoreCtx, type DrawerTab, type Store } from "./store";
 import { DealTable } from "./table/DealTable";
 import { EventsView } from "./events/EventsView";
 import { FundingView } from "./funding/FundingView";
@@ -77,8 +77,15 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     const v = queryToView(bankersFromQuery(query) || thesisLink ? "" : query);
     return tabShown(v.tab) ? v : { ...v, tab: "pipeline" };
   });
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>("summary");
+  // "?open=<id>&tab=comments" opens a company file (mobile Phase 2: Copy link). Old tab names still land right.
+  const [openId, setOpenId] = useState<string | null>(() => {
+    const id = new URLSearchParams(query).get("open");
+    return id && initial.companies.some((c) => c.id === id) ? id : null;
+  });
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>(() => {
+    const t = new URLSearchParams(query).get("tab");
+    return t && (DRAWER_TABS as readonly string[]).includes(t) ? (t as DrawerTab) : "summary";
+  });
   const [addOpen, setAddOpen] = useState(false);
   const [detailVersion, setDetailVersion] = useState(0);
   // Invested tab sub-view (SPEC §15).

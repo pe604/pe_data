@@ -16,6 +16,8 @@ const stack: Entry[] = [];
 let pendingBack = 0;
 let expectBack = 0;
 let listening = false;
+/** Sheets on screen (the company sheet holds a history entry but isn't one). */
+let openSheets = 0;
 
 /** Fired after a sheet's history entry was left (back, or a sheet closed from the page), so the page can re-write its URL. */
 export const SHEET_POP = "sheet:pop";
@@ -61,6 +63,49 @@ function queueBack() {
   });
 }
 
+/** Adds a history entry while `active`, so back calls `close` (unless `busy`). Shared by Sheet and the company sheet. */
+function useEntry(
+  active: boolean,
+  close: React.RefObject<() => void>,
+  busy: React.RefObject<boolean | undefined>,
+  entryRef?: React.RefObject<Entry | null>,
+) {
+  useEffect(() => {
+    if (!active) return;
+    listen();
+    const me: Entry = { close: () => close.current(), closable: () => !busy.current, fromHistory: false };
+    if (entryRef) entryRef.current = me;
+    stack.push(me);
+    const state = { ...(window.history.state ?? {}), sheetDepth: stack.length };
+    // A sheet closed in the same step (one sheet swapped for another) gives its entry to this one.
+    if (pendingBack > 0) {
+      pendingBack--;
+      window.history.replaceState(state, "");
+    } else {
+      window.history.pushState(state, "");
+    }
+    return () => {
+      const i = stack.indexOf(me);
+      if (i >= 0) stack.splice(i, 1);
+      if (!me.fromHistory) queueBack();
+    };
+  }, [active, close, busy, entryRef]);
+}
+
+/** While `active`, the browser's back button calls `onClose` instead of leaving the page (mobile Phase 2: the company sheet). */
+export function useBackClose(active: boolean, onClose: () => void, busy?: boolean) {
+  const close = useRef(onClose);
+  const busyRef = useRef(busy);
+  useEffect(() => {
+    close.current = onClose;
+    busyRef.current = busy;
+  }, [onClose, busy]);
+  useEntry(active, close, busyRef);
+}
+
+/** True while any sheet (or the company sheet) holds a history entry. */
+export const sheetsOpen = () => stack.length > 0;
+
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 export function Sheet({
@@ -103,25 +148,7 @@ export function Sheet({
   }, [onClose, busy]);
 
   // History entry: pushed on open, left on close.
-  useEffect(() => {
-    listen();
-    const me: Entry = { close: () => close.current(), closable: () => !busyRef.current, fromHistory: false };
-    entry.current = me;
-    stack.push(me);
-    const state = { ...(window.history.state ?? {}), sheetDepth: stack.length };
-    // A sheet closed in the same step (one sheet swapped for another) gives its entry to this one.
-    if (pendingBack > 0) {
-      pendingBack--;
-      window.history.replaceState(state, "");
-    } else {
-      window.history.pushState(state, "");
-    }
-    return () => {
-      const i = stack.indexOf(me);
-      if (i >= 0) stack.splice(i, 1);
-      if (!me.fromHistory) queueBack();
-    };
-  }, []);
+  useEntry(true, close, busyRef, entry);
 
   // Focus: into the sheet on open (unless a field took it with autoFocus), back where it was on close; Tab stays inside.
   useLayoutEffect(() => {
@@ -167,9 +194,11 @@ export function Sheet({
 
   // The page behind doesn't scroll while a sheet is open.
   useEffect(() => {
+    openSheets++;
     document.documentElement.classList.add("sheet-open");
     return () => {
-      if (!stack.length) document.documentElement.classList.remove("sheet-open");
+      openSheets--;
+      if (!openSheets) document.documentElement.classList.remove("sheet-open");
     };
   }, []);
 
