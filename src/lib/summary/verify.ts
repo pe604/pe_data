@@ -134,7 +134,8 @@ export function deckPages(deckText: string): string[] {
 }
 
 /**
- * Whether a page prints the year a column label names: "FY25" as FY25, FY 25, FY'25, FY2025, 2024-25 or 2025; a
+ * Whether a page prints the year a column label names: "FY25" as FY25, FY 25, FY'25, FY2025, 2024-25, 2025 or its March
+ * year end (2025-03-31, 31-03-2025, Mar-25, as Excel models print it, SPEC §9.7); a
  * part-year column ("H1 FY27") also needs its period (H1) on the page. Null for a label with no FY year ("CY26",
  * "Year 3"): not checked.
  */
@@ -147,6 +148,8 @@ export function yearOnPage(label: string, page: string): boolean | null {
     new RegExp(`FY\\s*'?\\s*(?:20)?${yy}(?!\\d)`, "i"),
     new RegExp(`(?<!\\d)(?:20)?${prev}\\s*[-–/]\\s*(?:20)?${yy}(?!\\d)`),
     new RegExp(`(?<![\\d–/-]\\s*)20${yy}(?!\\d)(?!\\s*[-–/]\\s*\\d)`), // a bare year, not the start of "2025-26"
+    // A March year end, as Excel models print it: 2025-03-31, 31-03-2025, 31/03/2025, Mar-25, Mar'25, March 2025.
+    new RegExp(`(?<!\\d)20${yy}-0?3-31(?!\\d)|(?<!\\d)31[-/.]0?3[-/.]20${yy}(?!\\d)|\\bMar(?:ch)?\\s*['’-]?\\s*(?:20)?${yy}(?!\\d)`, "i"),
   ].some((r) => r.test(page));
   const part = /^\s*(H[12]|[1-9]M|Q[1-4])\b/i.exec(label);
   return year && (!part || new RegExp(`(?<![A-Za-z0-9])${part[1]}(?![A-Za-z0-9])`, "i").test(page));
