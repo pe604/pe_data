@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { Client } from "pg";
 import { E2E_DB_ENV } from "../../playwright.config";
@@ -156,4 +158,64 @@ test("a firm or person that no longer exists says so", async ({ page }) => {
   await expect(page.getByText("That firm is no longer stored")).toBeVisible();
   await page.getByRole("button", { name: "All bankers" }).click();
   await expect(page.getByRole("button", { name: /Made-up Advisory/ })).toBeVisible();
+});
+
+test("a new deck: a known banker is linked at once, a new one waits in To confirm", async ({ page }) => {
+  // The made-up deck names two people at one firm; one of them is already stored (by email).
+  await sql(`insert into "Banker"(id, name, "nameKey", "firmId", email, "updatedAt") values
+    ('e2e-bk-p3', 'Kabir Examplar', 'kabir examplar', 'e2e-bk-f2', 'kexamplar@testbank.example', now())`);
+  const upload = async () => {
+    const r = await page.request.post("/api/files", {
+      multipart: {
+        kind: "DECK",
+        companyId: "e2e-orrin",
+        file: { name: "made-up-deck.pdf", mimeType: "application/pdf", buffer: readFileSync(path.join(__dirname, "../fixtures/banker-deck.pdf")) },
+      },
+    });
+    expect(r.ok()).toBe(true);
+    return ((await r.json()) as { file: { id: string } }).file.id;
+  };
+  const fileId = await upload();
+  // Read after the response, without AI.
+  await expect
+    .poll(async () => (await sql(`select count(*)::int n from "BankerCheck" where "companyId" = 'e2e-orrin' and status = 'OPEN'`)).rows[0].n)
+    .toBe(1);
+  expect((await sql(`select 1 from "DealBanker" where "companyId" = 'e2e-orrin' and "bankerId" = 'e2e-bk-p3' and "fileId" = $1`, [fileId])).rowCount).toBe(1);
+
+  await page.goto("/?view=bankers");
+  const box = page.locator(".bk-check-box");
+  await expect(box.getByRole("heading", { name: /To confirm/ })).toContainText("1");
+  const row = box.locator(".bk-check").first();
+  await expect(row).toContainText("Orrin Looms");
+  await expect(row).toContainText("meera.testname@testbank.example");
+  await expect(row.getByLabel("Name")).toHaveValue("Meera Testname");
+  await expect(row.getByLabel("Title")).toHaveValue("Director");
+  await row.getByLabel("Firm").fill("Testbank Advisory");
+  await row.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Banker added.");
+  await expect(box).toHaveCount(0);
+  const card = page.getByRole("button", { name: /Testbank Advisory/ });
+  await expect(card).toContainText("1 person");
+  await expect(card).toContainText("1 sent");
+  await card.click();
+  await expect(page.getByRole("region", { name: "Firm: Testbank Advisory" }).locator(".bk-deals")).toContainText("Orrin Looms");
+
+  // The same deck again adds nothing new.
+  await upload();
+  await page.waitForTimeout(1500);
+  expect((await sql(`select count(*)::int n from "BankerCheck" where "companyId" = 'e2e-orrin'`)).rows[0].n).toBe(1);
+
+  // Not a banker: closed, nothing stored. On a phone the box never scrolls sideways.
+  await sql(`insert into "BankerCheck"(id, key, "companyId", page, name, email, "firmName", reason) values
+    ('e2e-bk-c2', 'e2e-orrin:someone@elsewhere.example', 'e2e-orrin', 3, 'Some Onename', 'someone@elsewhere.example', 'Elsewhere', 'name not matched to the email')`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?view=bankers");
+  await expect(box.locator(".bk-check")).toContainText("name not matched to the email");
+  expect(await noSideScroll(page)).toBe(true);
+  await box.getByRole("button", { name: "Not a banker" }).click();
+  await expect(page.getByRole("status")).toContainText("Marked as not a banker.");
+  await expect(box).toHaveCount(0);
+  expect((await sql(`select status from "BankerCheck" where id = 'e2e-bk-c2'`)).rows[0].status).toBe("DISMISSED");
+  expect((await sql(`select 1 from "BankerFirm" where name = 'Elsewhere'`)).rowCount).toBe(0);
+  await sql(`delete from "File" where "companyId" = 'e2e-orrin' and "originalName" = 'made-up-deck.pdf'`);
 });

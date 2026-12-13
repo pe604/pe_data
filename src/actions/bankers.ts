@@ -3,7 +3,8 @@
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { linkedInUrl, type ContactFields, type FirmCard, type FirmPage, type PersonPage } from "@/lib/domain/bankers";
+import { FREE_MAIL } from "@/lib/domain/bankerRead";
+import { linkedInUrl, normFirmKey, normPersonKey, type BankerCheckItem, type ContactFields, type FirmCard, type FirmPage, type PersonPage } from "@/lib/domain/bankers";
 import { run, UserError } from "@/lib/server/action";
 import { loadFirmCards, loadFirmPage, loadPersonPage } from "@/lib/server/bankers";
 import { audit } from "@/lib/server/company";
@@ -116,5 +117,97 @@ export async function updatePersonContact(personId: string, patch: Patch) {
     const page = await loadPersonPage(pid);
     if (!page) throw new UserError("That banker is no longer stored. Go back to the list.");
     return page;
+  });
+}
+
+// ─── To confirm: bankers read from new decks (SPEC §15.23) ─────────────────────
+
+export async function listBankerChecks() {
+  return run<BankerCheckItem[]>(async () => {
+    await requireRole();
+    const rows = await db.bankerCheck.findMany({
+      where: { status: "OPEN" },
+      orderBy: [{ createdAt: "desc" }, { page: "asc" }],
+      take: 200,
+      include: { company: { select: { name: true } }, file: { select: { originalName: true } } },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      companyId: r.companyId,
+      company: r.company.name,
+      fileName: r.file?.originalName ?? null,
+      page: r.page,
+      name: r.name,
+      title: r.title,
+      email: r.email,
+      phone: r.phone,
+      firmName: r.firmName,
+      reason: r.reason,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  });
+}
+
+const confirmSchema = z.object({
+  name: z.string().trim().max(120),
+  title: z.string().trim().max(120).transform(blank),
+  firmName: z.string().trim().min(2, "Give the firm's name").max(160),
+});
+
+/** Stores a checked banker (and firm) and links them to the deal. An empty name stores the firm alone. */
+export async function confirmBankerCheck(checkId: string, input: z.input<typeof confirmSchema>) {
+  return run<{ id: string }>(async () => {
+    const me = await requireRole();
+    const cid = id.parse(checkId);
+    const p = confirmSchema.parse(input);
+    await db.$transaction(async (tx) => {
+      const c = await tx.bankerCheck.findUnique({ where: { id: cid } });
+      if (!c || c.status !== "OPEN") throw new UserError("That one was already handled. Reload to see the latest.");
+      const domain = c.email?.split("@")[1]?.toLowerCase() ?? null;
+      const firmDomain = domain && !FREE_MAIL.has(domain) ? domain : null;
+      const nameKey = normFirmKey(p.firmName);
+      let firm =
+        (firmDomain ? await tx.bankerFirm.findUnique({ where: { domain: firmDomain } }) : null) ??
+        (await tx.bankerFirm.findUnique({ where: { nameKey } }));
+      firm ??= await tx.bankerFirm.create({
+        data: { name: p.firmName, nameKey, domain: firmDomain, ...(c.name ? {} : { email: c.email, phone: c.phone }) },
+      });
+      await tx.dealFirm.upsert({
+        where: { companyId_firmId: { companyId: c.companyId, firmId: firm.id } },
+        create: { companyId: c.companyId, firmId: firm.id, source: "deck", fileId: c.fileId, page: c.page },
+        update: {},
+      });
+      let what = `firm ${firm.name}`;
+      if (p.name) {
+        if (p.name.length < 3) throw new UserError("Give the person's full name, or clear it to add the firm alone.");
+        const personKey = normPersonKey(p.name);
+        let b =
+          (c.email ? await tx.banker.findUnique({ where: { email: c.email } }) : null) ??
+          (await tx.banker.findFirst({ where: { nameKey: personKey, firmId: firm.id } }));
+        b ??= await tx.banker.create({
+          data: { name: p.name, nameKey: personKey, title: p.title, firmId: firm.id, email: c.email, phone: c.phone },
+        });
+        await tx.dealBanker.upsert({
+          where: { companyId_bankerId: { companyId: c.companyId, bankerId: b.id } },
+          create: { companyId: c.companyId, bankerId: b.id, firmId: firm.id, title: p.title, source: "deck", fileId: c.fileId, page: c.page },
+          update: {},
+        });
+        what = `${b.name} (${firm.name})`;
+      }
+      await tx.bankerCheck.update({ where: { id: cid }, data: { status: "DONE", resolvedAt: new Date(), resolvedById: me.id } });
+      await audit(tx, c.companyId, me.id, [{ note: `Banker confirmed from the deck: ${what}` }]);
+    });
+    return { id: cid };
+  });
+}
+
+/** "Not a banker": closes the check and stores nothing. */
+export async function dismissBankerCheck(checkId: string) {
+  return run<{ id: string }>(async () => {
+    const me = await requireRole();
+    const cid = id.parse(checkId);
+    const r = await db.bankerCheck.updateMany({ where: { id: cid, status: "OPEN" }, data: { status: "DISMISSED", resolvedAt: new Date(), resolvedById: me.id } });
+    if (!r.count) throw new UserError("That one was already handled. Reload to see the latest.");
+    return { id: cid };
   });
 }

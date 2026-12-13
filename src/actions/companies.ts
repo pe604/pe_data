@@ -21,7 +21,10 @@ import {
 import { loadCompanyDetail, loadHistory } from "@/lib/server/detail";
 import { fmtDay, fmtPriority, fmtStage, fmtStatus } from "@/lib/server/format";
 import { storage } from "@/lib/storage";
+import { after } from "next/server";
 import { attachJobToCompany } from "@/lib/ai/jobs";
+import { isDeckFile } from "@/lib/ai/deck";
+import { readDeckBankersQuietly } from "@/lib/server/bankerIntake";
 import { newlyAdded } from "@/lib/domain/reminders";
 import { notifyResearchAssigned } from "@/lib/whatsapp/assign";
 
@@ -173,6 +176,7 @@ export async function createCompany(input: z.input<typeof createSchema>) {
     const p = createSchema.parse(input);
     assertReceivedNotFuture(p.dateReceived);
     const invested = p.target === "invested";
+    let deckId: string | null = null;
     const cid = await db.$transaction(async (tx) => {
       const assigned = p.pe.length > 0 || p.research.length > 0;
       const c = await tx.company.create({
@@ -197,11 +201,13 @@ export async function createCompany(input: z.input<typeof createSchema>) {
       if (p.comment) await tx.comment.create({ data: { companyId: c.id, text: p.comment, authorId: me.id } });
 
       let fileName: string | null = null;
+      deckId = null;
       if (p.stagedFileId) {
         const f = await tx.file.findUnique({ where: { id: p.stagedFileId } });
         if (f && f.companyId === null && f.uploadedById === me.id) {
           await tx.file.update({ where: { id: f.id }, data: { companyId: c.id } });
           fileName = f.originalName;
+          if (f.kind === "DECK" && isDeckFile(f.originalName)) deckId = f.id;
         }
       }
       await audit(tx, c.id, me.id, [
@@ -218,6 +224,8 @@ export async function createCompany(input: z.input<typeof createSchema>) {
       const job = await db.summaryJob.findUnique({ where: { id: p.jobId }, select: { createdById: true, companyId: true } });
       if (job && !job.companyId && job.createdById === me.id) await attachJobToCompany(p.jobId, cid, me.id);
     }
+    const deck = deckId;
+    if (deck) after(() => readDeckBankersQuietly(deck)); // SPEC §15.23
     notifyResearchAssigned(cid, p.research, me.id); // SPEC §15.8
     return getRow(cid);
   });
