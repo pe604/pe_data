@@ -14,7 +14,7 @@ test("report screenshots", async ({ page }) => {
   await page.waitForTimeout(800);
   await shot("pipeline");
   if (project === "desk-1280") return;
-  await page.locator(".toolbar").getByRole("button", { name: /^Priority/ }).click();
+  await page.locator(".toolbar").getByRole("button", { name: /^Filters/ }).click();
   await page.waitForTimeout(400);
   await shot("filter-sheet");
   await page.evaluate(() => history.back());

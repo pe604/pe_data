@@ -106,7 +106,8 @@ test("a filter opens as a sheet; browser back closes it and leaves the URL as it
   await page.goto("/");
   await expect(page.getByRole("searchbox", { name: "Search" })).toBeVisible();
   const before = page.url();
-  await page.locator(".toolbar").getByRole("button", { name: /^Priority/ }).click();
+  // Phones keep every filter in one sheet (mobile Phase 1)
+  await page.locator(".toolbar").getByRole("button", { name: /^Filters/ }).click();
   await expect(sheet(page)).toBeVisible();
   await expect(page.locator(".pop:not(.sheet-pop)")).toHaveCount(0); // not the desktop popover
   await page.evaluate(() => history.back());
@@ -119,14 +120,15 @@ test("a filter opens as a sheet; browser back closes it and leaves the URL as it
 test("a filter picked in the sheet stays, and the URL follows it after back", async ({ page }) => {
   test.skip(!want().nav, "desktop layout: filters stay popovers");
   await page.goto("/");
-  await page.locator(".toolbar").getByRole("button", { name: /^Priority/ }).click();
+  await page.locator(".toolbar").getByRole("button", { name: /^Filters/ }).click();
   await expect(sheet(page)).toBeVisible();
+  await sheet(page).locator("summary", { hasText: "Priority" }).click();
   await sheet(page).locator("label.ck").first().click();
   await expect(page).toHaveURL(/[?&]priority=/);
   await page.evaluate(() => history.back());
   await expect(sheet(page)).toHaveCount(0);
   await expect(page).toHaveURL(/[?&]priority=/);
-  await expect(page.locator(".toolbar").getByRole("button", { name: /^Priority/ })).toHaveClass(/\bon\b/);
+  await expect(page.locator(".toolbar").getByRole("button", { name: /^Filters/ })).toHaveClass(/\bon\b/);
 });
 
 test("Esc closes the top sheet only; nested sheets close one at a time with back", async ({ page }) => {

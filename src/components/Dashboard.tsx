@@ -6,6 +6,8 @@ import { addNamesToTeam, namePools } from "@/lib/domain/team";
 import type { CompanyRow, DashboardData } from "@/lib/domain/types";
 import {
   SET_KEYS,
+  activeFilterCount,
+  applyFilters,
   defaultSortFor,
   TAB_STATUS,
   filtersForTab,
@@ -41,6 +43,7 @@ import { useLayout } from "./phone/useLayout";
 import { PhoneNav, type NavKey } from "./phone/PhoneNav";
 import { PhoneMenu } from "./phone/PhoneMenu";
 import { TapTips } from "./phone/TapTips";
+import { FoldBar } from "./phone/FoldBar";
 import { SHEET_POP } from "./ui/sheet";
 
 export function Dashboard({ initial, query }: { initial: DashboardData; query: string }) {
@@ -315,6 +318,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     }),
     [companies],
   );
+  const shownList = useMemo(() => (phone && view.tab === "pipeline" ? applyFilters(inTab, view.f) : []), [phone, inTab, view.f, view.tab]);
   const bankersOn = view.tab === "pipeline" && pipeView === "bankers" && access.bankers;
   const showBars = view.tab === "pipeline" && counts.pipeline > 0 && !bankersOn;
 
@@ -435,6 +439,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           <>
             <StagesBar rows={inTab} view={view} setView={setView} />
             {access.admin && <PeBar rows={inTab} view={view} setView={setView} />}
+            {phone && <FoldBar live={shownList.length} dd={shownList.filter((c) => c.stage === "DUE_DILIGENCE").length} filters={activeFilterCount(view.f)} />}
           </>
         )}
         {view.tab === "invested" && counts.invested > 0 && (

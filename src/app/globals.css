@@ -2153,3 +2153,120 @@ html.sheet-open{overflow:hidden}
 /* Centred panels have no drag handle: give their content the room the handle gives a bottom sheet */
 .sheet-panel .menu-head{padding-top:16px}
 .sheet-panel .sheet-pop{padding-top:16px}
+
+/* ── Mobile Phase 1: Pipeline and Rejected lists on phones, foldables and tablets. Gated by #app[data-nav] (any
+   phone layout) or max-width 760px (always a phone layout, so the first paint matches). ── */
+/* The page scrolls as a whole on every phone layout, as it already does below 760px; the header stays pinned. */
+#app[data-nav]{height:auto;min-height:100%}
+html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:100%}
+#app[data-nav] .top{position:sticky;top:0;z-index:20}
+/* Rows, never the wide table */
+#app[data-nav] .table-wrap{display:none}
+#app[data-nav] .dcards{display:flex;flex-direction:column;list-style:none;margin:0;padding:0 16px 24px}
+
+/* Stage ladder: one row of six bars rising by step on a deep teal baseline, counts inside, short names below */
+.ladder{margin:14px 16px 0}
+.ladder-bars{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px;align-items:end;border-bottom:2px solid var(--s5)}
+.lad{display:flex;align-items:flex-start;justify-content:center;padding:6px 2px 0;min-width:0;border:0;border-radius:6px 6px 0 0;background:var(--c);color:var(--tc);font:500 20px/1 var(--display);font-variant-numeric:tabular-nums;cursor:pointer;touch-action:manipulation}
+.lad.zero{background:transparent;color:var(--muted);box-shadow:inset 0 0 0 1px var(--rule)}
+.lad[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--ink)}
+.ladder.dim .lad[aria-pressed="false"]{opacity:.5}
+.lad:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.ladder-labels{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px;margin-top:5px}
+.ladder-labels span{font-size:11px;font-weight:600;color:var(--muted);text-align:center;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* PE chips */
+.pe-chips{display:flex;gap:6px;margin:12px 0 0;padding:0 16px 2px;overflow-x:auto;scrollbar-width:none}
+.pe-chips::-webkit-scrollbar{display:none}
+.pe-chip{flex:none;display:flex;align-items:center;gap:7px;min-height:44px;padding:4px 12px 4px 5px;border:1px solid var(--rule);border-radius:999px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+.pe-chip .av{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--green-soft);color:var(--green);font:600 12px/1 var(--display);letter-spacing:.04em}
+.pe-chip .sc{font:500 15px/1 var(--display);color:var(--muted);font-variant-numeric:tabular-nums}
+.pe-chip[aria-pressed="true"]{border-color:var(--green);background:var(--green-soft);box-shadow:inset 0 0 0 1px var(--green)}
+.pe-chip[aria-pressed="true"] .av{background:var(--green);color:var(--on-green)}
+.pe-chips.dim .pe-chip[aria-pressed="false"]{opacity:.6}
+
+/* The slim bar once the ladder has scrolled away */
+.fold-mark{height:0}
+.fold-bar{position:fixed;left:0;right:0;z-index:18;display:block;width:100%;min-height:36px;padding:0 max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px));border:0;border-bottom:1px solid var(--rule);background:color-mix(in srgb,var(--paper) 94%,transparent);color:var(--ink-2);font:600 13px/36px var(--sans);text-align:left;font-variant-numeric:tabular-nums;cursor:pointer;backdrop-filter:blur(6px)}
+#app[data-nav="rail"] .fold-bar{left:calc(72px + env(safe-area-inset-left,0px));width:auto}
+
+/* Toolbar: full-width search, then Filters and Sort, then the active filters as chips */
+#app .ptool{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:14px 16px 10px;overflow:visible;flex-wrap:nowrap}
+#app .ptool .search{flex:none;width:100%}
+#app .ptool .search input{height:44px;width:100%}
+.ptool-row{display:flex;gap:8px}
+#app .ptool .fbtn{height:44px;flex:1 1 0;min-width:0;justify-content:center}
+.ptool-sort{gap:6px}
+.ptool-sort-l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fchips{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.fchip{display:inline-flex;align-items:center;gap:8px;min-height:36px;max-width:100%;padding:0 12px;border:1px solid var(--green);border-radius:999px;background:var(--green-soft);color:var(--ink);font:inherit;font-size:13.5px;cursor:pointer}
+.fchip span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fchip span:last-child{font-size:17px;line-height:1;color:var(--green)}
+/* The filter sheet: collapsible sections */
+.fsheet-h{margin:0;padding:2px 16px 8px;font:500 22px/1.2 var(--display)}
+.fsec{border-top:1px solid var(--rule-2)}
+.fsec summary{display:flex;align-items:center;gap:8px;min-height:52px;padding:0 16px;font-size:16px;font-weight:600;cursor:pointer;list-style:none}
+.fsec summary::-webkit-details-marker{display:none}
+.fsec summary::after{content:"";margin-left:auto;width:8px;height:8px;border-right:1.6px solid var(--muted);border-bottom:1.6px solid var(--muted);transform:rotate(45deg) translateY(-2px);transition:transform .15s}
+.fsec[open] summary::after{transform:rotate(225deg)}
+.fsec .ct{min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:var(--green);color:var(--on-green);font-size:12px;display:inline-grid;place-items:center}
+.sheet .fsec-body{padding:0 16px 12px}
+.sheet .fsec .foot{position:static;margin:6px 0 0;padding:0;border:0;background:none;justify-content:flex-start}
+.sheet .fsec .presets button{min-height:40px}
+.quick-h{margin:0;padding:2px 20px 8px;font:500 18px/1.25 var(--display)}
+.quick-stage{display:flex;align-items:center;gap:12px}
+.quick-stage .rail{width:54px;margin:0}
+
+/* Dense deal rows: about eight to a phone screen */
+#app .dcards{gap:0}
+.drow{display:flex;flex-direction:column;gap:4px;padding:10px 0;border-bottom:1px solid var(--rule-2);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.drow.open{background:var(--sel);box-shadow:inset 3px 0 0 var(--green);margin:0 -16px;padding-left:16px;padding-right:16px}
+.dr-1{display:flex;align-items:center;gap:10px;min-height:32px}
+.dr-name{flex:1;min-width:0;padding:0;border:0;background:none;color:var(--ink);font:600 16px/1.25 var(--sans);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.dr-pri{flex:none;min-width:52px;min-height:32px;padding:0 10px;border:1px solid var(--rule);border-radius:999px;background:var(--surface);color:var(--ink);font:700 13px/1 var(--sans);letter-spacing:.02em;cursor:pointer;touch-action:manipulation;position:relative}
+.dr-pri::before{content:"";position:absolute;inset:-6px -4px}
+.dr-pri.p1{background:var(--gold-fill);border-color:var(--gold-fill);color:var(--on-gold)}
+.dr-pri.p2{background:var(--gold-soft);border-color:var(--gold);color:var(--gold)}
+.dr-pri.p3{border-color:var(--s4)}
+.dr-pri.p4,.dr-pri.p5{color:var(--muted)}
+.dr-pri.p0{border-style:dashed;color:var(--faint);font-weight:500}
+.dr-2{display:flex;align-items:center;gap:10px;min-height:32px;min-width:0}
+.dr-2 .dc-view{flex:none;max-width:45%}
+.drow .av-reason,.drow .rd-stale{display:none}
+.drow .av-cell{min-height:32px;padding:0}
+.dr-stage{display:flex;align-items:center;gap:8px;min-width:0;min-height:40px;padding:0;border:0;background:none;color:var(--ink-2);font:500 14px/1.2 var(--sans);cursor:pointer;touch-action:manipulation}
+.dr-stage .rail{width:46px;flex:none;margin:0}
+.dr-stage span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dr-amt{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
+.dr-amt .amt{font:500 18px/1.1 var(--display);font-variant-numeric:tabular-nums}
+.dr-exit{font-size:13.5px;color:var(--brick);font-weight:600}
+.dr-exit .muted{font-weight:400}
+.dr-cm{display:block;width:100%;padding:0;border:0;background:none;text-align:left;color:var(--ink-2);font:inherit;cursor:pointer}
+.dr-cm .cm-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;line-height:1.4}
+.dr-cm .cm-meta{display:none}
+.dr-foot{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.dr-days.late{color:var(--amber);font-weight:600}
+.dr-people{display:flex;gap:3px}
+.dr-av{min-width:24px;height:20px;padding:0 4px;border-radius:10px;background:var(--green-soft);color:var(--green);font:600 10.5px/20px var(--display);text-align:center;letter-spacing:.03em}
+.dr-more{display:flex;justify-content:center;padding:16px 0;list-style:none}
+.dr-more .btn{min-height:44px}
+
+/* A dense row is also a .dcard (older tests and links find rows by it): undo the old card look */
+#app .drow.dcard{background:none;border:0;border-bottom:1px solid var(--rule-2);border-radius:0;box-shadow:none;padding:10px 0;gap:4px;transform:none}
+#app .drow.dcard.open{background:var(--sel);box-shadow:inset 3px 0 0 var(--green);margin:0 -16px;padding-left:16px;padding-right:16px}
+.dr-foot .dc-via{min-width:0;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dr-foot .dc-via .bk-link{min-height:32px}
+
+/* Denser rows (about eight to a phone screen): slim pills and stage line, their touch areas still 44px */
+#app .drow.dcard{padding:7px 0;gap:2px}
+#app .drow .dr-1{min-height:28px}
+#app .drow .dr-name{font-size:15.5px}
+#app .drow .dr-pri{min-height:26px;min-width:46px;font-size:12px;padding:0 8px}
+#app .drow .dr-pri::before{inset:-9px -6px}
+#app .drow .dr-2{min-height:26px}
+#app .drow .dr-stage{min-height:26px;font-size:13.5px;position:relative}
+#app .drow .dr-stage::before{content:"";position:absolute;inset:-9px -4px}
+#app .drow .av-cell{min-height:24px}
+#app .drow .av-chip{padding-top:1px;padding-bottom:1px;font-size:12px}
+#app .drow .dr-cm .cm-text{font-size:13.5px;line-height:1.35}
+#app .drow .dr-foot{font-size:12px;min-height:18px}

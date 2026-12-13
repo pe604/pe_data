@@ -8,9 +8,11 @@ Working folder: `~/Desktop/halo-mobile` (a git worktree of pe_data), e2e slot 5 
 | Phase | Title | Status | Branch | Summary |
 |---|---|---|---|---|
 | 0 | Foundation: phone shell, sheets, back button | DONE | `mobile/phase-0` | useLayout (compact/medium/expanded/desk + touch, short); bottom bar or rail with Funding as a tab; top-bar menu; every Popover and Modal is a sheet on phones, closed by back. Sign-in fits a Duo cover screen; 16 test projects in tests/phone. |
-| 1 | Pipeline: stage ladder, filter sheet, deal rows | not started | | |
+| 1 | Pipeline: stage ladder, filter sheet, deal rows | DONE | `mobile/phase-1` | One-row stage ladder rising by step, PE chips, slim fold bar; one filter sheet with removable chips and a sort sheet. Dense rows with priority and stage quick sheets (2 taps); Rejected 50 at a time. |
 | 2 | Company sheet: 9 tabs become 4, plus an action bar | not started | | |
 | 3 | Unfolded and tablets: list and company side by side | not started | | |
 | 4 | Invested: portfolio, numbers, results to WhatsApp | not started | | |
 | 5 | Events, Funding, Thesis, Add company | not started | | |
 | 6 | Today screen and polish | not started | | |
+
+Decided 2026-12-13: tablets under 840px wide in portrait stay medium (bottom bar), by the width rule.
