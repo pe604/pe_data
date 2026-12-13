@@ -1864,6 +1864,14 @@ table.grid{min-width:1240px}
 .an-crumb{margin:4px 0 0;font-size:12.5px;color:var(--muted)}
 .an-use{margin:8px 0 0;font-size:13px;line-height:1.5;color:var(--muted)}
 .an-use b{color:var(--ink-2);font-weight:600}
+.an-hscroll{overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;max-width:100%}
+.an-cohort-ctl{margin-top:4px;justify-content:flex-start;gap:8px 14px}
+.an-fold{margin-top:14px;border-top:1px solid var(--rule-2);padding-top:8px}
+.an-fold summary{cursor:pointer;font-size:13.5px;line-height:1.5;color:var(--ink-2)}
+.an-fold summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.an-fold-q{font-weight:600;color:var(--ink)}
+.an-fold-a{font-variant-numeric:tabular-nums}
+.an-tells p{font-variant-numeric:tabular-nums}
 .an-head{margin:12px 0 4px;font-size:15px;font-weight:600;line-height:1.45;color:var(--ink);font-variant-numeric:tabular-nums}
 .an-sub{margin:14px 0 6px;font-size:13.5px;font-weight:600;color:var(--ink)}
 .an-chart{width:100%;min-width:0}
