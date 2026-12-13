@@ -112,6 +112,16 @@ test("firm and person pages: counts, deals, people, links from Via and the drawe
   await page.locator("table.grid tbody tr").filter({ hasText: "Voltaris Grid Systems" }).locator("td.c-via").getByRole("button", { name: "Made-up Advisory" }).click();
   await expect(page.getByRole("region", { name: "Firm: Made-up Advisory" })).toBeVisible();
 
+  // A long firm name stays inside the Via cell (cut with an ellipsis, whole in its title).
+  await sql(`update "BankerFirm" set name = 'Made-up Advisory Financial Services Private Limited' where id = 'e2e-bk-f2'`);
+  await page.goto("/");
+  const longCell = page.locator("table.grid tbody tr").filter({ hasText: "Kestrel Foods" }).locator("td.c-via");
+  const longChip = longCell.getByRole("button", { name: /Made-up Advisory Financial Services/ });
+  await expect(longChip).toHaveAttribute("title", "Open Made-up Advisory Financial Services Private Limited");
+  const [cellBox, chipBox] = [await longCell.boundingBox(), await longChip.boundingBox()];
+  expect(chipBox && cellBox && chipBox.x + chipBox.width <= cellBox.x + cellBox.width).toBe(true);
+  await sql(`update "BankerFirm" set name = 'Other Made-up Bank' where id = 'e2e-bk-f2'`);
+
   // Rejected list too.
   await page.getByRole("tablist", { name: "Pipeline views" }).getByRole("tab", { name: "Deals" }).click();
   await openTab(page, "Rejected");

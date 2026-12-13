@@ -1986,6 +1986,9 @@ table.grid{min-width:1240px}
 .via-link:hover{text-decoration:underline}
 .via-link:focus-visible,.bk-link:focus-visible,.bk-back:focus-visible,.bk-firm:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .chip.via-firm{background:var(--gold-soft)}
+/* A chip never runs past its table cell: a long name is cut with an ellipsis (its title gives it whole). */
+.grid .chips{min-width:0}
+.grid .chips .chip{display:block;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dc-via{font-size:13px;color:var(--muted)}
 .dh-meta .bk-link{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:2px}
 .dh-meta .bk-link:hover{text-decoration-color:currentColor}
