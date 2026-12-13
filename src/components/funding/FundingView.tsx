@@ -15,6 +15,7 @@ import {
 import { fmtDate, todayISO } from "@/lib/domain/dates";
 import { FILED_ROUND } from "@/lib/domain/formD";
 import { change, DEAL_KINDS, INR_PER_USD, linkPieces, money, periodStats, sectorInfo, shortDate, type FundingDealItem, type PeriodStats, type SectorStat } from "@/lib/domain/funding";
+import { BRIEF_FIELDS, BRIEF_LABELS, briefHasFacts, type FundingBrief } from "@/lib/domain/fundingBrief";
 import { echoLine, largestThemes, radarTiles, SIGNAL_LABEL, themeMomentum, type ThemeRow } from "@/lib/domain/fundingRadar";
 import { BUSINESS_MODELS, INDIA_PULL_LABEL, isOtherSub, LEGACY_SECTORS, SORT_LABELS, sortRounds, subKey, type IndiaPull, type Region, type SortMode } from "@/lib/domain/fundingTaxonomy";
 import { customKey, customProblem, dayLabel, DEFAULT_RANGE, QUICK_RANGES } from "@/lib/domain/fundingRange";
@@ -658,6 +659,38 @@ function DealEdit({ d, sectors, onSave, onCancel }: { d: FundingDealItem; sector
   );
 }
 
+/** What a round's news articles say (SPEC §15.16): every figure in it is written in the articles. */
+function Brief({ b }: { b: FundingBrief }) {
+  const money = b.money === "secondary" ? "Secondary sale: existing shareholders sold shares, the company raised no new money. Left out of the figures." : b.money === "mixed" ? "Part new money, part shares sold by existing shareholders." : null;
+  return (
+    <div className="fd-brief">
+      {money && <p className="fd-brief-money">{money}</p>}
+      <dl>
+        {BRIEF_FIELDS.filter((f) => b[f]).map((f) => (
+          <div key={f}>
+            <dt>{BRIEF_LABELS[f]}</dt>
+            <dd>{b[f]}</dd>
+          </div>
+        ))}
+      </dl>
+      {b.sources.length > 0 && (
+        <p className="fd-brief-src">
+          From{" "}
+          {b.sources.map((x, i) => (
+            <Fragment key={x.url}>
+              {i > 0 && ", "}
+              <a href={x.url} target="_blank" rel="noopener noreferrer">
+                {x.outlet}
+              </a>
+            </Fragment>
+          ))}
+          . Read by AI; figures checked against the articles.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function DealTable({
   rows,
   data,
@@ -672,6 +705,7 @@ function DealTable({
   showSector: boolean;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
+  const [reading, setReading] = useState<string | null>(null);
   const readOnly = data.readOnly;
   const us = data.region === "US";
   const cols = 6 + Number(showSector) + Number(!readOnly);
@@ -701,9 +735,16 @@ function DealTable({
             <Fragment key={d.id}>
               <tr className={d.hidden ? "fd-off" : undefined}>
                 <td>
-                  <span className="fd-co">{d.company}</span>
+                  {briefHasFacts(d.brief ?? null) ? (
+                    <button type="button" className="fd-co fd-brief-btn" aria-expanded={reading === d.id} title="What the articles say" onClick={() => setReading(reading === d.id ? null : d.id)}>
+                      {d.company}
+                      <span className="fd-brief-tag">Brief</span>
+                    </button>
+                  ) : (
+                    <span className="fd-co">{d.company}</span>
+                  )}
                   {d.ours && <span className="fd-ours">{d.ours}</span>}
-                  {d.hidden && <span className="fd-ours muted">Left out</span>}
+                  {d.hidden && <span className="fd-ours muted">{d.brief?.money === "secondary" ? "Secondary sale, left out" : "Left out"}</span>}
                   {us && d.hq && <span className="fd-hq">{d.hq}</span>}
                   {(d.what || d.businessModel) && (
                     <span className="fd-w">
@@ -759,6 +800,13 @@ function DealTable({
                   </td>
                 )}
               </tr>
+              {reading === d.id && d.brief && (
+                <tr className="fd-brief-row">
+                  <td colSpan={cols}>
+                    <Brief b={d.brief} />
+                  </td>
+                </tr>
+              )}
               {editing === d.id && (
                 <tr className="fd-edit-row">
                   <td colSpan={cols}>

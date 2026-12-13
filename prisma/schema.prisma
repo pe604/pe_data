@@ -568,6 +568,10 @@ model FundingDeal {
   date       DateTime @db.Date
   /// [{ outlet, url, title }]
   sources    Json
+  /// The round's brief from its news articles (SPEC §15.16, 2026-12-13): FundingBrief in domain/fundingBrief.ts
+  brief      Json?
+  /// When the articles were tried (once a round, new rounds only)
+  briefAt    DateTime?
   hidden     Boolean  @default(false)
   /// True once someone on the team has changed it; later reads then only add sources
   edited     Boolean  @default(false)

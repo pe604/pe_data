@@ -113,3 +113,21 @@ test.describe("funding v2 screenshots", () => {
     });
   }
 });
+
+test("funding: a round's brief opens on tap, and a secondary sale is left out", async ({ page }) => {
+  await openFunding(page);
+  const kpis = page.getByRole("region", { name: "Key figures" });
+  await expect(kpis).not.toContainText("$100M"); // the $30M secondary is not counted (40 + 12 + 8 = $60M)
+  await page.getByRole("button", { name: /Zentrix Robotics/ }).first().scrollIntoViewIfNeeded();
+  const btn = page.locator(".fd-brief-btn", { hasText: "Zentrix Robotics" }).first();
+  await expect(btn).toHaveAttribute("aria-expanded", "false");
+  await btn.click();
+  await expect(btn).toHaveAttribute("aria-expanded", "true");
+  const brief = page.locator(".fd-brief").first();
+  await expect(brief).toContainText("Revenue doubled to Rs 80 crore in FY26");
+  await expect(brief).toContainText("Two new plants and a US sales team");
+  await expect(brief.getByRole("link", { name: "Inc42" })).toHaveAttribute("href", "https://example.com/zentrix-article");
+  await btn.click();
+  await expect(page.locator(".fd-brief")).toHaveCount(0);
+  await expect(page.getByText("Secondary sale, left out").first()).toBeVisible();
+});
