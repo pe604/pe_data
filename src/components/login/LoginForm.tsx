@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { sendCode, signIn } from "@/actions/login";
 import { CODE_LENGTH, CODE_MINUTES, LOGIN_MESSAGES, SESSION_DAYS } from "@/lib/domain/login";
 
@@ -15,6 +15,21 @@ export function LoginForm({ mailReady, next = "/" }: { mailReady: boolean; next?
     mailReady ? null : { text: LOGIN_MESSAGES.NO_MAIL, bad: true },
   );
   const codeRef = useRef<HTMLInputElement>(null);
+  const goRef = useRef<HTMLButtonElement>(null);
+
+  // On a phone the keyboard must not cover the button: when it opens (the visual viewport shrinks) while a field here
+  // has focus, bring the button into view. Nothing happens on a desktop, where the viewport never shrinks.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const fit = () => {
+      const btn = goRef.current;
+      if (!btn || !btn.form?.contains(document.activeElement)) return;
+      if (btn.getBoundingClientRect().bottom > vv.height + vv.offsetTop - 8) btn.scrollIntoView({ block: "end", behavior: "auto" });
+    };
+    vv.addEventListener("resize", fit);
+    return () => vv.removeEventListener("resize", fit);
+  }, []);
 
   const askCode = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -73,7 +88,7 @@ export function LoginForm({ mailReady, next = "/" }: { mailReady: boolean; next?
               disabled={!mailReady}
             />
           </label>
-          <button className="btn primary login-go" type="submit" disabled={busy || !mailReady}>
+          <button ref={goRef} className="btn primary login-go" type="submit" disabled={busy || !mailReady}>
             {busy ? "Sending…" : "Send code"}
           </button>
         </form>
@@ -86,6 +101,7 @@ export function LoginForm({ mailReady, next = "/" }: { mailReady: boolean; next?
             <span className="lbl">{CODE_LENGTH}-digit code</span>
             <input
               ref={codeRef}
+              autoFocus
               className="inp login-code"
               type="text"
               name="code"
@@ -98,7 +114,7 @@ export function LoginForm({ mailReady, next = "/" }: { mailReady: boolean; next?
               onChange={(e) => setCode(e.target.value)}
             />
           </label>
-          <button className="btn primary login-go" type="submit" disabled={busy}>
+          <button ref={goRef} className="btn primary login-go" type="submit" disabled={busy}>
             {busy ? "Checking…" : "Sign in"}
           </button>
           <div className="login-alt">

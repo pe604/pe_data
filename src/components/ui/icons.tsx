@@ -56,3 +56,9 @@ export const IconCoin = () => (
     <path d="M10 5.6H7.2a1.2 1.2 0 0 0 0 2.4h1.6a1.2 1.2 0 0 1 0 2.4H6M8 4.3v1.3M8 10.4v1.3" strokeLinecap="round" />
   </svg>
 );
+
+export const IconMenu = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+    <path d="M3 5h12M3 9h12M3 13h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+  </svg>
+);

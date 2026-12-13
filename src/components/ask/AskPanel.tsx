@@ -82,13 +82,22 @@ function LookedAt({ at, onCompany }: { at: LookedAtItem; onCompany: (id: string)
   );
 }
 
-export function AskButton() {
+/** The header's Ask button; on phone layouts a 40px icon button (mobile Phase 0). */
+export function AskButton({ icon }: { icon?: boolean } = {}) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button className="btn btn-ask" type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}>
-        <span className="btn-label-ask">Ask</span>
-      </button>
+      {icon ? (
+        <button className="btn btn-ask icon-40" type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open} aria-label="Ask">
+          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+            <path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5v6a1.5 1.5 0 0 1-1.5 1.5H8l-3.5 3v-3h0A1.5 1.5 0 0 1 3 10.5z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+          </svg>
+        </button>
+      ) : (
+        <button className="btn btn-ask" type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}>
+          <span className="btn-label-ask">Ask</span>
+        </button>
+      )}
       <AskPanel open={open} onClose={() => setOpen(false)} />
     </>
   );

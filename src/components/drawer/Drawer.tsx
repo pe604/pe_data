@@ -91,7 +91,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
     if (!openId) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || busyEditing) return;
-      if (document.querySelector(".pop, .modal-root")) return;
+      if (document.querySelector(".pop, .modal-root, .sheet-root")) return;
       onClose();
     };
     document.addEventListener("keydown", key);

@@ -2032,3 +2032,124 @@ table.grid{min-width:1240px}
   .bk-form input,.bk-form textarea{font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){.bk-firm{transition:none}}
+
+/* ── Phones, foldables and tablets (mobile Phase 0). Every rule is gated: max-width 760px (always a phone layout),
+   #app[data-layout] / [data-nav] / [data-touch] set by useLayout, a sheet (only opened on those layouts), or
+   pointer: coarse. A mouse at 761px+ sees none of it. ── */
+@media (max-width:760px){
+  /* Before the layout is known (first paint) a phone already drops the desktop tabs and header controls. */
+  #app>.tabs{display:none}
+  #app .top-right:not(.top-phone){display:none}
+  /* The band runs up behind the status bar: the sticky header carries the safe-area padding, not the page. */
+  :root:has(#app){padding-top:0}
+  #app .top{padding-top:calc(12px + env(safe-area-inset-top,0px));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  button{touch-action:manipulation}
+}
+#app[data-nav]>.tabs{display:none}
+.top-phone{gap:6px;flex:none}
+.top .icon-40{width:40px;height:40px;min-width:40px;padding:0;justify-content:center}
+.top .icon-40 svg{width:18px;height:18px}
+@media (max-width:760px),(pointer:coarse){
+  :is(input,select,textarea):not([type=checkbox]):not([type=radio]):not([type=range]){font-size:16px!important}
+}
+
+/* Bottom tab bar (compact, medium) and left rail (expanded, or a phone held sideways) */
+.pnav{position:fixed;z-index:30;display:flex;background:var(--band);color:var(--band-muted)}
+.pnav-bar{left:0;right:0;bottom:0;height:calc(56px + env(safe-area-inset-bottom,0px));padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);border-top:1px solid var(--band-rule)}
+.pnav-rail{top:0;bottom:0;left:0;width:calc(72px + env(safe-area-inset-left,0px));flex-direction:column;gap:2px;padding:calc(10px + env(safe-area-inset-top,0px)) 0 calc(10px + env(safe-area-inset-bottom,0px)) env(safe-area-inset-left,0px);border-right:1px solid var(--band-rule)}
+.pnav-item{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:0;min-height:44px;border:0;background:none;color:inherit;font:500 11.5px/1.1 var(--sans);letter-spacing:.01em;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.pnav-bar .pnav-item{flex:1 1 0}
+.pnav-rail .pnav-item{width:100%;min-height:58px}
+.pnav-item svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.pnav-item span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pnav-item[aria-current="page"]{color:var(--band-ink);font-weight:600}
+.pnav-bar .pnav-item[aria-current="page"]{box-shadow:inset 0 3px 0 var(--gold-fill)}
+.pnav-rail .pnav-item[aria-current="page"]{box-shadow:inset 3px 0 0 var(--gold-fill)}
+.pnav-item:focus-visible{outline:2px solid var(--gold-fill);outline-offset:-4px}
+.pnav-menu{margin-top:auto}
+#app[data-nav="bar"]{padding-bottom:56px}
+#app[data-nav="rail"]{padding-left:calc(72px + env(safe-area-inset-left,0px))}
+html:has(#app[data-nav="bar"]) .toast{bottom:calc(70px + env(safe-area-inset-bottom,0px))}
+
+/* Sheet: a bottom sheet on compact screens, a centred panel on medium and expanded ones */
+html.sheet-open{overflow:hidden}
+.sheet-root{position:fixed;inset:0;z-index:85;display:flex;justify-content:center}
+.sheet-root.at-bottom{align-items:flex-end}
+.sheet-root.at-centre{align-items:center;padding:max(24px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(max(24px,env(safe-area-inset-bottom,0px)) + var(--kb,0px)) max(16px,env(safe-area-inset-left,0px))}
+.sheet-scrim{position:absolute;inset:0;background:color-mix(in srgb,var(--band) 58%,transparent);animation:sheet-fade .18s ease-out}
+.sheet{position:relative;display:flex;flex-direction:column;min-height:0;background:var(--surface);color:var(--ink);box-shadow:var(--shadow-pop);outline:none}
+.sheet-bottom{width:100%;max-height:min(55dvh,calc(100dvh - var(--kb,0px) - env(safe-area-inset-top,0px) - 8px));margin-bottom:var(--kb,0px);border-radius:16px 16px 0 0;padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);animation:sheet-up .26s cubic-bezier(.16,1,.3,1);transition:transform .2s cubic-bezier(.16,1,.3,1)}
+.sheet-bottom.is-full{height:calc(100dvh - var(--kb,0px) - env(safe-area-inset-top,0px) - 8px);max-height:none}
+.sheet-panel{width:min(560px,100%);max-height:100%;border:1px solid var(--rule);border-radius:var(--r-lg);animation:sheet-in .18s ease-out}
+.sheet-panel.wide{width:min(760px,100%)}
+.sheet-panel.full{width:min(1000px,100%);height:100%}
+.sheet-grab{flex:none;display:flex;align-items:center;justify-content:center;width:100%;height:30px;padding:0;border:0;background:none;cursor:grab;touch-action:none}
+.sheet-grab span{width:40px;height:5px;border-radius:3px;background:var(--rule)}
+.sheet-grab:focus-visible{outline:2px solid var(--green);outline-offset:-4px}
+.sheet-scroll{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
+.sheet.full .sheet-scroll{display:flex;flex-direction:column}
+.sheet.full .viewer{padding:0}
+.sheet-foot{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--rule-2);background:var(--surface)}
+.sheet-scroll .m-foot{position:sticky;bottom:0;z-index:2;background:var(--surface)}
+.sheet-bottom .m-head{padding:2px 16px 0}
+.sheet-bottom .m-content{padding:14px 16px}
+.sheet-bottom .m-foot{padding:12px 16px}
+.sheet-bottom .m-foot .btn,.sheet-foot .btn{min-height:44px}
+/* A popover's content in a sheet: the .pop look without its floating box */
+.sheet .sheet-pop{position:static;width:auto;max-height:none;overflow:visible;padding:4px 16px 16px;border:0;border-radius:0;background:none;box-shadow:none}
+.sheet .sheet-pop .foot{position:sticky;bottom:0;z-index:2;margin:12px -16px -16px;padding:10px 16px;background:var(--surface)}
+.sheet .sheet-pop .foot .btn{min-height:44px}
+.sheet .sheet-pop label.ck{min-height:44px}
+.sheet-bottom :is(.m-content,.sheet-pop) .btn{min-height:40px}
+@keyframes sheet-up{from{transform:translateY(100%)}}
+@keyframes sheet-fade{from{opacity:0}}
+@keyframes sheet-in{from{opacity:0;transform:scale(.98)}}
+
+/* The top-bar menu */
+.menu-head{padding:0 20px 6px;color:var(--muted);font-size:13px}
+.menu-list{list-style:none;margin:0;padding:0 8px 10px}
+.menu-list button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:0 12px;border:0;border-radius:var(--r);background:none;color:var(--ink);font:inherit;font-size:16px;text-align:left;cursor:pointer;touch-action:manipulation}
+.menu-list button:active{background:var(--hover)}
+.menu-list button:disabled{color:var(--muted)}
+.menu-n{font-family:var(--display);font-size:16px;color:var(--muted);font-variant-numeric:tabular-nums}
+.menu-out{margin-top:6px;padding-top:6px;border-top:1px solid var(--rule-2)}
+.menu-out button{color:var(--brick)}
+
+/* A tap shows a title that carries real information (touch screens have no hover) */
+.tap-tip{position:fixed;z-index:95;max-width:min(320px,calc(100vw - 32px));padding:8px 10px;border-radius:var(--r);background:var(--ink);color:var(--paper);font-size:13.5px;line-height:1.4;box-shadow:var(--shadow-pop);pointer-events:none}
+
+/* Touch screens: what the desktop reveals on hover is always shown */
+#app[data-touch="true"] .grid .od-edit,#app[data-touch="true"] .np-table .np-more{opacity:1}
+#app[data-touch="true"] .qgrid .q-up{display:inline}
+
+/* A large tablet held sideways (desk + touch): the desktop layout, touch-sized */
+#app[data-layout="desk"][data-touch="true"] :is(.btn,.fbtn,.sel,.search input,.dtab,.seg-switch button,.strip.pe .seg,.pri-sel,.stage-sel,.od-btn,.od-edit,.icon-btn){min-height:44px}
+#app[data-layout="desk"][data-touch="true"] .grid td{padding-top:10px;padding-bottom:10px}
+
+/* Sign in on phones and tablets (mobile Phase 0): 44px field and button, a large code field the keyboard offers the
+   code for, safe areas on every edge, and a sideways phone (406px tall) that still fits. */
+@media (max-width:760px),(pointer:coarse){
+  html:has(.login){background:var(--band)}
+  .login{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  .login-form .inp,.login-go{height:44px}
+  .login-form .login-code{height:52px;font-size:24px!important;text-align:center;letter-spacing:.35em}
+  .login-alt .btn-ghost{min-height:44px}
+}
+@media (max-height:479px) and (pointer:coarse),(max-height:479px) and (max-width:760px){
+  .login{place-items:start center;padding-top:12px;padding-bottom:12px}
+  .login-card{padding:14px 20px 12px}
+  .login-brand{margin-bottom:8px}
+  .login-form{gap:8px}
+  .login-foot{margin-top:8px}
+}
+
+/* The phone header with four buttons (Ask, Search, Add, Menu) on the narrowest phones */
+@media (max-width:400px){
+  #app .top-phone{gap:4px}
+  #app .top .brand{gap:8px;min-width:0}
+  #app .top .wm{font-size:15px;letter-spacing:.12em}
+}
+
+/* Centred panels have no drag handle: give their content the room the handle gives a bottom sheet */
+.sheet-panel .menu-head{padding-top:16px}
+.sheet-panel .sheet-pop{padding-top:16px}

@@ -37,6 +37,11 @@ import { ThesisView } from "./thesis/ThesisView";
 import { NumbersPage, numbersFromQuery, numbersQuery, type NumbersState } from "./numbers/NumbersPage";
 import { Toolbar } from "./toolbar/Toolbar";
 import { ToastProvider, useToast } from "./ui/toast";
+import { useLayout } from "./phone/useLayout";
+import { PhoneNav, type NavKey } from "./phone/PhoneNav";
+import { PhoneMenu } from "./phone/PhoneMenu";
+import { TapTips } from "./phone/TapTips";
+import { SHEET_POP } from "./ui/sheet";
 
 export function Dashboard({ initial, query }: { initial: DashboardData; query: string }) {
   return (
@@ -91,6 +96,15 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // And its period (SPEC §15.16.2): "&period=L90"; none = Last 3 months.
   const [fundingPeriod, setFundingPeriod] = useState<string | null>(() => periodFromQuery(query));
 
+  // Phones, foldables and tablets (mobile Phase 0): the bottom bar or rail and the top-bar menu. Never keyed on the
+  // layout, so a fold, unfold or rotation keeps the open company, tab, filters and drafts.
+  const { layout, short, touch } = useLayout();
+  const phone = layout !== "desk";
+  const rail = phone && (layout === "expanded" || short);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Today and Pipeline both show the pipeline until the Today screen exists (mobile Phase 6).
+  const [navPick, setNavPick] = useState<"today" | "pipeline">("pipeline");
+
   const rowsRef = useRef(companies);
   useEffect(() => {
     rowsRef.current = companies;
@@ -100,6 +114,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // Keep filters and sort (or the Thesis page) in the URL so a view can be shared. Switching a company's full page
   // between Numbers and Analyse is a step of its own in the history, so Back and Forward switch between them.
   const shownMode = useRef<string | null>(null);
+  const writeUrl = useRef<() => void>(() => {});
   useEffect(() => {
     const q =
       side === "thesis"
@@ -111,6 +126,10 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
             : !side && view.tab === "pipeline" && pipeView === "bankers"
               ? bankersQuery(bankerPage, bankerSort)
               : viewToQuery(view);
+    // Leaving a sheet's history entry (back, or closing it) lands on the entry below, which may hold an older query.
+    writeUrl.current = () => {
+      if (q !== window.location.search) window.history.replaceState(null, "", window.location.pathname + q);
+    };
     const mode = side === "numbers" && numbers ? `${numbers.companyId}:${numbers.mode ?? "numbers"}` : null;
     const step = mode !== null && shownMode.current !== null && mode !== shownMode.current && mode.split(":")[0] === shownMode.current.split(":")[0];
     shownMode.current = mode;
@@ -119,9 +138,16 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     else window.history.replaceState(null, "", window.location.pathname + q);
   }, [view, side, themePage, numbers, fundingRegion, fundingPeriod, pipeView, bankerPage, bankerSort]);
   useEffect(() => {
+    const onSheet = () => writeUrl.current();
+    window.addEventListener(SHEET_POP, onSheet);
+    return () => window.removeEventListener(SHEET_POP, onSheet);
+  }, []);
+  useEffect(() => {
     const onPop = () => {
       const n = numbersFromQuery(window.location.search);
       if (!n) return;
+      // Back from a sheet on the same page (mobile Phase 0) is not a step between Numbers and Analyse.
+      if (shownMode.current === `${n.companyId}:${n.mode ?? "numbers"}`) return;
       shownMode.current = `${n.companyId}:${n.mode ?? "numbers"}`;
       setNumbers(n);
       setSide("numbers");
@@ -294,8 +320,59 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
 
   return (
     <StoreCtx.Provider value={store}>
-      <div id="app">
-        <Header />
+      <div id="app" data-layout={layout} data-short={short} data-touch={touch} data-nav={phone ? (rail ? "rail" : "bar") : undefined}>
+        <Header
+          phone={
+            phone
+              ? {
+                  onSearch: () => {
+                    // The search lives in the list toolbar: go to a list that has one, then focus it.
+                    const subView = view.tab === "invested" && counts.invested > 0 && invView !== "portfolio";
+                    const hasToolbar = !side && !bankersOn && !subView;
+                    if (side) setTab("pipeline");
+                    else if (bankersOn) setPipeView("deals");
+                    else if (subView) setInvView("portfolio");
+                    setTimeout(() => document.querySelector<HTMLInputElement>(".toolbar .search input")?.focus(), hasToolbar ? 0 : 80);
+                  },
+                  onMenu: () => setMenuOpen(true),
+                  menu: !rail,
+                }
+              : null
+          }
+        />
+        {phone && (
+          <PhoneNav
+            rail={rail}
+            showPortfolio={access.invested}
+            active={
+              side === "funding"
+                ? "funding"
+                : side === "events"
+                  ? "events"
+                  : side
+                    ? null
+                    : view.tab === "invested"
+                      ? "portfolio"
+                      : view.tab === "pipeline"
+                        ? navPick
+                        : null
+            }
+            onPick={(k: NavKey) => {
+              setOpenId(null);
+              if (k === "funding" || k === "events") setSide(k);
+              else if (k === "portfolio") {
+                setInvView("portfolio");
+                setTab("invested");
+              } else {
+                setNavPick(k);
+                setPipeView("deals");
+                setTab("pipeline");
+              }
+              window.scrollTo({ top: 0 });
+            }}
+            onMenu={() => setMenuOpen(true)}
+          />
+        )}
         <nav className="tabs" role="tablist" aria-label="Lists">
           {(
             [
@@ -399,6 +476,14 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         tab={drawerTab}
         setTab={setDrawerTab}
         onClose={() => setOpenId(null)}
+      />
+      <TapTips on={touch} />
+      <PhoneMenu
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        rejectedCount={counts.rejected}
+        onRejected={() => setTab("rejected")}
+        onThesis={() => setSide("thesis")}
       />
       {addOpen && (
         <AddCompanyModal
