@@ -2294,10 +2294,10 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 .pd-fields dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .pd-fields a{color:var(--green);font-weight:500}
 .pd-ta{width:100%;min-height:120px;margin:0 0 6px}
-.sheet-root :is(.pd-ta,.input){box-sizing:border-box}
-.sheet-root form .input{width:calc(100% - 40px);margin:0 20px}
+.sheet-root :is(.pd-ta,.pd-form .input){box-sizing:border-box}
+.sheet-root .pd-form .input{width:calc(100% - 40px);margin:0 20px}
 .sheet-root .pd-ta{width:calc(100% - 40px);margin:0 20px 6px}
-.sheet-root .hint{margin:0 20px}
+.sheet-root .pd-hint{margin:0 20px}
 .pd-form-foot{display:flex;justify-content:flex-end;padding:12px 20px 0}
 .pd-act-list{list-style:none;margin:0;padding:0}
 .pd-act-list li{padding:10px 0;border-bottom:1px solid var(--rule)}
@@ -2328,3 +2328,51 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 .drawer.drawer-pane.pane-bar .pd-bar{padding-bottom:8px}
 .drawer.drawer-pane .pd-band{padding-left:16px}
 @media (horizontal-viewport-segments:2){.drawer.drawer-pane{border-left:0}}
+/* ── Mobile Phase 4: Invested on phones, foldables and tablets. Only classes those layouts render. ── */
+.inv-seg{position:sticky;top:var(--top-h,64px);z-index:15;display:flex;margin:8px 16px;box-shadow:0 1px 0 var(--rule)}
+.inv-seg button{flex:1 1 0;min-height:44px;white-space:nowrap}
+.pf-phone{margin:8px 16px 4px;display:flex;flex-direction:column;gap:10px}
+.pf-kpis{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+.pf-kpi{flex:1 0 auto;min-width:96px;background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column}
+.pf-kpi strong{font:500 20px/1.2 var(--display);font-variant-numeric:tabular-nums;color:var(--ink)}
+.pf-kpi span{color:var(--muted);font-size:12.5px}
+.pf-fundbar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--rule)}
+.pf-split-seg{display:block;min-width:2px}
+.pf-split-seg.dim{opacity:.3}
+.pf-s0{background:var(--green)}.pf-s1{background:var(--gold-fill)}.pf-s2{background:var(--muted)}
+.pf-split-keys{display:flex;flex-wrap:wrap;gap:6px}
+.pf-split-key{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border:1px solid var(--rule);border-radius:22px;background:var(--surface);color:var(--ink);font-size:13.5px;font-variant-numeric:tabular-nums}
+.pf-split-key i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.pf-split-key small{color:var(--muted)}
+.pf-split-key.on{border-color:var(--green);background:var(--sel)}
+.pf-phone .pf-confirm{align-self:flex-start;min-height:44px}
+.pf-fund-note{margin:0;font-size:13px}
+.pf-alloc{border:1px solid var(--rule);border-radius:10px;background:var(--surface);padding:0 12px}
+.pf-alloc summary{min-height:44px;display:flex;align-items:center;font-weight:500;cursor:pointer}
+.pf-sectors{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:8px}
+.pf-sectors li{display:grid;grid-template-columns:1fr auto;gap:2px 8px;font-size:13.5px}
+.pf-sec-amt{font-variant-numeric:tabular-nums}
+.pf-sec-amt small{color:var(--muted)}
+.pf-sec-bar{grid-column:1/-1;height:6px;border-radius:3px;background:var(--rule);overflow:hidden}
+.pf-sec-bar i{display:block;height:100%;background:var(--green)}
+.pf-alloc .btn{margin:0 0 12px;min-height:44px}
+.q-list{list-style:none;margin:0;padding:0 16px 24px;display:flex;flex-direction:column}
+.q-card{padding:10px 0;border-bottom:1px solid var(--rule);display:flex;flex-direction:column;gap:6px}
+.q-card-1{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.q-card-1 .co-name{min-height:44px;font-weight:600;text-align:left}
+.q-card-pe{color:var(--muted);font-size:13px}
+.q-chips{display:flex;gap:6px;flex-wrap:wrap}
+.q-chip{min-height:44px;padding:0 12px;border-radius:22px;border:1px dashed var(--rule);background:var(--surface);color:var(--muted);font-size:13.5px;font-variant-numeric:tabular-nums}
+.q-chip.done{border-style:solid;border-color:var(--green);color:var(--green);background:var(--sel)}
+.q-card-rem{min-height:44px;text-align:left;background:none;border:0;padding:0;color:var(--ink);font-size:13.5px}
+#app[data-nav] .pview-head{flex-wrap:wrap;gap:8px;padding-left:16px;padding-right:16px}
+#app[data-nav] .pview-head .sortwrap{flex:1 1 140px}
+#app[data-nav] .pview-head .sel{width:100%;min-height:44px}
+.mtg-sheet form,.mtg-sheet .mtg-form{padding:0 20px 16px}
+#app[data-nav] .rv-out{flex-wrap:wrap;gap:8px}
+#app[data-nav] .rv-out .btn{min-height:44px}
+/* Statements on phones: the sticky line-item column narrower, so figures get the room */
+@media (max-width:760px){
+  #app[data-nav] .np-table .np-label{min-width:132px;max-width:46vw}
+  #app[data-nav] .mf-table .mf-line{position:sticky;left:0;z-index:1;background:var(--surface);min-width:132px;max-width:46vw}
+}

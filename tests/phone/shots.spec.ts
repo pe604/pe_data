@@ -46,6 +46,26 @@ test("report screenshots: company file", async ({ page }) => {
   await shot("company-more");
 });
 
+test("report screenshots: invested", async ({ page }) => {
+  const project = test.info().project.name;
+  test.skip(!dir || !want.includes(project), "SHOTS not set, or not a report size");
+  const shot = (name: string) => page.screenshot({ path: path.join(dir ?? "", `${project}-${name}.png`) });
+  await page.goto("/?tab=invested");
+  await page.waitForTimeout(900);
+  await shot("portfolio");
+  if (project !== "desk-1280") {
+    await page.getByRole("tab", { name: "Quarterly", exact: true }).click();
+    await page.waitForTimeout(900);
+    await shot("quarterly");
+    await page.getByRole("tab", { name: "Meetings", exact: true }).click();
+    await page.waitForTimeout(900);
+    await shot("meetings");
+  }
+  await page.goto("/?view=numbers&co=e2e-mokobara");
+  await page.waitForTimeout(1500);
+  await shot("numbers");
+});
+
 test.describe("signed out", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
   test("report screenshot: sign in", async ({ page }) => {

@@ -141,6 +141,17 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     return () => document.removeEventListener("keydown", key);
   }, [pane, openId]);
 
+  // The pinned header's height, so sticky bars below it (the Invested switcher, mobile Phase 4) sit just under it.
+  useEffect(() => {
+    if (!phone) return;
+    const top = document.querySelector<HTMLElement>("#app header.top");
+    const app = document.getElementById("app");
+    if (!top || !app || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => app.style.setProperty("--top-h", `${top.offsetHeight}px`));
+    ro.observe(top);
+    return () => ro.disconnect();
+  }, [phone]);
+
   const rowsRef = useRef(companies);
   useEffect(() => {
     rowsRef.current = companies;
@@ -476,11 +487,11 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           </>
         )}
         {view.tab === "invested" && counts.invested > 0 && (
-          <div className="seg-switch" role="tablist" aria-label="Invested views">
+          <div className={"seg-switch" + (phone ? " inv-seg" : "")} role="tablist" aria-label="Invested views">
             {(
               [
                 ["portfolio", "Portfolio"],
-                ["quarterly", "Quarterly tracker"],
+                ["quarterly", phone ? "Quarterly" : "Quarterly tracker"],
                 ["meetings", "Meetings"],
                 ["results", "Results"],
               ] as const

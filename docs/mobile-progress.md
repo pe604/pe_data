@@ -11,7 +11,7 @@ Working folder: `~/Desktop/Halo/halo-mobile` (moved there with the other worktre
 | 1 | Pipeline: stage ladder, filter sheet, deal rows | DONE | `mobile/phase-1` | One-row stage ladder rising by step, PE chips, slim fold bar; one filter sheet with removable chips and a sort sheet. Dense rows with priority and stage quick sheets (2 taps); Rejected 50 at a time. |
 | 2 | Company sheet: 9 tabs become 4, plus an action bar | DONE | `mobile/phase-2` | Full-screen company sheet with band header and meta line; Overview, Read, Activity (comments + history), Files (Invested: Overview, Numbers, Updates, Files); sticky Stage, Priority, Comment, ⋯ bar; Back closes; old tab links map; MIS read only on phones. |
 | 3 | Unfolded and tablets: list and company side by side | DONE | `mobile/phase-3` | Medium and expanded show the list with the company beside it (no scrim); split on the hinge for dual screens; arrow keys step through companies, Esc closes; folding keeps company, tab and comment draft (sessionStorage). |
-| 4 | Invested: portfolio, numbers, results to WhatsApp | not started | | |
+| 4 | Invested: portfolio, numbers, results to WhatsApp | DONE | `mobile/phase-4` | Phone portfolio summary (figures strip, fund bar, sector allocation disclosure); sticky switcher ("Quarterly"); quarterly tracker as rows with file chips; meeting form in a sheet; Share image to WhatsApp via the share sheet; narrower sticky statement column. |
 | 5 | Events, Funding, Thesis, Add company | not started | | |
 | 6 | Today screen and polish | not started | | |
 

@@ -12,6 +12,7 @@ import { uploadFile } from "../ui/upload";
 import { ResultBuilder } from "./ResultBuilder";
 import { ResultPreview } from "./ResultPreview";
 import { resultPng } from "./resultImage";
+import { usePhone } from "../phone/useLayout";
 
 /** Invested tab → Results (SPEC §15.12): build a company's result format beside a live preview; save and lock it. */
 export function ResultsView({ companies, initialId }: { companies: CompanyRow[]; initialId?: string | null }) {
@@ -23,7 +24,10 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
   const [dirty, setDirty] = useState(false);
   const [base, setBase] = useState("");
   const [busy, setBusy] = useState(false);
-  const [out, setOut] = useState<"png" | "xlsx" | "save" | null>(null);
+  const [out, setOut] = useState<"png" | "xlsx" | "save" | "share" | null>(null);
+  // Phones and tablets (mobile Phase 4): send the image straight to WhatsApp or mail through the share sheet.
+  const phone = usePhone();
+  const canShare = phone && typeof navigator !== "undefined" && typeof navigator.share === "function";
   const [confirmSave, setConfirmSave] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
   const company = options.find((c) => c.id === companyId);
@@ -116,7 +120,18 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
     const r = await getResultSetup(companyId);
     if (r.ok) setSetup(r.data);
   };
-  const run = async (what: "png" | "xlsx" | "save", fn: () => Promise<void>) => {
+  const sharePng = async () => {
+    const file = new File([await makePng()], `${fileBase}.png`, { type: "image/png" });
+    if (navigator.canShare && !navigator.canShare({ files: [file] })) return saveBlob(file, file.name);
+    try {
+      await navigator.share({ files: [file], title: fileBase });
+    } catch (e) {
+      // Closing the share sheet is not an error.
+      if (e instanceof Error && e.name === "AbortError") return;
+      throw e;
+    }
+  };
+  const run = async (what: "png" | "xlsx" | "save" | "share", fn: () => Promise<void>) => {
     setOut(what);
     try {
       await fn();
@@ -234,6 +249,11 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
               {built && <ResultPreview result={built} builder />}
             </div>
             <div className="rv-out">
+              {canShare && (
+                <button className="btn primary" type="button" disabled={!!out} onClick={() => void run("share", sharePng)}>
+                  {out === "share" ? "Drawing…" : "Share image"}
+                </button>
+              )}
               <button className="btn" type="button" disabled={!!out} onClick={() => void run("png", downloadPng)}>
                 {out === "png" ? "Drawing…" : "Download image"}
               </button>

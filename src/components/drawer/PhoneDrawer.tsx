@@ -360,12 +360,13 @@ export function PhoneDrawer({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
           />
-          <p className="hint">Comments are saved with your name and the date.</p>
+          <p className="hint pd-hint">Comments are saved with your name and the date.</p>
         </Sheet>
       )}
       {sheet === "rename" && (
         <Sheet onClose={() => setSheet(null)} label="Rename company">
           <form
+            className="pd-form"
             onSubmit={(e) => {
               e.preventDefault();
               const v = new FormData(e.currentTarget).get("name");
