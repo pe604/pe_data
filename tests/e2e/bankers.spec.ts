@@ -184,6 +184,7 @@ test("LinkedIn: an icon beside names with a link, and a profile to confirm", asy
     ('e2e-bk-l2', 'linkedin:e2e-bk-p1:b', 'e2e-bk-p1', 'https://www.linkedin.com/in/someone-else', 'Asha Madeup', null, 'asha@madeup.example', 'Made-up Advisory', 'two profiles came up')`);
   await page.goto("/?view=bankers");
   const box = page.locator(".bk-check-box");
+  await box.getByRole("button", { name: /To confirm/ }).click();
   const r1 = box.locator(".bk-check").filter({ hasText: "LinkedIn for Ravi Testname" });
   await expect(r1).toContainText("only first name known");
   await expect(r1.getByRole("link", { name: "Open candidate profile" })).toHaveAttribute("href", "https://www.linkedin.com/in/ravi-testname-full");
@@ -235,7 +236,12 @@ test("a new deck: a known banker is linked at once, a new one waits in To confir
 
   await page.goto("/?view=bankers");
   const box = page.locator(".bk-check-box");
+  // Below the firm cards, closed until opened.
+  await expect(box.getByRole("button", { name: /To confirm/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(box.locator(".bk-check")).toHaveCount(0);
   await expect(box.getByRole("heading", { name: /To confirm/ })).toContainText("1");
+  await expect(page.locator(".bk > *").last()).toHaveClass(/bk-check-box/);
+  await box.getByRole("button", { name: /To confirm/ }).click();
   const row = box.locator(".bk-check").first();
   await expect(row).toContainText("Orrin Looms");
   await expect(row).toContainText("meera.testname@testbank.example");
@@ -261,6 +267,7 @@ test("a new deck: a known banker is linked at once, a new one waits in To confir
     ('e2e-bk-c2', 'e2e-orrin:someone@elsewhere.example', 'e2e-orrin', 3, 'Some Onename', 'someone@elsewhere.example', 'Elsewhere', 'name not matched to the email')`);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?view=bankers");
+  await box.getByRole("button", { name: /To confirm/ }).click();
   await expect(box.locator(".bk-check")).toContainText("name not matched to the email");
   expect(await noSideScroll(page)).toBe(true);
   await box.getByRole("button", { name: "Not a banker" }).click();

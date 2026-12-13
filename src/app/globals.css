@@ -1992,6 +1992,11 @@ table.grid{min-width:1240px}
 .dh-meta .bk-link:focus-visible{outline-color:currentColor}
 .bk-check-box{margin-top:20px;border-color:color-mix(in srgb,var(--gold) 40%,var(--rule))}
 .bk-check-hint{margin:-4px 0 8px}
+.bk-check-box .bk-h{margin:0}
+.bk-check-box .bk-check-hint{margin:10px 0 8px}
+.bk-check-toggle{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left}
+.bk-check-toggle:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.bk-check-show{margin-left:auto;font-size:13px;font-weight:500}
 .bk-checks{list-style:none;margin:0;padding:0}
 .bk-check{padding:12px 0;border-top:1px solid var(--rule-2)}
 .bk-check:first-child{border-top:0}

@@ -82,7 +82,6 @@ function FirmList({ setPage, sort, setSort }: Omit<Props, "page">) {
           </div>
         )}
       </div>
-      <ToConfirm onDone={refresh} />
       {!firms.length ? (
         <div className="fd-card bk-empty">
           <h2 className="fd-empty-h">No bankers yet</h2>
@@ -114,6 +113,7 @@ function FirmList({ setPage, sort, setSort }: Omit<Props, "page">) {
           ))}
         </ul>
       )}
+      <ToConfirm onDone={refresh} />
     </section>
   );
 }
@@ -394,11 +394,12 @@ function Contact<T extends ContactFields>({ value, save, onSaved }: { value: T; 
 
 
 /**
- * To confirm (SPEC §15.23): people and firms read from new decks that aren't stored yet. Nothing is stored until a
- * person adds it; "Not a banker" closes it. Hidden when there is nothing to confirm.
+ * To confirm (SPEC §15.23): people, firms and LinkedIn profiles not stored yet. Nothing is stored until a person adds
+ * it. Below the firm cards, closed to one line until opened; hidden when there is nothing to confirm.
  */
 function ToConfirm({ onDone }: { onDone: () => void }) {
   const [items, , setItems] = useLoad(listBankerChecks);
+  const [open, setOpen] = useState(false);
   if (!items?.length) return null;
   const drop = (id: string) => {
     setItems(items.filter((i) => i.id !== id));
@@ -407,14 +408,21 @@ function ToConfirm({ onDone }: { onDone: () => void }) {
   return (
     <div className="fd-card bk-box bk-check-box">
       <h2 className="bk-h">
-        To confirm <span className="n">{items.length}</span>
+        <button type="button" className="bk-check-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          To confirm <span className="n">{items.length}</span>
+          <span className="muted bk-check-show">{open ? "Hide" : "Show"}</span>
+        </button>
       </h2>
-      <p className="hint bk-check-hint">From new decks and LinkedIn searches. Check each one, then add it, or close it if it is wrong.</p>
-      <ul className="bk-checks">
-        {items.map((i) => (
-          <CheckRow key={i.id} item={i} onDone={() => drop(i.id)} />
-        ))}
-      </ul>
+      {open && (
+        <>
+          <p className="hint bk-check-hint">From new decks and LinkedIn searches. Check each one, then add it, or close it if it is wrong.</p>
+          <ul className="bk-checks">
+            {items.map((i) => (
+              <CheckRow key={i.id} item={i} onDone={() => drop(i.id)} />
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
