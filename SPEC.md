@@ -288,7 +288,7 @@ Growth line (2026-12-12): worked out in code from the table's Revenue row (`src/
 - INR amounts are shown in ₹ Cr (1 Cr = 10 Mn = 100 Lakh). USD amounts stay in USD.
 - Keep the deck's E or P suffix on projected years. Losses go in brackets.
 - **No** ratings, recommendations, red flags, risks or headwinds.
-- **Report exactly what the deck says (2026-12-11): nothing added, nothing upgraded, none of the deck's key facts dropped.** The summary stays deck-only:
+- **Report exactly what the deck says (2026-12-11): nothing added, nothing upgraded, none of the deck's key facts dropped.** The summary stays deck-only, except the Financials table when the company has a model (§9.7, 2026-12-13):
   - **Status words stay as written.** "In talks", "advanced talks", "LoI", "EoI", "pilot", "MoU", "agreement signed", "preliminary approval" are copied as the deck words them, never turned into customer, commercial, live, signed or approved. `customers` names only those the deck calls customers or clients; anyone else goes in as the deck words it ("in advanced talks with X").
   - **Nothing the deck doesn't name:** no customer type, customer, product or partner the deck does not name.
   - **The deck's own reasons:** where the deck gives a reason for a change in a figure (a dip, a margin fall), it goes in as a fact attributed to the deck ("the deck attributes the FY26 dip to ..."). That is reporting, not a risk or red flag; no reason the deck doesn't give is ever added.
@@ -323,7 +323,19 @@ A summary is generated:
 
 - on deck upload in Add company
 - on uploading a file of kind Deck (PDF/PPTX) in Materials
+- on uploading a file of kind Model (Excel) to a company that has a deck (§9.7), in Materials, Add company or from WhatsApp (§14.1)
 - manually, with Generate / Regenerate (from a chosen deck file)
+
+### 9.7 The Excel model (2026-12-13)
+
+- **Which model:** the company's newest file of kind Model that is an Excel workbook (`.xlsx`, `.xlsm`; `.xls` through LibreOffice where installed). A summary is always of a deck: a model alone, with no deck, starts no summary.
+- **Input:** besides the deck, the model's sheets go to the model as text, each row as "R12: A=Revenue | C=123.5" (the reader the Claude connector already uses, `src/lib/ask/fileText.ts`), at most 120 KB. Over that, the sheets whose names look like a summary, P&L, income statement or financials go first, then the rest in workbook order until the cap.
+- **The model fills the Financials table** (decided 2026-12-13): when a model is given, the table's rows and years come from the model; a row or year the model doesn't have comes from the deck. Every other section stays deck-only (§9.3). The usual table rules hold: ₹ Cr (the model's unit converted, the unit it was read in stated in the note), oldest actual year first, at most one part-year actual, projections with an E suffix (a year after the model's latest actual is a projection even where the model doesn't mark it), at most 8 columns and 4 rows, losses in brackets. The growth line is still worked out in code from the table's Revenue row.
+- **Source shown:** under the table, "Figures from the model (<file name>)", or "Figures from the model (<file>) and the deck" when some came from the deck. Where the deck prints a different figure for the same row and year, the note says so: "The deck shows FY26 revenue as 48.2." (no judgement of which is right).
+- **Checked:** every figure in the table is checked against the model's cells (or the deck's text for a figure taken from the deck), with the same one corrective retry (`src/lib/summary/verify.ts`).
+- **Versions:** a model upload writes a new summary version from the newest deck and the new model; History says "Summary rewritten with the model <file>". §9.5 applies (an edited summary stays showing, with the banner).
+- **Cost:** a summary with a model is about US$0.10–0.20 (Claude Sonnet 5.5, deck only about US$0.08).
+- **Existing models:** `scripts/model-backfill.mts` lists the Pipeline companies with a deck and a model (dry run) and, with `--write`, queues their summaries. Run once, after a go.
 
 ## 10. Company File drawer (right side, ~780px, full width on mobile)
 
@@ -468,6 +480,18 @@ Decks shared in the team's WhatsApp group are added to the pipeline automaticall
   6. History records "Added from WhatsApp, shared by <sender>" (actor: WhatsApp).
   7. The bot **replies in the group**, e.g. "Added *FreshBus* to the pipeline, via Arvind Sir (shared by Raghav), received 30 Sep 2026." or "Added this deck to *FreshBus*, already in Rejected." If a deck can't be handled it replies with the reason (too large, unreadable).
 - Deck contents are never written to logs; the reply never quotes deck contents beyond the company name.
+
+### 14.1 Models and companies without a deck (2026-12-13)
+
+- **Excel models:** a document message in the group that is an Excel workbook (`.xlsx`, `.xlsm`, `.xls`) is stored as kind Model. Which company it belongs to, first match wins:
+  1. a deck from the same sender within 10 minutes before or after it (the company that deck went to);
+  2. a company named in the caption ("model for Zooto", or just the name), matched like a duplicate (§7.4);
+  3. a company whose name is in the file name.
+  - Matched: it is attached, a new summary is written when the company has a deck (§9.7), and the bot replies "Added the model to *Zooto*, summary updated." (or "…, no deck yet, so no summary.").
+  - Not matched: it is kept aside and the bot replies "Which company is this model for? Reply: model for <name>". A reply from the same sender within 24 hours, "model for <name>", attaches their newest model kept aside. A name that matches no company: "No company called <name>. Check the name, or add it first: add company <name>". A model still unclaimed after 24 hours is removed (file and storage).
+- **Adding a company by text:** a message whose line starts with `add company` (any case), e.g. "add company Zooto" or "add company Zooto via Arvind sir", adds a Pipeline company with no deck: stage Not Assigned, Date received = the date the message was sent (India time), Via = the name after `via`/`from`/`through` (matched to the team list, else Title Case), else the sender. Sector stays empty. Several lines in one message add several companies.
+  - Duplicate (§7.4): nothing is added; the bot replies "*Zooto* is already in Pipeline." (or Rejected / Invested).
+  - Added: History "Added from WhatsApp by text, by <sender>"; the bot replies "Added *Zooto* to the pipeline (no deck yet), via Arvind Sir, received 13 Dec 2026." A deck sent later goes to it like any duplicate (§14 step 3).
 
 ## 15. Portfolio tracking (Invested tab)
 
@@ -1049,7 +1073,7 @@ A **Thesis** tab after Funding (a side view like Events and Funding; URL `?view=
 - **Principles:** the list, each with its evidence line and an "Open: D9" label when `decision` is set.
 - **How the AI view works:** the six stages, the five reason kinds and the research rules in short (§17.10). Static copy.
 - **Flags and highlights:** the two lists with what each records.
-- **Waiting for a read:** Pipeline companies with a deck that have no read, or whose read is out of date (§17.7). Columns: company, stage, priority, days, reason ("No read yet", "New deck since the read", "Thesis changed since the read", "Read is over 90 days old"). Sorted by priority, then days waiting. A count shows on the chip. This is the work list for whoever writes reads.
+- **Waiting for a read:** Pipeline companies with a deck that have no read, or whose read is out of date (§17.7). Columns: company, stage, priority, days, reason ("No read yet", "New deck since the read", "New model since the read", "Thesis changed since the read", "Read is over 90 days old"). Sorted by priority, then days waiting. A count shows on the chip. This is the work list for whoever writes reads.
 - **Second look:** deals where a person should check the AI's view against the team's (§17.9, §17.10). A count shows on the chip.
 - Every thesis row shows its evidence string as written. No editing in this version (§17.13).
 - **Status colours:** Core uses the existing positive tone, Emerging the neutral accent, Cautionary the existing warning tone, Unresolved and No view grey. Only CSS variables from §11.
@@ -1163,7 +1187,8 @@ These bind whoever writes a read. The checks marked **(code)** are also enforced
   - MEDIUM, LOW and UNSURE need no reason; `view.why` says what was found.
 - **Steps for comparing with the team** (pure function `viewStep`): VERY_HIGH 1, HIGH 2, MEDIUM 3, LOW 4. ON_HOLD and UNSURE have no step.
 - **Confidence** says how much of the read rests on sources outside the company: HIGH, MEDIUM or LOW, with a reason. It is shown in the Read tab, not in the table.
-- **Out of date** (pure function `readStale`, unit-tested). A read is out of date when a deck was uploaded after it was loaded, when the thesis version has changed since, or when `readAt` is more than 90 days ago. It is still shown, with the reason. Nothing is re-read automatically.
+- **Out of date** (pure function `readStale`, unit-tested). A read is out of date when a deck or a model ("New model since the read", 2026-12-13) was uploaded after it was loaded, when the thesis version has changed since, or when `readAt` is more than 90 days ago. It is still shown, with the reason. Nothing is re-read automatically.
+- **The model in a read** (2026-12-13): a read of a company with a model reads the model as well as the deck (the brief, `thesis/READ_BRIEF.md`, says so; the connector's `get_file` already reads Excel sheets). The model's figures follow the same rule as the deck's: no number from a read appears in the app.
 - **Nothing reorders.** No sort uses the AI view, and no AI view hides, blocks or moves a deal.
 
 ### 17.8 Flags and highlights
