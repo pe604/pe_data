@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture";
 
 // Mobile Phase 4: Invested on phones, foldables and tablets. Made-up companies only (Orrin Looms, Mokobara fixtures).
 

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixture";
 import { readFileSync } from "node:fs";
 import { Client } from "pg";
 import { E2E_DB_ENV } from "../../playwright.config";
@@ -84,7 +84,8 @@ test("every section tab opens, Funding is a tab of its own, and nothing scrolls 
     await sections(page).getByRole("button", { name }).click();
     await expect(sections(page).getByRole("button", { name })).toHaveAttribute("aria-current", "page");
     if (name === "Funding") await expect(page).toHaveURL(/view=funding/);
-    if (name === "Pipeline" || name === "Today") await expect(page.getByRole("searchbox", { name: "Search" })).toBeVisible();
+    if (name === "Pipeline") await expect(page.getByRole("searchbox", { name: "Search" })).toBeVisible();
+    if (name === "Today") await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
     if (strict) expect(await sideways(page), `${name} scrolls sideways`).toBeLessThanOrEqual(0);
     // Content clears the bottom bar: the last thing on the page can scroll above it.
     if (want().nav === "bar") {

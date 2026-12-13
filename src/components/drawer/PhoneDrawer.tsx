@@ -194,7 +194,11 @@ export function PhoneDrawer({
 
       <div className="dbody pd-body">
         {!detail ? (
-          <p className="muted">Loading…</p>
+          <div className="skel-list" aria-label="Loading" role="status">
+            <span className="skel" />
+            <span className="skel" />
+            <span className="skel short" />
+          </div>
         ) : current === "overview" ? (
           <InvestmentTab detail={detail} reload={reload} goUpdates={() => setTab("updates")} goNumbers={() => openNumbers(c.id)} />
         ) : current === "numbers" ? (

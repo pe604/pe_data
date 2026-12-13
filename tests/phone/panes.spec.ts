@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixture";
 
 // Mobile Phase 3: unfolded foldables and tablets show the list and the open company side by side; a fold or rotation
 // keeps the open company, its tab and a comment draft. Made-up companies only.

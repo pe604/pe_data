@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture";
 import path from "node:path";
 
 // Screenshots for a phase report, with the made-up test data only. Off unless SHOTS=<folder outside the repo>.

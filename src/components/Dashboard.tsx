@@ -31,6 +31,8 @@ import { Drawer } from "./drawer/Drawer";
 import { Header } from "./shell/Header";
 import { stepId, twoPanes } from "./phone/panes";
 import { useCellLabels } from "./phone/useCellLabels";
+import { TodayView } from "./phone/TodayView";
+import { OfflineBanner, PullToRefresh } from "./phone/PhoneStatus";
 import { DRAWER_TABS, StoreCtx, type DrawerTab, type Store } from "./store";
 import { DealTable } from "./table/DealTable";
 import { EventsView } from "./events/EventsView";
@@ -156,6 +158,23 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // Thesis tables on phones are stacked rows; each cell carries its column's name (mobile Phase 5).
   const appRef = useRef<HTMLDivElement>(null);
   useCellLabels(appRef, layout === "compact" && side === "thesis");
+
+  // A phone opens on Today (mobile Phase 6): the first load in a browser tab, on a touch phone, from a plain link.
+  // A reload, a link to a view or a company, a tablet and a computer open where they always did.
+  useEffect(() => {
+    if (layout !== "compact" || !touch) return;
+    let first = false;
+    try {
+      first = !window.sessionStorage.getItem("pe-landed");
+      window.sessionStorage.setItem("pe-landed", "1");
+    } catch {
+      // No storage: stay on the pipeline.
+    }
+    // Set once after the layout is known (the server renders the desktop), not derived from render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (first && !query) setNavPick("today");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout === "compact" && touch]);
 
   const rowsRef = useRef(companies);
   useEffect(() => {
@@ -309,6 +328,16 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     return () => clearInterval(t);
   }, [load]);
 
+  // Phones and tablets (mobile Phase 6): coming back to the app fetches what changed while it was away.
+  useEffect(() => {
+    if (!phone) return;
+    const back = () => {
+      if (document.visibilityState === "visible" && pending.current === 0) void load(true);
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [phone, load]);
+
   const store: Store = useMemo(
     () => ({
       me: initial.me,
@@ -451,7 +480,15 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
             </button>
           )}
         </nav>
-        {side === "events" ? (
+        {phone && navPick === "today" && !side && view.tab === "pipeline" ? (
+          <TodayView
+            onPipeline={() => {
+              setNavPick("pipeline");
+              window.scrollTo({ top: 0 });
+            }}
+            onEvents={() => setSide("events")}
+          />
+        ) : side === "events" ? (
           <EventsView />
         ) : side === "funding" ? (
           <FundingView region={fundingRegion} setRegion={setFundingRegion} period={fundingPeriod} setPeriod={setFundingPeriod} />
@@ -532,6 +569,8 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         onClose={() => setOpenId(null)}
       />
       <TapTips on={touch} />
+      {phone && <OfflineBanner />}
+      {phone && touch && <PullToRefresh onRefresh={() => load(true)} />}
       <PhoneMenu
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
