@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { fundingKey, sameCompany, type DealKind, type FundingDealItem, type FundingSource, type Stage } from "@/lib/domain/funding";
+import { asBrief } from "@/lib/domain/fundingBrief";
 import { resolveSector, resolveSub, type Region, type Taxonomy } from "@/lib/domain/fundingTaxonomy";
 import { loadTaxonomy } from "./taxonomy";
 
@@ -53,6 +54,7 @@ export function toItem(r: Row, ours: { key: string; label: string }[], t: Taxono
     date: r.date.toISOString().slice(0, 10),
     sources: ((r.sources as unknown as FundingSource[]) ?? []).map((s) => ({ outlet: s.outlet, url: s.url })).filter((s) => /^https?:\/\//.test(s.url)),
     hidden: r.hidden,
+    brief: asBrief(r.brief),
     ours: key.length >= 3 ? (ours.find((o) => o.key === key || sameCompany(o.key, key))?.label ?? null) : null,
   };
 }

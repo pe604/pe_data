@@ -1,5 +1,6 @@
 // Funding tracker (SPEC §15.16): pure helpers shared by the collector, the AI writer, WhatsApp and the Funding tab.
 // No React or Prisma here, so it can be unit-tested. Sectors live in the database (§15.16.1, domain/fundingTaxonomy.ts).
+import type { FundingBrief } from "./fundingBrief";
 import { LEGACY_SECTORS, OTHER, SEED_TAXONOMY, type Region } from "./fundingTaxonomy";
 
 /** Rupees per US dollar for converting crore figures. Stated on the page. */
@@ -160,6 +161,8 @@ export interface FundingDealItem {
   hidden: boolean;
   /** The company is in our own deal list ("deck seen"): its tab, e.g. "Rejected" */
   ours: string | null;
+  /** Facts from the round's news articles (new India rounds from 2026-12-13); null when not read */
+  brief?: FundingBrief | null;
 }
 
 /** $66M, $5.6M, $1.16bn, "Undisclosed". */

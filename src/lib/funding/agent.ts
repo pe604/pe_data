@@ -25,6 +25,7 @@ import { aiConfigured, appUrl, fundingModel, fundingWhatsappTo, whatsappConfigur
 import { sendDocument, sendText } from "@/lib/whatsapp/evolution";
 import { addDaysISO, errCode, headlines, readAndStore } from "./collect";
 import { dealsBetween, ourSectorCounts } from "./data";
+import { briefNewRounds } from "./briefs";
 import { dedupeRounds } from "./dedupe";
 import { fillGaps } from "./fill";
 import { letterCaption, letterFileName, renderLetter } from "./letter";
@@ -210,6 +211,12 @@ export async function fundingTick(now = new Date()): Promise<void> {
       } catch (e) {
         console.error("[funding] dedupe failed", region, errCode(e));
       }
+    }
+    // New India rounds: their articles read once for a brief; secondary sales left out (SPEC §15.16).
+    try {
+      await briefNewRounds();
+    } catch (e) {
+      console.error("[funding] briefs failed", errCode(e));
     }
   }
 

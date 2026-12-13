@@ -41,6 +41,7 @@ const THINKING: Partial<Record<AiPurpose, Thinking>> = {
   funding_sectors: "off",
   funding_check: "off",
   funding_fill: "off",
+  funding_brief: "off",
   news: "off",
   events: "off",
   themes: "off",
