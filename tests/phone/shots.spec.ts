@@ -66,6 +66,24 @@ test("report screenshots: invested", async ({ page }) => {
   await shot("numbers");
 });
 
+test("report screenshots: events, thesis, add company", async ({ page }) => {
+  const project = test.info().project.name;
+  test.skip(!dir || !want.includes(project), "SHOTS not set, or not a report size");
+  const shot = (name: string) => page.screenshot({ path: path.join(dir ?? "", `${project}-${name}.png`) });
+  await page.goto("/?view=thesis");
+  await page.waitForTimeout(1200);
+  await shot("thesis");
+  await page.goto("/");
+  await page.waitForTimeout(600);
+  if (project === "desk-1280") await page.getByRole("tab", { name: "Events" }).click();
+  else await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Events" }).click();
+  await page.waitForTimeout(1200);
+  await shot("events");
+  await page.locator("header.top").getByRole("button", { name: "Add company" }).click();
+  await page.waitForTimeout(700);
+  await shot("add-company");
+});
+
 test.describe("signed out", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
   test("report screenshot: sign in", async ({ page }) => {

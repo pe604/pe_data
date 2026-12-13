@@ -117,6 +117,8 @@ type ModalProps = {
   busy?: boolean;
   children: React.ReactNode;
   labelledBy?: string;
+  /** Open at full height on a phone (mobile Phase 5: Add company). */
+  phoneFull?: boolean;
 };
 
 /** Centred on the desktop; a sheet on phones, foldables and tablets (mobile Phase 0). */
@@ -124,7 +126,7 @@ export function Modal(props: ModalProps) {
   const phone = usePhone();
   if (phone)
     return (
-      <Sheet onClose={props.onClose} busy={props.busy} size={props.size} full={props.size === "full"} labelledBy={props.labelledBy}>
+      <Sheet onClose={props.onClose} busy={props.busy} size={props.size} full={props.size === "full" || props.phoneFull} labelledBy={props.labelledBy}>
         {props.children}
       </Sheet>
     );

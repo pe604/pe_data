@@ -261,7 +261,7 @@ export function AddCompanyModal({
   if (step === "processing") {
     const lab = { upload: "Uploading the deck", read: "Reading the deck", write: "Writing the summary" } as const;
     return (
-      <Modal size="wide" onClose={onClose} busy>
+      <Modal size="wide" phoneFull onClose={onClose} busy>
         <ModalHead title={`Reading ${fileName}`} sub="This usually takes 30 to 60 seconds." />
         <div className="m-content">
           <ul className="steps">
@@ -287,7 +287,7 @@ export function AddCompanyModal({
     const set = (p: Partial<Form>) => setForm((f) => (f ? { ...f, ...p } : f));
     const where = dup ? { PIPELINE: "the pipeline", REJECTED: "Rejected", INVESTED: "Invested" }[dup.status] : "";
     return (
-      <Modal size="wide" onClose={onClose} busy={busy} labelledBy="add-title">
+      <Modal size="wide" phoneFull onClose={onClose} busy={busy} labelledBy="add-title">
         <ModalHead
           id="add-title"
           title={invested ? "Review and add to Invested" : "Review and add"}
@@ -408,7 +408,7 @@ export function AddCompanyModal({
     setStep("review");
   };
   return (
-    <Modal size="wide" onClose={onClose} busy={busy} labelledBy="add-title">
+    <Modal size="wide" phoneFull onClose={onClose} busy={busy} labelledBy="add-title">
       <ModalHead
         id="add-title"
         title="Add a company"

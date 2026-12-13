@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useLayout } from "../phone/useLayout";
+import { useLayout, usePhone } from "../phone/useLayout";
 
 // The phone overlay (mobile Phase 0). On compact screens a bottom sheet with a drag handle and two heights (about 55%
 // and full); on medium and expanded the same component is a centred panel. Each open sheet adds a history entry, so
@@ -297,5 +297,16 @@ export function Sheet({
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** On phones and tablets `children` open in a full sheet (Back closes it); on a computer they stay in the page as before. */
+export function SheetOnPhone({ onClose, label, className, children }: { onClose: () => void; label: string; className?: string; children: React.ReactNode }) {
+  const phone = usePhone();
+  if (!phone) return <>{children}</>;
+  return (
+    <Sheet onClose={onClose} label={label} full className={className}>
+      {children}
+    </Sheet>
   );
 }

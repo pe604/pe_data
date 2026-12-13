@@ -30,6 +30,7 @@ import { QuarterlyTracker } from "./portfolio/QuarterlyTracker";
 import { Drawer } from "./drawer/Drawer";
 import { Header } from "./shell/Header";
 import { stepId, twoPanes } from "./phone/panes";
+import { useCellLabels } from "./phone/useCellLabels";
 import { DRAWER_TABS, StoreCtx, type DrawerTab, type Store } from "./store";
 import { DealTable } from "./table/DealTable";
 import { EventsView } from "./events/EventsView";
@@ -151,6 +152,10 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     ro.observe(top);
     return () => ro.disconnect();
   }, [phone]);
+
+  // Thesis tables on phones are stacked rows; each cell carries its column's name (mobile Phase 5).
+  const appRef = useRef<HTMLDivElement>(null);
+  useCellLabels(appRef, layout === "compact" && side === "thesis");
 
   const rowsRef = useRef(companies);
   useEffect(() => {
@@ -368,7 +373,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
 
   return (
     <StoreCtx.Provider value={store}>
-      <div id="app" data-layout={layout} data-short={short} data-touch={touch} data-nav={phone ? (rail ? "rail" : "bar") : undefined} data-pane={pane && openId ? "" : undefined}>
+      <div ref={appRef} id="app" data-layout={layout} data-short={short} data-touch={touch} data-nav={phone ? (rail ? "rail" : "bar") : undefined} data-pane={pane && openId ? "" : undefined}>
         <Header
           phone={
             phone

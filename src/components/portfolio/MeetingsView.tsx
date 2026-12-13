@@ -7,19 +7,7 @@ import { groupMeetings } from "@/lib/domain/quarters";
 import type { CompanyRow, MeetingItem } from "@/lib/domain/types";
 import { useStore } from "../store";
 import { MEETINGS_EVENT, MeetingForm, MeetingList } from "./meetings";
-import { usePhone } from "../phone/useLayout";
-import { Sheet } from "../ui/sheet";
-
-/** On phones and tablets the meeting form opens in a sheet (mobile Phase 4); on a computer it stays in the page. */
-function FormHolder({ onCancel, children }: { onCancel: () => void; children: React.ReactNode }) {
-  const phone = usePhone();
-  if (!phone) return <>{children}</>;
-  return (
-    <Sheet onClose={onCancel} label="Meeting" full className="mtg-sheet">
-      {children}
-    </Sheet>
-  );
-}
+import { SheetOnPhone } from "../ui/sheet";
 
 /** Invested tab → Meetings: every visit and call across the portfolio, past and upcoming (SPEC §15). */
 export function MeetingsView({ companies }: { companies: CompanyRow[] }) {
@@ -89,7 +77,7 @@ export function MeetingsView({ companies }: { companies: CompanyRow[] }) {
         )}
       </div>
       {editing !== null && (
-        <FormHolder onCancel={() => setEditing(null)}>
+        <SheetOnPhone onClose={() => setEditing(null)} label="Meeting" className="mtg-sheet">
           <MeetingForm
           key={editing === "new" ? "new" : editing.id + editing.status}
           initial={editing === "new" ? null : editing}
@@ -98,7 +86,7 @@ export function MeetingsView({ companies }: { companies: CompanyRow[] }) {
           onDone={done}
           onCancel={() => setEditing(null)}
         />
-        </FormHolder>
+        </SheetOnPhone>
       )}
       {!list ? (
         <p className="muted">Loading…</p>
@@ -165,7 +153,7 @@ export function CompanyMeetings({ companyId }: { companyId: string }) {
         )}
       </div>
       {editing !== null && (
-        <FormHolder onCancel={() => setEditing(null)}>
+        <SheetOnPhone onClose={() => setEditing(null)} label="Meeting" className="mtg-sheet">
           <MeetingForm
           key={editing === "new" ? "new" : editing.id + editing.status}
           initial={editing === "new" ? null : editing}
@@ -173,7 +161,7 @@ export function CompanyMeetings({ companyId }: { companyId: string }) {
           onDone={done}
           onCancel={() => setEditing(null)}
         />
-        </FormHolder>
+        </SheetOnPhone>
       )}
       {!list ? (
         <p className="muted">Loading…</p>

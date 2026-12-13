@@ -2376,3 +2376,38 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
   #app[data-nav] .np-table .np-label{min-width:132px;max-width:46vw}
   #app[data-nav] .mf-table .mf-line{position:sticky;left:0;z-index:1;background:var(--surface);min-width:132px;max-width:46vw}
 }
+/* ── Mobile Phase 5: Events, Funding, Thesis on phones, foldables and tablets. Gated by #app[data-nav] or new classes. ── */
+.ev-seg{display:flex;width:100%;margin:0}
+.ev-seg button{flex:1 1 0;min-height:44px;white-space:nowrap}
+#app[data-nav] .pview-head .ev-search{flex:1 1 100%;min-height:44px}
+#app[data-nav] .pview-head > .sel{flex:1 1 140px;min-height:44px}
+#app[data-nav] .ev-body{padding-left:16px;padding-right:16px}
+#app[data-nav] .ev-group h3{position:sticky;top:var(--top-h,64px);z-index:5;background:var(--paper);margin:0;padding:10px 0 6px}
+#app[data-nav] .ev-row{grid-template-columns:64px 1fr;gap:4px 12px}
+#app[data-nav] .ev-date{font-weight:600;color:var(--green)}
+.ev-acts-phone{grid-column:1/-1;flex-wrap:wrap}
+.ev-acts-phone .btn,.ev-acts-phone .btn-ghost{min-height:44px}
+.ev-rsvp.s-going{border-color:var(--green);color:var(--green);background:var(--sel)}
+.ev-rsvp.s-interested{border-color:var(--gold);color:var(--gold)}
+.ev-rsvp.s-skipped{color:var(--muted)}
+/* Funding: the period choices on one swipeable line; the note reads as an article */
+@media (max-width:760px){
+  #app[data-nav] .fd-chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:-16px;margin-right:-16px;padding:0 16px}
+  #app[data-nav] .fd-chips::-webkit-scrollbar{display:none}
+  #app[data-nav] .fd-chips > *{flex:none}
+  #app[data-nav] .fd-chip{min-height:44px}
+  #app[data-nav] .fd-art{padding:20px 16px}
+  #app[data-nav] .fd-art h2{font-size:26px}
+  #app[data-nav] .fd-table{display:block;overflow-x:auto}
+}
+/* Thesis on phones: tables become stacked rows, each cell with its column's name */
+#app[data-layout="compact"] .th-table thead{display:none}
+#app[data-layout="compact"] .th-table,#app[data-layout="compact"] .th-table tbody{display:block;width:100%}
+#app[data-layout="compact"] .th-table tr{display:block;padding:10px 0;border-bottom:1px solid var(--rule-2)}
+#app[data-layout="compact"] .th-table td{display:flex;gap:12px;justify-content:space-between;align-items:baseline;padding:3px 0;border:0;text-align:right}
+#app[data-layout="compact"] .th-table td::before{content:attr(data-label);color:var(--muted);font-size:12.5px;text-align:left;flex:none;max-width:45%}
+#app[data-layout="compact"] .th-table td:first-child{font-weight:600;font-size:15px;text-align:left}
+#app[data-layout="compact"] .th-table td:first-child::before{display:none}
+#app[data-layout="compact"] .th-link{min-height:44px;text-align:left}
+#app[data-nav] .th-row{grid-template-columns:44px 1fr}
+#app[data-nav] .th-row .th-counts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted)}
