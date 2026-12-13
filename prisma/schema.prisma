@@ -1402,6 +1402,7 @@ model Banker {
   updatedAt    DateTime    @updatedAt
 
   deals DealBanker[]
+  checks BankerCheck[]
 
   @@index([nameKey])
   @@index([firmId])
@@ -1449,8 +1450,13 @@ model BankerCheck {
   id           String    @id @default(cuid())
   /// companyId + what was read (email, else name, else firm), so a deck read twice adds no second check.
   key          String    @unique
-  companyId    String
-  company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// The deal the deck belongs to; null for a LinkedIn profile to confirm (not tied to a deal).
+  companyId    String?
+  company      Company?  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// A LinkedIn check: the stored person it is about, and the candidate profile (https linkedin.com).
+  bankerId     String?
+  banker       Banker?   @relation(fields: [bankerId], references: [id], onDelete: Cascade)
+  linkedinUrl  String?
   fileId       String?
   file         File?     @relation(fields: [fileId], references: [id], onDelete: SetNull)
   page         Int?
@@ -1467,4 +1473,5 @@ model BankerCheck {
 
   @@index([status, createdAt])
   @@index([companyId])
+  @@index([bankerId])
 }

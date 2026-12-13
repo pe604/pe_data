@@ -61,7 +61,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 ├── prisma/                         # schema.prisma, migrations/, seed.ts  (+ prisma.config.ts at root)
 ├── certs/                          # public AWS RDS CA bundle (DB_SSL=verify-full)
 ├── scripts/                        # db-data.mts (export/import rows), check-storage.mts, verify-export.mjs, try-summary.mts,
-│                                   # thesis-import.mts, theme-backfill.mts, read-import.mts (SPEC §17)
+│                                   # thesis-import.mts, theme-backfill.mts, read-import.mts (SPEC §17); banker-linkedin.mts (LinkedIn sheet, §15.23)
 ├── src/
 │   ├── instrumentation.ts          # starts the summary job worker
 │   ├── app/

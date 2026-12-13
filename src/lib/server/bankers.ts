@@ -3,6 +3,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import {
   emptyBankerLinks,
+  linkedInUrl,
   normPersonKey,
   sortDeals,
   statsOf,
@@ -75,18 +76,18 @@ export async function loadFirmPage(id: string): Promise<FirmPage | null> {
     where: { id },
     include: {
       deals: { select: { company: dealCompany } },
-      people: { select: { id: true, name: true, title: true } },
-      dealBankers: { select: { bankerId: true, companyId: true, banker: { select: { id: true, name: true, title: true, firmId: true } } } },
+      people: { select: { id: true, name: true, title: true, linkedinUrl: true } },
+      dealBankers: { select: { bankerId: true, companyId: true, banker: { select: { id: true, name: true, title: true, firmId: true, linkedinUrl: true } } } },
     },
   });
   if (!f) return null;
   const deals = sortDeals(f.deals.map((d) => toDeal(d.company)));
   // People: today's people, and anyone who sent a deal while at this firm (they may have moved since).
-  const counts = new Map<string, { id: string; name: string; title: string | null; deals: number; current: boolean }>();
-  for (const p of f.people) counts.set(p.id, { ...p, deals: 0, current: true });
+  const counts = new Map<string, FirmPage["people"][number]>();
+  for (const p of f.people) counts.set(p.id, { ...p, linkedinUrl: linkedInUrl(p.linkedinUrl ?? ""), deals: 0, current: true });
   for (const link of f.dealBankers) {
     const b = link.banker;
-    const p = counts.get(b.id) ?? { id: b.id, name: b.name, title: b.title, deals: 0, current: b.firmId === f.id };
+    const p = counts.get(b.id) ?? { id: b.id, name: b.name, title: b.title, linkedinUrl: linkedInUrl(b.linkedinUrl ?? ""), deals: 0, current: b.firmId === f.id };
     p.deals++;
     counts.set(p.id, p);
   }

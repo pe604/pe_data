@@ -129,12 +129,18 @@ export async function listBankerChecks() {
       where: { status: "OPEN" },
       orderBy: [{ createdAt: "desc" }, { page: "asc" }],
       take: 200,
-      include: { company: { select: { name: true } }, file: { select: { originalName: true } } },
+      include: {
+        company: { select: { name: true } },
+        file: { select: { originalName: true } },
+        banker: { select: { id: true, name: true, firm: { select: { id: true, name: true } } } },
+      },
     });
     return rows.map((r) => ({
       id: r.id,
       companyId: r.companyId,
-      company: r.company.name,
+      company: r.company?.name ?? null,
+      banker: r.banker,
+      linkedinUrl: r.linkedinUrl && linkedInUrl(r.linkedinUrl),
       fileName: r.file?.originalName ?? null,
       page: r.page,
       name: r.name,
@@ -151,7 +157,7 @@ export async function listBankerChecks() {
 const confirmSchema = z.object({
   name: z.string().trim().max(120),
   title: z.string().trim().max(120).transform(blank),
-  firmName: z.string().trim().min(2, "Give the firm's name").max(160),
+  firmName: z.string().trim().max(160),
 });
 
 /** Stores a checked banker (and firm) and links them to the deal. An empty name stores the firm alone. */
@@ -163,8 +169,26 @@ export async function confirmBankerCheck(checkId: string, input: z.input<typeof 
     await db.$transaction(async (tx) => {
       const c = await tx.bankerCheck.findUnique({ where: { id: cid } });
       if (!c || c.status !== "OPEN") throw new UserError("That one was already handled. Reload to see the latest.");
+      if (c.bankerId) {
+        // A LinkedIn profile to confirm: store it on the person; the name and title may be corrected here too.
+        const b = await tx.banker.findUnique({ where: { id: c.bankerId } });
+        const url = c.linkedinUrl && linkedInUrl(c.linkedinUrl);
+        if (!b || !url) throw new UserError("That one was already handled. Reload to see the latest.");
+        if (p.name.length < 2) throw new UserError("Give the person's name.");
+        await tx.banker.update({ where: { id: b.id }, data: { linkedinUrl: url, name: p.name, nameKey: normPersonKey(p.name), title: p.title } });
+        await tx.bankerCheck.update({ where: { id: cid }, data: { status: "DONE", resolvedAt: new Date(), resolvedById: me.id } });
+        await audit(tx, null, me.id, [
+          { field: "banker.linkedinUrl", from: b.linkedinUrl, to: url },
+          { field: "banker.name", from: b.name, to: p.name },
+          { field: "banker.title", from: b.title, to: p.title },
+        ]);
+        return;
+      }
+      const companyId = c.companyId;
+      if (!companyId) throw new UserError("That one was already handled. Reload to see the latest.");
       const domain = c.email?.split("@")[1]?.toLowerCase() ?? null;
       const firmDomain = domain && !FREE_MAIL.has(domain) ? domain : null;
+      if (p.firmName.length < 2) throw new UserError("Give the firm's name.");
       const nameKey = normFirmKey(p.firmName);
       let firm =
         (firmDomain ? await tx.bankerFirm.findUnique({ where: { domain: firmDomain } }) : null) ??
@@ -173,8 +197,8 @@ export async function confirmBankerCheck(checkId: string, input: z.input<typeof 
         data: { name: p.firmName, nameKey, domain: firmDomain, ...(c.name ? {} : { email: c.email, phone: c.phone }) },
       });
       await tx.dealFirm.upsert({
-        where: { companyId_firmId: { companyId: c.companyId, firmId: firm.id } },
-        create: { companyId: c.companyId, firmId: firm.id, source: "deck", fileId: c.fileId, page: c.page },
+        where: { companyId_firmId: { companyId: companyId, firmId: firm.id } },
+        create: { companyId: companyId, firmId: firm.id, source: "deck", fileId: c.fileId, page: c.page },
         update: {},
       });
       let what = `firm ${firm.name}`;
@@ -188,14 +212,14 @@ export async function confirmBankerCheck(checkId: string, input: z.input<typeof 
           data: { name: p.name, nameKey: personKey, title: p.title, firmId: firm.id, email: c.email, phone: c.phone },
         });
         await tx.dealBanker.upsert({
-          where: { companyId_bankerId: { companyId: c.companyId, bankerId: b.id } },
-          create: { companyId: c.companyId, bankerId: b.id, firmId: firm.id, title: p.title, source: "deck", fileId: c.fileId, page: c.page },
+          where: { companyId_bankerId: { companyId: companyId, bankerId: b.id } },
+          create: { companyId: companyId, bankerId: b.id, firmId: firm.id, title: p.title, source: "deck", fileId: c.fileId, page: c.page },
           update: {},
         });
         what = `${b.name} (${firm.name})`;
       }
       await tx.bankerCheck.update({ where: { id: cid }, data: { status: "DONE", resolvedAt: new Date(), resolvedById: me.id } });
-      await audit(tx, c.companyId, me.id, [{ note: `Banker confirmed from the deck: ${what}` }]);
+      await audit(tx, companyId, me.id, [{ note: `Banker confirmed from the deck: ${what}` }]);
     });
     return { id: cid };
   });
