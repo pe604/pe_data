@@ -2626,3 +2626,22 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 .fd-said footer{margin-top:3px;font-size:12px;color:var(--muted)}
 .fd-arts-sec{margin:18px 0 0;padding:10px 12px;border-radius:8px;background:var(--surface-2);font-size:13.5px}
 @media (max-width:760px){.fd-arts{padding:20px 16px}.fd-arts-two{grid-template-columns:1fr}.fd-theme{grid-template-columns:1fr}.fd-use{grid-template-columns:120px minmax(0,1fr) 24px}.fd-pick-facts dd{font-size:20px}}
+/* Numbers, Screener's interactions and the Company view (2026-12-14) */
+.np-share{display:block;font-size:11px;line-height:1.2;color:var(--muted);font-variant-numeric:tabular-nums}
+.np-srcrow th,.np-srcrow td{font-size:11px;color:var(--muted);border-top:1px solid var(--rule-2);padding-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px}
+.np-srcrow a{color:var(--muted);text-decoration:underline;text-underline-offset:2px}
+.np-srcrow a:hover,.np-srcrow a:focus-visible{color:var(--ink)}
+.np-segtool{position:relative;display:inline-flex}
+.np-segmenu{position:absolute;top:100%;right:0;z-index:20;display:flex;flex-direction:column;min-width:180px;padding:4px}
+.np-segmenu button{border:0;background:none;text-align:left;padding:7px 10px;border-radius:6px;font-size:13px;color:var(--ink-2)}
+.np-segmenu button:hover,.np-segmenu button:focus-visible{background:var(--rule-2)}
+.np-segblock .np-group th{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.np-segtitle{font-weight:600}
+.np-unrec th,.np-unrec td{color:var(--muted);font-style:italic}
+.np-boxes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0 4px}
+.np-box{border:1px solid var(--rule-2);border-radius:8px;padding:10px 12px;background:var(--surface)}
+.np-box h4{margin:0 0 6px;font-size:12.5px;font-weight:600;color:var(--ink-2)}
+.np-box table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.np-box th{text-align:left;font-weight:400;font-size:13px;color:var(--muted);padding:2px 0}
+.np-box td{text-align:right;font-size:13px;padding:2px 0}
+@media (max-width:760px){.np-boxes{grid-template-columns:1fr}}

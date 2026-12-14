@@ -82,6 +82,8 @@ function subtree(rows: readonly TableRow[], id: string): TableRow[] {
 export interface SegmentPart {
   label: string;
   cells: Cell[];
+  /** Growth on the same period a year before (worked out over every period built, so the first columns have one) */
+  growth?: Cell[];
 }
 export interface SegmentMenu {
   id: string;
@@ -119,7 +121,8 @@ const cap = (s: string) => (s ? s[0]?.toUpperCase() + s.slice(1) : s);
  * each "By …" breakdown under Other breakdowns), best first. Parts must add up to revenue, else an Unreconciled row.
  * Segment results and capital employed come from the files' own sections, matched to the parts by name.
  */
-export function segmentMenus(rows: readonly TableRow[], periods: readonly string[], lines: readonly StatementLine[], splits: readonly FlowSplitMap[] = []): SegmentMenu[] {
+export function segmentMenus(rows: readonly TableRow[], periods: readonly string[], lines: readonly StatementLine[], splits: readonly FlowSplitMap[] = [], basis: BasisSetting | null = null): SegmentMenu[] {
+  const g = (p: SegmentPart): SegmentPart => ({ ...p, growth: growthCells(p.cells, periods, basis) });
   const sales = rows.find((r) => r.id === "sc:sales");
   if (!sales) return [];
   const out: SegmentMenu[] = [];
@@ -133,7 +136,8 @@ export function segmentMenus(rows: readonly TableRow[], periods: readonly string
       const g = s - vs.reduce<number>((a, v) => a + (v ?? 0), 0);
       return Math.abs(g) > VIEW_TIE ? { value: g, how: "Revenue less the parts", issue: false } : blank();
     });
-    out.push({ id, label, parts, unrec: gaps.some((c) => c.value !== null) ? gaps : null, results: segmentResults(parts, periods, lines), capital: segmentCapital(parts, periods, lines) });
+    const results = segmentResults(parts, periods, lines);
+    out.push({ id, label, parts: parts.map(g), unrec: gaps.some((c) => c.value !== null) ? gaps : null, results: results ? { ...results, parts: results.parts.map(g) } : null, capital: segmentCapital(parts, periods, lines) });
   };
   const direct = partsOf(rows, "sc:sales");
   make("seg:main", menuLabel(direct.map((r) => r.label), splits, "Revenue split"), direct);
@@ -584,4 +588,134 @@ export function growthBoxes(yRows: readonly TableRow[], years: readonly string[]
     if (items.length) out.push({ label, items });
   }
   return out;
+}
+
+/** Segment menus with their cells cut to some of the periods they were built over. */
+export function pickSegments(menus: readonly SegmentMenu[], from: readonly string[], to: readonly string[]): SegmentMenu[] {
+  const idx = to.map((p) => from.indexOf(p));
+  const cut = (cs: Cell[] | undefined): Cell[] => idx.map((i) => (i >= 0 ? (cs?.[i] ?? blank()) : blank()));
+  const part = (p: SegmentPart): SegmentPart => ({ label: p.label, cells: cut(p.cells), ...(p.growth ? { growth: cut(p.growth) } : {}) });
+  return menus.map((m) => ({ ...m, parts: m.parts.map(part), unrec: m.unrec ? cut(m.unrec) : null, results: m.results ? { title: m.results.title, parts: m.results.parts.map(part) } : null, capital: m.capital ? m.capital.map(part) : null }));
+}
+
+/** Rows with their cells cut to some of the periods they were built over. */
+export function pickColumns(rows: readonly TableRow[], from: readonly string[], to: readonly string[]): TableRow[] {
+  const idx = to.map((p) => from.indexOf(p));
+  return rows.map((r) => ({ ...r, cells: idx.map((i) => (i >= 0 ? (r.cells[i] ?? blank()) : blank())) }));
+}
+
+// ─── The whole P&L view, as the page shows it (the gates build the same) ────
+
+export interface PnlViewModel {
+  rows: TableRow[];
+  /** The standard rows over the same columns (the Company view's EBITDA must equal their Operating profit, G20) */
+  std: TableRow[];
+  ttm: boolean;
+  boxes: GrowthBox[];
+  segments: SegmentMenu[];
+  sources: ColumnSource[];
+  view: "company" | "standard";
+}
+
+/**
+ * The P&L for the columns on view: built over the columns and the same periods a year before (for growth), then cut to
+ * the columns. `build` builds the standard P&L over periods (the page's builder). Quarterly TTM only where the last four
+ * quarters on view are on one basis; the annual view's TTM from the last four quarters (G22).
+ */
+export function pnlViewModel(o: {
+  build: (periods: string[], ttm: boolean) => { rows: TableRow[]; srcs: Record<string, (string | null)[]> };
+  cols: string[];
+  /** Every period of the grain (in order); the partial quarter's key comes last when on view */
+  periods: string[];
+  partialKey: string | null;
+  grain: "M" | "Q" | "Y";
+  basis: BasisSetting | null;
+  /** Every quarter (for the annual TTM) */
+  quarters: string[];
+  view: "company" | "standard";
+  company: { spec: PnlSpec; lines: readonly StatementLine[]; part: { spec: PnlSpec; until: string } | null; steps: readonly { block: string; after: string }[] } | null;
+  issues: ReadonlySet<string>;
+  lines: readonly StatementLine[];
+  oneSource: Readonly<Record<string, { fileId: string; file: string }>> | null;
+  fileNames: Readonly<Record<string, string>>;
+  splits: readonly FlowSplitMap[];
+}): PnlViewModel {
+  const { cols, grain, basis } = o;
+  const want = new Set(cols);
+  for (const p of cols) {
+    const b = periodBefore(p, yearBack(p));
+    if (b) want.add(b);
+  }
+  const ext = [...o.periods.filter((p) => want.has(p)), ...(o.partialKey && cols.includes(o.partialKey) ? [o.partialKey] : [])];
+  const t = o.build(ext, grain === "Q");
+  const raw = t.rows.map((r) => ({ ...r }));
+  let ttmOn = grain === "Q";
+  let ttmNow: Map<string, number> | null = null;
+  let ttmBefore: Map<string, number> | null = null;
+  if (grain === "Q") {
+    const qs = cols.filter((p) => /^FY\d{2}-Q[1-4]$/.test(p)).slice(-4);
+    if (qs.length < 4 || new Set(qs.map((q) => basisOf(basis, q))).size > 1) {
+      for (const r of raw) r.ttm = null;
+      ttmOn = false;
+    }
+  } else if (grain === "Y" && o.quarters.length >= 4) {
+    const q = o.build(o.quarters, false).rows;
+    const now = annualTtm(q, o.quarters, basis);
+    const n = o.quarters.length - 4;
+    const before = n >= 4 ? annualTtm(q.map((r) => ({ ...r, cells: r.cells.slice(0, n) })), o.quarters.slice(0, n), basis) : null;
+    if (now) {
+      for (const r of raw) r.ttm = now.values.get(r.id) ?? null;
+      ttmOn = true;
+      ttmNow = now.values;
+      ttmBefore = before?.values ?? null;
+    }
+  } else ttmOn = false;
+  if (grain === "M") for (const r of raw) r.ttm = null;
+  const std = screenerView(raw, ext, basis, grain);
+  let rows = std;
+  let view: "company" | "standard" = "standard";
+  if (o.view === "company" && o.company) {
+    const co = companyView({ spec: o.company.spec, lines: o.company.lines, periods: ext, issues: o.issues, std, salesSrc: t.srcs["sc:sales"] ?? [], basis, grain, ttm: ttmOn, part: o.company.part, steps: o.company.steps });
+    if (co) {
+      rows = co;
+      view = "company";
+    }
+  }
+  const stdCols = pickColumns(std, ext, cols);
+  return {
+    rows: pickColumns(rows, ext, cols),
+    std: stdCols,
+    ttm: ttmOn,
+    boxes: grain === "Y" ? growthBoxes(stdCols, cols, basis, ttmNow ? { now: ttmNow, before: ttmBefore } : null) : [],
+    segments: pickSegments(segmentMenus(t.rows, ext, o.lines, o.splits, basis), ext, cols),
+    sources: columnSources(o.lines, cols, o.oneSource, o.fileNames),
+    view,
+  };
+}
+
+/**
+ * One EBITDA and one revenue per company (G20): the page's headline series (tiles, the header chip, Compare, the money
+ * flow, CFO / EBITDA) take the P&L's Operating profit and Sales for the columns read from one file (G17), so a column
+ * never shows one EBITDA in the P&L and another on a tile.
+ */
+export function alignHeadline<T extends StatementLine>(h: { revenue?: T; ebitda?: T } | null, cols: Readonly<Record<string, { op: number | null; sales: number | null; /** a one-source column: a blank stays blank */ strict?: boolean }>> | null): { revenue?: T; ebitda?: T } | null {
+  if (!h || !cols || !Object.keys(cols).length) return h;
+  const set = (l: T | undefined, k: "op" | "sales"): T | undefined => {
+    if (!l) return l;
+    const values = { ...l.values };
+    const none: Record<string, true> = { ...(l.none ?? {}) };
+    for (const [p, c] of Object.entries(cols)) {
+      const v = c[k];
+      if (v === null && !c.strict) continue;
+      if (v === null) {
+        delete values[p];
+        none[p] = true;
+      } else {
+        values[p] = v;
+        delete none[p];
+      }
+    }
+    return { ...l, values, none };
+  };
+  return { revenue: set(h.revenue, "sales"), ebitda: set(h.ebitda, "op") };
 }
