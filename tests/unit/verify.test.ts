@@ -255,6 +255,18 @@ describe("each figure on a page with its year label (SPEC §9.2, 2026-12-12)", (
     expect(yearOnPage("CY26", "anything")).toBeNull();
   });
 
+  it("reads a model's March year-end dates as the financial year (SPEC §9.7)", () => {
+    expect(yearOnPage("FY22", "R4: B=2022-03-31 | C=2023-03-31")).toBe(true);
+    expect(yearOnPage("FY23", "31-03-2023")).toBe(true);
+    expect(yearOnPage("FY23", "31/03/2023")).toBe(true);
+    expect(yearOnPage("FY24", "Mar-24")).toBe(true);
+    expect(yearOnPage("FY24", "Mar'24")).toBe(true);
+    expect(yearOnPage("FY24", "March 2024")).toBe(true);
+    expect(yearOnPage("FY24", "2024-12-31")).toBe(false);
+    expect(yearOnPage("FY24", "2023-03-31")).toBe(false);
+    expect(yearOnPage("H1 FY27", "2026-09-30")).toBe(false);
+  });
+
   it("treats text with no page markers as one page", () => {
     expect(deckPages("no markers here")).toEqual(["no markers here"]);
     expect(deckPages(deck)).toHaveLength(2);
