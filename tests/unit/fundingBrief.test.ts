@@ -47,7 +47,7 @@ describe("funding briefs", () => {
     expect(briefHasFacts(b)).toBe(true);
     expect(briefHasFacts(asBrief({ money: "unclear", sources: [] }))).toBe(false);
     expect(briefLine(b)).toBe("part new money, part shares sold by existing holders; traction: Profitable in FY26");
-    expect(briefFigures([asBrief({ money: "new", sources: [], traction: "Revenue up 71% to $140 million", valuation: "$1.2 billion" }), null])).toEqual({ dollars: [140, 1200], percents: [71] });
+    expect(briefFigures([asBrief({ money: "new", sources: [], traction: "Revenue up 71% to $140 million", valuation: "$1.2 billion" }), null])).toEqual({ dollars: [140, 1200], percents: [71], rupees: [] });
   });
   it("pulls an article's text from its page", () => {
     const body = "Zorbex has raised Rs 50 crore in a round led by Fund One. ".repeat(8);
