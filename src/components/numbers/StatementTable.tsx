@@ -82,6 +82,12 @@ export function StatementTable({
   const menuLine = menuAt && menu && !menuAt.lineId.startsWith(WORKED_EBITDA_ID) ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
   const closeMenu = useCallback(() => setMenuAt(null), []);
   const rows = visibleRows(all, open);
+  // A clean table by default (2026-12-14): each cell one figure; "% of sales" under the costs and each column's file
+  // show on a tap.
+  const [showShare, setShowShare] = useState(false);
+  const [showSrc, setShowSrc] = useState(false);
+  const hasShare = all.some((r) => r.cells.some((c) => c.share !== null && c.share !== undefined));
+  const hasSrc = !!sources && sources.length === periods.length;
   // Short labels (SPEC §15.20): over the whole table, so a clash keeps both full names whatever is open.
   const names = useNames();
   const shownNames = useMemo(() => (plainNames ? null : names.many(all.map((r) => ({ key: r.id, label: r.label, line: r.line ?? (r.kind === "MARGIN" ? r.owner : r.id) })))), [plainNames, names, all]);
@@ -199,6 +205,16 @@ export function StatementTable({
               </button>
             </>
           )}
+          {hasShare && (
+            <button className="np-pill" type="button" aria-pressed={showShare} onClick={() => setShowShare(!showShare)} title="Each cost as a % of sales, under its figure">
+              % of sales
+            </button>
+          )}
+          {hasSrc && (
+            <button className="np-pill" type="button" aria-pressed={showSrc} onClick={() => setShowSrc(!showSrc)} title="The file each column is read from">
+              Sources
+            </button>
+          )}
           <button className="linkbtn" type="button" onClick={() => void copy()}>
             Copy
           </button>
@@ -280,17 +296,13 @@ export function StatementTable({
                     </th>
                     {cut(r.cells).map((c, i) => (
                       <td key={i} className={c.derived ? "np-derived np-dv-cell" : c.how && r.kind !== "MARGIN" && !r.id.startsWith("kpi:") ? "np-derived" : undefined} title={c.how ?? undefined}>
-                        {c.nm ? "n.m." : fmt(c.value, r.unit)}
-                        {c.share !== null && c.share !== undefined && c.value !== null && (
+                        <span className="np-v">{c.nm ? "n.m." : fmt(c.value, r.unit)}</span>
+                        {showShare && c.share !== null && c.share !== undefined && c.value !== null && (
                           <span className="np-share" title="% of revenue">
                             {fmt(c.share, "PCT")}
                           </span>
                         )}
-                        {c.derived && (
-                          <span className="np-dv" aria-label="Derived figure">
-                            d
-                          </span>
-                        )}
+                        {c.derived && <span className="sr-only"> (derived)</span>}
                         {c.issue && (
                           <button type="button" className="np-dot" aria-label="This figure has a data issue" onClick={onIssue}>
                             •
@@ -301,7 +313,7 @@ export function StatementTable({
                     {showTtm && (
                       <td>
                         {fmt(r.ttm, r.unit)}
-                        {r.ttmShare !== null && r.ttmShare !== undefined && r.ttm !== null && (
+                        {showShare && r.ttmShare !== null && r.ttmShare !== undefined && r.ttm !== null && (
                           <span className="np-share" title="% of revenue">
                             {fmt(r.ttmShare, "PCT")}
                           </span>
@@ -314,7 +326,7 @@ export function StatementTable({
             })}
           </tbody>
           )}
-          {sources && sources.length === periods.length && (
+          {hasSrc && showSrc && sources && (
             <tfoot>
               <tr className="np-srcrow">
                 <th scope="row" className="np-label">
