@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { deleteMisLine, getMisHistory, saveMisLine, setMisFigure } from "@/actions/misHistory";
-import { loadWithRetry } from "@/lib/domain/retry";
+import { loadFail, loadWithRetry, type LoadFail } from "@/lib/domain/retry";
 import { LoadFailed } from "../ui/LoadFailed";
 import { todayISO } from "@/lib/domain/dates";
 import {
@@ -44,7 +44,7 @@ export function MisFigures({ companyId, version, onChanged, readOnly = false }: 
   const [all, setAll] = useState(false);
   const [extra, setExtra] = useState<string[]>([]);
   const [pop, setPop] = useState<Pop | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<LoadFail | null>(null);
   const [attempt, setAttempt] = useState(0); // Retry bumps it to load again
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export function MisFigures({ companyId, version, onChanged, readOnly = false }: 
     // One silent retry after 1.5 s; a newer company or version (live = false) drops the answer.
     void loadWithRetry(() => getMisHistory(companyId), () => live).then((r) => {
       if (!r) return;
-      setFailed(!r.ok);
+      setFailed(loadFail(r));
       if (r.ok) setLines(r.data);
     });
     return () => {
@@ -61,7 +61,7 @@ export function MisFigures({ companyId, version, onChanged, readOnly = false }: 
   }, [companyId, version, attempt]);
 
   const retry = () => {
-    setFailed(false);
+    setFailed(null);
     setAttempt((n) => n + 1);
   };
 
@@ -87,11 +87,11 @@ export function MisFigures({ companyId, version, onChanged, readOnly = false }: 
     return true;
   };
 
-  if (!lines) return failed ? <LoadFailed text="Couldn't load numbers." onRetry={retry} /> : <p className="muted">Loading figures…</p>;
+  if (!lines) return failed ? <LoadFailed kind={failed} text="Couldn't load numbers." onRetry={retry} /> : <p className="muted">Loading figures…</p>;
 
   return (
     <div className="mf">
-      {failed && <LoadFailed bar text="Couldn't load numbers." onRetry={retry} />}
+      {failed && <LoadFailed bar kind={failed} text="Couldn't load numbers." onRetry={retry} />}
       <div className="mf-bar">
         {types.length > 0 && (
           <div className="seg-switch sm" role="tablist" aria-label="Periods">

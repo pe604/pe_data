@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { ActionResult } from "@/lib/domain/types";
-import { LOAD_THREW, RETRY_DELAY_MS, loadWithRetry } from "@/lib/domain/retry";
+import { APP_UPDATED, LOAD_THREW, RETRY_DELAY_MS, isAppUpdated, loadFail, loadWithRetry } from "@/lib/domain/retry";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth/session", () => ({
@@ -133,5 +133,44 @@ describe("loadWithRetry (the drawer and numbers panel)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("an old tab after a deploy", () => {
+  // What Next throws in the browser when the server no longer has the action's id (Next 16).
+  class UnrecognizedActionError extends Error {
+    constructor(m: string) {
+      super(m);
+      this.name = "UnrecognizedActionError";
+    }
+  }
+  const gone = new UnrecognizedActionError('Server Action "7f3a" was not found on the server. \nRead more: https://nextjs.org/docs/messages/failed-to-find-server-action');
+
+  it("is told apart from other failures", () => {
+    expect(isAppUpdated(gone)).toBe(true);
+    expect(isAppUpdated(new Error("Failed to find Server Action. This request might be from an older or newer deployment."))).toBe(true);
+    expect(isAppUpdated(Object.assign(new Error("x"), { name: "UnrecognizedActionError" }))).toBe(true);
+    expect(isAppUpdated(new TypeError("Failed to fetch"))).toBe(false);
+    expect(isAppUpdated(new Error("An unexpected response was received from the server."))).toBe(false);
+    expect(isAppUpdated(null)).toBe(false);
+    expect(isAppUpdated("Server Action was not found")).toBe(false);
+  });
+
+  it("gives PE Desk was updated at once, with no retry", async () => {
+    const load = vi.fn(async (): Promise<ActionResult<number>> => {
+      throw gone;
+    });
+    const wait = vi.fn(async () => {});
+    const r = await loadWithRetry(load, () => true, RETRY_DELAY_MS, wait);
+    expect(r).toEqual({ ok: false, error: APP_UPDATED });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it("the panel shows Reload for it, Retry for any other failure", () => {
+    expect(loadFail({ ok: false, error: APP_UPDATED })).toBe("updated");
+    expect(loadFail({ ok: false, error: LOAD_THREW })).toBe("failed");
+    expect(loadFail({ ok: false, error: "Couldn't load this. Try again." })).toBe("failed");
+    expect(loadFail({ ok: true, data: 1 })).toBeNull();
   });
 });
