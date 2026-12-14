@@ -846,7 +846,7 @@ export function cohortTrendOpt(co: AnalyseCo, t: Tokens, nar: boolean): Opt | nu
     ...base(t),
     grid: { left: 40, right: 16, top: 30, bottom: 30 },
     tooltip: { trigger: "axis", ...tip(t), valueFormatter: (v: number | null) => (v == null ? "–" : v + "%") },
-    legend: { top: 0, right: 0, itemWidth: 14, itemHeight: 3, textStyle: { color: t.muted, fontSize: 12 } },
+    legend: { top: 0, right: 0, itemWidth: 14, itemHeight: 3, textStyle: { color: t.muted, fontSize: nar ? 11 : 12 } },
     xAxis: { type: "category", data: T.months, boundaryGap: false, axisLabel: { color: t.muted, interval: nar ? 5 : 2 }, axisLine: { lineStyle: { color: t.rule } }, axisTick: { show: false } },
     yAxis: axisY(t, "{value}%"),
     series: (
@@ -855,7 +855,10 @@ export function cohortTrendOpt(co: AnalyseCo, t: Tokens, nar: boolean): Opt | nu
         ["Month 3", T.m3, t.green],
         ["Month 6", T.m6, t.blue],
       ] as const
-    ).map(([name, d, col]) => ({ name, type: "line", data: d, connectNulls: false, symbol: "circle", symbolSize: 5, lineStyle: { width: name === "Month 3" ? 2.5 : 1.8, color: col }, itemStyle: { color: col } })),
+    )
+      .map(([name, d, col]): Opt => ({ name, type: "line", data: d, connectNulls: false, symbol: "circle", symbolSize: 5, lineStyle: { width: name === "Month 3" ? 2.5 : 1.8, color: col }, itemStyle: { color: col } }))
+      // each point's like-for-like reference: month 3 of the cohort from the same month a year earlier
+      .concat([{ name: "Month 3, a year earlier", type: "line", data: T.m3prior, connectNulls: false, symbol: "emptyCircle", symbolSize: 4, lineStyle: { width: 1.5, type: "dotted", color: t.green }, itemStyle: { color: t.green } }]),
   };
 }
 

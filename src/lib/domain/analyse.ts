@@ -992,24 +992,39 @@ export function cohortPeaks(rows: readonly (readonly [string, number, readonly (
   return { months: pick, words: monthWords(pick), got, of };
 }
 
-/** Newer cohorts against older ones, by the share who bought again in month 3 (each cohort counts once) */
+/**
+ * Newer cohorts against older ones, like for like: each cohort's month-3 share against the cohort from the same month a
+ * year earlier, where both have one. Each pair counts by the newer cohort's new customers (the same weighting as the
+ * month-3 figure in "What this tells us"). `prior[i]` is row i's same-month-last-year month-3 share, for the chart.
+ */
 export function cohortNewer(rows: readonly (readonly [string, number, readonly (number | null)[]])[]) {
-  const have = rows.filter((r) => r[2][3] != null);
-  if (have.length < COHORT_MIN) return { ok: false as const, n: have.length, say: "Not enough history yet to say whether newer cohorts are better." };
-  const h = Math.floor(have.length / 2);
-  const old = have.slice(0, h);
-  const neu = have.slice(h);
-  const a = r1(mean(old.map((r) => r[2][3] ?? 0)));
-  const b = r1(mean(neu.map((r) => r[2][3] ?? 0)));
-  const gap = r1(b - a);
-  const since = neu[0]?.[0] ?? "";
-  const span = `${old[0]?.[0]}–${old[old.length - 1]?.[0]}`;
-  const line = `Month 3: ${b.toFixed(1)}% for cohorts since ${since}, ${a.toFixed(1)}% for ${span} (${pts2(gap)})`;
+  const at = new Map<number, number>();
+  rows.forEach((r, i) => {
+    const m = cohortMonth(r[0]);
+    if (m != null) at.set(m, i);
+  });
+  const prior = rows.map((r) => {
+    const m = cohortMonth(r[0]);
+    const j = m == null ? undefined : at.get(m - 12);
+    const p = j == null ? undefined : rows[j];
+    return p && p[2][3] != null && r[2][3] != null ? (p[2][3] ?? null) : null;
+  });
+  const pairs = rows.flatMap((r, i) => {
+    const p = prior[i];
+    const v = r[2][3];
+    return p != null && v != null ? [{ w: r[1], d: v - p }] : [];
+  });
+  const n = pairs.length;
+  if (n < COHORT_MIN) return { ok: false as const, n, prior, say: "Not enough history yet to say whether newer cohorts are better." };
+  const w = pairs.reduce((s, x) => s + x.w, 0);
+  const gap = r1(w > 0 ? pairs.reduce((s, x) => s + x.w * x.d, 0) / w : mean(pairs.map((x) => x.d)));
+  const higher = pairs.filter((x) => x.d > 0).length;
+  const line = `Month 3, same month a year earlier: newer cohorts higher in ${higher} of ${n} pairs, by ${pts2(gap)} on average (weighted)`;
   const say =
     Math.abs(gap) > COHORT_GAP
-      ? `Cohorts since ${since} repeat ${Math.abs(gap).toFixed(1)} pts ${gap > 0 ? "more" : "less"} in month 3 than earlier ones (${b.toFixed(1)}% against ${a.toFixed(1)}%).`
-      : `Newer cohorts repeat about as much as older ones in month 3: ${b.toFixed(1)}% since ${since}, ${a.toFixed(1)}% before.`;
-  return { ok: true as const, n: have.length, a, b, gap, since, span, line, say };
+      ? `Newer cohorts repeat ${Math.abs(gap).toFixed(1)} pts ${gap > 0 ? "more" : "less"} in month 3 than the cohort from the same month a year earlier (weighted, ${n} pairs).`
+      : `Newer cohorts repeat about as much in month 3 as the cohort from the same month a year earlier: ${pts2(gap)} on average (weighted, ${n} pairs).`;
+  return { ok: true as const, n, higher, gap, prior, line, say };
 }
 
 /** Repeat buying by the month customers first bought: the heatmap's cells and scale, and what the data says */
@@ -1060,10 +1075,18 @@ export function cohortView(co: AnalyseCo, mode: CohortMode) {
       ? `About ${reachK.m3.toFixed(1)}% of customers buy again in the third month after their first buy`
       : `${rows.length} cohorts of customers, by the month they first bought`;
   // newer against older, cohort by cohort: a point only once the cohort has reached that month
-  const trend = newer.ok ? { months: rows.map((r) => r[0]), m1: rows.map((r) => r[2][1] ?? null), m3: rows.map((r) => r[2][3] ?? null), m6: rows.map((r) => r[2][6] ?? null) } : null;
-  const use =
-    `Read across a row: of the customers who first bought in that month, the % who bought again in each month after. The same month is shown apart in grey and is left out of the colour scale. ` +
-    `Brighter green means more came back; the scale stops at ${cap.toFixed(1)}% so one bright cell doesn't wash out the rest. A dash means that month hasn't happened yet for that cohort. Source: ${K.src}.`;
+  const trend = newer.ok ? { months: rows.map((r) => r[0]), m1: rows.map((r) => r[2][1] ?? null), m3: rows.map((r) => r[2][3] ?? null), m6: rows.map((r) => r[2][6] ?? null), m3prior: newer.prior } : null;
+  // the cohorts whose first three months run into the peak: their neighbours aren't a fair comparison
+  const intoPeak = peaks ? [...new Set(peaks.months.flatMap((p) => [1, 2, 3].map((k) => (p - k + 12) % 12)))].filter((m) => !peaks.months.includes(m)) : [];
+  const trendNote = intoPeak.length
+    ? `${monthWords(intoPeak)} cohorts reach month 3 in the ${peaks?.words} peak, so compare them with the same month a year earlier, not with their neighbours.`
+    : "Compare each cohort with the same month a year earlier, not with its neighbours: the season moves repeat buying.";
+  // the colour sentence sits between these two in the view: "Darker" in light mode, "Brighter" in dark (the scale runs
+  // from the surface to green, so which way is "more" depends on the scheme)
+  const use = [
+    `Read across a row: of the customers who first bought in that month, the % who bought again in each month after. The same month is shown apart in grey and is left out of the colour scale.`,
+    `The scale stops at ${cap.toFixed(1)}% so one strong cell doesn't wash out the rest. A dash means that month hasn't happened yet for that cohort. Source: ${K.src}.`,
+  ] as const;
   const split = K.split.filter((r) => r[2] != null && r[5] != null).map((r) => ({ month: r[0], a: r[2] ?? 0, b: r[5] ?? 0 }));
   const [a, b] = K.splitNames ?? ["First group", "Second group"];
   const sp = K.splitNames ? split : [];
@@ -1073,7 +1096,7 @@ export function cohortView(co: AnalyseCo, mode: CohortMode) {
   const trail = avgGap >= 0 ? b : a;
   const leadN = avgGap >= 0 ? more : sp.filter((r) => r.b > r.a).length;
   const splitSay = sp.length >= COHORT_MIN && Math.abs(avgGap) > 0 ? `${lead}-first buyers have bought again more so far than ${trail.toLowerCase()}-first buyers in ${leadN} of ${sp.length} cohorts, by ${Math.abs(avgGap).toFixed(1)} pts on average.` : "";
-  return { head, use, rows, cells, cal, sizes, small, smallUnder, cap, top, m12, calOk, calMonths, starts: starts.map((s) => (s ?? 0) - first), reach: reachK, peaks, newer, trend, says, split: sp, splitSay, names: [a, b] as const };
+  return { head, use, rows, cells, cal, sizes, small, smallUnder, cap, top, m12, calOk, calMonths, starts: starts.map((s) => (s ?? 0) - first), reach: reachK, peaks, newer, trend, trendNote, says, split: sp, splitSay, names: [a, b] as const };
 }
 
 /** The headline of a chart: what its tile answers and what sits above it in the panel. */
