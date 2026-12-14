@@ -275,6 +275,8 @@ export interface Cell {
   nm?: boolean;
   /** The figure is a derived one (source DERIVED); `how` then holds the tooltip */
   derived?: boolean;
+  /** A cost row's figure as a % of revenue for the same column (Numbers, 2026-12-14), shown under it */
+  share?: number | null;
 }
 
 /** A row of the plan's P&L layout (statements can't import the plan: same shape as dashPlan's PnlItem). */
@@ -304,6 +306,8 @@ export interface TableRow {
   cells: Cell[];
   /** Trailing twelve months (quarterly view, flows only) */
   ttm: number | null;
+  /** The TTM as a % of TTM revenue (a cost row): a ratio of sums */
+  ttmShare?: number | null;
   /** A margin row's line (it shows whenever that line shows) */
   owner?: string | null;
   /** The line this row shows, when its id is not the line's own (a driver, a business unit's row) */
