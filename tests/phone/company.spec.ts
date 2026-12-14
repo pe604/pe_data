@@ -113,6 +113,36 @@ test("open a company, change its stage and comment: 3 taps to the new stage, 2 m
   await deleteOpen(page, name);
 });
 
+test("assign PE from the More sheet: the picker opens, the name saves and the stage moves to Call Pending", async ({ page }) => {
+  test.skip(!["phone-390", "fold-inner"].includes(project()), "once on a phone, once on a two-pane size");
+  const name = `Sheetassign ${Date.now().toString(36).slice(-5)}`;
+  await page.goto("/");
+  await addCompany(page, name);
+  if (!(await drawer(page).count())) await list(page).getByRole("button", { name, exact: true }).click();
+  const d = drawer(page);
+  await expect(d.locator(".pd-name")).toHaveText(name);
+  await d.getByRole("button", { name: "More actions" }).click();
+  await sheet(page).getByRole("button", { name: "Assign PE" }).click();
+  const input = page.getByRole("textbox", { name: "Assigned PE" });
+  await expect(input).toBeVisible();
+  await input.fill("keyurr");
+  await input.press("Enter");
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(d.locator(".pd-meta").first()).toContainText("K");
+  await expect(d.getByRole("toolbar", { name: "Company actions" }).getByRole("button", { name: "Stage: Call Pending" })).toBeVisible();
+  // Saved on the server, not only on screen
+  await page.reload();
+  const id = await idOf(name);
+  expect(id).not.toBe("");
+  await page.goto(`/?open=${id}`);
+  await d.getByRole("button", { name: "More actions" }).click();
+  await expect(sheet(page).getByRole("button", { name: "Change assigned PE" })).toBeVisible();
+  await sheet(page).getByRole("button", { name: "Delete", exact: true }).click();
+  await sheet(page).getByLabel("Reason for deleting").fill("Made-up test entry");
+  await sheet(page).getByRole("button", { name: "Delete permanently" }).click();
+  await expect(page.getByRole("status")).toContainText(`${name} was deleted.`);
+});
+
 test("back closes the top sheet, then the company, and stays in the app", async ({ page }) => {
   test.skip(!phoneLayout(), "phone layouts only");
   await page.goto("/");

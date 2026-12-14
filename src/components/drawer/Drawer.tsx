@@ -13,7 +13,7 @@ import { getJob } from "@/actions/files";
 import { STAGE_LABELS } from "@/lib/domain/constants";
 import { daysFor, fmtDate, todayISO } from "@/lib/domain/dates";
 import type { CompanyDetail } from "@/lib/domain/types";
-import { DatePopover, OneDrivePopover, SectorPopover } from "../cells/popovers";
+import { DatePopover, OneDrivePopover, PeoplePopover, SectorPopover } from "../cells/popovers";
 import { normaliseTab, useStore, type DrawerTab } from "../store";
 import { IconX } from "../ui/icons";
 import { Popover, ReasonModal } from "../ui/overlay";
@@ -31,7 +31,7 @@ import { BankerNames } from "../bankers/ViaLinks";
 import { useLayout } from "../phone/useLayout";
 import { twoPanes } from "../phone/panes";
 import { useBackClose } from "../ui/sheet";
-import { PhoneDrawer } from "./PhoneDrawer";
+import { PhoneDrawer, type PhonePop } from "./PhoneDrawer";
 
 type Props = { openId: string | null; tab: DrawerTab; setTab: (t: DrawerTab) => void; onClose: () => void };
 
@@ -158,7 +158,7 @@ function DrawerBody({
   const ro = !store.access.edit;
   const [editName, setEditName] = useState(false);
   const [modal, setModal] = useState<"reject" | "delete" | null>(null);
-  const [pop, setPop] = useState<{ kind: "sector" | "theme" | "od" | "date" | "more"; el: HTMLElement } | null>(null);
+  const [pop, setPop] = useState<{ kind: PhonePop | "more"; el: HTMLElement } | null>(null);
   const openId = detail?.row.id;
   const c = store.companies.find((x) => x.id === openId) ?? detail?.row;
 
@@ -229,6 +229,7 @@ function DrawerBody({
       {pop?.kind === "theme" && <ThemePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
       {pop?.kind === "od" && <OneDrivePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
       {pop?.kind === "date" && <DatePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {(pop?.kind === "PE" || pop?.kind === "RESEARCH") && <PeoplePopover c={c} role={pop.kind} anchor={pop.el} onClose={() => setPop(null)} />}
     </>
   );
   const modals = (

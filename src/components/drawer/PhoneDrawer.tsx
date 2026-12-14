@@ -26,14 +26,16 @@ import { MaterialsTab } from "./MaterialsTab";
 import { SummaryTab } from "./SummaryTab";
 import { ReadTab } from "./ReadTab";
 
+export type PhonePop = "sector" | "theme" | "od" | "date" | "PE" | "RESEARCH";
+
 export type PhoneDrawerActions = {
   invest: () => void;
   restore: () => void;
   reject: () => void;
   remove: () => void;
   rename: (name: string) => void;
-  /** Opens one of the header popovers (sector, theme, OneDrive link, date received), anchored on `el`. */
-  pop: (kind: "sector" | "theme" | "od" | "date", el: HTMLElement) => void;
+  /** Opens one of the header popovers (sector, theme, OneDrive link, date received, assigned PE or research), anchored on `el`. */
+  pop: (kind: PhonePop, el: HTMLElement) => void;
 };
 
 const initials = (n: string) =>
@@ -146,7 +148,7 @@ export function PhoneDrawer({
   );
 
   // The More sheet gives way to the field's own sheet in one step (it takes over the history entry).
-  const popItem = (kind: "sector" | "theme" | "od" | "date", label: string) => (
+  const popItem = (kind: PhonePop, label: string) => (
     <li>
       <button
         type="button"
@@ -404,6 +406,8 @@ export function PhoneDrawer({
             {!ro && menu("Rename", () => setSheet("rename"))}
             {!ro && (
               <>
+                {popItem("PE", c.pe.length ? "Change assigned PE" : "Assign PE")}
+                {popItem("RESEARCH", c.research.length ? "Change assigned research" : "Assign research")}
                 {popItem("sector", c.sector || c.subSector ? "Change sector" : "Add sector")}
                 {store.access.thesis && popItem("theme", "Change theme")}
                 {popItem("od", c.oneDriveUrl ? "Edit OneDrive link" : "Add OneDrive link")}
