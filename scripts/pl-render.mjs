@@ -14,7 +14,7 @@ for (const j of jobs) {
   const flat = j.rows.map((r) => ({ ...r, depth: 0, parent: null, children: [] }));
   for (const rows of [j.rows, flat]) {
     try {
-      const html = renderToString(createElement(StatementTable, { id: j.table, title: j.table, rows, periods: j.periods, grain: j.grain, ttm: j.grain === "Q", grouped: false, onIssue: noop, toast: noop }));
+      const html = renderToString(createElement(StatementTable, { id: j.table, title: j.table, rows, periods: j.periods, grain: j.grain, ttm: j.ttm ?? j.grain === "Q", grouped: false, onIssue: noop, toast: noop, ...(j.sources ? { sources: j.sources } : {}), ...(j.segments ? { segments: j.segments } : {}) }));
       if (!html.includes("<table")) errors.push({ company: j.company, table: j.table, error: "no table in the output" });
       if (/NaN|undefined|\[object Object\]/.test(html.replace(/<[^>]*>/g, " "))) errors.push({ company: j.company, table: j.table, error: "NaN, undefined or an object printed in a cell" });
     } catch (e) {

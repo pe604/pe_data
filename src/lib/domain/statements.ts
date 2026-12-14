@@ -275,6 +275,8 @@ export interface Cell {
   nm?: boolean;
   /** The figure is a derived one (source DERIVED); `how` then holds the tooltip */
   derived?: boolean;
+  /** A cost row's figure as a % of revenue for the same column (Numbers, 2026-12-14), shown under it */
+  share?: number | null;
 }
 
 /** A row of the plan's P&L layout (statements can't import the plan: same shape as dashPlan's PnlItem). */
@@ -304,6 +306,8 @@ export interface TableRow {
   cells: Cell[];
   /** Trailing twelve months (quarterly view, flows only) */
   ttm: number | null;
+  /** The TTM as a % of TTM revenue (a cost row): a ratio of sums */
+  ttmShare?: number | null;
   /** A margin row's line (it shows whenever that line shows) */
   owner?: string | null;
   /** The line this row shows, when its id is not the line's own (a driver, a business unit's row) */
@@ -1058,6 +1062,22 @@ export function buildRatios(all: StatementLine[], periods: string[], only?: read
       },
     },
     {
+      // Screener's working capital days (2026-12-14): receivables + inventory − payables, over revenue, a year's worth.
+      // Only where the balance sheet and the P&L have the same period.
+      id: "ratio:wc",
+      label: "Working capital days",
+      unit: "NUM",
+      unitLabel: "days",
+      how: "Receivables + inventory − payables over revenue, a year's worth",
+      f: (p) => {
+        const r = at("RECEIVABLES", p);
+        const inv = at("INVENTORY", p);
+        const pay = at("PAYABLES", p);
+        const rev = yearly("REV_OPS", p);
+        return r !== null && rev && rev > 0 && (inv !== null || pay !== null) ? ((r + (inv ?? 0) - (pay ?? 0)) / rev) * 365 : null;
+      },
+    },
+    {
       id: "ratio:leverage",
       label: "Net debt / EBITDA",
       unit: "NUM",
@@ -1099,7 +1119,8 @@ export function buildRatios(all: StatementLine[], periods: string[], only?: read
   // Only the ones that mean something for this business, when the plan says which (2026-12-02: debtor days are
   // no measure for a platform that is paid upfront).
   return rows
-    .filter((r) => !only || only.includes(r.id.replace("ratio:", "")))
+    // Working capital days go with the cash conversion cycle the plan kept.
+    .filter((r) => !only || only.includes(r.id.replace("ratio:", "")) || (r.id === "ratio:wc" && only.includes("ccc")))
     .map((r) => ({
       id: r.id,
       label: r.label,

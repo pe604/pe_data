@@ -1,0 +1,733 @@
+// The Numbers P&L as Screener's company page works it (2026-12-14): Sales + opens its growth, every cost row carries its
+// % of revenue, Other income + splits recurring from exceptional, Net profit + shows the profit without exceptional items
+// and its growth, a Segments view replaces the table with one block per split, a source row names each column's file,
+// and the annual view gets a TTM column and growth boxes. The Company view walks the company's own business map (its
+// P&L setting) from revenue down to EBITDA, then the standard rows below EBITDA. Pure: no React, no Prisma.
+
+import { basisOf, grainOf, type BasisSetting } from "./basis";
+import { normName, type FlowSplitMap } from "./moneyFlowMaps";
+import { specHeadlines, specTableRows, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
+import { endMonth, figure, periodBefore, quarterOfMonth, type Cell, type StatementLine, type TableRow } from "./statements";
+
+/** Two figures tie within this (₹ Cr, rounded to the paisa crore) */
+export const VIEW_TIE = 0.02;
+const blank = (how: string | null = null): Cell => ({ value: null, how, issue: false });
+const num = (c: Cell | undefined): number | null => (c && c.value !== null && c.value !== undefined && Number.isFinite(c.value) ? c.value : null);
+
+/** Periods back to the same period a year earlier: 4 quarters, 12 months, 2 halves, 1 year. */
+export function yearBack(p: string): number {
+  const g = grainOf(p);
+  return g === "Q" ? 4 : g === "M" ? 12 : g === "H" ? 2 : 1;
+}
+
+/**
+ * Growth on the same period a year before (quarters and months: YoY; years: growth), as a row's cells: blank where the
+ * earlier period is not among `periods`, n.m. across a basis break or from a zero or negative base.
+ */
+export function growthCells(cells: readonly Cell[], periods: readonly string[], basis: BasisSetting | null, what = "the same period a year before"): Cell[] {
+  return periods.map((p, i) => {
+    const prev = periodBefore(p, yearBack(p));
+    const j = prev ? periods.indexOf(prev) : -1;
+    const a = num(cells[i]);
+    const b = j >= 0 ? num(cells[j]) : null;
+    if (a === null || b === null) return blank(j < 0 ? "No figure for the same period a year before on view" : null);
+    if (prev && basisOf(basis, p) !== basisOf(basis, prev)) return { value: null, how: "n.m.: the basis changes", issue: false, nm: true };
+    if (b <= 0) return { value: null, how: "n.m.: from a zero or negative base", issue: false, nm: true };
+    return { value: (a / b - 1) * 100, how: `On ${what}`, issue: false };
+  });
+}
+
+/** Each cell's % of revenue (a ratio of sums: the column's cost over the column's revenue), and the TTM's. */
+export function withShare(r: TableRow, sales: TableRow): TableRow {
+  const cells = r.cells.map((c, i) => {
+    const v = num(c);
+    const s = num(sales.cells[i]);
+    return { ...c, share: v !== null && s !== null && s > 0 ? (v / s) * 100 : null };
+  });
+  const ttmShare = r.ttm !== null && sales.ttm !== null && sales.ttm > 0 ? (r.ttm / sales.ttm) * 100 : null;
+  return { ...r, cells, ttmShare };
+}
+
+const row = (r: Partial<TableRow> & Pick<TableRow, "id" | "label" | "cells">): TableRow => ({
+  unit: "INR_CR",
+  unitLabel: null,
+  kind: "FLOW",
+  depth: 0,
+  key: false,
+  children: [],
+  parent: null,
+  group: "",
+  ttm: null,
+  ...r,
+});
+
+/** A row and everything under it, in order. */
+function subtree(rows: readonly TableRow[], id: string): TableRow[] {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const out: TableRow[] = [];
+  const seen = new Set<string>();
+  const walk = (x: string) => {
+    const r = byId.get(x);
+    if (!r || seen.has(x)) return;
+    seen.add(x);
+    out.push(r);
+    for (const c of r.children) walk(c);
+  };
+  walk(id);
+  return out;
+}
+
+// ─── Segments ───────────────────────────────────────────────────────────────
+
+export interface SegmentPart {
+  label: string;
+  cells: Cell[];
+  /** Growth on the same period a year before (worked out over every period built, so the first columns have one) */
+  growth?: Cell[];
+}
+export interface SegmentMenu {
+  id: string;
+  /** "Channel", "Product", "Cluster" */
+  label: string;
+  parts: SegmentPart[];
+  /** Revenue less the parts, where they don't add up (else null) */
+  unrec: Cell[] | null;
+  /** Segment result or contribution, per part (only where the file has it), named by its section */
+  results: { title: string; parts: SegmentPart[] } | null;
+  /** Capital employed per part (only where the file has it) */
+  capital: SegmentPart[] | null;
+}
+
+const BUILD = /\b(gmv|gross (sales|revenue)|less|discount|returns?|cancell?ations?|gst|sales after|total sales)\b/i;
+const REST = /^unreconciled|^other breakdowns$/i;
+
+function partsOf(rows: readonly TableRow[], parentId: string): TableRow[] {
+  return rows.filter((r) => r.parent === parentId && r.kind === "FLOW" && r.unit === "INR_CR" && !REST.test(r.label.trim()) && !BUILD.test(r.label) && !r.id.endsWith(":other") && !/:(note|unrec|qsum)$/.test(r.id));
+}
+
+function menuLabel(parts: readonly string[], splits: readonly FlowSplitMap[], fallback: string): string {
+  const names = parts.map(normName);
+  for (const s of splits) {
+    const sn = s.parts.map((p) => normName(p.name));
+    const hits = names.filter((n) => sn.some((x) => x === n || (x.length > 3 && (n.includes(x) || x.includes(n))))).length;
+    if (hits >= Math.max(2, Math.ceil(names.length / 2))) return cap(s.label.replace(/^revenue by\s+/i, ""));
+  }
+  return fallback;
+}
+const cap = (s: string) => (s ? s[0]?.toUpperCase() + s.slice(1) : s);
+
+/**
+ * The ways revenue splits, from the P&L rows under Sales (the company's own rows: its channels, units or streams; and
+ * each "By …" breakdown under Other breakdowns), best first. Parts must add up to revenue, else an Unreconciled row.
+ * Segment results and capital employed come from the files' own sections, matched to the parts by name.
+ */
+export function segmentMenus(rows: readonly TableRow[], periods: readonly string[], lines: readonly StatementLine[], splits: readonly FlowSplitMap[] = [], basis: BasisSetting | null = null): SegmentMenu[] {
+  const g = (p: SegmentPart): SegmentPart => ({ ...p, growth: growthCells(p.cells, periods, basis) });
+  const sales = rows.find((r) => r.id === "sc:sales");
+  if (!sales) return [];
+  const out: SegmentMenu[] = [];
+  const make = (id: string, label: string, ps: TableRow[]) => {
+    if (ps.length < 2) return;
+    const parts = ps.map((r) => ({ label: r.label, cells: r.cells }));
+    const gaps = periods.map((_, i) => {
+      const s = num(sales.cells[i]);
+      const vs = parts.map((x) => num(x.cells[i]));
+      if (s === null || vs.every((v) => v === null)) return blank();
+      const g = s - vs.reduce<number>((a, v) => a + (v ?? 0), 0);
+      return Math.abs(g) > VIEW_TIE ? { value: g, how: "Revenue less the parts", issue: false } : blank();
+    });
+    const results = segmentResults(parts, periods, lines);
+    out.push({ id, label, parts: parts.map(g), unrec: gaps.some((c) => c.value !== null) ? gaps : null, results: results ? { ...results, parts: results.parts.map(g) } : null, capital: segmentCapital(parts, periods, lines) });
+  };
+  const direct = partsOf(rows, "sc:sales");
+  make("seg:main", menuLabel(direct.map((r) => r.label), splits, "Revenue split"), direct);
+  // "By product", "By cluster": a breakdown under Other breakdowns with parts of its own.
+  for (const o of rows.filter((r) => r.parent !== null && r.label === "Other breakdowns" && subtree(rows, "sc:sales").some((x) => x.id === r.id))) {
+    for (const b of rows.filter((r) => r.parent === o.id && r.children.length >= 2)) {
+      const ps = partsOf(rows, b.id);
+      make(`seg:${b.id}`, cap(b.label.replace(/^by\s+/i, "")), ps);
+    }
+  }
+  return out;
+}
+
+const RESULT_SECTION: [RegExp, number][] = [
+  [/segment results?/i, 5],
+  [/\bcm ?3\b.*\bby\b|contribution 3/i, 4],
+  [/\bcm ?2\b.*\bby\b|contribution 2/i, 3],
+  [/\bcm ?1\b.*\bby\b|contribution 1|contribution by/i, 2],
+  [/gross margin by|gross profit by/i, 1],
+];
+
+function matchLines(parts: readonly SegmentPart[], pool: readonly StatementLine[]): (StatementLine | null)[] {
+  return parts.map((p) => pool.find((l) => normName(l.label) === normName(p.label)) ?? null);
+}
+
+function segmentResults(parts: readonly SegmentPart[], periods: readonly string[], lines: readonly StatementLine[]): SegmentMenu["results"] {
+  const money = lines.filter((l) => l.entity === "" && l.unit === "INR_CR" && l.kind !== "RATIO");
+  const bySection = new Map<string, StatementLine[]>();
+  for (const l of money) bySection.set(l.section, [...(bySection.get(l.section) ?? []), l]);
+  const ranked = [...bySection.keys()].map((s) => ({ s, rank: RESULT_SECTION.find(([re]) => re.test(s))?.[1] ?? 0 })).filter((x) => x.rank > 0).sort((a, b) => b.rank - a.rank);
+  for (const { s } of ranked) {
+    const hit = matchLines(parts, bySection.get(s) ?? []);
+    if (hit.filter(Boolean).length < Math.max(2, Math.ceil(parts.length / 2))) continue;
+    const ps = parts.map((p, k) => ({ label: p.label, cells: periods.map((pp) => { const l = hit[k]; const f = l ? figure(l, pp) : null; return f ? { value: f.value, how: f.how, issue: false } : blank(); }) }));
+    if (ps.some((p) => p.cells.some((c) => c.value !== null))) return { title: s, parts: ps };
+  }
+  return null;
+}
+
+function segmentCapital(parts: readonly SegmentPart[], periods: readonly string[], lines: readonly StatementLine[]): SegmentPart[] | null {
+  const pool = lines.filter((l) => l.entity === "" && l.unit === "INR_CR" && /capital employed/i.test(l.section));
+  if (!pool.length) return null;
+  const hit = matchLines(parts, pool);
+  if (hit.filter(Boolean).length < 2) return null;
+  const ps = parts.map((p, k) => ({ label: p.label, cells: periods.map((pp) => { const l = hit[k]; const f = l ? figure(l, pp) : null; return f ? { value: f.value, how: f.how, issue: false } : blank(); }) }));
+  return ps.some((p) => p.cells.some((c) => c.value !== null)) ? ps : null;
+}
+
+// ─── The standard view (Screener's rows) ────────────────────────────────────
+
+const COST_IDS = new Set(["sc:exp", "sc:cogs", "sc:emp", "sc:oexp"]);
+
+/**
+ * The standard P&L rows as Screener's page opens them: Sales + is its growth (segments move to the Segments view);
+ * Expenses + is its cost rows and the files' cost lines, each with its % of revenue (margin levels belong to the
+ * Company view); Other income + is recurring and exceptional; Net profit + is the exceptional items after tax, the profit
+ * without them and its growth. `periods` may hold earlier periods than those shown (for the growth): trim afterwards.
+ */
+export function screenerView(rows: readonly TableRow[], periods: readonly string[], basis: BasisSetting | null, grain: "M" | "Q" | "Y"): TableRow[] {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const sales = byId.get("sc:sales");
+  if (!sales) return [...rows];
+  const under = (rootId: string) => new Set(subtree(rows, rootId).map((r) => r.id).filter((x) => x !== rootId));
+  const salesKids = under("sc:sales");
+  const expKids = under("sc:exp");
+  const drop = new Set<string>();
+  // Sales: its own notes stay (another file's figure, the gaps); the company's rows go to the Segments view.
+  for (const id of salesKids) if (!id.startsWith("sc:sales:")) drop.add(id);
+  // Expenses: margin levels and ratios are the Company view's.
+  for (const id of expKids) {
+    const r = byId.get(id);
+    if (r && !id.startsWith("sc:") && (r.key || r.kind === "RATIO" || r.unit === "PCT")) for (const x of subtree(rows, id)) drop.add(x.id);
+  }
+  // Operating profit: a margin row the OPM row already gives.
+  for (const id of under("sc:op")) {
+    const r = byId.get(id);
+    if (r && !id.startsWith("sc:") && (r.kind === "RATIO" || r.unit === "PCT")) drop.add(id);
+  }
+  // Other income and Net profit: rebuilt below (the files' detail that repeats other rows goes).
+  for (const id of [...under("sc:oi"), ...under("sc:pat")]) if (!id.startsWith("sc:")) drop.add(id);
+
+  const growthLabel = grain === "Y" ? "Sales growth %" : "Sales growth, YoY %";
+  const sGrowth = row({ id: "sc:sales:growth", label: growthLabel, unit: "PCT", kind: "MARGIN", depth: 1, parent: "sc:sales", cells: growthCells(sales.cells, periods, basis), note: "On the same period a year before; n.m. across a basis break" });
+  const exc = byId.get("sc:exc");
+  const oi = byId.get("sc:oi");
+  const pat = byId.get("sc:pat");
+  const pbt = byId.get("sc:pbt");
+  const tax = byId.get("sc:tax");
+  const extra = new Map<string, TableRow[]>();
+  extra.set("sc:sales", [sGrowth]);
+  if (oi) {
+    extra.set("sc:oi", [
+      row({ id: "sc:oi:normal", label: "Other income, recurring", depth: 1, parent: "sc:oi", cells: oi.cells.map((c) => ({ ...c })), ttm: oi.ttm, note: "Other income as the files give it; exceptional items sit in a row of their own" }),
+      row({ id: "sc:oi:exc", label: "Exceptional items", depth: 1, parent: "sc:oi", cells: (exc?.cells ?? periods.map(() => blank())).map((c) => ({ ...c })), ttm: exc?.ttm ?? null, note: "Exceptional, extraordinary and prior-period items: never in other income, shown in their own row above PBT" }),
+    ]);
+  }
+  if (pat) {
+    const after = periods.map((_, i) => {
+      const e = num(exc?.cells[i]);
+      if (e === null) return blank();
+      const b = num(pbt?.cells[i]);
+      const t = num(tax?.cells[i]);
+      const rate = b !== null && t !== null && b > 0 ? Math.min(1, Math.max(0, t / b)) : 0;
+      return { value: e * (1 - rate), how: rate ? `Exceptional items less tax at the period's rate (${(rate * 100).toFixed(1)}%)` : "Exceptional items (no tax charge to apply)", issue: false };
+    });
+    const excl = periods.map((_, i) => {
+      const p = num(pat.cells[i]);
+      const a = num(after[i]);
+      return p === null ? blank() : { value: p - (a ?? 0), how: a === null ? "No exceptional items" : "Net profit less exceptional items after tax", issue: false };
+    });
+    extra.set("sc:pat", [
+      row({ id: "sc:pat:excat", label: "Exceptional items after tax", depth: 1, parent: "sc:pat", cells: after }),
+      row({ id: "sc:pat:excl", label: "Profit excluding exceptional items", depth: 1, parent: "sc:pat", cells: excl }),
+      row({ id: "sc:pat:growth", label: grain === "Y" ? "Profit growth %" : "Profit growth, YoY %", unit: "PCT", kind: "MARGIN", depth: 1, parent: "sc:pat", cells: growthCells(pat.cells, periods, basis) }),
+    ]);
+  }
+  // The files' own cost lines (the MIS's) sit under one row of their own in Expenses, beside the three standard ones.
+  const ownTop = rows.filter((r) => !drop.has(r.id) && r.parent === "sc:exp" && !r.id.startsWith("sc:"));
+  const OWN = "sc:exp:own";
+  const ownIds = new Set(ownTop.map((x) => x.id));
+  const ownAll = new Set(ownTop.flatMap((x) => subtree(rows, x.id).map((y) => y.id)));
+  const out: TableRow[] = [];
+  for (const r of rows) {
+    if (drop.has(r.id)) continue;
+    if (ownTop.length && r === ownTop[0]) out.push(row({ id: OWN, label: "Cost lines as the company's file gives them", depth: 1, parent: "sc:exp", children: ownTop.map((x) => x.id), cells: periods.map(() => blank()), note: "The company's own cost lines, each with its % of revenue" }));
+    const add = extra.get(r.id) ?? [];
+    let kids = [...add.map((x) => x.id), ...r.children.filter((c) => !drop.has(c))];
+    if (r.id === "sc:exp" && ownTop.length) kids = [...kids.filter((c) => !ownIds.has(c)), OWN];
+    // A cost row the drop left with no parent on view hangs under Expenses; the file's own lines under their row.
+    let parent = r.parent && drop.has(r.parent) ? "sc:exp" : r.parent;
+    if (ownIds.has(r.id)) parent = OWN;
+    const inExp = r.id !== "sc:exp" && (COST_IDS.has(r.id) || expKids.has(r.id));
+    let x: TableRow = { ...r, children: kids, parent, depth: ownAll.has(r.id) ? r.depth + 1 : r.depth };
+    if ((COST_IDS.has(r.id) || inExp) && x.unit === "INR_CR" && x.kind === "FLOW" && !/:(note|unrec|qsum)$/.test(x.id)) x = withShare(x, sales);
+    out.push(x, ...add);
+  }
+  return out;
+}
+
+// ─── The Company view (the company's business map) ──────────────────────────
+
+/** The margin levels of a company's own P&L setting, revenue to EBITDA (bold rows in between). */
+export function companyLevels(spec: PnlSpec | null, lines: readonly StatementLine[]): { levels: string[]; ownLevels: boolean } | null {
+  if (!spec) return null;
+  const h = specHeadlines(spec, lines);
+  if (!h.revenue || !h.ebitda) return null;
+  const top = spec.rows;
+  const a = top.indexOf(h.revenue);
+  const b = top.indexOf(h.ebitda);
+  if (a < 0 || b <= a) return null;
+  const levels = top.slice(a + 1, b).filter((r) => r.key && !r.ratio).map((r) => r.label);
+  if (!levels.length) return null;
+  // A company view of its own: a level beyond gross profit or margin (CM1, contribution, material margin, cluster…).
+  return { levels, ownLevels: levels.some((l) => !/^\s*(total\s+)?gross (profit|margin)\b/i.test(l)) };
+}
+
+/**
+ * The Company view: the company's P&L setting from revenue down to EBITDA (each margin level bold, its % of revenue
+ * under it; each cost block a + row to its lines, with their % of revenue), then the standard rows from Other income
+ * down. Where a column's EBITDA from the setting is missing or isn't the standard Operating profit (a period with only
+ * a statement, or a file on another layout), the levels are blank with the reason and EBITDA is the standard one: one
+ * EBITDA per company (G20). `lines` are the group's lines with the one-source plan applied.
+ */
+export function companyView(inp: {
+  spec: PnlSpec;
+  lines: readonly StatementLine[];
+  periods: readonly string[];
+  issues: ReadonlySet<string>;
+  /** The standard view's rows over the same periods (screenerView's output) */
+  std: readonly TableRow[];
+  /** The kind of file each column's Sales came from (STATEMENT, MIS, RESULT) */
+  salesSrc?: readonly (string | null)[];
+  basis: BasisSetting | null;
+  grain: "M" | "Q" | "Y";
+  ttm: boolean;
+  /** A group whose months and quarters up to `until` are its first entity's part (a recipe's part): that part's setting */
+  part?: { spec: PnlSpec; until: string } | null;
+  /** The money flow map's steps (block → level), to name a cost block the setting has no row for */
+  steps?: readonly { block: string; after: string }[];
+}): TableRow[] | null {
+  const { spec, lines, periods, std } = inp;
+  const h = specHeadlines(spec, lines);
+  if (!h.revenue || !h.ebitda) return null;
+  let all = specTableRows(spec, lines, periods, inp.issues, inp.ttm);
+  const part = inp.part;
+  if (part) {
+    const idx = periods.flatMap((p, i) => (grainOf(p) !== "Y" && (endMonth(p) ?? "9999") <= part.until ? [i] : []));
+    if (idx.length) {
+      const pr = new Map(specTableRows(part.spec, lines, periods, inp.issues, false).map((r) => [r.id, r]));
+      all = all.map((r) => {
+        const q = pr.get(r.id);
+        return q ? { ...r, cells: r.cells.map((c, i) => (idx.includes(i) ? (q.cells[i] as Cell) : c)) } : r;
+      });
+    }
+  }
+  const byId = new Map(all.map((r) => [r.id, r]));
+  const top = spec.rows;
+  const a = top.indexOf(h.revenue);
+  const b = top.indexOf(h.ebitda);
+  if (a < 0 || b <= a) return null;
+  // A cost nested under a level (CM1 → Direct costs) is a block before that level.
+  const COST = /\b(costs?|expenses?|marketing|commissions?|charges|spends?|fees?|salar(y|ies)|people|rent|incentives?)\b/i;
+  const NOT_COST = /margin|contribution|profit|ebitda|revenue|income|\bcm ?\d/i;
+  const walk: PnlSpecRow[] = [];
+  const lifted = new Set<string>();
+  for (const r of top.slice(a, b + 1).filter((x) => !x.ratio)) {
+    if (r.key && r !== h.revenue && r !== h.ebitda) {
+      const out = (r.children ?? []).filter((c) => !c.key && !c.ratio && COST.test(c.label) && !NOT_COST.test(c.label));
+      for (const c of out) lifted.add(c.id);
+      walk.push(...out, r);
+    } else walk.push(r);
+  }
+  const stdRow = (id: string) => std.find((r) => r.id === id);
+  const sales = stdRow("sc:sales");
+  const op = stdRow("sc:op");
+  const P = (id: string) => `co:${id}`;
+  const rev = byId.get(h.revenue.id);
+  const ebitda = byId.get(h.ebitda.id);
+  if (!rev || !ebitda || !sales || !op) return null;
+  // Columns where the setting's EBITDA is the standard one: the levels show; elsewhere they don't split.
+  const split = periods.map((_, i) => {
+    const e = num(ebitda.cells[i]);
+    const o = num(op.cells[i]);
+    return e !== null && o !== null && Math.abs(e - o) <= VIEW_TIE;
+  });
+  const why = (i: number) => {
+    const s = inp.salesSrc?.[i];
+    if (num(op.cells[i]) === null) return "No EBITDA for this period";
+    return s === "STATEMENT" ? "The statement doesn't split it" : "This period's file doesn't split it this way";
+  };
+  const revCells = periods.map((_, i) => {
+    const v = num(rev.cells[i]);
+    const s = num(sales.cells[i]);
+    if (split[i] && v !== null) return rev.cells[i] as Cell;
+    return s !== null ? { ...(sales.cells[i] as Cell), how: sales.cells[i]?.how ?? "Sales, as the standard P&L reads it" } : blank(why(i));
+  });
+  const revRow: TableRow = { ...rev, id: P(rev.id), parent: null, depth: 0, key: true, children: [`${P(rev.id)}:growth`], cells: revCells, ttm: inp.ttm ? sales.ttm : null };
+  const revenueBase: TableRow = { ...revRow };
+  const out: TableRow[] = [revRow, row({ id: `${P(rev.id)}:growth`, label: inp.grain === "Y" ? "Revenue growth %" : "Revenue growth, YoY %", unit: "PCT", kind: "MARGIN", depth: 1, parent: P(rev.id), cells: growthCells(revCells, periods, inp.basis) })];
+  const pctRow = (r: TableRow): TableRow =>
+    row({
+      id: `${r.id}:pct`,
+      label: `${r.label.replace(/\s*\(.*\)\s*$/, "")} %`,
+      unit: "PCT",
+      kind: "MARGIN",
+      owner: r.id,
+      cells: r.cells.map((c, i) => {
+        const v = num(c);
+        const s = num(revenueBase.cells[i]);
+        return v !== null && s !== null && s > 0 ? { value: (v / s) * 100, how: `${r.label} ÷ revenue`, issue: false } : blank(c.how);
+      }),
+      ttm: r.ttm !== null && revenueBase.ttm !== null && revenueBase.ttm > 0 ? (r.ttm / revenueBase.ttm) * 100 : null,
+    });
+  // G19: each level is the level before less the cost blocks between; each block is its lines. Where the file's figures
+  // don't do that, a named Unreconciled row shows the gap (never a figure changed).
+  let level: TableRow = revRow;
+  let blocks: TableRow[] = [];
+  const gapCells = (f: (i: number) => number | null) => periods.map((_, i) => {
+    const g = split[i] ? f(i) : null;
+    return g !== null && Math.abs(g) > VIEW_TIE ? { value: g, how: "The figures as the file gives them don't add up by this much", issue: false } : blank();
+  });
+  for (const s of walk.slice(1)) {
+    const base = byId.get(s.id);
+    if (!base) continue;
+    const isEbitda = s === h.ebitda;
+    // EBITDA is a level: what makes it is the walk above (its "incl. other income" breakdowns are not shown).
+    const liftedHere = new Set(lifted.has(s.id) ? [] : base.children.filter((c) => lifted.has(c)).flatMap((c) => subtree(all, c).map((y) => y.id)));
+    const tree = isEbitda ? [base] : subtree(all, s.id).filter((r) => r.kind !== "RATIO" && r.unit !== "PCT" && !liftedHere.has(r.id));
+    const made: TableRow[] = [];
+    for (const r0 of tree) {
+      const root = r0.id === s.id;
+      let cells = r0.cells.map((c, i) => (split[i] ? c : blank(why(i))));
+      if (isEbitda && root) cells = op.cells.map((c, i) => (split[i] ? (r0.cells[i] as Cell) : { ...c, how: c.how ?? "Operating profit, as the standard P&L reads it" }));
+      const kids = r0.children.filter((c) => tree.some((x) => x.id === c)).map(P);
+      const d0 = tree[0]?.depth ?? 0;
+      let x: TableRow = { ...r0, id: P(r0.id), parent: root ? null : r0.parent ? P(r0.parent) : null, depth: root ? 0 : r0.depth - d0, children: kids, cells, ttm: isEbitda && root ? op.ttm : r0.ttm };
+      const isLevel = root && ((s.key && !lifted.has(s.id)) || isEbitda);
+      if (isLevel) x = { ...x, key: true };
+      else {
+        if (root) x = { ...x, key: false };
+        if (x.unit === "INR_CR" && x.kind === "FLOW") x = withShare(x, revenueBase);
+      }
+      made.push(x);
+    }
+    const head = made[0] as TableRow;
+    if (head.key && !blocks.length) {
+      // No cost row before this level in the setting (a villa operator's owner share): worked out, named from the money
+      // flow map where it names it.
+      const lv = level;
+      const step = inp.steps?.find((st) => normName(st.after) === normName(head.label) || normName(head.label).includes(normName(st.after)) || normName(st.after).includes(normName(head.label)));
+      const cells = periods.map((_, i) => {
+        const L = num(head.cells[i]);
+        const Pv = num(lv.cells[i]);
+        return split[i] && L !== null && Pv !== null ? { value: Pv - L, how: `${lv.label} less ${head.label}: the file gives no line for it`, issue: false } : blank(split[i] ? null : why(i));
+      });
+      if (cells.some((c) => c.value !== null && Math.abs(c.value) > VIEW_TIE)) {
+        const w = withShare(row({ id: `${head.id}:before`, label: `${step ? step.block : `Costs before ${head.label}`}, worked out`, cells, note: "Worked out: the level before less this level (the file has no line for it)" }), revenueBase);
+        out.push(w);
+        blocks.push(w);
+      }
+    }
+    if (head.key) {
+      const prev = level;
+      const costs = blocks;
+      const gap = gapCells((i) => {
+        const L = num(head.cells[i]);
+        const Pv = num(prev.cells[i]);
+        if (L === null || Pv === null) return null;
+        return Pv - costs.reduce((a, b) => a + (num(b.cells[i]) ?? 0), 0) - L;
+      });
+      if (gap.some((c) => c.value !== null)) out.push(withShare(row({ id: `${head.id}:unrec`, label: `Unreconciled (${prev.label.replace(/\s*\(.*\)\s*$/, "")} less costs vs ${head.label.replace(/\s*\(.*\)\s*$/, "")})`, cells: gap, note: "The level before, less the cost blocks between, less this level: the file's own figures" }), revenueBase));
+      out.push(head, pctRow(head), ...made.slice(1));
+      level = head;
+      blocks = [];
+    } else {
+      // A block with lines under it: the lines add up to it, or the gap shows under it.
+      const direct = made.filter((x) => x.parent === head.id && x.label !== "Other breakdowns" && x.unit === "INR_CR");
+      if (direct.length) {
+        const gap = gapCells((i) => {
+          const B = num(head.cells[i]);
+          const vs = direct.map((d) => num(d.cells[i]));
+          return B === null || vs.every((v) => v === null) ? null : B - vs.reduce<number>((a, v) => a + (v ?? 0), 0);
+        });
+        if (gap.some((c) => c.value !== null)) {
+          const u = withShare(row({ id: `${head.id}:unrec`, label: "Unreconciled (lines vs total)", depth: head.depth + 1, parent: head.id, cells: gap, note: "The block less its lines: the file's own figures" }), revenueBase);
+          head.children = [...head.children, u.id];
+          made.push(u);
+        }
+      }
+      out.push(...made);
+      blocks.push(head);
+    }
+  }
+  // Below EBITDA: the standard rows, from Other income down to total comprehensive income.
+  for (const id of ["sc:oi", "sc:oi:other", "sc:dep", "sc:int", "sc:exc", "sc:pbt", "sc:taxpct", "sc:pat", "sc:oci", "sc:tci"]) {
+    if (id === "sc:taxpct") {
+      const t = stdRow("sc:taxpct");
+      if (t) out.push(...subtree(std, "sc:taxpct"));
+      else if (stdRow("sc:tax")) out.push(...subtree(std, "sc:tax"));
+      continue;
+    }
+    if (stdRow(id)) out.push(...subtree(std, id));
+  }
+  return out;
+}
+
+// ─── Each column's file ─────────────────────────────────────────────────────
+
+export interface ColumnSource {
+  /** Shown under the column */
+  label: string;
+  /** The one file it is read from (a link), or null */
+  fileId: string | null;
+  /** Every file, for the tooltip */
+  title: string;
+}
+
+const SOURCE_STD = new Set(["REV_OPS", "COGS", "EMPLOYEE", "OTHER_EXP", "TOTAL_EXP", "EBITDA", "OTHER_INC", "DEP", "FIN_COST", "PBT", "TAX", "PAT"]);
+
+/** The file each P&L column is read from: the one-source plan's, else the file the column's standard lines came from. */
+export function columnSources(lines: readonly StatementLine[], periods: readonly string[], plan: Readonly<Record<string, { fileId: string; file: string }>> | null, names: Readonly<Record<string, string>>): ColumnSource[] {
+  const pl = lines.filter((l) => l.entity === "" && l.section === "P&L" && l.unit === "INR_CR" && l.kind !== "RATIO");
+  return periods.map((p) => {
+    const c = plan?.[p];
+    if (c) return { label: short(c.file), fileId: c.fileId, title: `Read from ${c.file} alone (one source per column)` };
+    const tally = (ks: readonly string[]) => {
+      const count = new Map<string, number>();
+      for (const l of pl) {
+        if (!l.std || !SOURCE_STD.has(l.std)) continue;
+        for (const k of ks) {
+          const f = l.files?.[k];
+          if (f && l.values[k] !== undefined && l.sources?.[k] !== "DERIVED") count.set(f, (count.get(f) ?? 0) + 1);
+        }
+      }
+      return [...count.entries()].sort((x, y) => y[1] - x[1] || (names[y[0]] ?? "").localeCompare(names[x[0]] ?? ""));
+    };
+    let ranked = tally([p]);
+    let summed = false;
+    if (!ranked.length) {
+      // Months added up, or the year from its quarters: name the files its parts came from.
+      const g = grainOf(p);
+      const e = endMonth(p);
+      const n = g === "Q" ? 3 : g === "Y" ? 12 : 0;
+      const months = e ? Array.from({ length: n }, (_, k) => (k === 0 ? e : periodBefore(e, k))).filter((m): m is string => !!m) : [];
+      ranked = tally([...months, ...new Set(g === "Y" ? months.map(quarterOfMonth) : [])]);
+      summed = true;
+      if (!ranked.length) return { label: g === "Y" || g === "Q" ? "Sum of its parts" : "", fileId: null, title: "No file gives this period as a whole: worked out from its months or quarters" };
+    }
+    const [fid] = ranked[0] as [string, number];
+    const name = names[fid] ?? "a file";
+    const how = summed ? "Added up from its months or quarters, read from " : "Read from ";
+    if (ranked.length === 1) return { label: short(name), fileId: fid, title: `${how}${name}` };
+    return { label: `${short(name)} +${ranked.length - 1}`, fileId: fid, title: `${summed ? "Added up from its months or quarters; lines" : "Lines"} from ${ranked.length} files: ${ranked.map(([f]) => names[f] ?? "a file").join("; ")}` };
+  });
+}
+const short = (n: string) => (n.length > 28 ? `${n.slice(0, 26)}…` : n);
+
+// ─── Annual view: TTM and the growth boxes ──────────────────────────────────
+
+/**
+ * The trailing twelve months for the annual view, from the quarterly table: the last four quarters, all on one basis
+ * and each with Sales. Flows add up; OPM and Tax % are ratios of the sums. Null where the quarters don't allow it.
+ */
+export function annualTtm(qRows: readonly TableRow[], quarters: readonly string[], basis: BasisSetting | null): { period: string; values: Map<string, number> } | null {
+  const qs = quarters.filter((q) => /^FY\d{2}-Q[1-4]$/.test(q));
+  const last = qs.slice(-4);
+  if (last.length < 4) return null;
+  // Consecutive quarters, one basis
+  for (let k = 1; k < 4; k++) if (periodBefore(last[k] as string, 1) !== last[k - 1]) return null;
+  if (new Set(last.map((q) => basisOf(basis, q))).size > 1) return null;
+  const idx = last.map((q) => quarters.indexOf(q));
+  const sales = qRows.find((r) => r.id === "sc:sales");
+  if (!sales || idx.some((i) => num(sales.cells[i]) === null)) return null;
+  const values = new Map<string, number>();
+  for (const r of qRows) {
+    if (!r.id.startsWith("sc:") || r.unit !== "INR_CR" || r.kind !== "FLOW" || /:(note|unrec|qsum|growth)$/.test(r.id)) continue;
+    const vs = idx.map((i) => num(r.cells[i]));
+    if (vs.every((v) => v !== null)) values.set(r.id, vs.reduce<number>((a, v) => a + (v as number), 0));
+  }
+  const s = values.get("sc:sales");
+  const o = values.get("sc:op");
+  if (s && o !== undefined && s > 0) values.set("sc:opm", (o / s) * 100);
+  const t = values.get("sc:tax"), b = values.get("sc:pbt");
+  if (t !== undefined && b && b > 0) values.set("sc:taxpct", (t / b) * 100);
+  return { period: last[3] as string, values };
+}
+
+export interface GrowthBox {
+  label: string;
+  items: { k: string; value: number | null; nm?: boolean; how: string }[];
+}
+
+/**
+ * Screener's compounded growth boxes under the annual table: Revenue, EBITDA and PAT, 3 and 2 years to the latest year,
+ * and TTM on the twelve months before. Only where the history exists, on one basis, from a positive base.
+ */
+export function growthBoxes(yRows: readonly TableRow[], years: readonly string[], basis: BasisSetting | null, ttm: { now: Map<string, number>; before: Map<string, number> | null } | null): GrowthBox[] {
+  const out: GrowthBox[] = [];
+  for (const [id, label] of [["sc:sales", "Revenue"], ["sc:op", "EBITDA"], ["sc:pat", "PAT"]] as const) {
+    const r = yRows.find((x) => x.id === id);
+    if (!r) continue;
+    const items: GrowthBox["items"] = [];
+    const lastI = years.length - 1;
+    for (const n of [3, 2]) {
+      const i0 = lastI - n;
+      if (i0 < 0) continue;
+      const a = num(r.cells[lastI]);
+      const b = num(r.cells[i0]);
+      if (a === null || b === null) continue;
+      const span = years.slice(i0, lastI + 1);
+      if (new Set(span.map((y) => basisOf(basis, y))).size > 1) items.push({ k: `${n}Y`, value: null, nm: true, how: "n.m.: the basis changes in these years" });
+      else if (b <= 0 || a <= 0) items.push({ k: `${n}Y`, value: null, nm: true, how: "n.m.: a zero or negative end" });
+      else items.push({ k: `${n}Y`, value: (Math.pow(a / b, 1 / n) - 1) * 100, how: `Compounded a year, ${years[i0]} to ${years[lastI]}` });
+    }
+    if (ttm?.before) {
+      const a = ttm.now.get(id);
+      const b = ttm.before.get(id);
+      if (a !== undefined && b !== undefined) items.push(b > 0 ? { k: "TTM", value: (a / b - 1) * 100, how: "The last twelve months on the twelve before" } : { k: "TTM", value: null, nm: true, how: "n.m.: from a zero or negative base" });
+    }
+    if (items.length) out.push({ label, items });
+  }
+  return out;
+}
+
+/** Segment menus with their cells cut to some of the periods they were built over. */
+export function pickSegments(menus: readonly SegmentMenu[], from: readonly string[], to: readonly string[]): SegmentMenu[] {
+  const idx = to.map((p) => from.indexOf(p));
+  const cut = (cs: Cell[] | undefined): Cell[] => idx.map((i) => (i >= 0 ? (cs?.[i] ?? blank()) : blank()));
+  const part = (p: SegmentPart): SegmentPart => ({ label: p.label, cells: cut(p.cells), ...(p.growth ? { growth: cut(p.growth) } : {}) });
+  return menus.map((m) => ({ ...m, parts: m.parts.map(part), unrec: m.unrec ? cut(m.unrec) : null, results: m.results ? { title: m.results.title, parts: m.results.parts.map(part) } : null, capital: m.capital ? m.capital.map(part) : null }));
+}
+
+/** Rows with their cells cut to some of the periods they were built over. */
+export function pickColumns(rows: readonly TableRow[], from: readonly string[], to: readonly string[]): TableRow[] {
+  const idx = to.map((p) => from.indexOf(p));
+  return rows.map((r) => ({ ...r, cells: idx.map((i) => (i >= 0 ? (r.cells[i] ?? blank()) : blank())) }));
+}
+
+// ─── The whole P&L view, as the page shows it (the gates build the same) ────
+
+export interface PnlViewModel {
+  rows: TableRow[];
+  /** The standard rows over the same columns (the Company view's EBITDA must equal their Operating profit, G20) */
+  std: TableRow[];
+  ttm: boolean;
+  boxes: GrowthBox[];
+  segments: SegmentMenu[];
+  sources: ColumnSource[];
+  view: "company" | "standard";
+}
+
+/**
+ * The P&L for the columns on view: built over the columns and the same periods a year before (for growth), then cut to
+ * the columns. `build` builds the standard P&L over periods (the page's builder). Quarterly TTM only where the last four
+ * quarters on view are on one basis; the annual view's TTM from the last four quarters (G22).
+ */
+export function pnlViewModel(o: {
+  build: (periods: string[], ttm: boolean) => { rows: TableRow[]; srcs: Record<string, (string | null)[]> };
+  cols: string[];
+  /** Every period of the grain (in order); the partial quarter's key comes last when on view */
+  periods: string[];
+  partialKey: string | null;
+  grain: "M" | "Q" | "Y";
+  basis: BasisSetting | null;
+  /** Every quarter (for the annual TTM) */
+  quarters: string[];
+  view: "company" | "standard";
+  company: { spec: PnlSpec; lines: readonly StatementLine[]; part: { spec: PnlSpec; until: string } | null; steps: readonly { block: string; after: string }[] } | null;
+  issues: ReadonlySet<string>;
+  lines: readonly StatementLine[];
+  oneSource: Readonly<Record<string, { fileId: string; file: string }>> | null;
+  fileNames: Readonly<Record<string, string>>;
+  splits: readonly FlowSplitMap[];
+}): PnlViewModel {
+  const { cols, grain, basis } = o;
+  const want = new Set(cols);
+  for (const p of cols) {
+    const b = periodBefore(p, yearBack(p));
+    if (b) want.add(b);
+  }
+  const ext = [...o.periods.filter((p) => want.has(p)), ...(o.partialKey && cols.includes(o.partialKey) ? [o.partialKey] : [])];
+  const t = o.build(ext, grain === "Q");
+  const raw = t.rows.map((r) => ({ ...r }));
+  let ttmOn = grain === "Q";
+  let ttmNow: Map<string, number> | null = null;
+  let ttmBefore: Map<string, number> | null = null;
+  if (grain === "Q") {
+    const qs = cols.filter((p) => /^FY\d{2}-Q[1-4]$/.test(p)).slice(-4);
+    if (qs.length < 4 || new Set(qs.map((q) => basisOf(basis, q))).size > 1) {
+      for (const r of raw) r.ttm = null;
+      ttmOn = false;
+    }
+  } else if (grain === "Y" && o.quarters.length >= 4) {
+    const q = o.build(o.quarters, false).rows;
+    const now = annualTtm(q, o.quarters, basis);
+    const n = o.quarters.length - 4;
+    const before = n >= 4 ? annualTtm(q.map((r) => ({ ...r, cells: r.cells.slice(0, n) })), o.quarters.slice(0, n), basis) : null;
+    if (now) {
+      for (const r of raw) r.ttm = now.values.get(r.id) ?? null;
+      ttmOn = true;
+      ttmNow = now.values;
+      ttmBefore = before?.values ?? null;
+    }
+  } else ttmOn = false;
+  if (grain === "M") for (const r of raw) r.ttm = null;
+  const std = screenerView(raw, ext, basis, grain);
+  let rows = std;
+  let view: "company" | "standard" = "standard";
+  if (o.view === "company" && o.company) {
+    const co = companyView({ spec: o.company.spec, lines: o.company.lines, periods: ext, issues: o.issues, std, salesSrc: t.srcs["sc:sales"] ?? [], basis, grain, ttm: ttmOn, part: o.company.part, steps: o.company.steps });
+    if (co) {
+      rows = co;
+      view = "company";
+    }
+  }
+  const stdCols = pickColumns(std, ext, cols);
+  return {
+    rows: pickColumns(rows, ext, cols),
+    std: stdCols,
+    ttm: ttmOn,
+    boxes: grain === "Y" ? growthBoxes(stdCols, cols, basis, ttmNow ? { now: ttmNow, before: ttmBefore } : null) : [],
+    segments: pickSegments(segmentMenus(t.rows, ext, o.lines, o.splits, basis), ext, cols),
+    sources: columnSources(o.lines, cols, o.oneSource, o.fileNames),
+    view,
+  };
+}
+
+/**
+ * One EBITDA and one revenue per company (G20): the page's headline series (tiles, the header chip, Compare, the money
+ * flow, CFO / EBITDA) take the P&L's Operating profit and Sales for the columns read from one file (G17), so a column
+ * never shows one EBITDA in the P&L and another on a tile.
+ */
+export function alignHeadline<T extends StatementLine>(h: { revenue?: T; ebitda?: T } | null, cols: Readonly<Record<string, { op: number | null; sales: number | null; /** a one-source column: a blank stays blank */ strict?: boolean }>> | null): { revenue?: T; ebitda?: T } | null {
+  if (!h || !cols || !Object.keys(cols).length) return h;
+  const set = (l: T | undefined, k: "op" | "sales"): T | undefined => {
+    if (!l) return l;
+    const values = { ...l.values };
+    const none: Record<string, true> = { ...(l.none ?? {}) };
+    for (const [p, c] of Object.entries(cols)) {
+      const v = c[k];
+      if (v === null && !c.strict) continue;
+      if (v === null) {
+        delete values[p];
+        none[p] = true;
+      } else {
+        values[p] = v;
+        delete none[p];
+      }
+    }
+    return { ...l, values, none };
+  };
+  return { revenue: set(h.revenue, "sales"), ebitda: set(h.ebitda, "op") };
+}

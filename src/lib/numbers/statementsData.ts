@@ -119,6 +119,8 @@ export interface StatementsData {
   flowMap: FlowMap | "unreadable" | null;
   /** Year and quarter columns read from one file alone (G17, SPEC §15.20): the standard P&L applies it */
   oneSource: OneSourcePlan;
+  /** File id → name, for every file a figure came from (the P&L's source row links to the file) */
+  fileNames: Record<string, string>;
 }
 
 const unitsZ = z.array(z.object({ name: z.string(), revenue: z.array(z.string()), netOf: z.string().max(60).optional() }).passthrough());
@@ -198,9 +200,12 @@ export async function loadStatements(cid: string, companyName: string): Promise<
     // One source per column (G17, 2026-12-12): where a year or quarter mixes audited with provisional, or consolidated
     // with standalone, across Sales and costs, every file's figures for that column, so it is read from one file.
     let oneSource: OneSourcePlan = {};
+    // Every file the lines' figures came from, by id: the P&L's source row names each column's file (2026-12-14).
+    let colFiles: Record<string, string> = {};
     {
       const fileIds = [...new Set(all.flatMap((l) => Object.values(l.files ?? {})))];
       const names = Object.fromEntries((fileIds.length ? await db.file.findMany({ where: { id: { in: fileIds }, companyId: cid }, select: { id: true, originalName: true } }) : []).map((f) => [f.id, f.originalName]));
+      colFiles = { ...names };
       const mixed = mixedColumns(all, names);
       if (mixed.length) {
         const rs = await db.misReading.findMany({ where: { period: { in: [...mixed, ...mixed.flatMap(quarterMonths)] }, line: { companyId: cid, entity: "", section: "P&L" } }, select: { lineId: true, period: true, fileId: true, value: true, source: true, file: { select: { originalName: true } } } });
@@ -209,7 +214,7 @@ export async function loadStatements(cid: string, companyName: string): Promise<
           ((readings[r.lineId] ??= {})[r.period] ??= {})[r.fileId] = { v: Number(r.value), s: r.source };
           names[r.fileId] = r.file.originalName;
         }
-        oneSource = planOneSource(all, names, withMonths(all, readings, mixed));
+        oneSource = planOneSource(all, names, withMonths(all, readings, mixed), { misRule: !recipeFor(cid)?.part });
         // A company whose months and quarters are built from its first entity's part (a recipe's part) keeps those
         // quarters as they are: the group's files don't give them (the gate lists them as mixed).
         const until = recipeFor(cid)?.part?.until;
@@ -248,6 +253,7 @@ export async function loadStatements(cid: string, companyName: string): Promise<
       basis: parseBasis(basisRow?.value) ?? recipeFor(cid)?.basis ?? null,
       flowMap,
       oneSource,
+      fileNames: colFiles,
       replan: main.length > 0 && (!plan || plan.stale),
     };
   }
