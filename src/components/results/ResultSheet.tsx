@@ -184,7 +184,7 @@ function Table({ sheet, edit }: { sheet: Sheet; edit: Edit }) {
       </thead>
       <tbody>
         {sheet.rows.map((r) => (
-          <tr key={r.id} className={`rs2-row ${r.look}`}>
+          <tr key={r.id} className={`rs2-row ${r.look}`} data-row={r.id}>
             <th scope="row" className="rs2-l">
               <Words id={r.labelId} text={r.label} edit={edit} />
             </th>

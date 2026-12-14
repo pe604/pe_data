@@ -4,7 +4,7 @@
 import type { RowV2 } from "./resultFormat";
 import { endMonth } from "./statements";
 
-type Formula = Extract<RowV2, { kind: "formula" }>;
+type Formula = Pick<Extract<RowV2, { kind: "formula" }>, "terms" | "part">;
 export type Term = Formula["terms"][number];
 
 /** The terms a period reads: the part's up to its month (months, quarters, halves), else the row's own. */

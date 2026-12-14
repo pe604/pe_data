@@ -11,6 +11,8 @@ export const MIX_TIE = 0.02;
 export const MIX_TOP = 5;
 /** A part under this share of the total goes to Others. */
 export const MIX_MIN_SHARE = 1;
+/** A mix where one part is this share of it or more says nothing: it is not drawn (2026-12-14). */
+export const MIX_ONE_PART = 90;
 
 export interface MixPartIn {
   id: string;
@@ -32,9 +34,12 @@ export interface MixPart {
 }
 
 export interface BuiltMix {
-  /** Whether the parts tie to the total in both periods */
+  /** Whether it is drawn: the parts tie to the total in both periods, and no one part is MIX_ONE_PART % or more */
   ties: boolean;
-  /** Why not, in words ("doesn't add up in Q2 FY27") */
+  /**
+   * Why not, in words, naming the period and what is wrong ("no figures for the parts in Q2 FY27", "no total for Q2 FY27",
+   * "the parts are 12% under the total in Q2 FY27", "one part is 99% of it")
+   */
   why: string | null;
   /** The parts' sum this period (the donut's centre) */
   sum: number;
@@ -56,10 +61,21 @@ export function mixFor(parts: readonly MixPartIn[], total: { cur: number | null;
   const sum = live.reduce((s, p) => s + p.cur, 0);
   const baseParts = parts.filter((p) => p.base != null && p.base > 0);
   const baseSum = baseParts.reduce((s, p) => s + (p.base ?? 0), 0);
-  let why: string | null = null;
-  if (!live.length || !ties(sum, total.cur)) why = `doesn't add up in ${curLabel}`;
-  else if (baseParts.length && !ties(baseSum, total.base)) why = `doesn't add up in ${baseLabel}`;
   const share = (v: number, of: number) => (of > 0 ? (v / of) * 100 : 0);
+  // What is wrong, in words: the period, and whether the parts or the total are missing or the parts are off it.
+  const off = (s: number, t: number, label: string) => {
+    const pct = Math.round(Math.abs((s - t) / t) * 100);
+    return `the parts are ${pct < 1 ? "under 1" : pct}% ${s > t ? "over" : "under"} the total in ${label}`;
+  };
+  let why: string | null = null;
+  if (!live.length) why = `no figures for the parts in ${curLabel}`;
+  else if (total.cur == null || total.cur === 0) why = `no total for ${curLabel}`;
+  else if (!ties(sum, total.cur)) why = off(sum, total.cur, curLabel);
+  else if (baseParts.length && total.base != null && total.base !== 0 && !ties(baseSum, total.base)) why = off(baseSum, total.base, baseLabel);
+  else {
+    const top = Math.max(...live.map((p) => share(p.cur, sum)));
+    if (top >= MIX_ONE_PART) why = `one part is ${Math.floor(top)}% of it`;
+  }
 
   const sorted = [...live].sort((a, b) => b.cur - a.cur);
   const small = sorted.filter((p) => share(p.cur, sum) < MIX_MIN_SHARE);

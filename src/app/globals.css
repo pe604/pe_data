@@ -2554,6 +2554,15 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 .mk-row::after{content:"";order:4;flex-basis:100%;height:0}
 .mk-row:not(:has(.mk-open))::after{display:none}
 .mk-pick{max-width:100%}
+.mk-summary{margin:0 0 10px;font-size:13.5px;color:var(--ink-2);font-weight:600}
+.mk-cant{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.mk-why{font-size:12.5px;color:var(--muted)}
+.mk-menu{order:6;flex-basis:100%;display:flex;flex-direction:column;gap:6px;padding:8px 0 2px 24px}
+.mk-menu .inp{width:100%;max-width:360px;display:block;margin-top:4px}
+.mk-formula{margin:0;overflow-wrap:anywhere}
+/* The row a margin was just added to: tinted olive for about 1.5 s (the image's own fixed colours) */
+.rs2-row.rs2-flash>*{background:#D5E0C4;transition:background .3s}
+@media (prefers-reduced-motion:reduce){.rs2-row.rs2-flash>*{transition:none}}
 .mk-ratio{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .mk-text{width:100%;box-sizing:border-box;font:inherit;font-size:14px;line-height:1.45;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--surface);color:var(--ink);resize:vertical}
 .mk-images{border:1px solid var(--rule);border-radius:var(--r-lg);background:var(--surface-2);padding:12px;overflow:hidden}

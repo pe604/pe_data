@@ -139,8 +139,11 @@ describe("mixFor", () => {
   it("a mix whose parts don't tie to the total within 2% is not offered, with the reason", () => {
     const m = mixFor(ins, { cur: 90, base: 70 }, "Q2 FY27", "Q2 FY26");
     expect(m.ties).toBe(false);
-    expect(m.why).toBe("doesn't add up in Q2 FY27");
-    expect(mixFor(ins, { cur: 80, base: 60 }, "Q2 FY27", "Q2 FY26").why).toBe("doesn't add up in Q2 FY26");
+    // The reason names the period and what is wrong (2026-12-14): parts missing, total missing, or off by how much.
+    expect(m.why).toBe("the parts are 11% under the total in Q2 FY27");
+    expect(mixFor(ins, { cur: 80, base: 60 }, "Q2 FY27", "Q2 FY26").why).toBe("the parts are 17% over the total in Q2 FY26");
+    expect(mixFor(ins, { cur: null, base: 70 }, "Q2 FY27", "Q2 FY26").why).toBe("no total for Q2 FY27");
+    expect(mixFor(ins.map((p) => ({ ...p, cur: null })), { cur: 80, base: 70 }, "Q2 FY27", "Q2 FY26").why).toBe("no figures for the parts in Q2 FY27");
   });
 });
 
@@ -221,7 +224,7 @@ describe("buildSheet", () => {
     expect(s.headline).toBe("Revenue up 14% on last year to ₹80.0\u00a0Cr, led by website and quick commerce. EBITDA loss narrowed to ₹3.0\u00a0Cr from ₹5.0\u00a0Cr, but widened from Q1.");
     expect(sheetOf({ ...def(), headline: "Our own words." }).headline).toBe("Our own words.");
   });
-  it("auto makes 2 images with a mix that ties and 6 metrics with figures, else 1 with the Key metrics strip", () => {
+  it("auto makes 2 images with a pressed mix that draws, or with no mix 6 metrics with figures, else 1 with the Key metrics strip", () => {
     const rich = sheetOf(def());
     expect(rich.layout).toEqual({ images: 2, image2: true, keyStrip: false });
     expect(rich.mixes[0]?.ties).toBe(true);
@@ -230,7 +233,12 @@ describe("buildSheet", () => {
     expect(tile("m-units")?.value).toBe("34.0 lakh");
     expect(tile("m-units")?.sub).toBe("+13% YoY");
     expect(tile("cash")?.sub).toBe("Sep 2026");
-    const thin = sheetOf({ ...def(), metrics: def().metrics.slice(0, 3), keyMetrics: [] });
+    // A pressed mix that draws is enough for Image 2 (2026-12-14), however few tiles.
+    expect(sheetOf({ ...def(), metrics: def().metrics.slice(0, 3), keyMetrics: [] }).layout).toEqual({ images: 2, image2: true, keyStrip: false });
+    // No mix: 6 tiles with figures earn Image 2; fewer go on the Key metrics strip.
+    expect(def().metrics.length).toBeGreaterThanOrEqual(6);
+    expect(sheetOf({ ...def(), mix: [] }).layout).toEqual({ images: 2, image2: true, keyStrip: false });
+    const thin = sheetOf({ ...def(), mix: [], metrics: def().metrics.slice(0, 3), keyMetrics: [] });
     expect(thin.layout).toEqual({ images: 1, image2: false, keyStrip: true });
     expect(thin.keyMetrics.map((t) => t.id)).toEqual(["m-units", "m-orders", "m-cust"]);
     const off = sheetOf({ ...def(), mix: [], metrics: [], keyMetrics: [] });
