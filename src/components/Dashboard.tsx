@@ -342,6 +342,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     () => ({
       me: initial.me,
       access: initial.access,
+      home: initial.home,
       companies,
       sectors,
       themes,

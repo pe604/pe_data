@@ -32,9 +32,9 @@ function Rows({ rows, empty }: { rows: TodayRow[]; empty: string }) {
 }
 
 export function TodayView({ onPipeline, onEvents }: { onPipeline: () => void; onEvents: () => void }) {
-  const { companies, me } = useStore();
+  const { companies, me, home } = useStore();
   const today = todayISO();
-  const s = useMemo(() => todaySections(companies, me.name, today), [companies, me.name, today]);
+  const s = useMemo(() => todaySections(companies, home, me.name, today), [companies, home, me.name, today]);
   const [events, setEvents] = useState<EventItem[] | null>(null);
   useEffect(() => {
     let live = true;
@@ -61,6 +61,9 @@ export function TodayView({ onPipeline, onEvents }: { onPipeline: () => void; on
         <h2 className="td-title">Today</h2>
         <p className="td-date">{fmtDate(today)}</p>
       </header>
+      {home.view !== "shared" && !home.person && (
+        <p className="muted td-note">Your login isn&apos;t linked to a team name yet, so Your deals matches your first name.</p>
+      )}
 
       {s.mine.length > 0 && (
         <section className="td-sec" aria-labelledby="td-mine">

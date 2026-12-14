@@ -1144,6 +1144,16 @@ If the company is not sure, Halo replies with a short list (up to 3 likely compa
 
 **Screens.** Settings · WhatsApp (admin): connection status, team numbers (verify / remove), the results group (members, invite link), templates status, the auto-send list by company, unknown-number list, and a log of the last 100 events (time, company, step, status; no figures). Company · Quarterly tracker: uploads from WhatsApp show "via WhatsApp · <name>". Results: a result made from WhatsApp shows its review status (waiting, approved by, sent at, held).
 
+### 15.26 Today on phones: a view for each person (2026-12-14, Dushyant)
+
+The Today tab (phones and tablets, mobile Phase 6) opens on what the signed-in person needs. Each login has one of three views:
+
+- **Personal** (the default, every login not listed below): the person's own deals first. Pipeline deals where they are in Assigned PE or Assigned Research, then Invested companies where they are in Assigned PE. The team's lists (P1, waiting longest, new this week, events) follow.
+- **Founder** (the founders): kept very simple. Decisions due (P1 deals, and deals at Allocation or Due Diligence, with days in that stage), this week (new deals in, stage moves, rejections), and their own deals. For a founder, Via counts as theirs (they bring deals in). No MIS, results or team load: those live on their own tabs.
+- **Shared** (the common pe@ login): the team's lists only, no "Your deals". Founders and the shared login can open "View as" to see any person's personal view.
+
+**Who is who.** A login stands for one person on the team lists through `User.teamMemberId` (the field Research logins already use, §3.2; for an Admin or Editor it decides only what Today shows, never what the login can see). A login with no link falls back to matching its own name or first name, and Today says it isn't linked. The founder and shared views are kept in AppSetting `home:views` as { userId: view }; personal is not stored. Both are set with `scripts/users.mts` (`link`, `view`, or `home <file.json>` for many at once: a dry run unless `--write`), never from the app. Research logins keep their limits (§3.2): their view only ever shows companies they can already see.
+
 ## 16. Non-goals (for now)
 
 - Email ingestion
