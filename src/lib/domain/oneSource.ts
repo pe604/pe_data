@@ -105,7 +105,9 @@ function workedFrom(lines: readonly StatementLine[], p: string): boolean {
   if (!m) return false;
   const year = `FY${m[1]}`;
   const others = [1, 2, 3, 4].filter((n) => String(n) !== m[2]).map((n) => `${year}-Q${n}`);
-  return lines.some((l) => plMoney(l) && l.std && NOTE_ROW[l.std] && stored(l, year) && others.some((o) => !stored(l, o) && !l.none?.[o]) && others.some((o) => stored(l, o)));
+  // A quarter added up from its three months is there (not worked out from the year).
+  const has = (l: StatementLine, o: string) => stored(l, o) || quarterMonths(o).every((mm) => stored(l, mm));
+  return lines.some((l) => plMoney(l) && l.std && NOTE_ROW[l.std] && stored(l, year) && others.some((o) => !has(l, o) && !l.none?.[o]) && others.some((o) => has(l, o)));
 }
 
 /** A file named for a quarter ("Results Working_Q4FY25", "Q4 FY25"): that quarter's own results. */
@@ -267,6 +269,9 @@ export function planOneSource(
     }
     const got = (c: string) => { const l = stdLine(c); const r = l ? col.rows[l.id] : null; return r ? r.v : undefined; };
     const eb = by(fid, "EBITDA");
+    // Cost of materials the file doesn't give, where it gives Gross profit: its revenue less its gross profit.
+    const cogsL = stdLine("COGS");
+    if (q && cogsL && !col.rows[cogsL.id] && rev !== undefined && gp !== undefined) col.rows[cogsL.id] = { v: rev - gp, s: "DERIVED", w: `Worked out from ${fname}: Revenue − Gross profit` };
     const missing = COSTS.filter((c) => got(c) === undefined);
     if (q && rev !== undefined && eb !== undefined && missing.length > 0 && missing.length < 3) {
       // One row missing: revenue − EBITDA − the other two. Two missing: the rest goes in other expenses, which then
@@ -282,6 +287,9 @@ export function planOneSource(
       const otherSum = others.reduce((a, l) => a + (readings[l.id]?.[p]?.[fid]?.v ?? 0), 0);
       const safe = !others.length || Math.abs(otherSum - lump) <= 0.05;
       if (safe && line && !col.rows[line.id]) col.rows[line.id] = { v: lump, s: "DERIVED", w: `Worked out from ${fname}: Revenue − EBITDA − the other cost rows${also.length ? `; includes ${also.join(", ")} (the file doesn't split it out)` : " (the file gives no line of its own)"}` };
+      // Else Expenses as a whole: the file's revenue less its EBITDA (its cost rows it doesn't split stay blank).
+      const tot = stdLine("TOTAL_EXP");
+      if (!safe && tot && !col.rows[tot.id]) col.rows[tot.id] = { v: rev - eb, s: "DERIVED", w: `Worked out from ${fname}: Revenue − EBITDA (its costs as a whole)` };
     }
     // Gross profit and its margin from a cost of materials worked out just above.
     const gpLine = stdLine("GROSS_PROFIT"), gpPct = all.find((l) => l.std === "GROSS_PCT");

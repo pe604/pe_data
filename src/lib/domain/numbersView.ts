@@ -7,7 +7,7 @@
 import { basisOf, grainOf, type BasisSetting } from "./basis";
 import { normName, type FlowSplitMap } from "./moneyFlowMaps";
 import { specHeadlines, specTableRows, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
-import { endMonth, figure, periodBefore, type Cell, type StatementLine, type TableRow } from "./statements";
+import { endMonth, figure, periodBefore, quarterOfMonth, type Cell, type StatementLine, type TableRow } from "./statements";
 
 /** Two figures tie within this (₹ Cr, rounded to the paisa crore) */
 export const VIEW_TIE = 0.02;
@@ -503,22 +503,34 @@ export function columnSources(lines: readonly StatementLine[], periods: readonly
   return periods.map((p) => {
     const c = plan?.[p];
     if (c) return { label: short(c.file), fileId: c.fileId, title: `Read from ${c.file} alone (one source per column)` };
-    const count = new Map<string, number>();
-    for (const l of pl) {
-      if (!l.std || !SOURCE_STD.has(l.std)) continue;
-      const f = l.files?.[p];
-      if (f && l.values[p] !== undefined && l.sources?.[p] !== "DERIVED") count.set(f, (count.get(f) ?? 0) + 1);
-    }
-    if (!count.size) {
-      // Months added up, or the year from its quarters.
+    const tally = (ks: readonly string[]) => {
+      const count = new Map<string, number>();
+      for (const l of pl) {
+        if (!l.std || !SOURCE_STD.has(l.std)) continue;
+        for (const k of ks) {
+          const f = l.files?.[k];
+          if (f && l.values[k] !== undefined && l.sources?.[k] !== "DERIVED") count.set(f, (count.get(f) ?? 0) + 1);
+        }
+      }
+      return [...count.entries()].sort((x, y) => y[1] - x[1] || (names[y[0]] ?? "").localeCompare(names[x[0]] ?? ""));
+    };
+    let ranked = tally([p]);
+    let summed = false;
+    if (!ranked.length) {
+      // Months added up, or the year from its quarters: name the files its parts came from.
       const g = grainOf(p);
-      return { label: g === "Y" || g === "Q" ? "Sum of its parts" : "", fileId: null, title: "No file gives this period as a whole: worked out from its months or quarters" };
+      const e = endMonth(p);
+      const n = g === "Q" ? 3 : g === "Y" ? 12 : 0;
+      const months = e ? Array.from({ length: n }, (_, k) => (k === 0 ? e : periodBefore(e, k))).filter((m): m is string => !!m) : [];
+      ranked = tally([...months, ...new Set(g === "Y" ? months.map(quarterOfMonth) : [])]);
+      summed = true;
+      if (!ranked.length) return { label: g === "Y" || g === "Q" ? "Sum of its parts" : "", fileId: null, title: "No file gives this period as a whole: worked out from its months or quarters" };
     }
-    const ranked = [...count.entries()].sort((x, y) => y[1] - x[1]);
     const [fid] = ranked[0] as [string, number];
     const name = names[fid] ?? "a file";
-    if (ranked.length === 1) return { label: short(name), fileId: fid, title: `Read from ${name}` };
-    return { label: `${short(name)} +${ranked.length - 1}`, fileId: fid, title: `Lines from ${ranked.length} files: ${ranked.map(([f]) => names[f] ?? "a file").join("; ")}` };
+    const how = summed ? "Added up from its months or quarters, read from " : "Read from ";
+    if (ranked.length === 1) return { label: short(name), fileId: fid, title: `${how}${name}` };
+    return { label: `${short(name)} +${ranked.length - 1}`, fileId: fid, title: `${summed ? "Added up from its months or quarters; lines" : "Lines"} from ${ranked.length} files: ${ranked.map(([f]) => names[f] ?? "a file").join("; ")}` };
   });
 }
 const short = (n: string) => (n.length > 28 ? `${n.slice(0, 26)}…` : n);

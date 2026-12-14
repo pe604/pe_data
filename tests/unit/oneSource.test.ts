@@ -226,6 +226,17 @@ describe("where an MIS covers a quarter, never a results snapshot (2026-12-14)",
     expect(plan["FY26-Q3"]?.rows.pbt).toBeNull();
     expect(plan["FY26-Q3"]?.notes.find((n) => n.row === "pbt")?.value).toBe(6);
   });
+  it("still plans the quarter when another quarter of the year is added up from its months (not worked out from the year)", () => {
+    const q3 = { "2025-10": [33, "MIS", "mis"], "2025-11": [33, "MIS", "mis"], "2025-12": [33, "MIS", "mis"] } as Record<string, [number, string, string]>;
+    const q4m = { "2026-01": [33, "MIS", "mis"], "2026-02": [33, "MIS", "mis"], "2026-03": [34, "MIS", "mis"] } as Record<string, [number, string, string]>;
+    const ls = [
+      L("rev", "REV_OPS", { "FY26-Q1": [90, "RESULT", "snap"], "FY26-Q2": [95, "RESULT", "snap"], "FY26-Q4": [100, "RESULT", "snap"], FY26: [384, "MIS", "mis"], ...q3, ...q4m }),
+      L("ebitda", "EBITDA", { "FY26-Q4": [10, "RESULT", "snap"] }),
+      L("pbt", "PBT", { "FY26-Q4": [6, "RESULT", "snap"] }),
+    ];
+    const rd = { rev: { "FY26-Q4": { snap: R(100), mis: M(100) } }, ebitda: { "FY26-Q4": { snap: R(10), mis: M(11) } }, pbt: { "FY26-Q4": { snap: R(6) } } };
+    expect(planOneSource(ls, N, rd)["FY26-Q4"]?.file).toBe(N.mis);
+  });
   it("never for an MIS of another scope (its revenue more than 2% off), nor with the rule off", () => {
     const ls = [L("rev", "REV_OPS", { "FY26-Q3": [100, "RESULT", "snap"], ...months(90) }), L("ebitda", "EBITDA", { "FY26-Q3": [10, "MIS", "india"] }), L("pbt", "PBT", { "FY26-Q3": [6, "RESULT", "snap"] })];
     const rd = { rev: { "FY26-Q3": { snap: R(100), india: M(90) } }, ebitda: { "FY26-Q3": { snap: R(10), india: M(9) } }, pbt: { "FY26-Q3": { snap: R(6) } } };
