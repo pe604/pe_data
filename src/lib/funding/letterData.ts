@@ -14,6 +14,7 @@ import {
   type FundingWeekNote,
   type PeriodStats,
 } from "@/lib/domain/funding";
+import { secondariesOut } from "@/lib/domain/fundingLetter";
 import { dealsBetween } from "./data";
 
 // What the funding letter PDF needs (SPEC §15.16): the note, the period's figures and every equity round.
@@ -35,6 +36,8 @@ export interface LetterData {
   unchecked: string[];
   /** The shareable version (funding-only deployment): no "us", no team-only wording */
   shared: boolean;
+  /** Secondary sales left out of the totals (public news, so in both versions) */
+  secondaries: { count: number; total: number };
 }
 
 const dayBefore = (iso: string) => new Date(Date.parse(iso + "T00:00:00Z") - 86_400_000).toISOString().slice(0, 10);
@@ -70,5 +73,6 @@ export async function loadLetter(period: string, opts: { shareable?: boolean } =
     bench: bench ? (JSON.parse(bench.value) as Benchmark) : null,
     unchecked: opts.shareable ? note.publicUnchecked : note.unchecked,
     shared: !!opts.shareable,
+    secondaries: secondariesOut(all),
   };
 }

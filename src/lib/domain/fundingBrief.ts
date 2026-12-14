@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { dollarFigures, normFill, percentFigures } from "./funding";
+import { dollarFigures, normFill, percentFigures, rupeeFigures } from "./funding";
 
 // A round's brief from its news articles (SPEC §15.16, 2026-12-13). Pure: the shape, the check against the article
 // text and the short line the notes are given. No React, no Prisma.
@@ -51,7 +51,7 @@ export const briefSchema = {
 };
 
 /** The numbers written in a text ("Rs 1,259 crore, up 71%" → [1259, 71]). */
-const numbersIn = (s: string) => [...normFill(s).matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+export const numbersIn = (s: string) => [...normFill(s).matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
 
 /**
  * Keeps a line only when every number in it is written in the articles, so a figure the model made up or worked out
@@ -94,8 +94,8 @@ export function briefLine(b: FundingBrief | null): string {
   return (money + parts.join("; ")).slice(0, 700);
 }
 
-/** Dollar figures and percentages the briefs state: a writer may quote them. */
-export function briefFigures(briefs: (FundingBrief | null)[]): { dollars: number[]; percents: number[] } {
+/** Dollar figures, percentages and rupee figures the briefs state: a writer may quote them. */
+export function briefFigures(briefs: (FundingBrief | null)[]): { dollars: number[]; percents: number[]; rupees: number[] } {
   const texts = briefs.flatMap((b) => (b ? BRIEF_FIELDS.flatMap((f) => (b[f] ? [b[f] as string] : [])) : []));
-  return { dollars: texts.flatMap(dollarFigures), percents: texts.flatMap(percentFigures) };
+  return { dollars: texts.flatMap(dollarFigures), percents: texts.flatMap(percentFigures), rupees: texts.flatMap(rupeeFigures) };
 }
