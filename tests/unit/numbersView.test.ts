@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseBasis } from "@/lib/domain/basis";
-import { alignHeadline, annualTtm, growthBoxes, growthCells, pickColumns, segmentMenus, withShare } from "@/lib/domain/numbersView";
+import { alignHeadline, annualTtm, growthBoxes, growthCells, memoRows, pickColumns, screenerView, segmentMenus, withShare } from "@/lib/domain/numbersView";
 import type { Cell, StatementLine, TableRow } from "@/lib/domain/statements";
 
 const c = (v: number | null): Cell => ({ value: v, how: null, issue: false });
@@ -105,5 +105,59 @@ describe("segments tie to their base (G22)", () => {
     const m = segmentMenus(all, ps, []).find((x) => x.label === "Cluster");
     expect(m?.base.label).toBe("Stay revenue");
     expect(m?.unrec).toBeNull();
+  });
+});
+
+describe("restored rows (2026-12-14): margins, bridge rows, memo lines, every split", () => {
+  const ps = ["FY26", "FY27"];
+  const k = (id: string, vs: (number | null)[], o: Partial<TableRow> = {}): TableRow => ({ ...tr(id, vs), ...o });
+  const rows = (): TableRow[] => [
+    k("sc:sales", [100, 200], { label: "Sales", key: true, children: ["d:s:a", "d:s:b", "d:s:gmv"] }),
+    k("d:s:a", [60, 120], { label: "Product A", parent: "sc:sales", depth: 1, children: ["d:s:a1", "d:s:a2"] }),
+    k("d:s:a1", [40, 70], { label: "A one", parent: "d:s:a", depth: 2 }),
+    k("d:s:a2", [20, 50], { label: "A two", parent: "d:s:a", depth: 2 }),
+    k("d:s:b", [40, 80], { label: "Product B", parent: "sc:sales", depth: 1 }),
+    k("d:s:gmv", [130, 260], { label: "GMV", parent: "sc:sales", depth: 1 }),
+    k("sc:exp", [70, 150], { label: "Expenses", children: ["sc:cogs", "d:e:gp"] }),
+    k("sc:cogs", [50, 110], { label: "Cost of materials", parent: "sc:exp", depth: 1 }),
+    k("d:e:gp", [50, 90], { label: "Gross profit", parent: "sc:exp", depth: 1, key: true, children: ["d:e:mfg"] }),
+    k("d:e:mfg", [5, 6], { label: "Manufacturing costs", parent: "d:e:gp", depth: 2 }),
+    k("sc:op", [30, 50], { label: "Operating profit", key: true }),
+    k("sc:oi", [2, 3], { label: "Other income", children: ["d:oi:ti", "d:oi:dup"] }),
+    k("d:oi:ti", [102, 203], { label: "Total income", parent: "sc:oi", depth: 1 }),
+    k("d:oi:dup", [2, 3], { label: "Other income", parent: "sc:oi", depth: 1 }),
+    k("sc:pbt", [30, 50], { label: "Profit before tax", key: true }),
+    k("sc:taxpct", [25, 25], { label: "Tax %", unit: "PCT", kind: "MARGIN", children: ["sc:tax"] }),
+    k("sc:tax", [7.5, 12.5], { label: "Tax", parent: "sc:taxpct", depth: 1 }),
+    k("sc:pat", [22.5, 37.5], { label: "Net profit", key: true, children: ["d:p:cur", "d:p:memo"] }),
+    k("d:p:cur", [7, 12], { label: "Current tax", parent: "sc:pat", depth: 1 }),
+    k("d:p:memo", [9, 9], { label: "Advances received from customers (per the accounts)", parent: "sc:pat", depth: 1 }),
+  ];
+  it("adds Gross profit with Gross margin % under it, and Net profit margin %", () => {
+    const v = screenerView(rows(), ps, null, "Y");
+    const gp = v.find((r) => r.id === "sc:gp");
+    expect(gp?.cells.map((x) => x.value)).toEqual([50, 90]);
+    expect(v.find((r) => r.id === "sc:gpm")?.parent).toBe("sc:gp");
+    expect(v.find((r) => r.id === "sc:gpm")?.cells[1]?.value).toBeCloseTo(45);
+    expect(v.find((r) => r.id === "sc:pat:npm")?.cells[0]?.value).toBeCloseTo(22.5);
+    // The cost line under gross profit stays among the file's cost lines
+    expect(v.find((r) => r.id === "d:e:mfg")?.parent).toBe("sc:exp:own");
+  });
+  it("keeps a bridge row and a tax part, drops a repeat, and lists memo lines apart", () => {
+    const v = screenerView(rows(), ps, null, "Y");
+    expect(v.some((r) => r.id === "d:oi:ti")).toBe(true);
+    expect(v.find((r) => r.id === "d:p:cur")?.parent).toBe("sc:tax");
+    expect(v.some((r) => r.id === "d:oi:dup")).toBe(false);
+    expect(v.some((r) => r.id === "d:p:memo")).toBe(false);
+    expect(memoRows(rows()).map((r) => r.label)).toEqual(["Advances received from customers (per the accounts)"]);
+  });
+  it("keeps a revenue line that is no segment part under Sales +, and gives every split row a menu", () => {
+    const v = screenerView(rows(), ps, null, "Y");
+    expect(v.find((r) => r.id === "d:s:gmv")?.parent).toBe("sc:sales:own");
+    expect(v.some((r) => r.id === "d:s:a1")).toBe(false);
+    const menus = segmentMenus(rows(), ps, []);
+    expect(menus.map((m) => m.title)).toEqual(["Revenue split", "Product A split"]);
+    expect(menus[1]?.base.label).toBe("Product A");
+    expect(menus[1]?.unrec).toBeNull();
   });
 });

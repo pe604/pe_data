@@ -162,6 +162,14 @@ describe("exceptional, extraordinary and prior-period items", () => {
     expect(c(ls, "sc:op")?.value).toBe(15);
     expect(c(ls, "sc:pbt:unrec")).toBeUndefined();
   });
+  it("puts the share of a joint venture in a row of its own, in the bridge to PBT (2026-12-14)", () => {
+    // OP 15; 15 + 2 − 3 − 1 = 13; a share of loss of a joint venture of 2 → PBT 11.
+    const ls = [...base, L("pre", null, "Loss before share of joint venture", 13), L("jv", null, "Share of joint venture, net of tax", -2), L("pbt", "PBT", "Profit before tax", 11)];
+    const b = (id: string) => buildScreenerPnl({ lines: ls, spec: null, headline: headlineLines(ls, null), periods: ["FY26"], issues: new Set() }).rows.find((x) => x.id === id)?.cells[0];
+    expect(b("sc:jv")?.value).toBe(-2);
+    expect(b("sc:prejv")?.value).toBe(13);
+    expect(b("sc:pbt:unrec")).toBeUndefined();
+  });
   it("never nets them into other income", () => {
     const ls = [...base, L("exc", "EXCEPTIONAL", "Exceptional items", 4), L("pbt", "PBT", "Profit before tax", 9)];
     expect(c(ls, "sc:oi")?.value).toBe(2);

@@ -358,7 +358,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
       ratios: dropEmptyRows(plan ? [...buildRatios(figLines, shown, plan.stdRatios), ...kpiRows(plan.ratios, lines, shown, issues, false)] : buildRatios(figLines, shown)),
       // Lines the P&L already shows (its rows and segments) are not repeated among the files' other lines.
-      ops: tidy([...planned, ...blocks, ...(curated ? [] : foldAll(buildTable(rest, "ops", cols, issues, false), "ops:all", (n) => `All lines from the files (${n})`))]),
+      // Memo lines from the P&L file (advances received, capital deployed, …): not P&L rows, listed here (2026-12-14).
+      ops: tidy([...planned, ...blocks, ...(pnlView?.memos ?? []), ...(curated ? [] : foldAll(buildTable(rest, "ops", cols, issues, false), "ops:all", (n) => `All lines from the files (${n})`))]),
     };
   }, [d, lines, shown, cols, issues, allKpis, placed, plan, links, units, derivedTips, cashFlow, cfShown, cfYears, bsSetting, balance, figLines, pnlView]);
   const onLink = async (input: Parameters<typeof linkLine>[1]) => {

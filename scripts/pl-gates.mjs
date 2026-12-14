@@ -35,6 +35,7 @@
 // G23 every cost row and drill-down row has its % of revenue; % rows are ratios of the sums.
 // G24 extras only with their inputs: free cash flow only with a cash flow; working capital days and ROCE only where the
 //    balance sheet has the period; growth boxes only where the years exist.
+// G25 no split or cost line in a column's file missing from that column's view (P&L, cost +, Segments, Business KPIs).
 // G17 one source per column: a year or quarter never mixes audited with provisional, or consolidated with standalone,
 //    across Sales and the costs; such a column is read from the one file that gives the most of its P&L lines, another
 //    file's figure showing as a note under its row (src/lib/domain/oneSource.ts).
@@ -223,7 +224,8 @@ for (const c of companies) {
       proof("Sales − Expenses (+ other operating income) = Operating profit", a ? a[0] - a[1] + (v("opinc") ?? 0) : null, v("op"), "op");
       const b = all(v("op"), v("oi") ?? v("oi:other"), v("int"), v("dep"));
       // Exceptional, extraordinary and prior-period items (their own row, + adds to PBT) count where shown.
-      proof("OP + Other income − Interest − Depreciation (+ exceptional items) = PBT", b ? b[0] + b[1] - b[2] - b[3] + (v("exc") ?? 0) : null, v("pbt"), "pbt");
+      // The share of joint ventures and associates (its own row) counts too (2026-12-14).
+      proof("OP + Other income − Interest − Depreciation (+ exceptional items, + share of joint ventures) = PBT", b ? b[0] + b[1] - b[2] - b[3] + (v("exc") ?? 0) + (v("jv") ?? 0) : null, v("pbt"), "pbt");
       const e = all(v("pbt"), v("tax"));
       proof("PBT − Tax = Net profit", e ? e[0] - e[1] : null, v("pat"), "pat");
       const f = all(v("pat"), v("oci"));
@@ -512,12 +514,13 @@ for (const c of companies) {
       // The partial quarter's column, as the page shows it (its label stays; no growth, never in TTM)
       const pq = grain === "Q" ? partialQuarter(lines, month) : null;
       const cols = [...T[grain].periods, ...(pq ? [pq.key] : [])];
+      const gViews = [];
       for (const view of company ? ["company", "standard"] : ["standard"]) {
         const m = pnlViewModel({ build: (ps, ttm) => build(ps, ttm), cols, periods: allP, partialKey: pq?.key ?? null, grain, basis: d.basis, quarters: grain === "Y" ? quartersAll : [], view, company, issues, lines, oneSource: d.oneSource, fileNames: d.fileNames ?? {}, splits: flow?.splits ?? [] });
         const tag = `${view}-${grain}`;
         if (grain === "Q") qViews[view] = { m, cols };
         out.views[tag] = { rows: m.rows.length, segments: m.segments.map((x) => x.label), ttm: m.ttm, boxes: m.boxes.length };
-        renderJobs.push({ company: c.id, table: `pnl-${tag}`, grain, periods: cols, rows: m.rows, ttm: m.ttm, sources: m.sources, segments: m.segments });
+        renderJobs.push({ company: c.id, table: `pnl-${tag}`, grain, periods: cols, rows: m.rows, ttm: m.ttm, sources: m.sources, segments: m.segments, memos: m.memos });
         const R = (id) => m.rows.find((r) => r.id === id);
         const v = (r, i) => { const x = r?.cells[i]?.value; return x === null || x === undefined ? null : x; };
         const sales = m.std.find((r) => r.id === "sc:sales");
@@ -661,6 +664,44 @@ for (const c of companies) {
           const n = it.k === "TTM" ? 0 : Number(it.k.replace("Y", ""));
           if (n && cols.length <= n) fail("G24", null, `${bx.label} ${it.k} growth box with only ${cols.length} years`);
         }
+        gViews.push(m);
+      }
+      // G25: no split or cost line of a column's file missing from that column's view: a P&L row (either view), a
+      // cost +, a Segments menu or Business KPIs. A figure shown anywhere in the column counts (a line the standard row
+      // already is). Lines the team keeps out (A, D, E, I of 2026-12-14) are listed in BLOCKED as g25:<label>, period "*".
+      {
+        const raw = build(cols).rows;
+        const shownAt = (i) => {
+          const vals = [], labels = new Set(), unsplit = new Set();
+          for (const mm of gViews) {
+            for (const r of [...mm.rows, ...mm.std, ...mm.memos]) {
+              const x = r.cells[i]?.value;
+              if (x !== null && x !== undefined) { vals.push(x); labels.add(r.label); }
+              else if (r.cells[i]?.how === "The statement doesn't split it") unsplit.add(r.label);
+            }
+            for (const sg of mm.segments) for (const pr of [...sg.parts, sg.base]) {
+              const x = pr.cells[i]?.value;
+              if (x !== null && x !== undefined) { vals.push(x); labels.add(pr.label); }
+            }
+          }
+          return { vals, labels, unsplit };
+        };
+        const at = cols.map((_, i) => shownAt(i));
+        for (const r of raw) {
+          // Gap rows (Unreconciled, Unallocated) are not splits: the view works its own out (G3, G22).
+          if (r.id.startsWith("sc:") || r.unit !== "INR_CR" || r.kind !== "FLOW" || /:(note|unrec|qsum)$/.test(r.id) || /^other breakdowns$/i.test(r.label.trim()) || /^unreconciled|^unallocated\b|\bbalancing\b/i.test(r.label.trim())) continue;
+          cols.forEach((p, i) => {
+            const x = r.cells[i]?.value;
+            if (x === null || x === undefined) return;
+            const { vals, labels, unsplit } = at[i];
+            // The same figure shown (a "Less:" line shown as a charge counts), or an audited year the Company view
+            // says doesn't split it (the team's rule, 2026-12-14).
+            if (labels.has(r.label) || vals.some((y) => Math.abs(Math.abs(y) - Math.abs(x)) <= 0.011) || unsplit.has(r.label)) return;
+            const bl = blocked.find((b) => b.company === c.id && b.row === `g25:${r.label}` && (b.period === p || b.period === "*"));
+            if (bl) return void out.blocked.push({ gate: "G25", period: p, row: r.label, why: bl.why });
+            fail("G25", p, `${r.label} (${r2(x)}) is in the column's file but not on view [under ${raw.find((y) => y.id === r.parent)?.label ?? "top"}${r.key ? ", a level" : ""}]`);
+          });
+        }
       }
     }
     // G24: ratios only where the balance sheet has the period; FCF only with a cash flow.
@@ -710,7 +751,7 @@ if (!skipTests) {
   if (!testsOk) for (const r of results.filter((x) => !x.skipped)) r.fails.push({ gate: "G8", period: null, detail: "unit tests fail" });
 }
 
-const GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G19", "G20", "G21", "G22", "G23", "G24"];
+const GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G19", "G20", "G21", "G22", "G23", "G24", "G25"];
 for (const r of results) for (const g of GATES) r.gates[g] = r.skipped ? "skip" : r.fails.some((f) => f.gate === g) ? "FAIL" : r.flagged.some((f) => f.gate === g) ? "flag" : "pass";
 writeFileSync("thesis/pl-gates.json", JSON.stringify({ at: new Date().toISOString(), testsOk, results }, null, 1));
 const md = [

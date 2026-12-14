@@ -132,6 +132,9 @@ export const MATERIAL_EXTRAS: PlSource[] = [{ label: PURCHASES, opt: true }, { l
 // profit before them, and the items' own lines (labels tidied by lineKey).
 const BEFORE_EXC = /^profit( loss)? (before|bef) (tax (and )?)?(exceptional|extraordinary|prior period)/;
 const NOT_BEFORE_EXC = /other income|finance|depreciation|interest/;
+/** The share of joint ventures' and associates' results, and a statement's profit before it (2026-12-14). */
+export const JV_SHARE = /^share (of|in) (the )?(net )?((profit|loss|results?|profit loss|loss profit)s? (of|from|in) )?(the )?(joint ventures?|associates?)/;
+export const PRE_JV = /^(profit|loss|profit loss|loss profit) before (the )?share (of|in) /;
 export const EXC_ITEM = /^(less |add )?(exceptional|extraordinary|prior period)( items?)?( net)?$|^adjust(ments?)? for prior period items?$/;
 const STD_CODE: Partial<Record<PlKey, string>> = { cogs: "COGS", emp: "EMPLOYEE", oexp: "OTHER_EXP", oi: "OTHER_INC", int: "FIN_COST", dep: "DEP", pbt: "PBT", tax: "TAX", pat: "PAT" };
 const DEFAULTS: Record<Exclude<PlKey, "sales" | "op" | "exp">, PlSource[]> = {
@@ -459,10 +462,24 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
     F.exc.reasons = F.exc.reasons.map((r, i) => (F.exc?.cells[i] ? null : r));
   }
   const exc = (i: number) => at("exc", i) ?? 0;
+  // The share of joint ventures and associates (2026-12-14): a row of its own between the exceptional items and PBT,
+  // and in the bridge to PBT; the statement's profit before it shows above it.
+  const jvLines = lines.filter((l) => money(l) && !l.std && JV_SHARE.test(lineKey(l.label)));
+  const preJvLines = lines.filter((l) => money(l) && !l.std && PRE_JV.test(lineKey(l.label)));
+  const sumOf = (ls: readonly StatementLine[], p: string): Got | null => {
+    const gs = ls.flatMap((l) => { const g = lineGot(l, p); return g ? [g] : []; });
+    return gs.length ? { value: gs.reduce((a, g) => a + g.value, 0), inputs: gs.flatMap((g) => g.inputs), derived: gs.length > 1, how: ls.filter((l) => figure(l, p)).map((l) => l.label).join(" + "), src: mix(...gs) } : null;
+  };
+  const jvF: Filled = { cells: periods.map((p) => sumOf(jvLines, p)), feeds: periods.map((p) => jvLines.some((l) => figure(l, p) !== null)), reasons: periods.map(() => null), claim: null };
+  jvF.reasons = jvF.cells.map((c) => (c ? null : "No share of a joint venture or associate for this period"));
+  const preJvF: Filled = { cells: periods.map((p) => sumOf(preJvLines, p)), feeds: periods.map((p) => preJvLines.some((l) => figure(l, p) !== null)), reasons: periods.map(() => null), claim: null };
+  preJvF.reasons = preJvF.cells.map((c) => (c ? null : "No profit before the share of joint ventures in the files for this period"));
+  const hasJv = jvF.cells.some((c) => c && Math.abs(c.value) > TIE);
+  const jv = (i: number) => (hasJv ? (jvF.cells[i]?.value ?? 0) : 0);
   periods.forEach((_, i) => {
     const op = opH.cells[i]?.value ?? null;
     const pbt = at("pbt", i);
-    if (op !== null && pbt !== null) choose(["oi", "int", "dep"], i, (v) => op + (v.oi ?? 0) - (v.int ?? 0) - (v.dep ?? 0) + exc(i) - pbt);
+    if (op !== null && pbt !== null) choose(["oi", "int", "dep"], i, (v) => op + (v.oi ?? 0) - (v.int ?? 0) - (v.dep ?? 0) + exc(i) + jv(i) - pbt);
   });
   // Expenses = the three cost rows; a part the files never give (any period) is nil, so a services company has no COGS.
   const nil = new Set<string>(recipe?.nil ?? []);
@@ -836,8 +853,12 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
     push("sc:exc", PL_LABELS.exc, F.exc ?? null, { depth: 0, parent: null, note: "Below the operating line: + adds to profit before tax, − is a charge" });
     nest("exc", "sc:exc", 1);
   }
+  if (hasJv) {
+    if (preJvF.cells.some((c) => c)) push("sc:prejv", "Profit before share of joint ventures", preJvF, { depth: 0, parent: null, note: "The statement's own subtotal, before its share of joint ventures and associates" });
+    push("sc:jv", "Share of joint ventures and associates", jvF, { depth: 0, parent: null, note: "Below the operating line, in the bridge to profit before tax" });
+  }
   push("sc:pbt", PL_LABELS.pbt, F.pbt ?? null, { depth: 0, parent: null, key: true });
-  gapRow("sc:pbt", "Unreconciled (Operating profit to PBT)", (i) => { const x = v3(i, "op", "oi", "int", "dep", "pbt"); if (!x) return null; const [a = 0, b = 0, c = 0, d = 0, e = 0] = x; return a + b - c - d + exc(i) - e; }, `The company's figures don't tie: Operating profit + Other income − Interest − Depreciation${hasExc ? ` + ${PL_LABELS.exc}` : ""} − Profit before tax`, ["op", "oi", "int", "dep", "exc", "pbt"]);
+  gapRow("sc:pbt", "Unreconciled (Operating profit to PBT)", (i) => { const x = v3(i, "op", "oi", "int", "dep", "pbt"); if (!x) return null; const [a = 0, b = 0, c = 0, d = 0, e = 0] = x; return a + b - c - d + exc(i) + jv(i) - e; }, `The company's figures don't tie: Operating profit + Other income − Interest − Depreciation${hasExc ? ` + ${PL_LABELS.exc}` : ""}${hasJv ? " + Share of joint ventures" : ""} − Profit before tax`, ["op", "oi", "int", "dep", "exc", "pbt"]);
   nest("pbt", "sc:pbt", 1);
   pctRow("sc:taxpct", PL_LABELS.taxpct, "tax", "pbt", null, (n, d) => (d <= 0 ? "nm" : (n / d) * 100));
   push("sc:tax", PL_LABELS.tax, F.tax ?? null, { depth: 1, parent: "sc:taxpct" });
