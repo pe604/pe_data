@@ -10,7 +10,7 @@ test("numbers: short labels by default, as in the files on the switch, remembere
   await expect(names.getByRole("radio", { name: "Short" })).toHaveAttribute("aria-checked", "true");
 
   // The standard (Screener) P&L keeps its rows as they are
-  await expect(page.locator("#np-pnl").getByRole("button", { name: "Sales", exact: true })).toBeVisible();
+  await expect(page.locator("#np-pnl").getByRole("rowheader", { name: /^Sales\b/ })).toBeVisible();
 
   // Compare's metric list: the short label, the file's name on hover
   const list = page.locator(".cmp-list");
