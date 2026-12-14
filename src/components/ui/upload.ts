@@ -7,7 +7,7 @@ export type UploadResult = { ok: true; file: FileItem; jobId: string | null; rea
 /** POST /api/files. Without companyId the file is staged for the Add company flow. */
 export async function uploadFile(
   file: File,
-  opts: { kind: FileKind; companyId: string | null; summarise?: boolean; quarter?: string },
+  opts: { kind: FileKind; companyId: string | null; summarise?: boolean; quarter?: string; made?: boolean },
 ): Promise<UploadResult> {
   const fd = new FormData();
   fd.append("file", file);
@@ -15,6 +15,8 @@ export async function uploadFile(
   if (opts.companyId) fd.append("companyId", opts.companyId);
   if (opts.quarter) fd.append("quarter", opts.quarter);
   if (opts.summarise) fd.append("summarise", "1");
+  // A result made in Halo: filed, not read back into the figures (its figures came from them).
+  if (opts.made) fd.append("made", "1");
   try {
     const res = await fetch("/api/files", { method: "POST", body: fd });
     const body = await res.json().catch(() => ({}));
