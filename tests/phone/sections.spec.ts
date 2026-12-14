@@ -105,3 +105,29 @@ test("add company opens as a full-height sheet", async ({ page }) => {
   await page.goBack();
   await expect(sheet(page)).toHaveCount(0);
 });
+
+test("events and funding never sit on Loading: a failed load says so with Retry, and Retry loads", async ({ page }) => {
+  test.skip(project() !== "phone-390", "once, on a phone");
+  await page.goto("/?tab=pipeline");
+  await expect(page.locator("#app[data-nav]")).toHaveCount(1);
+  // Every server call fails (the network drops) until the route is lifted
+  const block = (route: import("@playwright/test").Route) =>
+    route.request().method() === "POST" && route.request().headers()["next-action"] ? route.abort() : route.fallback();
+  await page.route("**/*", block);
+  await nav(page).getByRole("button", { name: "Events" }).click();
+  const failed = page.getByRole("alert").filter({ hasText: "The events couldn't load." });
+  await expect(failed).toBeVisible();
+  await page.unroute("**/*", block);
+  await failed.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("button", { name: "Add event" })).toBeVisible();
+  await expect(page.locator(".pview", { has: page.getByRole("button", { name: "Add event" }) }).getByText("Loading…")).toHaveCount(0);
+  await expect(failed).toHaveCount(0);
+
+  await page.route("**/*", block);
+  await nav(page).getByRole("button", { name: "Funding" }).click();
+  const fdFailed = page.getByRole("alert").filter({ hasText: "Funding couldn't load." });
+  await expect(fdFailed).toBeVisible();
+  await page.unroute("**/*", block);
+  await fdFailed.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("group", { name: "Period" })).toBeVisible();
+});

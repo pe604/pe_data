@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { loadFail, loadWithRetry, type LoadFail } from "@/lib/domain/retry";
+import { LoadFailed } from "../ui/LoadFailed";
 import { confirmEventDates, deleteEvent, listEvents, saveEvent, setEventAssignee, setEventStatus, setSectorEnabled, setSectorPriority } from "@/actions/events";
 import { fmtDate, todayISO } from "@/lib/domain/dates";
 import {
@@ -333,17 +335,21 @@ export function EventsView() {
   const [showPast, setShowPast] = useState(false);
   const [showSectors, setShowSectors] = useState(false);
 
+  // One silent retry, then the failure where the list would be (Retry, or Reload after a deploy): never a page stuck
+  // on "Loading…" (a phone keeps its tab open across deploys).
+  const [fail, setFail] = useState<LoadFail | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    void listEvents().then((r) => {
-      if (!live) return;
+    void loadWithRetry(listEvents, () => live).then((r) => {
+      if (!r) return;
       if (r.ok) setData(r.data);
-      else toast(r.error);
+      setFail(loadFail(r));
     });
     return () => {
       live = false;
     };
-  }, [toast]);
+  }, [attempt]);
 
   const list = data?.list;
   const shown = useMemo(() => {
@@ -498,7 +504,16 @@ export function EventsView() {
         />
         </SheetOnPhone>
       )}
-      {!data ? (
+      {!data && fail ? (
+        <LoadFailed
+          text="The events couldn't load."
+          kind={fail}
+          onRetry={() => {
+            setFail(null);
+            setAttempt((n) => n + 1);
+          }}
+        />
+      ) : !data ? (
         <p className="muted">Loading…</p>
       ) : !shown.length ? (
         <div className="empty">

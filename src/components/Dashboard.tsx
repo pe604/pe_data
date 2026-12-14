@@ -48,7 +48,8 @@ import { PhoneNav, type NavKey } from "./phone/PhoneNav";
 import { PhoneMenu } from "./phone/PhoneMenu";
 import { TapTips } from "./phone/TapTips";
 import { FoldBar } from "./phone/FoldBar";
-import { SHEET_POP } from "./ui/sheet";
+import { SHEET_POP, sheetsOpen } from "./ui/sheet";
+import { APP_UPDATED, isAppUpdated } from "@/lib/domain/retry";
 
 export function Dashboard({ initial, query }: { initial: DashboardData; query: string }) {
   return (
@@ -306,8 +307,18 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   }, []);
 
   /** Reloads everything; `detail` also makes an open company file refetch. */
-  const load = useCallback(async (detail: boolean) => {
-    const r = await getDashboard().catch(() => null);
+  // An old tab after a deploy (a phone keeps its tab for days): the server no longer has this page's actions.
+  const [appUpdated, setAppUpdated] = useState(false);
+  const load = useCallback(async (detail: boolean): Promise<"updated" | void> => {
+    let gone = false;
+    const r = await getDashboard().catch((e: unknown) => {
+      gone = isAppUpdated(e);
+      return null;
+    });
+    if (gone || (r && !r.ok && r.error === APP_UPDATED)) {
+      setAppUpdated(true);
+      return "updated";
+    }
     if (!r?.ok || pending.current > 0) return;
     setCompanies(r.data.companies);
     setTeam(r.data.team);
@@ -317,7 +328,9 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     setBankerLinks(r.data.bankerLinks);
     if (detail) setDetailVersion((v) => v + 1);
   }, []);
-  const refresh = useCallback(() => load(true), [load]);
+  const refresh = useCallback(async () => {
+    await load(true);
+  }, [load]);
 
   // Pick up other people's changes every minute (skipped while a save is in flight).
   useEffect(() => {
@@ -332,7 +345,11 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   useEffect(() => {
     if (!phone) return;
     const back = () => {
-      if (document.visibilityState === "visible" && pending.current === 0) void load(true);
+      if (document.visibilityState !== "visible" || pending.current > 0) return;
+      // Back to a page a deploy has left behind: reload it, unless a sheet is open (something may be half typed).
+      void load(true).then((u) => {
+        if (u === "updated" && !sheetsOpen()) window.location.reload();
+      });
     };
     document.addEventListener("visibilitychange", back);
     return () => document.removeEventListener("visibilitychange", back);
@@ -571,7 +588,19 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
       />
       <TapTips on={touch} />
       {phone && <OfflineBanner />}
-      {phone && touch && <PullToRefresh onRefresh={() => load(true)} />}
+      {phone && appUpdated && (
+        <div className="offline-bar app-updated" role="status">
+          PE Desk was updated.
+          <button className="btn sm" type="button" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        </div>
+      )}
+      {phone && touch && <PullToRefresh
+          onRefresh={async () => {
+            await load(true);
+          }}
+        />}
       <PhoneMenu
         open={menuOpen}
         onClose={() => setMenuOpen(false)}

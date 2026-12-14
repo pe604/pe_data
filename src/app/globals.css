@@ -2446,6 +2446,8 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 .skel.short{width:60%}
 @keyframes skel{from{background-position:100% 0}to{background-position:-100% 0}}
 .offline-bar{position:fixed;left:0;right:0;top:var(--top-h,64px);z-index:25;padding:8px 16px;background:var(--gold-fill);color:var(--on-gold);font-size:13.5px;font-weight:600;text-align:center}
+.app-updated{display:flex;align-items:center;justify-content:center;gap:12px}
+.app-updated .btn{min-height:36px;background:var(--surface);color:var(--ink)}
 .ptr{position:fixed;left:0;right:0;top:var(--top-h,64px);z-index:19;display:flex;align-items:flex-end;justify-content:center;overflow:hidden;background:var(--paper);color:var(--muted);font-size:13px;pointer-events:none}
 .ptr span{padding:0 0 10px}
 .ptr.ready,.ptr.busy{color:var(--green);font-weight:600}

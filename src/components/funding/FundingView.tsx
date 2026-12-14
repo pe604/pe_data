@@ -21,6 +21,8 @@ import { echoLine, largestThemes, radarTiles, SIGNAL_LABEL, themeMomentum, type 
 import { BUSINESS_MODELS, INDIA_PULL_LABEL, isOtherSub, LEGACY_SECTORS, SORT_LABELS, sortRounds, subKey, type IndiaPull, type Region, type SortMode } from "@/lib/domain/fundingTaxonomy";
 import { customKey, customProblem, dayLabel, DEFAULT_RANGE, QUICK_RANGES } from "@/lib/domain/fundingRange";
 import { useToast } from "../ui/toast";
+import { loadFail, loadWithRetry, type LoadFail } from "@/lib/domain/retry";
+import { LoadFailed } from "../ui/LoadFailed";
 
 /** A share of the money: "<1%" rather than "0%" for a small one. */
 const pct = (share: number) => (share > 0 && share < 1 ? "<1%" : `${Math.round(share)}%`);
@@ -1200,20 +1202,23 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
   const [loadedFor, setLoadedFor] = useState<string | undefined>(undefined);
   const loading = loadedFor !== want;
 
+  // One silent retry, then the failure where the page would be (Retry, or Reload after a deploy) when nothing is
+  // on screen yet; a toast when older figures are (a phone keeps its tab open across deploys).
+  const [fail, setFail] = useState<LoadFail | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    void getFunding(period, region)
-      .then((r) => {
-        if (!live) return;
-        if (r.ok) setData(r.data);
-        else toast(r.error);
-      })
-      .catch(() => live && toast("Could not load funding. Check your connection and try again."))
-      .finally(() => live && setLoadedFor(`${period ?? ""}|${region}`));
+    void loadWithRetry(() => getFunding(period, region), () => live).then((r) => {
+      if (!r) return;
+      if (r.ok) setData(r.data);
+      else toast(r.error);
+      setFail(loadFail(r));
+      setLoadedFor(`${period ?? ""}|${region}`);
+    });
     return () => {
       live = false;
     };
-  }, [period, region, toast]);
+  }, [period, region, toast, attempt]);
 
   const looks = useMemo(() => data?.sectors ?? [], [data]);
   const stats = useMemo(() => (data ? periodStats(data.deals, looks) : null), [data, looks]);
@@ -1302,7 +1307,24 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
     setRegion(next);
   };
 
-  if (!data || !stats) return <div className="fd">{loading ? <p className="muted">Loading…</p> : null}</div>;
+  if (!data || !stats)
+    return (
+      <div className="fd">
+        {fail && !loading ? (
+          <LoadFailed
+            text="Funding couldn't load."
+            kind={fail}
+            onRetry={() => {
+              setFail(null);
+              setLoadedFor(undefined);
+              setAttempt((n) => n + 1);
+            }}
+          />
+        ) : (
+          <p className="muted">Loading…</p>
+        )}
+      </div>
+    );
 
   const us = data.region === "US";
   const months = data.periods.filter((p) => p.kind === "MONTH");
