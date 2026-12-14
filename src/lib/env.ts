@@ -134,6 +134,13 @@ export const secUserAgent = env.SEC_USER_AGENT.trim();
 export const fundingOnly = env.APP_MODE === "funding";
 /** False when JOBS=off: no background jobs in this process. */
 export const jobsOn = env.JOBS === "on";
+/**
+ * True when this process runs the background jobs: JOBS=on and not the funding-only app. False on the web service
+ * (JOBS=off): there a queued job just waits in the database for the worker service's next tick.
+ */
+export function runsJobs(): boolean {
+  return jobsOn && !fundingOnly;
+}
 /** The dashboard's address without a trailing slash, or null. */
 export const appUrl = env.APP_URL ? env.APP_URL.replace(/\/+$/, "") : null;
 
