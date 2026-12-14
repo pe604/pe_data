@@ -329,6 +329,7 @@ const lineId = z.string().min(1).max(60);
  * page's recipes do (PlSource.opt). label: the part's name in the company's layout ("Home revenue", "Abroad").
  */
 const termV2 = z.object({ lineId, sign: z.union([z.literal(1), z.literal(-1)]), opt: z.boolean().optional(), label: z.string().trim().min(1).max(120).optional() });
+/** open: a LineLink SUM group id whose parts print under the row, or "terms" for a summed row's own parts (2026-12-14) */
 const rowExtra = { showMargin: z.boolean().default(false), open: z.string().min(1).max(60).nullable().default(null), hidden: z.boolean().default(false) };
 const rowV2 = z.discriminatedUnion("kind", [
   z.object({ id: rid, kind: z.literal("line"), lineId, label, style, ...rowExtra }),
@@ -347,6 +348,11 @@ const rowV2 = z.discriminatedUnion("kind", [
      * these terms instead (the first entity's part, as the Numbers page does); their column's basis says so.
      */
     part: z.object({ until: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), terms: z.array(termV2).min(1).max(12) }).nullable().default(null),
+    /**
+     * Where the row has no figure (its parts not in the files that quarter), it is `from` − `less`, two rows of the format
+     * around it that tie with it in the other quarters (CM2 − CM3 for the brand spend between them, 2026-12-14).
+     */
+    gap: z.object({ from: rid, less: rid }).nullable().default(null),
   }),
 ]);
 

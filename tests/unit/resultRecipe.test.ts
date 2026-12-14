@@ -7,7 +7,6 @@ import type { DashPlan } from "@/lib/domain/dashPlan";
 import { defaultFormat } from "@/lib/domain/defaultResultFormat";
 import type { LinkItem } from "@/lib/domain/lineLinks";
 import type { PnlSpec } from "@/lib/domain/pnlSpec";
-import { NOT_LFL } from "@/lib/domain/resultChange";
 import { fillFromStandard } from "@/lib/domain/resultFills";
 import type { ResultFormatV2 } from "@/lib/domain/resultFormat";
 import { buildSheet } from "@/lib/domain/resultSheet";
@@ -104,23 +103,24 @@ describe("summed rows read as the Numbers page's recipe does", () => {
     expect(formulaValue({ ...row, terms: [{ lineId: "ic", sign: 1, opt: true }] }, "FY27-Q1", val, () => "")).toBeNull();
   });
 
-  it("a compared period on another basis shows its figure; its change says not like for like, the footnote says why", () => {
+  it("a compared period on another basis shows its figure and its change with an asterisk; the footnote says why, with the like-for-like part", () => {
     const s = sheetOf(built().format);
     const rev = s.rows.find((r) => r.label === "Group revenue");
     expect(rev?.cur.value).toBe(110);
     expect(rev?.compares.map((c) => c.figure.value)).toEqual([88, 60]); // Q1 FY27: 80 + 8 + no elimination; Q2 FY26: Home's
     expect(rev?.compares[0]?.change.text).toBe("+25.0%");
-    expect(rev?.compares[1]?.change.text).toBe(NOT_LFL);
-    expect(s.rows.find((r) => r.label === "EBITDA")?.compares[1]).toMatchObject({ figure: { value: 5 }, change: { text: NOT_LFL } });
-    expect(s.footnote).toContain("Q2 FY26: Home entity (Abroad not in files), so YoY shows not LFL (not like for like).");
-    // No growth is claimed across bases.
-    expect(s.headline).not.toMatch(/on last year/);
+    expect(rev?.compares[1]?.change.text).toBe("+83.3%*");
+    expect(s.rows.find((r) => r.label === "EBITDA")?.compares[1]).toMatchObject({ figure: { value: 5 }, change: { text: "+160.0%*" } });
+    expect(s.footnote).toContain("*Q2 FY26: Home entity (Abroad not in files). Home revenue like for like: +66.7% (100.00 vs 60.00).");
+    // The headline never presents the asterisked change as like for like: it says the like-for-like part.
+    expect(s.headline).toMatch(/^Revenue ₹110\.0\u00a0Cr; Home revenue up 67% on last year like for like\./);
+    expect(s.headline).not.toMatch(/83%/);
   });
 
-  it("without a basis setting, a row reading its part in one period only is still not like for like", () => {
+  it("without a basis setting, a row reading its part in one period only still carries the asterisk", () => {
     const s = buildSheet({ format: built().format, company: "Made-up Cases", business: null, lines, links, base: "FY27-Q2" });
-    expect(s.rows.find((r) => r.label === "Group revenue")?.compares[1]?.change.text).toBe(NOT_LFL);
-    expect(s.footnote).toContain("Q2 FY26: the first entity only");
+    expect(s.rows.find((r) => r.label === "Group revenue")?.compares[1]?.change.text).toBe("+83.3%*");
+    expect(s.footnote).toContain("*Q2 FY26: the first entity only");
   });
 
   it("a summed row with no figure for the result's quarter is hidden, as a line row is", () => {

@@ -10,7 +10,7 @@ import type { BasisSetting } from "@/lib/domain/basis";
 import type { LinkItem } from "@/lib/domain/lineLinks";
 import { parseQuarter } from "@/lib/domain/resultCalc";
 import { carryForward, defaultDiff, diffSummary, isQuarterOnlyLabel } from "@/lib/domain/resultDefaults";
-import { parseFormat, resultFormatV2Z, type ResultFormatV2, type ResultFormatV2Input } from "@/lib/domain/resultFormat";
+import { parseFormat, resultFormatV2Z, type MixDef, type ResultFormatV2, type ResultFormatV2Input } from "@/lib/domain/resultFormat";
 import type { StatementLine } from "@/lib/domain/statements";
 import { requireCompany } from "@/lib/server/access";
 import { run, runRead, UserError } from "@/lib/server/action";
@@ -35,6 +35,8 @@ export interface MakerSetup {
   /** Built from the business map (SPEC §15.24 order: plan, P&L spec, recommended) */
   map: ResultFormatV2;
   mapSource: "plan" | "mis" | "recommended";
+  /** Every split offered as a mix chip, drawn or not (SPEC §15.24: a chip that can't draw says why) */
+  mixOptions: MixDef[];
   /** Versions, newest first (no format bodies except the live one's, in live) */
   versions: Omit<DefaultVersion, "format">[];
   live: DefaultVersion | null;
@@ -94,6 +96,7 @@ async function setupOf(cid: string, base: string): Promise<MakerSetup> {
     basis: data.basis,
     map: data.built.format,
     mapSource: data.built.source,
+    mixOptions: data.built.mixOptions,
     versions: versions.map((v) => ({ id: v.id, version: v.version, summary: v.summary, setBy: v.setBy, setAt: v.setAt, isLive: v.isLive })),
     live: versions.find((v) => v.isLive) ?? null,
     quarter: q ? parseFormat(q.format) : null,

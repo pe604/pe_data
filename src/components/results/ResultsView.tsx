@@ -17,7 +17,7 @@ import { todayISO } from "@/lib/domain/dates";
 import { lastEndedQuarter, quarterLabel, quarterOptions } from "@/lib/domain/quarters";
 import { carryForward, defaultDiff, isQuarterOnlyLabel } from "@/lib/domain/resultDefaults";
 import { resultQuarters, type ResultFormatV2 } from "@/lib/domain/resultFormat";
-import { buildSheet, imageNames } from "@/lib/domain/resultSheet";
+import { buildSheet, formatQuarters, imageNames } from "@/lib/domain/resultSheet";
 import type { CompanyRow } from "@/lib/domain/types";
 import type { DefaultVersion } from "@/lib/server/resultDefaults";
 import { useStore } from "../store";
@@ -91,7 +91,9 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
       if (!r.ok) return toast(r.error);
       if (pickQuarter.current) {
         pickQuarter.current = false;
-        const best = resultQuarters(r.data.lines, quarters)[0];
+        // The latest quarter with a figure for the format's own revenue row (SPEC §15.24, 2026-12-14), not for any line.
+        const f0 = startOf(r.data);
+        const best = formatQuarters({ format: { ...f0, rows: f0.rows.map((x) => ({ ...x, hidden: false })) }, company: r.data.company, business: r.data.business, lines: r.data.lines, links: r.data.links, basis: r.data.basis }, quarters)[0];
         if (best && best !== base) return setBase(best);
       }
       setSetup(r.data);
@@ -386,7 +388,18 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
         <div className="rv-grid mk-grid">
           <div className="rv-builder">
             {locked && <p className="hint">The format is locked, so every quarter comes out the same. Unlock it to make changes.</p>}
-            <ResultMaker format={draft} sheet={sheet} lines={setup.lines} links={setup.links} map={setup.map} disabled={locked || busy} onChange={setDraft} output={output} />
+            <ResultMaker
+              format={draft}
+              sheet={sheet}
+              lines={setup.lines}
+              links={setup.links}
+              map={setup.map}
+              mixOptions={setup.mixOptions}
+              build={(f) => buildSheet({ format: f, company: setup.company, business: setup.business, lines: setup.lines, links: setup.links, base, issueKeys: new Set(setup.issueKeys), basis: setup.basis })}
+              disabled={locked || busy}
+              onChange={setDraft}
+              output={output}
+            />
           </div>
           <div className="rv-preview" aria-label={`Result preview: ${sheet.company}`}>
             <p className="hint">Live preview. Click any label, headline or footnote in the image to edit it in place.</p>
