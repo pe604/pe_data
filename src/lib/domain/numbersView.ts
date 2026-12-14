@@ -6,7 +6,7 @@
 
 import { basisOf, grainOf, type BasisSetting } from "./basis";
 import { normName, type FlowSplitMap } from "./moneyFlowMaps";
-import { specHeadlines, specTableRows, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
+import { specHeadlines, specRows, specTableRows, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
 import { endMonth, figure, periodBefore, quarterOfMonth, type Cell, type StatementLine, type TableRow } from "./statements";
 
 /** Two figures tie within this (₹ Cr, rounded to the paisa crore) */
@@ -143,7 +143,9 @@ export function segmentMenus(rows: readonly TableRow[], periods: readonly string
   // own: the row the parts are under (its own split: they add up to it); else revenue, or one of revenue's own lines.
   const make = (id: string, named: string | null, ps: TableRow[], own: TableRow | null) => {
     if (ps.length < 2) return;
-    const parts = ps.map((r) => ({ label: r.label, cells: r.cells }));
+    // A "Less:" row beside the parts (sales returns) is taken away: a part with its sign (2026-12-14).
+    const less = rows.filter((r) => r.parent === ps[0]?.parent && /^less\b/i.test(r.label.trim()) && r.unit === "INR_CR" && r.kind === "FLOW" && r.cells.some((c) => num(c) !== null));
+    const parts = [...ps.map((r) => ({ label: r.label, cells: r.cells })), ...less.map((r) => ({ label: r.label, cells: r.cells.map((c) => (num(c) === null ? c : { ...c, value: -(num(c) as number) })) }))];
     // The base: revenue, unless the parts are one of revenue's own lines (they tie to it, not to revenue).
     let base: TableRow = own ?? sales;
     let gs = gapsTo(base, parts);
@@ -513,27 +515,122 @@ export function companyView(inp: {
     if (open(i) && v !== null) return rev.cells[i] as Cell;
     return s !== null ? { ...(sales.cells[i] as Cell), how: sales.cells[i]?.how ?? "Sales, as the standard P&L reads it" } : blank(why(i));
   });
+  const specById = new Map(specRows(spec.rows).map((r) => [r.id, r]));
+  // A figure shows where the column splits the setting's way, or its file gives it; an audited year that doesn't split
+  // it says so.
+  const cellsOf = (r0: TableRow): Cell[] => r0.cells.map((c, i) => (split[i] ? (c as Cell) : open(i) ? (num(c) !== null ? (c as Cell) : blank(c.how ?? "No such line in this period's file")) : blank(why(i))));
+  // A subtree of the setting as rows under `parent` (P ids, depth from it): money rows with their % of revenue, a
+  // margin or rate of the setting's as a % row (2026-12-14: the revenue parts, a take rate, a margin on part of revenue).
+  const subRows = (rootIds: readonly string[], parent: TableRow, base: TableRow): TableRow[] => {
+    const res: TableRow[] = [];
+    for (const rid of rootIds) {
+      const t = subtree(all, rid);
+      const d0 = (t[0]?.depth ?? 0) - (parent.depth + 1);
+      for (const r0 of t) {
+        if (r0.unit === "PCT" && r0.kind !== "RATIO") continue;
+        // A ratio of the parent level over revenue repeats its % row.
+        const ra = specById.get(r0.id)?.ratio;
+        if (ra && ra.den === h.revenue?.id && `co:${ra.num}` === parent.id) continue;
+        // A ratio behind "Other breakdowns" shows with the parts (the take rate).
+        const lift = r0.kind === "RATIO" && !!r0.parent && r0.parent.endsWith(":other");
+        let x: TableRow = { ...r0, id: P(r0.id), key: false, parent: r0.id === rid || lift ? parent.id : r0.parent ? P(r0.parent) : parent.id, depth: lift ? parent.depth + 1 : r0.depth - d0, children: r0.children.filter((c) => t.some((y) => y.id === c)).map(P), cells: cellsOf(r0) };
+        if (x.unit === "INR_CR" && x.kind === "FLOW") x = withShare(x, base);
+        res.push(x);
+      }
+    }
+    // Lifted ratios: their parent row lists them; the Other breakdowns row no longer does.
+    for (const x of res) if (x.kind === "RATIO" && x.parent === parent.id) parent.children = [...parent.children, x.id];
+    for (const x of res) if (x.id.endsWith(":other")) x.children = x.children.filter((c) => res.some((y) => y.id === c && y.parent === x.id));
+    return res.filter((x) => !(x.id.endsWith(":other") && !x.children.length));
+  };
   const revRow: TableRow = { ...rev, id: P(rev.id), parent: null, depth: 0, key: true, children: [`${P(rev.id)}:growth`], cells: revCells, ttm: inp.ttm ? sales.ttm : null };
   const revenueBase: TableRow = { ...revRow };
-  const out: TableRow[] = [revRow, row({ id: `${P(rev.id)}:growth`, label: inp.grain === "Y" ? "Revenue growth %" : "Revenue growth, YoY %", unit: "PCT", kind: "MARGIN", depth: 1, parent: P(rev.id), cells: growthCells(revCells, periods, inp.basis) })];
-  const pctRow = (r: TableRow): TableRow =>
+  // The revenue's parts as the setting gives them (goods and services; CASE and AMC with the take rate), under its +.
+  const revKids = (h.revenue.children ?? []).map((c) => c.id).concat((h.revenue.other ?? []).length ? [`${h.revenue.id}:other`] : []);
+  const revParts = subRows(revKids, revRow, revenueBase);
+  revRow.children = [...revRow.children, ...revParts.filter((x) => x.parent === revRow.id && x.kind !== "RATIO").map((x) => x.id), ...revRow.children.filter((c) => !c.endsWith(":growth") && !revParts.some((x) => x.id === c && x.kind !== "RATIO"))].filter((c, k, a) => a.indexOf(c) === k);
+  const out: TableRow[] = [revRow, row({ id: `${P(rev.id)}:growth`, label: inp.grain === "Y" ? "Revenue growth %" : "Revenue growth, YoY %", unit: "PCT", kind: "MARGIN", depth: 1, parent: P(rev.id), cells: growthCells(revCells, periods, inp.basis) }), ...revParts];
+  const pctRow = (r: TableRow, den: TableRow = revenueBase): TableRow =>
     row({
       id: `${r.id}:pct`,
-      label: `${r.label.replace(/\s*\(.*\)\s*$/, "")} %`,
+      label: `${r.label.replace(/\s*\(.*\)\s*$/, "")} %${den === revenueBase ? "" : ` (of ${den.label.replace(/\s*\(.*\)\s*$/, "")})`}`,
       unit: "PCT",
       kind: "MARGIN",
       owner: r.id,
       cells: r.cells.map((c, i) => {
         const v = num(c);
-        const s = num(revenueBase.cells[i]);
-        return v !== null && s !== null && s > 0 ? { value: (v / s) * 100, how: `${r.label} ÷ revenue`, issue: false } : blank(c.how);
+        const s = num(den.cells[i]);
+        return v !== null && s !== null && s > 0 ? { value: (v / s) * 100, how: `${r.label} ÷ ${den === revenueBase ? "revenue" : den.label}`, issue: false } : blank(c.how);
       }),
-      ttm: r.ttm !== null && revenueBase.ttm !== null && revenueBase.ttm > 0 ? (r.ttm / revenueBase.ttm) * 100 : null,
+      ttm: r.ttm !== null && den.ttm !== null && den.ttm > 0 ? (r.ttm / den.ttm) * 100 : null,
     });
   // G19: each level is the level before less the cost blocks between; each block is its lines. Where the file's figures
   // don't do that, a named Unreconciled row shows the gap (never a figure changed).
   let level: TableRow = revRow;
   let blocks: TableRow[] = [];
+  /** Blocks added on the way to the next level (another business's EBITDA), not taken away */
+  const adds = new Set<string>();
+  /** Most columns with figures tie (three in five; a file's own difference shows as its own Unreconciled gap) */
+  const tiesAll = (g: (i: number) => number | null) => {
+    const gs = periods.map((_, i) => (open(i) ? g(i) : null)).filter((x): x is number => x !== null);
+    return gs.length > 0 && gs.filter((x) => Math.abs(x) <= VIEW_TIE).length >= 0.6 * gs.length;
+  };
+  /** A block of the setting (a row and its lines), as cost rows of this view */
+  const blockRows = (id: string, check = true): TableRow[] => {
+    const t = subtree(all, id).filter((r) => r.kind !== "RATIO" && r.unit !== "PCT");
+    const d0 = t[0]?.depth ?? 0;
+    const made = t.map((r0, k) => withShare({ ...r0, id: P(r0.id), key: false, parent: k === 0 ? null : r0.parent ? P(r0.parent) : null, depth: r0.depth - d0, children: r0.children.filter((c) => t.some((y) => y.id === c)).map(P), cells: cellsOf(r0) }, revenueBase));
+    const head = made[0];
+    // A cost block's lines add up to it, or the gap shows under it (another business's EBITDA is not a sum of its lines).
+    const direct = made.filter((x) => x.parent === head?.id && x.label !== "Other breakdowns" && x.unit === "INR_CR");
+    if (check && head && direct.length) {
+      const gap = periods.map((_, i) => {
+        const B = num(head.cells[i]);
+        const vs = direct.map((d) => num(d.cells[i]));
+        const g = !open(i) || B === null || vs.every((v) => v === null) ? null : B - vs.reduce<number>((a, v) => a + (v ?? 0), 0);
+        return g !== null && Math.abs(g) > VIEW_TIE ? { value: g, how: "The figures as the file gives them don't add up by this much", issue: false } : blank();
+      });
+      if (gap.some((c) => c.value !== null)) {
+        const u = withShare(row({ id: `${head.id}:unrec`, label: "Unreconciled (lines vs total)", depth: head.depth + 1, parent: head.id, cells: gap, note: "The block less its lines: the file's own figures" }), revenueBase);
+        head.children = [...head.children, u.id];
+        made.push(u);
+      }
+    }
+    return made;
+  };
+  // The first level built on one part of revenue, not all of it (CASE net revenue less direct costs = CASE CM1, the AMC's
+  // revenue outside it): that part is the level the costs come off, shown bold with its share of revenue.
+  let baseRow: TableRow | null = null;
+  {
+    const k1 = walk.findIndex((r, k) => k > 0 && ((r.key && !lifted.has(r.id)) || r === h.ebitda));
+    const l1 = k1 > 0 && walk[k1] !== h.ebitda ? byId.get((walk[k1] as PnlSpecRow).id) : undefined;
+    const bs = walk.slice(1, Math.max(k1, 1)).map((r) => byId.get(r.id));
+    const gapFrom = (b: TableRow) => (i: number) => {
+      const B = num(b.cells[i]);
+      const L = l1 ? num(l1.cells[i]) : null;
+      const cs = bs.map((x) => (x ? num(x.cells[i]) : null));
+      return B === null || L === null || !cs.length || cs.some((c) => c === null) ? null : B - cs.reduce<number>((a, c) => a + (c ?? 0), 0) - L;
+    };
+    // How many columns tie, of those with figures.
+    const tieCount = (g: (i: number) => number | null) => {
+      const gs = periods.map((_, i) => (open(i) ? g(i) : null)).filter((x): x is number => x !== null);
+      return { n: gs.length, ties: gs.filter((x) => Math.abs(x) <= VIEW_TIE).length };
+    };
+    const whole = tieCount(gapFrom(rev));
+    if (l1 && bs.length && whole.ties < 0.8 * whole.n) {
+      // The part ties where the whole doesn't, in most columns (before the other business began, both tie).
+      const part = (h.revenue.children ?? []).filter((c) => !c.ratio && !c.key).map((c) => byId.get(c.id)).find((b): b is TableRow => {
+        if (!b || b.unit !== "INR_CR") return false;
+        const t = tieCount(gapFrom(b));
+        return t.ties > whole.ties && t.ties >= 0.6 * t.n;
+      });
+      if (part) {
+        baseRow = { ...part, id: `${P(part.id)}:base`, label: part.label, key: true, parent: null, depth: 0, children: [], cells: cellsOf(part), note: "The part of revenue the margin levels below are built on; the rest comes back as its own block before EBITDA" };
+        out.push(baseRow, pctRow(baseRow));
+        level = baseRow;
+      }
+    }
+  }
   const gapCells = (f: (i: number) => number | null, toEbitda = false) => periods.map((_, i) => {
     const g = open(i) ? f(i) : null;
     // Into EBITDA where the column's EBITDA is the standard Operating profit, not the setting's own: says so.
@@ -546,11 +643,17 @@ export function companyView(inp: {
     const isEbitda = s === h.ebitda;
     // EBITDA is a level: what makes it is the walk above (its "incl. other income" breakdowns are not shown).
     const liftedHere = new Set(lifted.has(s.id) ? [] : base.children.filter((c) => lifted.has(c)).flatMap((c) => subtree(all, c).map((y) => y.id)));
-    const tree = isEbitda ? [base] : subtree(all, s.id).filter((r) => r.kind !== "RATIO" && r.unit !== "PCT" && !liftedHere.has(r.id));
+    // A margin of the setting's on part of revenue (material margin on goods) stays; the level's own % over revenue is
+    // its % row.
+    const ownRatio = (r: TableRow) => {
+      const ra = specById.get(r.id)?.ratio;
+      return !!ra && ra.num === s.id && ra.den === h.revenue?.id;
+    };
+    const tree = isEbitda ? [base] : subtree(all, s.id).filter((r) => (r.kind === "RATIO" ? !ownRatio(r) : r.unit !== "PCT") && !liftedHere.has(r.id));
     const made: TableRow[] = [];
     for (const r0 of tree) {
       const root = r0.id === s.id;
-      let cells = r0.cells.map((c, i) => (split[i] ? c : open(i) ? (num(c) !== null ? c : blank(c.how ?? "No such line in this period's file")) : blank(why(i))));
+      let cells = cellsOf(r0);
       if (isEbitda && root) cells = op.cells.map((c, i) => (split[i] ? (r0.cells[i] as Cell) : { ...c, how: c.how ?? "Operating profit, as the standard P&L reads it" }));
       const kids = r0.children.filter((c) => tree.some((x) => x.id === c)).map(P);
       const d0 = tree[0]?.depth ?? 0;
@@ -564,6 +667,39 @@ export function companyView(inp: {
       made.push(x);
     }
     const head = made[0] as TableRow;
+    // A setting whose levels are one business's (CASE CM1 on CASE net revenue): before EBITDA, the costs of that
+    // business's EBITDA are its block, and each other business's EBITDA is a block of its own, added (2026-12-14).
+    if (isEbitda && baseRow) {
+      const kids = (h.ebitda.children ?? []).filter((c) => !c.ratio && !c.key);
+      const lv = level;
+      const own = kids.find((x) => {
+        const costs = (x.children ?? []).filter((c) => !c.ratio && COST.test(c.label) && !NOT_COST.test(c.label));
+        const xr = byId.get(x.id);
+        return !!xr && costs.length > 0 && tiesAll((i) => {
+          const X = num(xr.cells[i]);
+          const L = num(lv.cells[i]);
+          const cs = costs.map((c) => num(byId.get(c.id)?.cells[i]));
+          return X === null || L === null || cs.some((c) => c === null) ? null : L - cs.reduce<number>((a, c) => a + (c ?? 0), 0) - X;
+        });
+      });
+      if (own) {
+        for (const o of kids.filter((x) => x !== own)) {
+          const rows = blockRows(o.id, false);
+          const h0 = rows[0];
+          if (!h0) continue;
+          h0.label = `${h0.label} (its own block, added)`;
+          out.push(...rows);
+          blocks.push(h0);
+          adds.add(h0.id);
+        }
+        for (const c of (own.children ?? []).filter((c) => !c.ratio && COST.test(c.label) && !NOT_COST.test(c.label))) {
+          const rows = blockRows(c.id);
+          if (!rows[0]) continue;
+          out.push(...rows);
+          blocks.push(rows[0]);
+        }
+      }
+    }
     if (head.key && !blocks.length) {
       // No cost row before this level in the setting (a villa operator's owner share): worked out, named from the money
       // flow map where it names it.
@@ -580,6 +716,22 @@ export function companyView(inp: {
         blocks.push(w);
       }
     }
+    if (head.key && blocks.length && !blocks.some((b) => b.id.endsWith(":before"))) {
+      // A column whose file gives none of the cost lines before this level: the costs, worked out, in a row of their
+      // own (the level before less this level), not an Unreconciled gap.
+      const lv = level;
+      const bl = blocks;
+      const cells = periods.map((_, i) => {
+        const L = num(head.cells[i]);
+        const Pv = num(lv.cells[i]);
+        return open(i) && !(isEbitda && !split[i]) && L !== null && Pv !== null && bl.every((b) => num(b.cells[i]) === null) ? { value: Pv - L, how: `${lv.label} less ${head.label}: this period's file gives none of the cost lines`, issue: false } : blank();
+      });
+      if (cells.some((c) => c.value !== null && Math.abs(c.value) > VIEW_TIE)) {
+        const w = withShare(row({ id: `${head.id}:before`, label: `Costs before ${head.label.replace(/\s*\(.*\)\s*$/, "")}, worked out`, cells, note: "Worked out where the file splits no costs: the level before less this level" }), revenueBase);
+        out.push(w);
+        blocks.push(w);
+      }
+    }
     if (head.key) {
       const prev = level;
       const costs = blocks;
@@ -588,10 +740,12 @@ export function companyView(inp: {
         const L = num(head.cells[i]);
         const Pv = num(prev.cells[i]);
         if (L === null || Pv === null) return null;
-        return Pv - costs.reduce((a, b) => a + (num(b.cells[i]) ?? 0), 0) - L;
+        // No cost line between in this column's file: nothing to reconcile (the costs are blank, not a gap).
+        if (costs.length && costs.every((b) => num(b.cells[i]) === null)) return null;
+        return Pv - costs.reduce((a, b) => a + (adds.has(b.id) ? -1 : 1) * (num(b.cells[i]) ?? 0), 0) - L;
       }, isEbitda);
       if (gap.some((c) => c.value !== null)) out.push(withShare(row({ id: `${head.id}:unrec`, label: `Unreconciled (${prev.label.replace(/\s*\(.*\)\s*$/, "")} less costs vs ${head.label.replace(/\s*\(.*\)\s*$/, "")})`, cells: gap, note: "The level before, less the cost blocks between, less this level: the file's own figures" }), revenueBase));
-      out.push(head, pctRow(head), ...made.slice(1));
+      out.push(head, pctRow(head, baseRow && !isEbitda ? baseRow : revenueBase), ...made.slice(1));
       level = head;
       blocks = [];
     } else {
@@ -928,5 +1082,8 @@ export function alignHeadline<T extends StatementLine>(h: { revenue?: T; ebitda?
     }
     return { ...l, values, none };
   };
-  return { revenue: set(h.revenue, "sales"), ebitda: set(h.ebitda, "op") };
+  // No EBITDA line at all (a company with statements only): the P&L's own Operating profit is the page's one EBITDA
+  // (G20), so the chip and tile show what the P&L shows (2026-12-14).
+  const opOnly = !h.ebitda && h.revenue && Object.values(cols).some((c) => c.op !== null) ? ({ ...h.revenue, id: `${h.revenue.id}:op`, label: "EBITDA", std: "EBITDA", values: {}, none: {}, sources: {}, note: "Operating profit as the P&L works it out: the files give no EBITDA line" } as T) : undefined;
+  return { revenue: set(h.revenue, "sales"), ebitda: set(h.ebitda ?? opOnly, "op") };
 }

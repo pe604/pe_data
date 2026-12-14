@@ -20,10 +20,16 @@ export interface PnlSpecRow {
   /** A line's figures */
   line?: string | null;
   /**
-   * Or the sum of other rows of the spec, by id, with a sign (subtracted with -1). With a line too: the line's figure
-   * where it has one, else the sum (smallcase's Group EBITDA: the MIS's own group line, else CASE + AMC).
+   * Where the line has no figure for a period, the first of these lines that has one: an older file's name for the same
+   * line ("Less: Fixed expense" before the MIS renamed it). The cell says which line it was read from.
    */
-  sum?: { id: string; sign: 1 | -1 }[] | null;
+  alt?: string[] | null;
+  /**
+   * Or the sum of other rows of the spec, by id, with a sign (subtracted with -1). With a line too: the line's figure
+   * where it has one, else the sum (smallcase's Group EBITDA: the MIS's own group line, else CASE + AMC). A part marked
+   * `opt` is one an older file has no line for: where it has no figure it counts as nothing (the sum still needs one part).
+   */
+  sum?: { id: string; sign: 1 | -1; opt?: boolean }[] | null;
   /** Or one row over another, in percent (a margin, a take rate) */
   ratio?: { num: string; den: string } | null;
   /** Bold: a subtotal the eye follows */
@@ -46,7 +52,8 @@ const rowZ: z.ZodType<PnlSpecRow> = z.lazy(() =>
     id: idZ,
     label: z.string().min(1).max(120),
     line: idZ.nullable().optional(),
-    sum: z.array(z.object({ id: idZ, sign: z.union([z.literal(1), z.literal(-1)]) })).min(1).max(12).nullable().optional(),
+    alt: z.array(idZ).min(1).max(4).nullable().optional(),
+    sum: z.array(z.object({ id: idZ, sign: z.union([z.literal(1), z.literal(-1)]), opt: z.boolean().optional() })).min(1).max(12).nullable().optional(),
     ratio: z.object({ num: idZ, den: idZ }).nullable().optional(),
     key: z.boolean().optional(),
     note: z.string().trim().min(1).max(160).optional(),
@@ -80,6 +87,9 @@ export function specProblems(spec: PnlSpec, lines: readonly StatementLine[]): st
   for (const r of all) {
     if (r.ratio && (r.line || r.sum)) out.push(`${r.id}: a ratio and a line or sum`);
     if (r.line && !lineIds.has(r.line)) out.push(`${r.id}: no such line`);
+    if (r.alt?.length && !r.line) out.push(`${r.id}: another name for a line it has none of`);
+    for (const a of r.alt ?? []) if (!lineIds.has(a)) out.push(`${r.id}: no such line ${a}`);
+    if (r.sum?.length && r.sum.every((x) => x.opt)) out.push(`${r.id}: every part of the sum may be missing`);
     for (const x of r.sum ?? []) if (!ids.has(x.id)) out.push(`${r.id}: sums an unknown row ${x.id}`);
     if (r.ratio && (!ids.has(r.ratio.num) || !ids.has(r.ratio.den))) out.push(`${r.id}: ratio of an unknown row`);
   }
@@ -104,16 +114,29 @@ export function specValue(id: string, period: string, byRow: ReadonlyMap<string,
   if (r.line) {
     const l = byLine.get(r.line);
     const f = l ? figure(l, period) : null;
-    if (f || !r.sum) return f;
+    if (f) return f;
+    for (const a of r.alt ?? []) {
+      const al = byLine.get(a);
+      const g = al ? figure(al, period) : null;
+      if (g) return { value: g.value, how: `"${al?.label}", this period's file's name for the line${g.how ? `; ${g.how}` : ""}` };
+    }
+    if (!r.sum) return f;
   }
   if (r.sum) {
     let v = 0;
+    const used: typeof r.sum = [];
     for (const x of r.sum) {
       const f = specValue(x.id, period, byRow, byLine);
-      if (!f) return null;
+      if (!f) {
+        if (x.opt) continue;
+        return null;
+      }
       v += x.sign * f.value;
+      used.push(x);
     }
-    return { value: v, how: r.sum.map((x, i) => `${i === 0 ? (x.sign < 0 ? "− " : "") : x.sign < 0 ? " − " : " + "}${byRow.get(x.id)?.label ?? x.id}`).join("") };
+    if (!used.length) return null;
+    const missing = r.sum.filter((x) => !used.includes(x)).map((x) => byRow.get(x.id)?.label ?? x.id);
+    return { value: v, how: used.map((x, i) => `${i === 0 ? (x.sign < 0 ? "− " : "") : x.sign < 0 ? " − " : " + "}${byRow.get(x.id)?.label ?? x.id}`).join("") + (missing.length ? ` (no ${missing.join(", ")} line in this period's file)` : "") };
   }
   if (r.ratio) {
     const n = specValue(r.ratio.num, period, byRow, byLine);
@@ -136,7 +159,7 @@ export function specGap(id: string, period: string, byRow: ReadonlyMap<string, P
   if (r.sum) {
     const has = r.sum.map((x) => specValue(x.id, period, byRow, byLine) !== null);
     if (!has.some(Boolean)) return null;
-    const missing = r.sum.filter((_, i) => !has[i]).map((x) => byRow.get(x.id)?.label ?? x.id);
+    const missing = r.sum.filter((x, i) => !has[i] && !x.opt).map((x) => byRow.get(x.id)?.label ?? x.id);
     return r.gapNote ?? `Needs ${missing.join(", ")} for this period`;
   }
   if (r.ratio) return r.gapNote ?? specGap(r.ratio.num, period, byRow, byLine, seen) ?? specGap(r.ratio.den, period, byRow, byLine, seen);

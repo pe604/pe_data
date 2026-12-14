@@ -194,12 +194,13 @@ export function hasOwnFigure(l: LineData, period: string): boolean {
 export function defaultGrain(lines: LineData[], upTo?: string): Grain {
   const qs = periodsFor("Q", lines, upTo);
   // A quarter or none: annual when there are years to show.
-  if (qs.length < 2) return periodsFor("Y", lines, upTo).length >= 2 || !qs.length ? "Y" : "Q";
+  if (qs.length < 2) return periodsFor("Y", lines, upTo).length || !qs.length ? "Y" : "Q";
   const rev = lines.find((l) => (l as Partial<StatementLine>).std === "REV_OPS" && l.kind !== "RATIO");
   const has = (q: string) => (rev ? figure(rev, q) !== null : true);
   const idx = (q: string) => Number(q.slice(2, 4)) * 4 + Number(q.slice(-1));
   const withFig = qs.filter(has);
-  if (withFig.length < 2) return "Y";
+  // Fewer than four quarters (a year's worth) open on the years, where there are any (2026-12-14).
+  if (withFig.length < 4) return periodsFor("Y", lines, upTo).length || !withFig.length ? "Y" : "Q";
   const span = idx(withFig[withFig.length - 1] ?? "") - idx(withFig[0] ?? "") + 1;
   return withFig.length / span >= 0.6 ? "Q" : "Y";
 }
