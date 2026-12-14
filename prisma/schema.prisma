@@ -102,6 +102,11 @@ model User {
   misEntered        MisFigure[]
   misValuesSet      MisValue[]
   resultFormats     ResultFormat[]
+  resultDefaults    ResultFormatDefault[]
+  resultQuarters    ResultQuarterFormat[]
+  waMessages        WaMessage[]
+  waReviewsSent     WaReview[] @relation("WaReviewSender")
+  waReviewsApproved WaReview[] @relation("WaReviewApprover")
   misReadJobs       MisReadJob[]
   fitInputs         FitInput[]
   readsLoaded       AnalystRead[]
@@ -156,6 +161,11 @@ model TeamMember {
   inVia      Boolean @default(false)
   /// Digits only, with country code (e.g. 9198xxxxxxxx). Used to recognise WhatsApp senders (SPEC §14).
   whatsappNumber String? @unique
+  /// When whatsappNumber was proved by a code sent to it (SPEC §15.25: only verified numbers can send MIS files)
+  whatsappVerifiedAt DateTime?
+  /// SHA-256 of the pending verification code, and when it expires
+  waCodeHash      String?
+  waCodeExpires   DateTime?
   /// Idle deal reminders on WhatsApp (SPEC §15.7).
   remindersOn    Boolean @default(true)
   /// Sub-team within Research (SPEC §15.9): "SCUTTLEBUTT" or null. Assigned through Assigned Research; no own column.
@@ -241,6 +251,11 @@ model Company {
   lineLinks   LineLink[]
   businessUnits BusinessUnitMap?
   resultFormat ResultFormat?
+  resultDefaults ResultFormatDefault[]
+  /// SPEC §15.25 auto-send: post the result without review when every safety check passes (admin setting)
+  waAutoSend     Boolean @default(false)
+  waReviews      WaReview[]
+  resultQuarters ResultQuarterFormat[]
   misReadJobs  MisReadJob[]
   reminders   ReminderLog[]
   newsWatch   NewsWatch?
@@ -300,6 +315,10 @@ model File {
   uploadedAt   DateTime @default(now())
   /// MIS and result-note files: the FY quarter they are for, e.g. "FY27-Q2".
   quarter      String?
+  /// "WHATSAPP" for a file sent to the results number (SPEC §15.25); null for a desk upload
+  via          String?
+  /// SHA-256 of the bytes (WhatsApp files: same file, same company is not filed twice)
+  sha256       String?
 
   summaries   Summary[]
   summaryJobs SummaryJob[]
@@ -314,6 +333,7 @@ model File {
   @@index([companyId, uploadedAt])
   @@index([companyId, kind])
   @@index([companyId, quarter])
+  @@index([companyId, sha256])
 }
 
 // ─── AI summaries ────────────────────────────────────────────────────────────
@@ -568,6 +588,10 @@ model FundingDeal {
   date       DateTime @db.Date
   /// [{ outlet, url, title }]
   sources    Json
+  /// The round's brief from its news articles (SPEC §15.16, 2026-12-13): FundingBrief in domain/fundingBrief.ts
+  brief      Json?
+  /// When the articles were tried (once a round, new rounds only)
+  briefAt    DateTime?
   hidden     Boolean  @default(false)
   /// True once someone on the team has changed it; later reads then only add sources
   edited     Boolean  @default(false)
@@ -1072,6 +1096,137 @@ model ResultFormat {
   updatedBy   User     @relation(fields: [updatedById], references: [id])
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+/// A company's default result format, versioned (SPEC §15.24). Each "Set as default" adds a version; the one with isLive
+/// is used; earlier ones can be restored. A saved v1 ResultFormat counts as version 1 until the first version is written
+/// (in code, not by a data migration). The lock stays on ResultFormat.locked.
+model ResultFormatDefault {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  version   Int
+  /// resultFormatV2Z
+  format    Json
+  /// One line on what changed, in words ("adds CM3 and its margin; hides Interest")
+  summary   String
+  setById   String
+  setBy     User     @relation(fields: [setById], references: [id])
+  setAt     DateTime @default(now())
+  isLive    Boolean  @default(false)
+
+  @@unique([companyId, version])
+  @@index([companyId, isLive])
+}
+
+/// One quarter's own result format (SPEC §15.24, "Save for this quarter"): edits that stay with that quarter.
+model ResultQuarterFormat {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// "FY27-Q2"
+  period      String
+  /// resultFormatV2Z
+  format      Json
+  updatedById String
+  updatedBy   User     @relation(fields: [updatedById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([companyId, period])
+}
+
+// ─── WhatsApp Cloud API: MIS in, result out (SPEC §15.25) ─────────────────────
+
+/// One inbound message to the results number, handled once (unique WhatsApp message id; Meta's retries are safe).
+/// Never holds figures; the caption is kept only until the message is handled, then cleared.
+model WaMessage {
+  id         String    @id @default(cuid())
+  waId       String    @unique
+  fromNumber String
+  userId     String?
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// document, image, audio, text, button, other
+  kind       String
+  /// QUEUED, ASK_COMPANY, FILED, READING, DONE, IGNORED, FAILED, UNDONE
+  status     String    @default("QUEUED")
+  /// Cleared after download (SPEC §15.25)
+  mediaId    String?
+  fileName   String?
+  caption    String?
+  /// A text command or a reply button id
+  text       String?
+  fileId     String?
+  companyId  String?
+  /// The MIS month, "2026-09"
+  month      String?
+  readJobId  String?
+  /// Companies offered when the company was not sure (ids)
+  candidates String[]
+  error      String?
+  receivedAt DateTime  @default(now())
+  handledAt  DateTime?
+
+  @@index([status, receivedAt])
+  @@index([fromNumber, receivedAt])
+}
+
+/// A file from a number that isn't a verified team member: listed for admins, never downloaded, dropped after 7 days.
+model WaUnknown {
+  id         String   @id @default(cuid())
+  fromNumber String
+  fileName   String?
+  at         DateTime @default(now())
+
+  @@index([at])
+}
+
+/// A result made from a WhatsApp MIS, and its review (SPEC §15.25 steps 4 to 6).
+model WaReview {
+  id           String    @id @default(cuid())
+  companyId    String
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// The result's period ("FY27-Q2") and the MIS month it was made from ("2026-09")
+  period       String
+  month        String
+  fileId       String?
+  senderId     String
+  sender       User      @relation("WaReviewSender", fields: [senderId], references: [id])
+  /// WAITING, AUTO_PENDING, APPROVED, SENT, HELD
+  status       String    @default("WAITING")
+  revised      Boolean   @default(false)
+  /// Storage keys of the result images (encrypted like every upload)
+  imageKeys    String[]
+  approvedById String?
+  approvedBy   User?     @relation("WaReviewApprover", fields: [approvedById], references: [id])
+  approvedAt   DateTime?
+  /// Auto-send: when it goes unless held
+  sendAt       DateTime?
+  sentAt       DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([status, sendAt])
+  @@index([companyId, period])
+}
+
+/// The internal results group(s) (Groups API, max 8 members each).
+model WaGroup {
+  id         String   @id @default(cuid())
+  waGroupId  String   @unique
+  subject    String
+  inviteLink String?
+  createdAt  DateTime @default(now())
+}
+
+/// The WhatsApp event log for Settings (time, company, step, status; never figures or message text).
+model WaLog {
+  id        String   @id @default(cuid())
+  at        DateTime @default(now())
+  companyId String?
+  step      String
+  status    String
+
+  @@index([at])
 }
 
 // ─── Thesis and fit rating (SPEC §17) ───────────────────────────────────────

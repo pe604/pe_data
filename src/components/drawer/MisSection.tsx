@@ -296,6 +296,7 @@ export function MisSection({
                             <span className="fname" title={f.originalName}>
                               {f.originalName}
                             </span>
+                            {f.via === "WHATSAPP" && <span className="via-wa">via WhatsApp · {f.uploadedBy}</span>}
                             {canView(f) && (
                               <button className="btn-ghost sm" type="button" onClick={() => setViewing({ id: f.id, name: f.originalName, mime: f.mime })}>
                                 View

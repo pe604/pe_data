@@ -24,6 +24,10 @@ export const E2E_DB_ENV = {
   DB_SCHEMA: "",
 };
 const PORT = SLOT.port;
+/** The mock WhatsApp Cloud API (tests/e2e/wa-mock.ts), started by wacloud.spec.ts; never the real Graph API. */
+export const WA_MOCK_PORT = SLOT.port + 50;
+/** Made-up WhatsApp settings for the test server only (the spec signs its webhook calls with the same secret). */
+export const WA_TEST = { WA_TOKEN: "e2e-made-up-wa-token", WA_PHONE_ID: "1000", WA_APP_SECRET: "e2e-made-up-app-secret", WA_VERIFY_TOKEN: "e2e-verify" } as const;
 
 /** Touch projects (mobile Phase 0): name, width, height. tests/phone/layouts.ts says which layout each must get. */
 export const TOUCH = [
@@ -105,6 +109,9 @@ export default defineConfig({
       MCP_TOKEN: "e2e-made-up-connector-token-0000000000",
       // The shared-token path is off by default since OAuth (SPEC §18.4.1); the shared-token test needs it on.
       MCP_TOKEN_ENABLED: "true",
+      // WhatsApp Cloud API (SPEC §15.25) against the local mock only: made-up secrets, no real WhatsApp call.
+      ...WA_TEST,
+      WA_API_BASE: `http://127.0.0.1:${WA_MOCK_PORT}/v21.0`,
     },
   },
 });

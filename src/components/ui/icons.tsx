@@ -62,3 +62,9 @@ export const IconMenu = () => (
     <path d="M3 5h12M3 9h12M3 13h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
   </svg>
 );
+
+export const IconChat = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+    <path d="M8 2.2a5.8 5.8 0 0 0-5 8.8L2.2 13.8l2.9-.8A5.8 5.8 0 1 0 8 2.2Z" strokeLinejoin="round" />
+  </svg>
+);

@@ -3,10 +3,11 @@
 import { useState } from "react";
 import { signOut } from "@/actions/login";
 import { useStore } from "../store";
-import { IconCoin, IconDownload, IconMenu, IconPlus, IconSearch } from "../ui/icons";
+import { IconChat, IconCoin, IconDownload, IconMenu, IconPlus, IconSearch } from "../ui/icons";
 import { EXPORT_FAILED, exportExcel as downloadExcel } from "../ui/exportExcel";
 import { AskButton } from "../ask/AskPanel";
 import { CostsModal } from "../bars/CostsModal";
+import { WaSettingsModal } from "../bars/WaSettingsModal";
 
 /** On phones, foldables and tablets (mobile Phase 0) the header keeps the logo and has Search, Add company and Menu. */
 export type PhoneHeader = { onSearch: () => void; onMenu: () => void; menu: boolean };
@@ -15,6 +16,7 @@ export function Header({ phone }: { phone?: PhoneHeader | null }) {
   const { openAdd, toast, me, access } = useStore();
   const [busy, setBusy] = useState(false);
   const [costs, setCosts] = useState(false);
+  const [wa, setWa] = useState(false);
 
   const exportExcel = async () => {
     setBusy(true);
@@ -59,6 +61,13 @@ export function Header({ phone }: { phone?: PhoneHeader | null }) {
           <span className="btn-label">Costs</span>
         </button>
         )}
+        {/* Settings · WhatsApp (SPEC §15.25): the Admin role only, like adding sectors (the actions check it too) */}
+        {me.role === "ADMIN" && (
+        <button className="btn btn-wa" type="button" onClick={() => setWa(true)} aria-haspopup="dialog" aria-label="Settings · WhatsApp">
+          <IconChat />
+          <span className="btn-label">WhatsApp</span>
+        </button>
+        )}
         {access.admin && (
         <button className="btn btn-export" type="button" onClick={exportExcel} disabled={busy} aria-label={busy ? "Preparing the Excel file" : "Export to Excel"}>
           <IconDownload />
@@ -83,6 +92,7 @@ export function Header({ phone }: { phone?: PhoneHeader | null }) {
       </div>
       )}
       {costs && <CostsModal onClose={() => setCosts(false)} />}
+      {wa && <WaSettingsModal onClose={() => setWa(false)} />}
     </header>
   );
 }

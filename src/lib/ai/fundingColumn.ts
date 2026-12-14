@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { briefFigures, briefLine } from "@/lib/domain/fundingBrief";
 import {
   allowedFigures,
   columnTexts,
@@ -69,6 +70,7 @@ const sharedReader =
 const voiceRules = [
   "Write like a seasoned editor, not a data feed: lead with the one idea that explains the period, make an argument, connect deals into trends, say what is surprising, compare with what came before, and say what to watch. Never just list deals sector by sector. Short, plain, confident sentences. British spelling. No hype, no cliches, no em dashes, no exclamation marks.",
   "Use only the facts given. Never invent a number, investor, valuation or reason. If you infer, say so. Only state dollar figures and percentages that appear in the data or the FIGURES list; do not add up deals yourself except two deals in the same sector. Write money as $66M or $1.16bn.",
+  "Some rounds carry facts from their news articles (after 'from the articles'): traction, use of funds, valuation, earlier funding, what investors said, the market. Use them to say what the money means, not just where it went: what investors are betting on and why now, what traction backs the money, how round sizes and valuations compare with the business behind them, and what that says about the market. A figure from the articles may be quoted as written there. Rounds without them: say only what the row gives.",
   "Every company you name must appear in the data; wrap each company name in [[ ]] exactly as it appears in the data, e.g. [[Blacksmith]]. Acquisitions and debt are context only: the totals are equity.",
 ].join("\n");
 const voice = (shared?: boolean) => `${shared ? sharedReader : teamReader}\n${voiceRules}`;
@@ -77,7 +79,7 @@ const forWhom = (shared?: boolean) => (shared ? "a growth-stage investor in Indi
 
 /** One round. Only the team version is told which companies are in our own deal list. */
 const row = (d: FundingDealItem, shared?: boolean) =>
-  `${d.date} | ${d.company} | ${d.sector} | ${d.kind === "EQUITY" ? d.round : d.kind.toLowerCase()} | ${d.amountUsdM == null ? "undisclosed" : `$${d.amountUsdM}M`} | lead: ${d.lead ?? "-"} | ${d.what ?? ""}${!shared && d.ours ? ` | in our deal list (${d.ours})` : ""}`;
+  `${d.date} | ${d.company} | ${d.sector} | ${d.kind === "EQUITY" ? d.round : d.kind.toLowerCase()} | ${d.amountUsdM == null ? "undisclosed" : `$${d.amountUsdM}M`} | lead: ${d.lead ?? "-"} | ${d.what ?? ""}${!shared && d.ours ? ` | in our deal list (${d.ours})` : ""}${d.brief && briefLine(d.brief) ? ` | from the articles: ${briefLine(d.brief)}` : ""}`;
 
 function figures(c: Omit<ColumnContext, "label" | "nextMonth">): string[] {
   const s = c.stats;
@@ -105,12 +107,18 @@ function context(c: ColumnContext): string[] {
     "FIGURES:",
     ...figures(c),
     "",
-    "EQUITY ROUNDS (date | company | sector | round | US$ | lead | what it does):",
+    "EQUITY ROUNDS (date | company | sector | round | US$ | lead | what it does | from the articles, when read):",
     ...eq.map((d) => row(d, c.shared)),
     "",
     "NOT EQUITY (acquisitions and debt, for contrast only):",
     ...(other.length ? other.map((d) => row(d, c.shared)) : ["none"]),
   ];
+}
+
+/** Figures the articles stated may be quoted too (visible rounds only). */
+function withBriefs(a: { dollars: number[]; percents: number[] }, deals: FundingDealItem[]): { dollars: number[]; percents: number[] } {
+  const b = briefFigures(deals.filter((d) => !d.hidden).map((d) => d.brief ?? null));
+  return { dollars: [...a.dollars, ...b.dollars], percents: [...a.percents, ...b.percents] };
 }
 
 async function write<T>(system: string, prompt: string, schema: unknown, parse: (raw: string) => T, texts: (t: T) => string[], allowed: { dollars: number[]; percents: number[] }, maxTokens: number): Promise<{ data: T; unchecked: string[] }> {
@@ -132,7 +140,7 @@ export async function writeColumn(c: ColumnContext): Promise<{ data: FundingColu
     "",
     `Return JSON. headline: under 12 words. standfirst: one sentence, under 30 words. body: 4 to 5 paragraphs, each 60 to 110 words. takeaways: exactly 3 short sentences on what this means for ${forWhom(c.shared)}. watch: 2 short sentences on what to watch in ${c.nextMonth}. sectors: one entry for each of these sectors: ${sectors.join("; ")}. For each: name (exactly as given), headline (under 9 words, an argument not a label), text (2 to 3 sentences, under 75 words, naming the deals that matter).`,
   ].join("\n");
-  const allowed = allowedFigures(c.deals, c.stats, c.prevTotal, c.bench);
+  const allowed = withBriefs(allowedFigures(c.deals, c.stats, c.prevTotal, c.bench), c.deals);
   return write(`${voice(c.shared)}\nThis is the monthly funding column.`, prompt, columnSchema, (raw) => columnAnswer.parse(JSON.parse(raw)), columnTexts, allowed, 9000);
 }
 
@@ -144,6 +152,6 @@ export async function writeWeekNote(c: Omit<ColumnContext, "nextMonth" | "bench"
     "",
     `Return JSON. headline: under 12 words. body: 2 paragraphs, each 50 to 90 words: the week's story first, then what else stood out. highlights: 2 or 3 short sentences, each one thing ${c.shared ? "a growth-stage investor" : "Niveshaay"} should note.`,
   ].join("\n");
-  const allowed = allowedFigures(c.deals, c.stats, c.prevTotal, null);
+  const allowed = withBriefs(allowedFigures(c.deals, c.stats, c.prevTotal, null), c.deals);
   return write(`${voice(c.shared)}\nThis is the weekly funding note, read on WhatsApp: keep it tight.`, prompt, weekSchema, (raw) => weekAnswer.parse(JSON.parse(raw)), weekTexts, allowed, 3000);
 }

@@ -105,6 +105,14 @@ async function resetTestDb() {
   for (const [id, sub] of [["e2e-fd-0", "Robotics and physical AI"], ["e2e-fd-1", "Food, beverage and nutrition"], ["e2e-fd-2", "Grid and T&D equipment"], ["e2e-fd-3", "Beauty and personal care"]]) {
     await db.query(`update "FundingDeal" set "subSector" = $2 where id = $1`, [id, sub]);
   }
+  // Briefs from the articles (SPEC §15.16, 2026-12-13), made up: one round with a brief, one secondary sale left out.
+  const brief = { money: "new", sources: [{ outlet: "Inc42", url: "https://example.com/zentrix-article" }], business: "Builds warehouse robots for retailers", traction: "Revenue doubled to Rs 80 crore in FY26", useOfFunds: "Two new plants and a US sales team" };
+  await db.query(`update "FundingDeal" set brief = $2 where id = $1`, ["e2e-fd-0", JSON.stringify(brief)]);
+  await db.query(
+    `insert into "FundingDeal"(id, company, key, "amountUsdM", round, stage, kind, sector, "subSector", lead, investors, date, sources, hidden, brief, "updatedAt")
+     values ('e2e-fd-sec', 'Pellucid Care', 'pellucidcare', 30, 'Undisclosed round', 'OTHER', 'EQUITY', 'Consumer', 'Food, beverage and nutrition', 'Fund Gamma', '{}', $1::date, $2, true, $3, now())`,
+    [`${month}-15`, JSON.stringify([{ outlet: "Entrackr", url: "https://example.com/pellucid" }]), JSON.stringify({ money: "secondary", sources: [{ outlet: "Entrackr", url: "https://example.com/pellucid" }], other: "Fund Gamma bought shares from early backers" })],
+  );
   type Us = [string, number | null, string, string, string, string, string | null, string | null, string, string, number];
   const us: Us[] = [
     // company, $M, round, stage, sector, sub-sector, India pull, India note, HQ, lead, months back

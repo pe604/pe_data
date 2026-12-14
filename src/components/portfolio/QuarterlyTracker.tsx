@@ -350,6 +350,7 @@ function FilesPop({
                 {f.name}
               </span>
               <span className="sub">{short(todayISO(new Date(f.uploadedAt)))}</span>
+              {f.viaWhatsApp && <span className="via-wa">via WhatsApp · {f.viaWhatsApp}</span>}
               {canView(f) && (
                 <button className="btn-ghost sm" type="button" onClick={() => onView({ id: f.id, name: f.name, mime: f.mime })}>
                   View

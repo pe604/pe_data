@@ -10,6 +10,7 @@ import {
   alluvialView,
   areaView,
   cohortView,
+  COHORT_KEY,
   bridgeView,
   bumpView,
   categoryView,
@@ -35,6 +36,7 @@ import {
   unitView,
   type AnalyseCo,
   type ChartKey,
+  type CohortAxis,
   type CohortMode,
   type MovedBasis,
 } from "@/lib/domain/analyse";
@@ -648,45 +650,214 @@ function alluvialOpt(co: AnalyseCo, t: Tokens, nar: boolean): Opt | null {
   };
 }
 
-/** Repeat buying: one row per month customers first bought, one cell per month after (the prototype's vCohort) */
-export function cohortOpt(co: AnalyseCo, mode: CohortMode, t: Tokens, nar: boolean): Opt | null {
+/** Repeat buying: one row per month customers first bought. "since": one cell per month after, with the same month
+ *  apart in grey; "cal": one cell per calendar month, so a season shows as a vertical band. On the right, the
+ *  12-month repeat (customers) and the cohort's size. */
+export function cohortOpt(co: AnalyseCo, mode: CohortMode, axis: CohortAxis, t: Tokens, nar: boolean): Opt | null {
   const V = cohortView(co, mode);
   if (!V) return null;
-  const { rows, cells, cal } = V;
-  const data: [number, number, number][] = [];
-  const fut: [number, number][] = [];
-  rows.forEach((_, i) => (cells[i] ?? []).forEach((v, k) => (v != null ? data.push([k, i, v]) : fut.push([k, i]))));
-  const mx = Math.max(0, ...data.map((d) => d[2]));
+  const { rows, cells, cal, small, cap, calMonths, starts } = V;
+  const isCal = axis === "cal" && V.calOk;
   const width = (cells[0] ?? []).length;
-  return {
-    ...base(t),
-    grid: { left: nar ? 52 : 62, right: 8, top: 30, bottom: 8 },
+  const grey = mixOver(t.grey, t.surface, 0.3);
+  const fade = 0.35;
+  const L = nar ? 50 : 58;
+  const W0 = isCal ? 0 : nar ? 30 : 44;
+  const show12 = mode === "c" && V.m12.size > 0;
+  const W12 = show12 ? (nar ? 34 : 56) : 0;
+  const WS = nar ? 40 : 72;
+  const gap = 6;
+  const top = 42;
+  const bottom = 40;
+  const key = new Set<number>(COHORT_KEY);
+  const keyLine = mixOver(t.ink, t.surface, 0.22);
+  const m12Fill = mixOver(t.ink, t.surface, 0.07);
+  // the main grid's cells: [x, row, value, value capped for the colour]
+  const main: { value: [number, number, number, number]; itemStyle?: Record<string, unknown> }[] = [];
+  const same: { value: [number, number, number]; itemStyle: Record<string, unknown> }[] = [];
+  const fut: [number, number][] = [];
+  rows.forEach((_, i) =>
+    (cells[i] ?? []).forEach((v, k) => {
+      const x = isCal ? (starts[i] ?? 0) + k : k - 1;
+      if (k === 0) {
+        if (v != null) same.push({ value: [isCal ? x : 0, i, v], itemStyle: { color: grey, opacity: small[i] ? fade : 1 } });
+        return;
+      }
+      if (v == null) {
+        if (!isCal) fut.push([x, i]);
+        return;
+      }
+      const st: Record<string, unknown> = {};
+      if (small[i]) st.opacity = fade;
+      if (!isCal && key.has(k)) st.borderColor = keyLine;
+      main.push({ value: [x, i, v, Math.min(v, cap)], ...(Object.keys(st).length ? { itemStyle: st } : {}) });
+    }),
+  );
+  const xs = isCal ? calMonths : [...Array(Math.max(0, width - 1))].map((_, j) => String(j + 1));
+  const sizeMax = Math.max(1, ...V.sizes);
+  const what = mode === "c" ? "of them bought again" : "of their first-month revenue came back";
+  const who = (i: number) => {
+    const r = rows[i];
+    if (!r) return "";
+    return `<b>Joined ${esc(r[0])}</b> (${r[1].toLocaleString("en-IN")} new customers)${small[i] ? "<br><i>Small cohort, read with care</i>" : ""}`;
+  };
+  // grids left to right: same month (months-since view only), the months, 12-month repeat, cohort size
+  const rightMain = WS + (show12 ? W12 + gap : 0) + gap + 4;
+  const grids: Record<string, unknown>[] = [];
+  const xAxes: Record<string, unknown>[] = [];
+  const yAxes: Record<string, unknown>[] = [];
+  const yCat = (labels: boolean) => ({ type: "category", inverse: true, data: rows.map((r) => r[0]), axisLabel: labels ? { color: t.ink2, fontSize: 11 } : { show: false }, axisLine: { show: false }, axisTick: { show: false } });
+  const head = (data: string[], bold?: (k: number) => boolean) => ({
+    type: "category",
+    position: "top",
+    data,
+    // on a phone the months-since view names only the key months; the rest are on hover
+    axisLabel: { color: t.muted, fontSize: 11, interval: isCal ? (calMonths.length > 18 || nar ? 2 : 1) : 0, lineHeight: 13, formatter: bold ? (s: string, k: number) => (bold(k) ? `{k|${s}}` : nar ? "" : s) : undefined, rich: { k: { color: t.ink, fontWeight: 600, fontSize: 11 } } },
+    axisLine: { show: false },
+    axisTick: { show: false },
+  });
+  const series: Record<string, unknown>[] = [];
+  let g = 0;
+  // 0: the months (the colour scale covers this series only)
+  grids.push({ left: L + (W0 ? W0 + gap : 0), right: rightMain, top, bottom });
+  xAxes.push({ ...head(xs, isCal ? undefined : (j) => key.has(j + 1)), gridIndex: g });
+  yAxes.push({ ...yCat(!W0), gridIndex: g });
+  series.push({
+    type: "heatmap",
+    xAxisIndex: g,
+    yAxisIndex: g,
+    data: main,
+    itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 2 },
+    emphasis: { itemStyle: { borderColor: t.ink, borderWidth: 1 } },
+    label: { show: !isCal && !nar, fontSize: 9.5, color: t.ink, formatter: (p: { value: [number, number, number] }) => (key.has(p.value[0] + 1) ? p.value[2].toFixed(1) : "") },
     tooltip: {
-      trigger: "item",
-      ...tip(t),
       formatter: (p: { value: [number, number, number] }) => {
-        const [k, i, v] = p.value;
+        const [x, i, v] = p.value;
         const r = rows[i];
         if (!r) return "";
-        return `<b>Joined ${esc(r[0])}</b> (${r[1].toLocaleString("en-IN")} new customers)<br>${v}% ${mode === "c" ? "of them bought again" : "of their first-month revenue came back"} in ${cal(r[0], k)}${k ? `, ${k} month${k > 1 ? "s" : ""} later` : ", the same month"}`;
+        const k = isCal ? x - (starts[i] ?? 0) : x + 1;
+        const when = isCal ? (calMonths[x] ?? "") : cal(r[0], k);
+        return `${who(i)}<br>${v}% ${what} in ${esc(when)}, ${k} month${k > 1 ? "s" : ""} after the first buy`;
       },
     },
-    xAxis: { type: "category", position: "top", data: [...Array(width)].map((_, k) => (k === 0 ? (nar ? "0" : "Same month") : String(k))), axisLabel: { color: t.muted, fontSize: 11, interval: 0 }, axisLine: { show: false }, axisTick: { show: false } },
-    yAxis: { type: "category", inverse: true, data: rows.map((r) => r[0]), axisLabel: { color: t.ink2, fontSize: 11 }, axisLine: { show: false }, axisTick: { show: false } },
-    visualMap: { show: false, seriesIndex: 0, min: 0, max: mx, inRange: { color: [mixOver(t.green, t.surface, 0.1), mixOver(t.green, t.surface, 0.4), t.green] } },
-    series: [
+  });
+  const greyIdx: number[] = [];
+  const m12Idx: number[] = [];
+  if (isCal && same.length) greyIdx.push(series.length);
+  if (isCal && same.length)
+    series.push({ type: "heatmap", xAxisIndex: g, yAxisIndex: g, data: same, itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 2 }, tooltip: { formatter: (p: { value: [number, number, number] }) => `${who(p.value[1])}<br>${p.value[2]}% ${what} in the same month (grey: not in the colour scale)` } });
+  if (fut.length) series.push({ type: "scatter", xAxisIndex: g, yAxisIndex: g, silent: true, tooltip: { show: false }, symbol: "rect", symbolSize: [nar ? 6 : 10, 1.5], data: fut, itemStyle: { color: t.rule } });
+  // the same month, apart
+  if (W0) {
+    g++;
+    grids.push({ left: L, width: W0, top, bottom });
+    xAxes.push({ ...head([nar ? "Same" : "Same\nmonth"]), gridIndex: g });
+    yAxes.push({ ...yCat(true), gridIndex: g });
+    greyIdx.push(series.length);
+    series.push({
+      type: "heatmap",
+      xAxisIndex: g,
+      yAxisIndex: g,
+      data: same,
+      itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 2 },
+      label: { show: !nar, fontSize: 9.5, color: t.ink2, formatter: (p: { value: [number, number, number] }) => p.value[2].toFixed(1) },
+      tooltip: { formatter: (p: { value: [number, number, number] }) => `${who(p.value[1])}<br>${p.value[2]}% ${what} in the same month (grey: not in the colour scale)` },
+    });
+  }
+  // 12-month repeat (customers)
+  if (show12) {
+    g++;
+    grids.push({ right: WS + gap + 4, width: W12, top, bottom });
+    xAxes.push({ ...head([nar || isCal ? "12m" : "12 months"]), gridIndex: g });
+    yAxes.push({ ...yCat(false), gridIndex: g });
+    m12Idx.push(series.length);
+    series.push({
+      type: "heatmap",
+      xAxisIndex: g,
+      yAxisIndex: g,
+      data: rows.flatMap((r, i) => {
+        const v = V.m12.get(r[0]);
+        return v == null ? [] : [{ value: [0, i, v], itemStyle: { color: m12Fill, opacity: small[i] ? fade : 1 } }];
+      }),
+      itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 2 },
+      label: { show: true, fontSize: nar ? 8.5 : 10, color: t.ink, fontWeight: 600, formatter: (p: { value: [number, number, number] }) => p.value[2].toFixed(nar ? 0 : 1) },
+      tooltip: { formatter: (p: { value: [number, number, number] }) => `${who(p.value[1])}<br>${p.value[2]}% bought again within 12 months` },
+    });
+  }
+  // cohort size
+  g++;
+  grids.push({ right: 4, width: WS, top, bottom });
+  xAxes.push({ type: "value", position: "top", gridIndex: g, max: sizeMax, axisLabel: { show: false }, splitLine: { show: false }, axisLine: { show: false }, axisTick: { show: false }, name: nar ? "New" : "New\ncustomers", nameLocation: "middle", nameGap: 18, nameTextStyle: { color: t.muted, fontSize: 11, lineHeight: 13 } });
+  yAxes.push({ ...yCat(false), gridIndex: g });
+  series.push({
+    type: "bar",
+    xAxisIndex: g,
+    yAxisIndex: g,
+    barWidth: "55%",
+    data: rows.map((r, i) => ({ value: r[1], itemStyle: { color: mixOver(t.grey, t.surface, 0.55), opacity: small[i] ? fade : 1, borderRadius: [0, 2, 2, 0] } })),
+    tooltip: { formatter: (p: { dataIndex: number }) => who(p.dataIndex) },
+  });
+  return {
+    ...base(t),
+    grid: grids,
+    xAxis: xAxes,
+    yAxis: yAxes,
+    tooltip: { trigger: "item", ...tip(t) },
+    // ECharts draws a heatmap only through a visual map: the months' scale (shown), and a fixed colour for the grey
+    // same-month cells and the 12-month column (hidden)
+    visualMap: [
       {
-        type: "heatmap",
-        data,
-        itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 2 },
-        emphasis: { itemStyle: { borderColor: t.ink, borderWidth: 1 } },
-        label: { show: !nar, fontSize: 9.5, color: t.ink, formatter: (p: { value: [number, number, number] }) => p.value[2].toFixed(1) },
-      },
-      { type: "scatter", silent: true, tooltip: { show: false }, symbol: "rect", symbolSize: [nar ? 6 : 10, 1.5], data: fut, itemStyle: { color: t.rule } },
+      show: true,
+      type: "continuous",
+      seriesIndex: 0,
+      dimension: 3,
+      min: 0,
+      max: cap || 1,
+      calculable: false,
+      orient: "horizontal",
+      left: L + (W0 ? W0 + gap : 0),
+      bottom: 4,
+      itemWidth: 10,
+      itemHeight: nar ? 90 : 120,
+      text: [`${cap.toFixed(1)}%${V.top > cap ? " or more" : ""}`, "0%"],
+      textGap: 6,
+      textStyle: { color: t.muted, fontSize: 11 },
+      inRange: { color: [mixOver(t.green, t.surface, 0.08), mixOver(t.green, t.surface, 0.4), t.green] },
+    },
+      ...(greyIdx.length ? [{ show: false, type: "continuous", seriesIndex: greyIdx, dimension: 2, min: 0, max: 1000, inRange: { color: [grey, grey] } }] : []),
+      ...(m12Idx.length ? [{ show: false, type: "continuous", seriesIndex: m12Idx, dimension: 2, min: 0, max: 1000, inRange: { color: [m12Fill, m12Fill] } }] : []),
     ],
+    series,
   };
 }
-export const cohortHeight = (co: AnalyseCo, nar: boolean) => Math.max(420, (co.cohort?.rows.length ?? 0) * (nar ? 17 : 20) + 70);
+export const cohortHeight = (co: AnalyseCo, nar: boolean) => Math.max(420, (co.cohort?.rows.length ?? 0) * (nar ? 17 : 20) + 80);
+/** The calendar view's least width, so it scrolls sideways inside its box on a phone */
+export const cohortCalWidth = (co: AnalyseCo) => {
+  const V = cohortView(co, "c");
+  return V?.calOk ? 58 + V.calMonths.length * 18 + 56 + 72 + 24 : 0;
+};
+
+/** Newer cohorts against older ones: month-1, month-3 and month-6 repeat %, a point only once the cohort is old enough */
+export function cohortTrendOpt(co: AnalyseCo, t: Tokens, nar: boolean): Opt | null {
+  const V = cohortView(co, "c");
+  const T = V?.trend;
+  if (!T) return null;
+  return {
+    ...base(t),
+    grid: { left: 40, right: 16, top: 30, bottom: 30 },
+    tooltip: { trigger: "axis", ...tip(t), valueFormatter: (v: number | null) => (v == null ? "–" : v + "%") },
+    legend: { top: 0, right: 0, itemWidth: 14, itemHeight: 3, textStyle: { color: t.muted, fontSize: 12 } },
+    xAxis: { type: "category", data: T.months, boundaryGap: false, axisLabel: { color: t.muted, interval: nar ? 5 : 2 }, axisLine: { lineStyle: { color: t.rule } }, axisTick: { show: false } },
+    yAxis: axisY(t, "{value}%"),
+    series: (
+      [
+        ["Month 1", T.m1, mixOver(t.grey, t.surface, 0.75)],
+        ["Month 3", T.m3, t.green],
+        ["Month 6", T.m6, t.blue],
+      ] as const
+    ).map(([name, d, col]) => ({ name, type: "line", data: d, connectNulls: false, symbol: "circle", symbolSize: 5, lineStyle: { width: name === "Month 3" ? 2.5 : 1.8, color: col }, itemStyle: { color: col } })),
+  };
+}
 
 /** The two first-purchase groups' repeat share, cohort by cohort */
 export function cohortSplitOpt(co: AnalyseCo, t: Tokens, nar: boolean): Opt | null {
@@ -760,7 +931,7 @@ export function storyOption(co: AnalyseCo, k: ChartKey, t: Tokens, nar: boolean)
     case "alluvial":
       return alluvialOpt(co, t, nar);
     case "cohort":
-      return cohortOpt(co, "c", t, nar);
+      return cohortOpt(co, "c", "since", t, nar);
     case "engine":
       return null; // drawn as one panel per engine (EnginePanels)
   }

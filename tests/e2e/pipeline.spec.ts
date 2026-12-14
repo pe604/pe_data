@@ -746,7 +746,7 @@ test("MIS figures: upload from the company file, build the figures history by ha
   await expect(page.getByRole("button", { name: `MIS received for ${a}` })).toContainText("✓");
 });
 
-test("results: figures pasted in the company file build a live preview; the format is saved and locked", async ({ page }) => {
+test("results: figures pasted in the company file build the result maker; defaults are set, reset, restored and locked", async ({ page }) => {
   const a = uniq("Resco");
   await page.goto("/");
   await openTab(page, "Invested");
@@ -794,61 +794,166 @@ test("results: figures pasted in the company file build a live preview; the form
   await expect(drawer.locator(".nb-keys")).toContainText("250.00");
   await drawer.getByRole("button", { name: "All numbers" }).click();
 
-  // Make result opens the Results view on this company, at the latest quarter with figures.
+  // Make result opens the result maker (SPEC §15.24) on this company, at the latest quarter with figures.
   await page.getByRole("button", { name: "Make result" }).click();
   await expect(page.locator(".drawer.open")).toHaveCount(0);
   await expect(page.getByLabel("Result quarter")).toHaveValue(q);
   const preview = page.getByLabel(`Result preview: ${a}`);
-  await expect(preview).toContainText("250.00");
-  await expect(preview).toContainText("25.00%");
-  await expect(preview).toContainText("EBITDA margin");
-  await expect(preview).toContainText("-4.00%");
-  await expect(preview).toContainText("NM = not meaningful");
-  await expect(page.locator(".rv-status")).toHaveText("Recommended format, not saved yet");
+  const image1 = preview.locator('.rs2[data-image="1"]');
+  await expect(image1).toContainText("250.00");
+  await expect(image1).toContainText("+25.0%");
+  // A loss: the change is in ₹ Cr, not %; margins move in bps.
+  await expect(image1.locator("tr", { hasText: "EBITDA" }).first()).toContainText("+2.00 Cr");
+  await expect(image1).toContainText("EBITDA margin");
+  await expect(image1).toContainText("−4.0%");
+  await expect(image1).toContainText("bps");
+  await expect(page.getByLabel("Default in use")).toHaveText(`Default format for ${a}, built from its business map`);
+  await expect(page.getByLabel("Format status")).toHaveCount(0);
+  const maker = page.getByLabel("Result maker");
+  const setAsDefault = page.getByRole("button", { name: `Set as default for ${a}` });
+  await expect(setAsDefault).toBeDisabled();
 
-  // Edits redraw the preview at once.
-  await page.locator(".rb").getByLabel("Title").fill(`${a} Private Limited`);
-  await expect(page.getByLabel(`Result preview: ${a} Private Limited`)).toBeVisible();
-  await page.getByLabel("Column 1 header").fill("This quarter");
-  await expect(page.getByLabel(`Result preview: ${a} Private Limited`)).toContainText("This quarter");
-  await expect(page.locator(".rv-status")).toHaveText("Unsaved changes");
+  // Every word is edited in place on the preview; a new headline stays with this quarter only.
+  const headline = image1.locator('[data-edit="headline"]');
+  await headline.fill("Made-up headline for the quarter.");
+  await headline.press("Enter");
+  await expect(maker.getByLabel("Headline line")).toHaveValue("Made-up headline for the quarter.");
+  await expect(page.getByLabel("Format status")).toHaveText("Changed from default");
+  await expect(setAsDefault).toBeDisabled();
 
-  await page.getByRole("button", { name: "Save format" }).click();
-  await expect(page.locator(".toast")).toContainText("Format saved.");
-  await page.getByRole("button", { name: "Lock format" }).click();
-  await expect(page.locator(".toast")).toContainText("Format locked");
-  await expect(page.locator(".rv-status")).toHaveText("Format locked");
-  await expect(page.locator(".rb").getByLabel("Title")).toBeDisabled();
+  // Hiding a line changes the default: the confirm sheet says what changes, in words.
+  const firstShown = maker.getByRole("checkbox", { name: /^Show / }).nth(1);
+  const hidden = ((await firstShown.getAttribute("aria-label")) ?? "").replace(/^Show /, "");
+  await firstShown.uncheck();
+  await expect(image1.locator("tr", { hasText: hidden })).toHaveCount(0);
+  await setAsDefault.click();
+  const confirm = page.getByRole("dialog", { name: `Set as default for ${a}?` });
+  await expect(confirm).toContainText(`Hides ${hidden}`);
+  await confirm.getByRole("button", { name: "Set as default" }).click();
+  await expect(page.locator(".toast")).toContainText(`Default for ${a} saved.`);
+  await expect(page.getByLabel("Default in use")).toContainText("Default · v1 ·");
+  // The edited headline stayed with this quarter (it never carries over to the default).
+  await expect(page.getByLabel("Format status")).toHaveText("Changed from default");
 
-  // Reloaded, the saved format comes back.
+  // Reloaded, the quarter's headline and the default come back.
   await page.reload();
   await openTab(page, "Invested");
   await page.getByRole("tablist", { name: "Invested views" }).getByRole("tab", { name: "Results" }).click();
   await page.getByLabel("Company", { exact: true }).selectOption({ label: a });
-  await expect(page.getByLabel(`Result preview: ${a} Private Limited`)).toContainText("This quarter");
+  await expect(preview.locator('[data-edit="headline"]')).toHaveText("Made-up headline for the quarter.");
+  await expect(preview.locator('.rs2[data-image="1"] tr', { hasText: hidden })).toHaveCount(0);
 
-  // Downloads save nothing: an image and an Excel with real numbers.
-  const [png] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download image" }).click()]);
-  expect(png.suggestedFilename()).toBe(`${a} result ${quarterLabel(q)}.png`);  const [xlsx] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download Excel" }).click()]);
+  // Reset to default: the quarter starts from the default again, with the sentence written from the figures.
+  await page.getByRole("button", { name: "Reset to default" }).click();
+  await expect(page.locator(".toast")).toContainText("Back to the default.");
+  await expect(preview.locator('[data-edit="headline"]')).not.toHaveText("Made-up headline for the quarter.");
+  await expect(page.getByLabel("Format status")).toHaveCount(0);
+
+  // Earlier defaults: reset to the business map (a new version), then restore version 1.
+  await page.getByRole("button", { name: "Earlier defaults" }).click();
+  let versions = page.getByRole("dialog", { name: `Earlier defaults for ${a}` });
+  await expect(versions.getByRole("list", { name: "Versions" }).locator("li")).toHaveCount(1);
+  await versions.getByRole("button", { name: "Reset to business map" }).click();
+  await expect(page.locator(".toast")).toContainText("Default reset to the business map.");
+  await expect(page.getByLabel("Default in use")).toContainText("Default · v2 ·");
+  await expect(preview.locator('.rs2[data-image="1"] tr', { hasText: hidden })).toHaveCount(1);
+  await page.getByRole("button", { name: "Earlier defaults" }).click();
+  versions = page.getByRole("dialog", { name: `Earlier defaults for ${a}` });
+  await expect(versions).toContainText("Reset to business map");
+  await versions.getByRole("button", { name: "Version 1", exact: true }).click();
+  await expect(versions.getByLabel("Preview of version 1")).toBeVisible();
+  await versions.getByRole("button", { name: "Restore version 1" }).click();
+  await expect(page.locator(".toast")).toContainText("Restored.");
+  await expect(page.getByLabel("Default in use")).toContainText("Default · v1 ·");
+  await expect(preview.locator('.rs2[data-image="1"] tr', { hasText: hidden })).toHaveCount(0);
+
+  // Lock: nothing can change until it is unlocked.
+  await page.getByRole("button", { name: "Lock format" }).click();
+  await expect(page.locator(".toast")).toContainText("Format locked");
+  await expect(page.getByLabel("Format status")).toHaveText("Format locked");
+  await expect(page.getByRole("button", { name: "Save for this quarter" })).toHaveCount(0);
+  await expect(maker.getByRole("checkbox", { name: /^Show / }).first()).toBeDisabled();
+  await expect(preview.locator("[data-edit]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Unlock format" }).click();
+  await expect(page.locator(".toast")).toContainText("Format unlocked.");
+
+  // A download also saves the result as the quarter's note, once (SPEC §15.24): the image (one here: no mix that ties with six metrics) and an Excel with real numbers.
+  const [png] = await Promise.all([page.waitForEvent("download"), maker.getByRole("button", { name: "Download image" }).click()]);
+  expect(png.suggestedFilename()).toBe(`${a} result ${quarterLabel(q)}.png`);
+  await expect(page.locator(".toast")).toContainText(`Image downloaded, and saved as ${quarterLabel(q)}'s result note.`);
+  await expect(maker.getByRole("button", { name: `Saved as result note (${quarterLabel(q)})` })).toBeDisabled();
+  const [xlsx] = await Promise.all([page.waitForEvent("download"), maker.getByRole("button", { name: "Download Excel" }).click()]);
   expect(xlsx.suggestedFilename()).toBe(`${a} result ${quarterLabel(q)}.xlsx`);
+  // The same result again: nothing new is saved.
+  await expect(page.locator(".toast")).toContainText(`Excel downloaded. It is already saved as ${quarterLabel(q)}'s result note.`);
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(await xlsx.path());
   const ws = wb.worksheets[0];
-  expect(ws.getCell("A1").value).toBe(`${a} Private Limited`);
-  expect(ws.getCell("A3").value).toBe("Revenue");
-  expect(ws.getCell("B3").value).toBe(250);
-  expect(ws.getCell("D3").value).toBe("25.00%");
+  expect(ws?.getCell("A1").value).toBe(`${a} · quarterly result · ${quarterLabel(q)}`);
+  expect(ws?.getCell("B2").value).toBe(quarterLabel(q));
+  expect(ws?.getCell("D2").value).toBe("QoQ");
+  expect(ws?.getCell("B3").value).toBe(250);
+  expect(ws?.getCell("D3").value).toBe("+25.0%");
 
-  // Only Save as result note saves: both files go to the quarter's result note (tracker tick).
-  await page.getByRole("button", { name: `Save as result note (${quarterLabel(q)})` }).click();
-  await expect(page.locator(".toast")).toContainText(`Saved the result as ${quarterLabel(q)}'s result note`);
-  // A second save asks first.
-  await page.getByRole("button", { name: `Save as result note (${quarterLabel(q)})` }).click();
+  // A changed result is not saved yet: Save as result note asks first, and its files are marked revised.
+  await maker.getByRole("checkbox", { name: /^Show / }).first().click();
+  await maker.getByRole("button", { name: `Save as result note (${quarterLabel(q)})` }).click();
   const ask = page.getByRole("dialog", { name: `Add to ${quarterLabel(q)}'s result note?` });
   await expect(ask).toContainText(`${a} result ${quarterLabel(q)}.png`);
   await ask.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("tablist", { name: "Invested views" }).getByRole("tab", { name: "Quarterly tracker" }).click();
   await expect(page.getByRole("button", { name: `Result note for ${a}` })).toContainText("✓");
+});
+
+test("result maker at 390 px: the panel stacks above the preview, nothing runs off the screen", async ({ page }) => {
+  // Set up at desktop width (390 px is the phone layout, with its own navigation); the maker is checked at 390 px below.
+  const a = uniq("Phonres");
+  await page.goto("/");
+  await openTab(page, "Invested");
+  await page.getByRole("button", { name: "Add company" }).first().click();
+  const dlg = page.getByRole("dialog");
+  await dlg.getByText("Add several portfolio companies at once").click();
+  await dlg.locator("textarea").fill(a);
+  await dlg.locator("details").getByRole("button", { name: "Add to Invested" }).click();
+  await openCompany(page, a);
+  const drawer = page.locator(".drawer.open");
+  await drawer.getByRole("tab", { name: "Numbers" }).click();
+  const q = lastEndedQuarter(todayISO());
+  const prev = shiftQuarter(q, -1);
+  const np = page.locator(".np");
+  await np.locator("summary", { hasText: "Edit figures" }).click();
+  await np.getByRole("button", { name: "Paste from Excel" }).click();
+  const paste = page.getByRole("dialog", { name: "Paste from Excel" });
+  await paste.getByLabel("Table").fill([`Rs Cr\t${quarterLabel(prev)}\t${quarterLabel(q)}`, "Revenue\t40\t44", "COGS\t24\t25", "EBITDA\t3\t4"].join("\n"));
+  await paste.getByRole("button", { name: "Review figures" }).click();
+  await page.getByRole("dialog", { name: /Review figures/ }).getByRole("button", { name: "Save 3 lines" }).click();
+  await expect(page.locator(".toast")).toContainText("Saved 6 figures");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Make result" }).click();
+
+  const maker = page.getByLabel("Result maker");
+  const images = page.locator(".mk-images");
+  await expect(images.locator('.rs2[data-image="1"]')).toContainText("44.00");
+  const [m, i] = [await maker.boundingBox(), await images.boundingBox()];
+  expect(m && i && m.y + m.height <= i.y).toBe(true);
+  expect(m && m.x >= 0 && m.x + m.width <= 390).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // The 800 px image is scaled to fit, and the export still draws it at its own size.
+  const img = await images.locator('.rs2[data-image="1"]').boundingBox();
+  expect(img && img.width <= 390).toBe(true);
+
+  // Change only drops the comparison figures from the table.
+  const head = images.locator('.rs2[data-image="1"] thead');
+  await expect(head).toContainText(quarterLabel(prev));
+  await maker.getByRole("group", { name: "Columns show" }).getByRole("button", { name: "Change only" }).click();
+  await expect(head).not.toContainText(quarterLabel(prev));
+  await expect(head).toContainText("QoQ");
+  // One compare is the minimum: the last chip on can't be turned off.
+  const compare = maker.getByRole("group", { name: "Compare with" });
+  await compare.getByRole("button", { name: "Same quarter last year" }).click();
+  await expect(compare.getByRole("button", { name: "Previous quarter" })).toHaveAttribute("aria-pressed", "true");
+  await compare.getByRole("button", { name: "Previous quarter" }).click();
+  await expect(compare.getByRole("button", { name: "Previous quarter" })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("company updates replace the comment column on Invested; sector allocation pie drills into companies", async ({ page }) => {
