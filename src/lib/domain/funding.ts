@@ -301,12 +301,15 @@ export interface FundingColumn {
   picks?: RoundPick[];
   /** What investors are betting on (notes written from 2026-12-14) */
   themes?: LetterTheme[];
+  /** A short take on the US rounds of the same period, tied back to India (notes written from 2026-12-14) */
+  us?: string;
 }
 export interface FundingWeekNote {
   headline: string;
   body: string[];
   highlights: string[];
   picks?: RoundPick[];
+  us?: string;
 }
 /** Another outlet's monthly total, for comparison (Entrackr's report headline). */
 export interface Benchmark {
