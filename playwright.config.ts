@@ -112,6 +112,8 @@ export default defineConfig({
       // WhatsApp Cloud API (SPEC §15.25) against the local mock only: made-up secrets, no real WhatsApp call.
       ...WA_TEST,
       WA_API_BASE: `http://127.0.0.1:${WA_MOCK_PORT}/v21.0`,
+      // The connector's write owner (SPEC §18.4.2): a made-up address, used by connector-write.spec.ts only.
+      MCP_WRITE_OWNERS: "e2e.owner@niveshaay.com",
     },
   },
 });

@@ -156,11 +156,13 @@ export function HistoryTab({ detail }: { detail: CompanyDetail }) {
           <time>{fmtTime(e.at)}</time>
           <span className="what">
             <b>{e.actor}</b>{" "}
-            {e.note ? (
+            {e.note && !e.field ? (
               lowerFirst(e.note)
             ) : (
               <>
                 changed {FIELD_LABELS[e.field ?? ""] ?? e.field} from {e.fromValue ?? "empty"} to <b>{e.toValue ?? "empty"}</b>
+                {/* A change made from Claude carries "via Claude" (SPEC §18.4.2) */}
+                {e.note ? `, ${e.note}` : ""}
               </>
             )}
           </span>

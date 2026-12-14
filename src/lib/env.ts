@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { dbConfig } from "@/lib/db-config";
 import { MIS_PDF_MODEL } from "@/lib/ai/models";
+import { parseOwners } from "@/lib/domain/mcpWrite";
 
 // The only place that reads process.env. Never log these values.
 const schema = z.object({
@@ -93,6 +94,9 @@ const schema = z.object({
   // for Claude Code only, and works only with MCP_TOKEN_ENABLED=true (off by default)
   MCP_TOKEN: z.string().optional().default(""),
   MCP_TOKEN_ENABLED: z.enum(["", "true", "false"]).optional().default(""),
+  // Who may change data from Claude (SPEC §18.4.2): comma-separated emails of signed-in people. Everyone else is read
+  // only. Empty = nobody can write.
+  MCP_WRITE_OWNERS: z.string().optional().default(""),
   // The model Ask uses (SPEC §18.5)
   OPENROUTER_ASK_MODEL: z.string().optional().default(""),
   // Ask's monthly cap in US$ (SPEC §18.5). Read leniently below: an unreadable value falls back to the default
@@ -197,6 +201,9 @@ export const sharedTokenOn = env.MCP_TOKEN_ENABLED === "true" && env.MCP_TOKEN.l
 if (env.MCP_TOKEN_ENABLED === "true" && !sharedTokenOn) console.warn("shared connector token off: MCP_TOKEN is shorter than 32 characters");
 /** The shared token (never logged, never in a URL); empty when that path is off. */
 export const mcpToken = sharedTokenOn ? env.MCP_TOKEN : "";
+
+/** The connector's write owners (SPEC §18.4.2): lower-cased emails. Checked on the server only, never from the client. */
+export const mcpWriteOwners = parseOwners(env.MCP_WRITE_OWNERS);
 
 /**
  * Ask's model (SPEC §18.5): a fixed model, not the `~anthropic/claude-sonnet-latest` alias, so a silent model change

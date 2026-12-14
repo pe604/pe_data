@@ -119,8 +119,11 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 - Read env only through `src/lib/env.ts`. Never print, log or commit `.env`.
 - AI calls are server-only (`import "server-only"`). Paid OpenRouter key, `data_collection: "deny"`, never `:free` models. A script run stops at `AI_RUN_CAP_USD` (US$2 unless set, SPEC §15.21): before a bulk run, say its likely cost, then raise the cap for that run only. Try the prompt on a local deck with `npx tsx --conditions=react-server scripts/try-summary.mts <deck>`.
 - Rendered markdown (summaries) goes through a renderer with raw HTML disabled.
+- Claude connector write tools (SPEC §18.4.2) are owner-only (`MCP_WRITE_OWNERS`), checked on the server against the signed-in person's own user row; never trust what the client says about who it is. Every other caller stays read only.
+- No company names or figures in PR descriptions or commit messages (the repo is public). Use made-up names in tests and fixtures.
 
 **Data**
+- No live database write without a dry run first and the owner's approval of what it would change.
 - Every field change, status change, file upload/remove and summary generate/edit writes an `AuditLog` row in the same transaction (`audit()` in `src/lib/server/company.ts`).
 - Server actions return `ActionResult` via `run()` (`src/lib/server/action.ts`); throw `UserError` for messages the user should see. The client applies changes through `store.mutate()` so failures roll back with a toast.
 - "Today" and day counts use the Asia/Kolkata calendar date, not the server's timezone. Date maths lives in `src/lib/domain/dates.ts` and is unit-tested.
