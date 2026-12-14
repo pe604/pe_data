@@ -1,6 +1,7 @@
 // The Today screen (mobile Phase 6): what needs a look today, from the rows the dashboard already holds. Pure, so it
 // can be unit-tested; no React or Prisma here.
 import { daysBetween, daysFor } from "./dates";
+import { dealPeople, meMatcher, type HomeInfo } from "./home";
 import type { CompanyRow } from "./types";
 
 export interface TodayRow {
@@ -9,7 +10,7 @@ export interface TodayRow {
 }
 
 export interface TodaySections {
-  /** Pipeline deals with this person in PE or Research, most days waiting first */
+  /** Pipeline deals with this person in PE or Research (founders: Via too), most days waiting first; none for the shared login */
   mine: TodayRow[];
   /** Priority 1 deals, most days waiting first */
   p1: TodayRow[];
@@ -21,18 +22,12 @@ export interface TodaySections {
 
 const byDays = (a: TodayRow, b: TodayRow) => (b.days ?? -1) - (a.days ?? -1);
 
-/** True when `person` (a name on a deal) is this login: the same name, or the same first name. */
-export function isMe(person: string, me: string): boolean {
-  const p = person.trim().toLowerCase();
-  const m = me.trim().toLowerCase();
-  if (!p || !m) return false;
-  return p === m || p === m.split(/\s+/)[0];
-}
-
-export function todaySections(companies: CompanyRow[], me: string, today: string): TodaySections {
+export function todaySections(companies: CompanyRow[], home: HomeInfo, loginName: string, today: string): TodaySections {
   const rows = companies.filter((c) => c.status === "PIPELINE").map((c) => ({ c, days: daysFor(c, today) }));
+  const mine = meMatcher(home, loginName);
   return {
-    mine: rows.filter((r) => [...r.c.pe, ...r.c.research].some((p) => isMe(p, me))).sort(byDays),
+    // The shared login stands for no one (SPEC §15.26).
+    mine: home.view === "shared" ? [] : rows.filter((r) => dealPeople(r.c, home.view).some(mine)).sort(byDays),
     p1: rows.filter((r) => r.c.priority === 1).sort(byDays),
     waiting: rows
       .filter((r) => (r.days ?? 0) > 30)

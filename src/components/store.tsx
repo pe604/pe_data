@@ -1,6 +1,7 @@
 "use client";
 
 import type { Access } from "@/lib/domain/access";
+import type { HomeInfo } from "@/lib/domain/home";
 import { createContext, useContext } from "react";
 import type { BankerLinks, BankerTarget } from "@/lib/domain/bankers";
 import type { PersonRole } from "@/lib/domain/constants";
@@ -61,6 +62,8 @@ export interface Store {
   me: Me;
   /** What this login is shown (SPEC §3.2). The server enforces the same rule; this only decides what is drawn. */
   access: Access;
+  /** The Today screen's view and the team name this login stands for (SPEC §15.26) */
+  home: HomeInfo;
   companies: CompanyRow[];
   sectors: SectorOption[];
   /** Current thesis themes in display order, including cross-sector ones (SPEC §17.3) */

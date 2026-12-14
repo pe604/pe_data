@@ -4,6 +4,7 @@ import type { FileKind, Stage, Status } from "./constants";
 import type { Fund, Holding, RoundType } from "./portfolio";
 import type { ThemeOption } from "./thesis";
 import type { HighlightRow, StaleReason, ViewStage } from "./read";
+import type { HomeInfo } from "./home";
 
 /** One table row. Serialisable; sent from server to client. */
 export interface CompanyRow {
@@ -107,6 +108,8 @@ export interface DashboardData {
   bankerLinks: BankerLinks;
   /** What this login is shown (SPEC §3.2); the server enforces the same rule. */
   access: Access;
+  /** The Today screen's view and the team name this login stands for (SPEC §15.26) */
+  home: HomeInfo;
 }
 
 export interface FileItem {
