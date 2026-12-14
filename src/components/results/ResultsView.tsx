@@ -217,7 +217,7 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
     const [blobs, xlsx] = await Promise.all([pngs(), excel()]);
     const files = [...blobs.map((b, i) => new File([b], names[i] ?? "result.png", { type: "image/png" })), new File([xlsx], xlsxName, { type: xlsx.type })];
     for (const f of files) {
-      const up = await uploadFile(f, { kind: "RESULT_NOTE", companyId, quarter: base });
+      const up = await uploadFile(f, { kind: "RESULT_NOTE", companyId, quarter: base, made: true });
       if (!up.ok) throw new Error(up.error);
     }
     const marked = await markNoteSaved(companyId, base, await resultSig());

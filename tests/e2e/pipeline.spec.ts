@@ -901,6 +901,22 @@ test("results: figures pasted in the company file build the result maker; defaul
   const ask = page.getByRole("dialog", { name: `Add to ${quarterLabel(q)}'s result note?` });
   await expect(ask).toContainText(`${a} result ${quarterLabel(q)}.png`);
   await ask.getByRole("button", { name: "Cancel" }).click();
+
+  // The saved result stays after a reload: in the company file (the quarter's result note under Numbers, and the Files tab) and the tracker.
+  await page.goto("/");
+  await openTab(page, "Invested");
+  await row(page, a).locator("td.c-amt").first().click();
+  await page.locator(".drawer.open").getByRole("tab", { name: "Numbers" }).click();
+  const quarterly = page.getByRole("region", { name: "Files" });
+  await expect(quarterly).toContainText(`${a} result ${quarterLabel(q)}.png`);
+  await expect(quarterly).toContainText(`${a} result ${quarterLabel(q)}.xlsx`);
+  await page.goto("/");
+  await openTab(page, "Invested");
+  await row(page, a).locator("td.c-amt").first().click();
+  await page.locator(".drawer.open").getByRole("tab", { name: /^Files/ }).click();
+  await expect(page.locator(".drawer.open .files")).toContainText(`${a} result ${quarterLabel(q)}.png`);
+  await expect(page.locator(".drawer.open .files")).toContainText(`${a} result ${quarterLabel(q)}.xlsx`);
+  await page.keyboard.press("Escape");
   await page.getByRole("tablist", { name: "Invested views" }).getByRole("tab", { name: "Quarterly tracker" }).click();
   await expect(page.getByRole("button", { name: `Result note for ${a}` })).toContainText("✓");
 });
