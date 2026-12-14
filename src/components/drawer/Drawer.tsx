@@ -12,7 +12,7 @@ import {
 import { getJob } from "@/actions/files";
 import { STAGE_LABELS } from "@/lib/domain/constants";
 import { daysFor, fmtDate, todayISO } from "@/lib/domain/dates";
-import { loadWithRetry } from "@/lib/domain/retry";
+import { loadFail, loadWithRetry, type LoadFail } from "@/lib/domain/retry";
 import type { CompanyDetail } from "@/lib/domain/types";
 import { DatePopover, OneDrivePopover, PeoplePopover, SectorPopover } from "../cells/popovers";
 import { normaliseTab, useStore, type DrawerTab } from "../store";
@@ -40,8 +40,8 @@ type Props = { openId: string | null; tab: DrawerTab; setTab: (t: DrawerTab) => 
 export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const { getRow, detailVersion, syncRow, toast } = useStore();
   const [detail, setDetail] = useState<CompanyDetail | null>(null);
-  // The company whose file failed to load twice (one silent retry): the drawer shows a Retry state for it.
-  const [failedId, setFailedId] = useState<string | null>(null);
+  // The company whose file failed to load twice (one silent retry), or since a deploy: a Retry or Reload state for it.
+  const [failedLoad, setFailedLoad] = useState<{ id: string; kind: LoadFail } | null>(null);
   const [busyEditing, setBusyEditing] = useState(false);
   const row = openId ? getRow(openId) : undefined;
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -56,7 +56,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const reload = useCallback(async () => {
     if (!openId) return;
     const my = ++reqId.current;
-    setFailedId(null);
+    setFailedLoad(null);
     // One silent retry after 1.5 s (a busy moment on the server); a newer company opened meanwhile wins.
     const r = await loadWithRetry(() => getCompanyDetail(openId), () => my === reqId.current);
     if (!r) return;
@@ -64,7 +64,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
       setDetail(r.data);
       syncRow(r.data.row);
     } else {
-      setFailedId(openId);
+      setFailedLoad({ id: openId, kind: loadFail(r) ?? "failed" });
     }
   }, [openId, syncRow]);
 
@@ -117,7 +117,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const open = !!openId && !!row;
   useBackClose(open && phone, onClose, busyEditing);
   const d = detail && row && detail.row.id === row.id ? detail : null;
-  const failed = !!row && failedId === row.id;
+  const failed = row && failedLoad?.id === row.id ? failedLoad.kind : null;
 
   return (
     <>
@@ -154,8 +154,8 @@ function DrawerBody({
 }: {
   closeBtn: React.RefObject<HTMLButtonElement | null>;
   detail: CompanyDetail | null;
-  /** The last load failed twice: a Retry state instead of "Loading…" (or a bar above a file already shown). */
-  failed: boolean;
+  /** The last load failed twice (Retry) or hit a deploy (Reload): shown instead of "Loading…", or as a bar above a file already shown. */
+  failed: LoadFail | null;
   tab: DrawerTab;
   setTab: (t: DrawerTab) => void;
   onClose: () => void;
@@ -448,10 +448,10 @@ function DrawerBody({
         </nav>
       </div>
       <div className="dbody">
-        {failed && detail && <LoadFailed bar text="Couldn't load this company." onRetry={() => void reload()} />}
+        {failed && detail && <LoadFailed bar kind={failed} text="Couldn't load this company." onRetry={() => void reload()} />}
         {!detail ? (
           failed ? (
-            <LoadFailed text="Couldn't load this company." onRetry={() => void reload()} />
+            <LoadFailed kind={failed} text="Couldn't load this company." onRetry={() => void reload()} />
           ) : (
             <p className="muted">Loading…</p>
           )

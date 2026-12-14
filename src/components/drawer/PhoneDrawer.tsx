@@ -13,6 +13,7 @@ import type { CompanyDetail, CompanyRow, HistoryItem } from "@/lib/domain/types"
 import { phoneTab, useStore, type DrawerTab } from "../store";
 import { IconX } from "../ui/icons";
 import { LoadFailed } from "../ui/LoadFailed";
+import type { LoadFail } from "@/lib/domain/retry";
 import { Sheet } from "../ui/sheet";
 import { AiViewCell } from "../read/AiView";
 import { readDraft, writeDraft } from "../phone/panes";
@@ -61,8 +62,8 @@ export function PhoneDrawer({
 }: {
   c: CompanyRow;
   detail: CompanyDetail | null;
-  /** The last load failed twice: a Retry state instead of the skeleton (or a bar above a file already shown). */
-  failed: boolean;
+  /** The last load failed twice (Retry) or hit a deploy (Reload): shown instead of the skeleton, or as a bar above a file already shown. */
+  failed: LoadFail | null;
   tab: DrawerTab;
   setTab: (t: DrawerTab) => void;
   onClose: () => void;
@@ -199,10 +200,10 @@ export function PhoneDrawer({
       </div>
 
       <div className="dbody pd-body">
-        {failed && detail && <LoadFailed bar text="Couldn't load this company." onRetry={() => void reload()} />}
+        {failed && detail && <LoadFailed bar kind={failed} text="Couldn't load this company." onRetry={() => void reload()} />}
         {!detail ? (
           failed ? (
-            <LoadFailed text="Couldn't load this company." onRetry={() => void reload()} />
+            <LoadFailed kind={failed} text="Couldn't load this company." onRetry={() => void reload()} />
           ) : (
             <div className="skel-list" aria-label="Loading" role="status">
               <span className="skel" />
