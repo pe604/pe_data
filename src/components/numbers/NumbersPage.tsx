@@ -43,7 +43,6 @@ import { DataIssues } from "../drawer/DataIssues";
 import { MisSection } from "../drawer/MisSection";
 import { useStore } from "../store";
 import { KeyFigures } from "./Charts";
-import { Compare } from "./Compare";
 import { MoneyFlow } from "./MoneyFlow";
 import { AnalyseTab } from "../analyse/AnalyseTab";
 import { NamesProvider, NamesSwitch } from "./names";
@@ -81,7 +80,8 @@ export function numbersQuery(s: NumbersState): string {
 
 /** Old addresses named tabs that are now sections: overview → key figures. */
 // charts: the Charts section was removed on 2026-12-14 (Analyse has the charts); an old link opens Compare
-const OLD_TABS: Record<string, Tab> = { overview: "summary", asmis: "pnl", charts: "compare" };
+// Compare left the Numbers page on 2026-12-14 (Analyse has the charts): an old link to it opens the key figures.
+const OLD_TABS: Record<string, Tab> = { overview: "summary", asmis: "pnl", charts: "summary", compare: "summary" };
 
 export function numbersFromQuery(search: string): NumbersState | null {
   const p = new URLSearchParams(search);
@@ -384,7 +384,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     if (t === "bs" && bsSetting) return periods.length > 0; // likewise, with a note (balanceSheetNote) when no column ties
     if (t === "pnl" || t === "bs" || t === "ratios" || t === "ops") return tables[t].length > 0;
     if (t === "issues") return (d?.openIssues ?? 0) > 0;
-    if (t === "compare" || t === "flow") return periods.length > 0;
+    if (t === "flow") return periods.length > 0;
     return true;
   });
 
@@ -740,15 +740,6 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             ) : null,
           )}
 
-          {periods.length > 0 && (
-            <section id="np-compare" className="np-sec" aria-labelledby="np-compare-h">
-              <h3 id="np-compare-h" className="np-h">
-                {TAB_LABELS.compare}
-                <span className="np-h-sub">pick up to five metrics, or a ratio of two, over the periods on view</span>
-              </h3>
-              <Compare key={`${state.companyId}:${entity}`} lines={lines} links={links} periods={shown} headline={shownHeadlines ?? undefined} />
-            </section>
-          )}
 
           {d.openIssues > 0 && (
             <section id="np-issues" className="np-sec" aria-labelledby="np-issues-h">
