@@ -12,11 +12,13 @@ import {
 import { getJob } from "@/actions/files";
 import { STAGE_LABELS } from "@/lib/domain/constants";
 import { daysFor, fmtDate, todayISO } from "@/lib/domain/dates";
+import { loadWithRetry } from "@/lib/domain/retry";
 import type { CompanyDetail } from "@/lib/domain/types";
 import { DatePopover, OneDrivePopover, PeoplePopover, SectorPopover } from "../cells/popovers";
 import { normaliseTab, useStore, type DrawerTab } from "../store";
 import { IconX } from "../ui/icons";
 import { Popover, ReasonModal } from "../ui/overlay";
+import { LoadFailed } from "../ui/LoadFailed";
 import { fmtCr } from "@/lib/domain/money";
 import { CommentsTab, HistoryTab } from "./CommentsHistory";
 import { InvestmentTab } from "./InvestmentTab";
@@ -38,6 +40,8 @@ type Props = { openId: string | null; tab: DrawerTab; setTab: (t: DrawerTab) => 
 export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const { getRow, detailVersion, syncRow, toast } = useStore();
   const [detail, setDetail] = useState<CompanyDetail | null>(null);
+  // The company whose file failed to load twice (one silent retry): the drawer shows a Retry state for it.
+  const [failedId, setFailedId] = useState<string | null>(null);
   const [busyEditing, setBusyEditing] = useState(false);
   const row = openId ? getRow(openId) : undefined;
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -52,15 +56,17 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const reload = useCallback(async () => {
     if (!openId) return;
     const my = ++reqId.current;
-    const r = await getCompanyDetail(openId);
-    if (my !== reqId.current) return;
+    setFailedId(null);
+    // One silent retry after 1.5 s (a busy moment on the server); a newer company opened meanwhile wins.
+    const r = await loadWithRetry(() => getCompanyDetail(openId), () => my === reqId.current);
+    if (!r) return;
     if (r.ok) {
       setDetail(r.data);
       syncRow(r.data.row);
     } else {
-      toast(r.error);
+      setFailedId(openId);
     }
-  }, [openId, syncRow, toast]);
+  }, [openId, syncRow]);
 
   // Stale detail for another company is ignored below (`d`), so no need to clear it here.
   useEffect(() => {
@@ -111,6 +117,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const open = !!openId && !!row;
   useBackClose(open && phone, onClose, busyEditing);
   const d = detail && row && detail.row.id === row.id ? detail : null;
+  const failed = !!row && failedId === row.id;
 
   return (
     <>
@@ -122,6 +129,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
             key={row.id}
             closeBtn={closeBtn}
             detail={d}
+            failed={failed}
             tab={tab}
             setTab={setTab}
             onClose={onClose}
@@ -137,6 +145,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
 function DrawerBody({
   closeBtn,
   detail,
+  failed,
   tab,
   setTab,
   onClose,
@@ -145,6 +154,8 @@ function DrawerBody({
 }: {
   closeBtn: React.RefObject<HTMLButtonElement | null>;
   detail: CompanyDetail | null;
+  /** The last load failed twice: a Retry state instead of "Loading…" (or a bar above a file already shown). */
+  failed: boolean;
   tab: DrawerTab;
   setTab: (t: DrawerTab) => void;
   onClose: () => void;
@@ -285,6 +296,7 @@ function DrawerBody({
         <PhoneDrawer
           c={c}
           detail={detail}
+          failed={failed}
           tab={tab}
           setTab={setTab}
           onClose={onClose}
@@ -436,8 +448,13 @@ function DrawerBody({
         </nav>
       </div>
       <div className="dbody">
+        {failed && detail && <LoadFailed bar text="Couldn't load this company." onRetry={() => void reload()} />}
         {!detail ? (
-          <p className="muted">Loading…</p>
+          failed ? (
+            <LoadFailed text="Couldn't load this company." onRetry={() => void reload()} />
+          ) : (
+            <p className="muted">Loading…</p>
+          )
         ) : current === "overview" ? (
           <InvestmentTab detail={detail} reload={reload} goUpdates={() => setTab("updates")} goNumbers={() => openNumbers(c.id)} />
         ) : current === "numbers" ? (

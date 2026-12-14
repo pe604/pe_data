@@ -7,7 +7,7 @@ import { perfOn, perfSql, recordQuery } from "@/lib/server/perf";
 
 function createClient() {
   const adapter = new PrismaPg(
-    { connectionString: dbSettings.url, ssl: pgSsl(dbSettings), max: 10, connectionTimeoutMillis: 10_000 },
+    { connectionString: dbSettings.url, ssl: pgSsl(dbSettings), max: env.DB_POOL_MAX, connectionTimeoutMillis: env.DB_CONNECT_TIMEOUT_MS },
     dbSettings.schema ? { schema: dbSettings.schema } : undefined,
   );
   const client = new PrismaClient({ adapter, ...(perfSql ? { log: [{ emit: "event" as const, level: "query" as const }] } : {}) });

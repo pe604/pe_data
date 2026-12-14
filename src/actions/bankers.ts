@@ -5,21 +5,21 @@ import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { FREE_MAIL } from "@/lib/domain/bankerRead";
 import { linkedInUrl, normFirmKey, normPersonKey, type BankerCheckItem, type ContactFields, type FirmCard, type FirmPage, type PersonPage } from "@/lib/domain/bankers";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { loadFirmCards, loadFirmPage, loadPersonPage } from "@/lib/server/bankers";
 import { audit } from "@/lib/server/company";
 
 const id = z.string().min(1).max(64);
 
 export async function getBankers() {
-  return run<FirmCard[]>(async () => {
+  return runRead<FirmCard[]>(async () => {
     await requireRole();
     return loadFirmCards();
   });
 }
 
 export async function getFirm(firmId: string) {
-  return run<FirmPage>(async () => {
+  return runRead<FirmPage>(async () => {
     await requireRole();
     const page = await loadFirmPage(id.parse(firmId));
     if (!page) throw new UserError("That firm is no longer stored. Go back to the list.");
@@ -28,7 +28,7 @@ export async function getFirm(firmId: string) {
 }
 
 export async function getPerson(personId: string) {
-  return run<PersonPage>(async () => {
+  return runRead<PersonPage>(async () => {
     await requireRole();
     const page = await loadPersonPage(id.parse(personId));
     if (!page) throw new UserError("That banker is no longer stored. Go back to the list.");
@@ -123,7 +123,7 @@ export async function updatePersonContact(personId: string, patch: Patch) {
 // ─── To confirm: bankers read from new decks (SPEC §15.23) ─────────────────────
 
 export async function listBankerChecks() {
-  return run<BankerCheckItem[]>(async () => {
+  return runRead<BankerCheckItem[]>(async () => {
     await requireRole();
     const rows = await db.bankerCheck.findMany({
       where: { status: "OPEN" },

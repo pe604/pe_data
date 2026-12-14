@@ -9,7 +9,7 @@ import { fundingPeriodZ } from "@/lib/domain/fundingRange";
 import { activeSectors, BUSINESS_MODELS, liveSubs, otherSub, REGIONS, subKey } from "@/lib/domain/fundingTaxonomy";
 import { applyProposal, dismissProposal, loadTaxonomy, lockItem, mergeSubSectors, renameSubSector, settleSuggestion } from "@/lib/funding/taxonomy";
 import { buildView, type FundingView } from "@/lib/funding/view";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 
 export type { FundingPeriod, FundingView } from "@/lib/funding/view";
 
@@ -25,7 +25,7 @@ async function viewFor(period: string | null, region: string): Promise<FundingVi
 }
 
 export async function getFunding(period: string | null, region: string = "IN") {
-  return run<FundingView>(async () => viewFor(period, region));
+  return runRead<FundingView>(async () => viewFor(period, region));
 }
 
 const patch = z

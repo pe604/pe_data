@@ -8,7 +8,7 @@ import { db } from "@/lib/db";
 import { dateToISO, isISODate } from "@/lib/domain/dates";
 import { EVENT_KINDS, EVENT_STATUSES, EVENT_TIERS, safeEventUrl, type EventItem, type EventsView } from "@/lib/domain/events";
 import { FUNDING_LAST, PRIORITY_SECTORS, STARTER_SECTORS } from "@/lib/domain/eventSectors";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 
 const LAST_SCAN = "events:last-scan";
 const id = z.string().min(1).max(40);
@@ -84,7 +84,7 @@ async function view(): Promise<EventsView> {
 }
 
 export async function listEvents() {
-  return run<EventsView>(async () => {
+  return runRead<EventsView>(async () => {
     await requireViewer(); // Events are open to Research logins (SPEC §3.2)
     return view();
   });

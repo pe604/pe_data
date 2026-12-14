@@ -10,7 +10,7 @@ import { db } from "@/lib/db";
 import { FILE_KIND_LABELS, FILE_KINDS } from "@/lib/domain/constants";
 import type { CompanyRow, FileItem, JobItem } from "@/lib/domain/types";
 import { aiConfigured } from "@/lib/env";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit, getRow } from "@/lib/server/company";
 import { loadCompanyFiles } from "@/lib/server/detail";
 import { storage } from "@/lib/storage";
@@ -22,7 +22,7 @@ const id = z.string().min(1).max(40);
 
 /** A company's files only, newest first: for lists that show nothing else (the Numbers page's Files tab). */
 export async function listCompanyFiles(companyId: string) {
-  return run<FileItem[]>(async () => {
+  return runRead<FileItem[]>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     return loadCompanyFiles(cid);
@@ -126,7 +126,7 @@ export interface JobPoll extends JobItem {
 }
 
 export async function getJob(jobId: string) {
-  return run<JobPoll>(async () => {
+  return runRead<JobPoll>(async () => {
     const me = await requireRole();
     await assertJobAccess(id.parse(jobId), me.id);
     const j = await db.summaryJob.findUniqueOrThrow({

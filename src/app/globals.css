@@ -2588,3 +2588,7 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 @media (max-width:760px){.wa-row strong{min-width:0;flex:1 1 100%}.wa-review{margin:0 16px 12px}}
 /* Settings · WhatsApp is admin setup at a desk: its header button gives way on phones, where the header is full */
 @media (max-width:480px){.top .btn-wa{display:none}}
+/* Load failed (after one silent retry): the message and a Retry button in place of the content, or a slim bar above it */
+.empty.load-failed{padding:40px 16px}
+.load-failed-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:8px 12px;border-radius:8px;border:1px solid var(--rule);background:var(--surface-2);color:var(--ink-2);font-size:13px}
+.load-failed-bar p{margin:0}

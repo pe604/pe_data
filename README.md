@@ -37,6 +37,9 @@ npm run verify:export         # downloads the Excel export from the running dev 
 | `DB_SSL` | `verify-full` (default: TLS, certificate checked against `DB_SSL_CA`), `require` (TLS, no certificate check) or `disable` |
 | `DB_SSL_CA` | CA bundle for `verify-full`. Default `certs/rds-ap-south-1-bundle.pem` (public AWS RDS Mumbai CA, shipped in the repo and image) |
 | `DB_SCHEMA` | Optional Postgres schema (default `public`) |
+| `DB_POOL_MAX` | Connections in this process's pool (default 10). Web and worker each have their own pool: the sum of all pools (web + worker + the funding-only app, which shares this database) must stay under the database's `max_connections` |
+| `DB_CONNECT_TIMEOUT_MS` | How long a query waits for a free pooled connection before it fails (default 20000) |
+| `JOBS` | `on` (default) runs the background workers, pollers and schedulers in this process; `off` runs none (the web service, or a local preview against the real database) |
 | `OPENROUTER_API_KEY` | Paid OpenRouter key with credits (see below). Leave blank to run without AI summaries |
 | `OPENROUTER_SUMMARY_MODEL` | Deck summaries; must read PDFs. Default `anthropic/claude-sonnet-5.5` (about US$0.13 a deck). Every other feature's model is set in `src/lib/ai/models.ts` (SPEC §15.22). `OPENROUTER_MODEL` is no longer read |
 | `AWS_S3_ENDPOINT_URL`, `AWS_S3_BUCKET_NAME`, `AWS_S3_FOLDER`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3-compatible bucket for uploaded files (`AWS_REGION` optional, default `us-east-1`) |
@@ -113,6 +116,24 @@ curl -fsS http://127.0.0.1:3000/api/health   # {"ok":true} once it is up
    - Replicas: 1.
 3. In AWS, allow the Easypanel server's IP in the RDS security group (port 5432).
 4. Deploy. The container applies database migrations and adds the sector list on start. Check `https://<your-domain>/api/health` shows `{"ok":true}`.
+
+### Two services: web and worker
+
+The background jobs (summary and MIS-read workers, WhatsApp poller, news, events and funding schedulers) hold
+database connections, some in long transactions. Run them in a second service so they never take the connections
+that page loads need:
+
+| Service | Image | `JOBS` | Domain |
+|---|---|---|---|
+| web | this repository's `Dockerfile` | `off` | yes, port 3000 |
+| worker | the same image and environment | `on` | none |
+
+- Each logs one line at start, `[boot] jobs=on|off pool=<n>`: check it to confirm each service's role.
+- Each has its own pool (`DB_POOL_MAX`). Keep web + worker + the funding-only app under the database's
+  `max_connections` (e.g. 10 + 10 + 5 against an RDS limit well above 25).
+- Both run `prisma migrate deploy` at start. That is safe when they start together: Prisma takes a Postgres advisory
+  lock, so one applies the migrations and the other waits, then finds nothing left to do.
+- Run `JOBS=on` in the worker only, one replica: the schedulers (reminders, news, events, funding notes) are meant to run once.
 
 ### Database user rights (AWS RDS)
 

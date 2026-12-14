@@ -12,7 +12,7 @@ import { carryForward, defaultDiff, diffSummary, isQuarterOnlyLabel } from "@/li
 import { parseFormat, resultFormatV2Z, type ResultFormatV2, type ResultFormatV2Input } from "@/lib/domain/resultFormat";
 import type { StatementLine } from "@/lib/domain/statements";
 import { requireCompany } from "@/lib/server/access";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 import { addVersion, defaultVersions, isLocked, makerData, refuseIfLocked, type DefaultVersion } from "@/lib/server/resultDefaults";
 import { investedCompany } from "@/lib/server/results";
@@ -133,7 +133,7 @@ export async function markNoteSaved(companyId: string, base: string, sig: string
 
 /** The maker's data for a company and quarter. */
 export async function getMaker(companyId: string, base: string) {
-  return run<MakerSetup>(async () => {
+  return runRead<MakerSetup>(async () => {
     const cid = id.parse(companyId);
     const q = quarter.parse(base);
     await requireCompany(cid);
@@ -238,7 +238,7 @@ export async function resetToMap(companyId: string, base: string) {
 
 /** "Earlier defaults": every version with its format, to preview. */
 export async function listVersions(companyId: string) {
-  return run<DefaultVersion[]>(async () => {
+  return runRead<DefaultVersion[]>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     await investedCompany(cid);

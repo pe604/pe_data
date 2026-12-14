@@ -15,6 +15,11 @@ const schema = z.object({
   DB_SSL_CA: z.string().optional(),
   DB_SCHEMA: z.string().regex(/^[A-Za-z0-9_-]+$/).optional(),
   DATABASE_URL: z.string().optional(),
+  // Connection pool per process (web and worker each have their own). The sum of all pools (web + worker + the
+  // funding-only app, which shares this database) must stay under the database's max_connections.
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).optional().default(10),
+  // How long a query waits for a free pooled connection before it fails (ms).
+  DB_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).optional().default(20_000),
   OPENROUTER_API_KEY: z.string().optional().default(""),
   OPENROUTER_MODEL: z.string().optional().default(""), // no longer read (SPEC §15.22); OPENROUTER_SUMMARY_MODEL instead
   OPENROUTER_SUMMARY_MODEL: z.string().optional().default(""),

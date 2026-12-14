@@ -12,6 +12,7 @@ import { fmtCr } from "@/lib/domain/money";
 import type { CompanyDetail, CompanyRow, HistoryItem } from "@/lib/domain/types";
 import { phoneTab, useStore, type DrawerTab } from "../store";
 import { IconX } from "../ui/icons";
+import { LoadFailed } from "../ui/LoadFailed";
 import { Sheet } from "../ui/sheet";
 import { AiViewCell } from "../read/AiView";
 import { readDraft, writeDraft } from "../phone/panes";
@@ -49,6 +50,7 @@ const initials = (n: string) =>
 export function PhoneDrawer({
   c,
   detail,
+  failed,
   tab,
   setTab,
   onClose,
@@ -59,6 +61,8 @@ export function PhoneDrawer({
 }: {
   c: CompanyRow;
   detail: CompanyDetail | null;
+  /** The last load failed twice: a Retry state instead of the skeleton (or a bar above a file already shown). */
+  failed: boolean;
   tab: DrawerTab;
   setTab: (t: DrawerTab) => void;
   onClose: () => void;
@@ -195,12 +199,17 @@ export function PhoneDrawer({
       </div>
 
       <div className="dbody pd-body">
+        {failed && detail && <LoadFailed bar text="Couldn't load this company." onRetry={() => void reload()} />}
         {!detail ? (
-          <div className="skel-list" aria-label="Loading" role="status">
-            <span className="skel" />
-            <span className="skel" />
-            <span className="skel short" />
-          </div>
+          failed ? (
+            <LoadFailed text="Couldn't load this company." onRetry={() => void reload()} />
+          ) : (
+            <div className="skel-list" aria-label="Loading" role="status">
+              <span className="skel" />
+              <span className="skel" />
+              <span className="skel short" />
+            </div>
+          )
         ) : current === "overview" ? (
           <InvestmentTab detail={detail} reload={reload} goUpdates={() => setTab("updates")} goNumbers={() => openNumbers(c.id)} />
         ) : current === "numbers" ? (

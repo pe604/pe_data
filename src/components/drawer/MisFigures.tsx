@@ -2,6 +2,8 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { deleteMisLine, getMisHistory, saveMisLine, setMisFigure } from "@/actions/misHistory";
+import { loadWithRetry } from "@/lib/domain/retry";
+import { LoadFailed } from "../ui/LoadFailed";
 import { todayISO } from "@/lib/domain/dates";
 import {
   comparePeriods,
@@ -42,18 +44,26 @@ export function MisFigures({ companyId, version, onChanged, readOnly = false }: 
   const [all, setAll] = useState(false);
   const [extra, setExtra] = useState<string[]>([]);
   const [pop, setPop] = useState<Pop | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0); // Retry bumps it to load again
 
   useEffect(() => {
     let live = true;
-    void getMisHistory(companyId).then((r) => {
-      if (!live) return;
+    // One silent retry after 1.5 s; a newer company or version (live = false) drops the answer.
+    void loadWithRetry(() => getMisHistory(companyId), () => live).then((r) => {
+      if (!r) return;
+      setFailed(!r.ok);
       if (r.ok) setLines(r.data);
-      else toast(r.error);
     });
     return () => {
       live = false;
     };
-  }, [companyId, version, toast]);
+  }, [companyId, version, attempt]);
+
+  const retry = () => {
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  };
 
   const periods = useMemo(() => {
     const s = new Set<string>(extra);
@@ -77,10 +87,11 @@ export function MisFigures({ companyId, version, onChanged, readOnly = false }: 
     return true;
   };
 
-  if (!lines) return <p className="muted">Loading figures…</p>;
+  if (!lines) return failed ? <LoadFailed text="Couldn't load numbers." onRetry={retry} /> : <p className="muted">Loading figures…</p>;
 
   return (
     <div className="mf">
+      {failed && <LoadFailed bar text="Couldn't load numbers." onRetry={retry} />}
       <div className="mf-bar">
         {types.length > 0 && (
           <div className="seg-switch sm" role="tablist" aria-label="Periods">

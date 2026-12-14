@@ -12,7 +12,7 @@ import { defaultPlan, type DashPlan } from "@/lib/domain/dashPlan";
 import { aiConfigured } from "@/lib/env";
 import { mergeLineInto } from "@/lib/mis/store";
 import { mainLines, makePlan, replanIfStale, savePlan, storedPlan } from "@/lib/numbers/plan";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 import { investedCompany } from "@/lib/server/results";
 import { loadIssues, loadStatements, toItems, type Detail, type IssueItem, type StatementsData } from "@/lib/numbers/statementsData";
@@ -23,7 +23,7 @@ export type { IssueItem, StatementsData } from "@/lib/numbers/statementsData";
 
 /** Everything the full-page numbers view needs (SPEC §15.17): every entity's lines with the figures shown. */
 export async function getStatements(companyId: string) {
-  return run<StatementsData>(async () => {
+  return runRead<StatementsData>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     const c = await investedCompany(cid);
@@ -37,7 +37,7 @@ export async function getStatements(companyId: string) {
 
 /** The company's data issues: open first (disagreements grouped), then the last closed ones. */
 export async function listIssues(companyId: string) {
-  return run<IssueItem[]>(async () => {
+  return runRead<IssueItem[]>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     await investedCompany(cid);

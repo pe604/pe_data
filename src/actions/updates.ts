@@ -7,7 +7,7 @@ import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { dateToISO, fmtDate, isISODate, todayISO } from "@/lib/domain/dates";
 import type { CompanyRow, UpdateItem } from "@/lib/domain/types";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit, getRow } from "@/lib/server/company";
 
 const id = z.string().min(1).max(40);
@@ -48,7 +48,7 @@ async function listFor(companyId: string): Promise<UpdateItem[]> {
 }
 
 export async function listUpdates(companyId: string) {
-  return run<UpdateItem[]>(async () => {
+  return runRead<UpdateItem[]>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     return listFor(cid);

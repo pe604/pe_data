@@ -7,7 +7,7 @@ import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { normaliseLinkedinUrl, normaliseWebsite } from "@/lib/domain/news";
 import { aiConfigured, apifyConfigured, whatsappConfigured } from "@/lib/env";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 import { checkNews, sendPending } from "@/lib/news/agent";
 
@@ -57,7 +57,7 @@ async function view(companyId: string, name: string): Promise<NewsWatchView> {
 }
 
 export async function getNewsWatch(companyId: string) {
-  return run<NewsWatchView>(async () => {
+  return runRead<NewsWatchView>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     const c = await invested(cid);

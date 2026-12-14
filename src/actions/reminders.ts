@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { nameKey, titleCase } from "@/lib/domain/names";
 import { normaliseWhatsapp, TEAM_LABELS, TEAMS, type Team } from "@/lib/domain/reminders";
 import { whatsappConfigured } from "@/lib/env";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit, listText, peopleOf, type Change } from "@/lib/server/company";
 import { sendText } from "@/lib/whatsapp/evolution";
 import { idleByMember, type MemberIdle } from "@/lib/whatsapp/reminders";
@@ -21,7 +21,7 @@ export interface ReminderPanel {
 }
 
 export async function getReminderPanel() {
-  return run<ReminderPanel>(async () => {
+  return runRead<ReminderPanel>(async () => {
     await requireRole();
     return { configured: whatsappConfigured, members: await idleByMember() };
   });

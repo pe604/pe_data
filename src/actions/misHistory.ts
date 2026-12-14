@@ -11,7 +11,7 @@ import type { MisLineItem, MisReadJobItem, MisReadView } from "@/lib/domain/type
 import { aiConfigured } from "@/lib/env";
 import { queueRead, type StoredRead } from "@/lib/mis/readJobs";
 import { replanIfStale } from "@/lib/numbers/plan";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 
 const id = z.string().min(1).max(40);
@@ -66,7 +66,7 @@ async function historyOf(companyId: string): Promise<MisLineItem[]> {
 }
 
 export async function getMisHistory(companyId: string) {
-  return run<MisLineItem[]>(async () => {
+  return runRead<MisLineItem[]>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     await investedCompany(cid);
@@ -102,7 +102,7 @@ async function readsOf(companyId: string): Promise<MisReadJobItem[]> {
 }
 
 export async function listMisReads(companyId: string) {
-  return run<MisReadJobItem[]>(async () => {
+  return runRead<MisReadJobItem[]>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     await investedCompany(cid);
