@@ -90,8 +90,10 @@ export interface SegmentMenu {
   /** "Channel", "Product", "Cluster" */
   label: string;
   parts: SegmentPart[];
-  /** Revenue less the parts, where they don't add up (else null) */
+  /** The base less the parts, every period, where they don't add up in some period (else null) */
   unrec: Cell[] | null;
+  /** What the parts add up to: revenue, or one of its own lines ("Stay revenue") where the parts are that line's */
+  base: { label: string; cells: Cell[] };
   /** Segment result or contribution, per part (only where the file has it), named by its section */
   results: { title: string; parts: SegmentPart[] } | null;
   /** Capital employed per part (only where the file has it) */
@@ -99,7 +101,8 @@ export interface SegmentMenu {
 }
 
 const BUILD = /\b(gmv|gross (sales|revenue)|less|discount|returns?|cancell?ations?|gst|sales after|total sales)\b/i;
-const REST = /^unreconciled|^other breakdowns$/i;
+// A balancing line (revenue less the parts) is never a segment: the gap row is worked out here (G22).
+const REST = /^unreconciled|^other breakdowns$|^unallocated\b|\bbalancing\b/i;
 
 function partsOf(rows: readonly TableRow[], parentId: string): TableRow[] {
   return rows.filter((r) => r.parent === parentId && r.kind === "FLOW" && r.unit === "INR_CR" && !REST.test(r.label.trim()) && !BUILD.test(r.label) && !r.id.endsWith(":other") && !/:(note|unrec|qsum)$/.test(r.id));
@@ -126,20 +129,44 @@ export function segmentMenus(rows: readonly TableRow[], periods: readonly string
   const sales = rows.find((r) => r.id === "sc:sales");
   if (!sales) return [];
   const out: SegmentMenu[] = [];
+  const direct = partsOf(rows, "sc:sales");
+  const gapsTo = (base: TableRow, parts: readonly SegmentPart[]) =>
+    periods.map((_, i) => {
+      const s = num(base.cells[i]);
+      const vs = parts.map((x) => num(x.cells[i]));
+      if (s === null || vs.every((v) => v === null)) return null;
+      return s - vs.reduce<number>((a, v) => a + (v ?? 0), 0);
+    });
+  const worst = (gs: (number | null)[]) => (gs.some((x) => x !== null) ? Math.max(...gs.map((x) => Math.abs(x ?? 0))) : Infinity);
   const make = (id: string, label: string, ps: TableRow[]) => {
     if (ps.length < 2) return;
     const parts = ps.map((r) => ({ label: r.label, cells: r.cells }));
-    const gaps = periods.map((_, i) => {
-      const s = num(sales.cells[i]);
-      const vs = parts.map((x) => num(x.cells[i]));
-      if (s === null || vs.every((v) => v === null)) return blank();
-      const g = s - vs.reduce<number>((a, v) => a + (v ?? 0), 0);
-      return Math.abs(g) > VIEW_TIE ? { value: g, how: "Revenue less the parts", issue: false } : blank();
-    });
+    // The base: revenue, unless the parts are one of revenue's own lines (they tie to it, not to revenue).
+    let base: TableRow = sales;
+    let gs = gapsTo(sales, parts);
+    if (worst(gs) > VIEW_TIE)
+      for (const d of direct) {
+        if (ps.some((x) => x.id === d.id)) continue;
+        const g2 = gapsTo(d, parts);
+        if (worst(g2) <= VIEW_TIE) {
+          base = d;
+          gs = g2;
+          break;
+        }
+      }
+    const baseName = base === sales ? "revenue" : base.label;
+    const gaps = gs.map((g) => (g === null ? blank() : { value: Math.abs(g) <= VIEW_TIE ? 0 : g, how: `${cap(baseName)} less the parts`, issue: false }));
     const results = segmentResults(parts, periods, lines);
-    out.push({ id, label, parts: parts.map(g), unrec: gaps.some((c) => c.value !== null) ? gaps : null, results: results ? { ...results, parts: results.parts.map(g) } : null, capital: segmentCapital(parts, periods, lines) });
+    out.push({
+      id,
+      label,
+      parts: parts.map(g),
+      unrec: gs.some((x) => x !== null && Math.abs(x) > VIEW_TIE) ? gaps : null,
+      base: { label: base === sales ? "Revenue" : base.label, cells: base.cells },
+      results: results ? { ...results, parts: results.parts.map(g) } : null,
+      capital: segmentCapital(parts, periods, lines),
+    });
   };
-  const direct = partsOf(rows, "sc:sales");
   make("seg:main", menuLabel(direct.map((r) => r.label), splits, "Revenue split"), direct);
   // "By product", "By cluster": a breakdown under Other breakdowns with parts of its own.
   for (const o of rows.filter((r) => r.parent !== null && r.label === "Other breakdowns" && subtree(rows, "sc:sales").some((x) => x.id === r.id))) {
@@ -607,7 +634,7 @@ export function pickSegments(menus: readonly SegmentMenu[], from: readonly strin
   const idx = to.map((p) => from.indexOf(p));
   const cut = (cs: Cell[] | undefined): Cell[] => idx.map((i) => (i >= 0 ? (cs?.[i] ?? blank()) : blank()));
   const part = (p: SegmentPart): SegmentPart => ({ label: p.label, cells: cut(p.cells), ...(p.growth ? { growth: cut(p.growth) } : {}) });
-  return menus.map((m) => ({ ...m, parts: m.parts.map(part), unrec: m.unrec ? cut(m.unrec) : null, results: m.results ? { title: m.results.title, parts: m.results.parts.map(part) } : null, capital: m.capital ? m.capital.map(part) : null }));
+  return menus.map((m) => ({ ...m, base: { label: m.base.label, cells: cut(m.base.cells) }, parts: m.parts.map(part), unrec: m.unrec ? cut(m.unrec) : null, results: m.results ? { title: m.results.title, parts: m.results.parts.map(part) } : null, capital: m.capital ? m.capital.map(part) : null }));
 }
 
 /** Rows with their cells cut to some of the periods they were built over. */
@@ -659,47 +686,98 @@ export function pnlViewModel(o: {
     if (b) want.add(b);
   }
   const ext = [...o.periods.filter((p) => want.has(p)), ...(o.partialKey && cols.includes(o.partialKey) ? [o.partialKey] : [])];
-  const t = o.build(ext, grain === "Q");
-  const raw = t.rows.map((r) => ({ ...r }));
-  let ttmOn = grain === "Q";
+  const t = o.build(ext, false);
+  // TTM is the annual view's only (as Screener), from the last four complete quarters on one basis (a partial
+  // quarter never counts): every money row the sum of its four quarters, every % row a ratio of those sums.
+  const raw = t.rows.map((r) => ({ ...r, ttm: null }));
+  const viewOf = (rws: TableRow[], ps: string[], g: "M" | "Q" | "Y", srcs: readonly (string | null)[] = []): { std: TableRow[]; rows: TableRow[]; company: boolean } => {
+    const st = screenerView(rws, ps, basis, g);
+    if (o.view === "company" && o.company) {
+      const co = companyView({ spec: o.company.spec, lines: o.company.lines, periods: ps, issues: o.issues, std: st, salesSrc: srcs, basis, grain: g, ttm: false, part: o.company.part, steps: o.company.steps });
+      if (co) return { std: st, rows: co, company: true };
+    }
+    return { std: st, rows: st, company: false };
+  };
+  let ttmOn = false;
   let ttmNow: Map<string, number> | null = null;
   let ttmBefore: Map<string, number> | null = null;
-  if (grain === "Q") {
-    const qs = cols.filter((p) => /^FY\d{2}-Q[1-4]$/.test(p)).slice(-4);
-    if (qs.length < 4 || new Set(qs.map((q) => basisOf(basis, q))).size > 1) {
-      for (const r of raw) r.ttm = null;
-      ttmOn = false;
-    }
-  } else if (grain === "Y" && o.quarters.length >= 4) {
-    const q = o.build(o.quarters, false).rows;
-    const now = annualTtm(q, o.quarters, basis);
-    const n = o.quarters.length - 4;
-    const before = n >= 4 ? annualTtm(q.map((r) => ({ ...r, cells: r.cells.slice(0, n) })), o.quarters.slice(0, n), basis) : null;
+  let ttmRows: Map<string, number | null> | null = null;
+  let ttmStd: Map<string, number | null> | null = null;
+  if (grain === "Y") {
+    const full = o.quarters.filter((q) => /^FY\d{2}-Q[1-4]$/.test(q) && q !== o.partialKey);
+    const qt = full.length ? o.build(full, false).rows : [];
+    const qs = qt.find((r) => r.id === "sc:sales");
+    // The last quarter with Sales, and the four quarters up to it (consecutive, one basis)
+    let end = full.length - 1;
+    while (end >= 0 && num(qs?.cells[end]) === null) end--;
+    const four = (e: number) => {
+      if (e < 3) return null;
+      const w = full.slice(e - 3, e + 1);
+      for (let k = 1; k < 4; k++) if (periodBefore(w[k] as string, 1) !== w[k - 1]) return null;
+      if (new Set(w.map((q) => basisOf(basis, q))).size > 1) return null;
+      if (w.some((q) => num(qs?.cells[full.indexOf(q)]) === null)) return null;
+      return w;
+    };
+    const now = four(end);
     if (now) {
-      for (const r of raw) r.ttm = now.values.get(r.id) ?? null;
+      const back = four(end - 4);
+      const ps = [...(back ?? []), ...now];
+      const tb = o.build(ps, false);
+      const v = viewOf(tb.rows, ps, "Q", tb.srcs["sc:sales"] ?? []);
+      const sumOf = (rws: TableRow[], w: string[]) => {
+        const idx = w.map((q) => ps.indexOf(q));
+        const m = new Map<string, number | null>();
+        for (const r of rws) {
+          if (r.unit !== "INR_CR" || (r.kind !== "FLOW" && r.kind !== "MARGIN") || /:(growth)$/.test(r.id)) continue;
+          const vs = idx.map((i) => num(r.cells[i]));
+          m.set(r.id, vs.every((x) => x !== null) ? vs.reduce<number>((acc, x) => acc + (x as number), 0) : null);
+        }
+        return m;
+      };
+      const ratio = (n: number | null | undefined, d: number | null | undefined) => (n === null || n === undefined || d === null || d === undefined || d <= 0 ? null : (n / d) * 100);
+      const sm = sumOf(v.std, now);
+      sm.set("sc:opm", ratio(sm.get("sc:op"), sm.get("sc:sales")));
+      sm.set("sc:taxpct", ratio(sm.get("sc:tax"), sm.get("sc:pbt")));
+      const m = new Map([...sm, ...(v.company ? sumOf(v.rows, now) : [])]);
+      const rev = m.get(v.company ? (v.rows[0]?.id ?? "sc:sales") : "sc:sales") ?? null;
+      for (const r of v.rows) if (!m.has(r.id) && r.owner && r.unit === "PCT") m.set(r.id, ratio(m.get(r.owner), rev));
+      ttmRows = m;
+      ttmStd = sm;
       ttmOn = true;
-      ttmNow = now.values;
-      ttmBefore = before?.values ?? null;
-    }
-  } else ttmOn = false;
-  if (grain === "M") for (const r of raw) r.ttm = null;
-  const std = screenerView(raw, ext, basis, grain);
-  let rows = std;
-  let view: "company" | "standard" = "standard";
-  if (o.view === "company" && o.company) {
-    const co = companyView({ spec: o.company.spec, lines: o.company.lines, periods: ext, issues: o.issues, std, salesSrc: t.srcs["sc:sales"] ?? [], basis, grain, ttm: ttmOn, part: o.company.part, steps: o.company.steps });
-    if (co) {
-      rows = co;
-      view = "company";
+      const toMap = (x: Map<string, number | null>) => new Map([...x].filter((e): e is [string, number] => e[1] !== null));
+      ttmNow = toMap(sm);
+      if (back) ttmBefore = toMap(sumOf(v.std, back));
     }
   }
-  const stdCols = pickColumns(std, ext, cols);
+  const V = viewOf(raw, ext, grain, t.srcs["sc:sales"] ?? []);
+  const std0 = V.std;
+  let rows0 = V.rows;
+  const view: "company" | "standard" = V.company ? "company" : "standard";
+  // The TTM column and each row's % of revenue there (a ratio of the sums)
+  const withTtm = (rws: TableRow[], revId: string, m0: Map<string, number | null> | null): TableRow[] => {
+    if (!m0) return rws;
+    const m = m0;
+    const rv = m.get(revId) ?? null;
+    return rws.map((r) => {
+      const tv = m.get(r.id) ?? null;
+      const share = r.cells.some((c) => c.share !== undefined);
+      return { ...r, ttm: tv, ...(share ? { ttmShare: tv !== null && rv !== null && rv > 0 ? (tv / rv) * 100 : null } : {}) };
+    });
+  };
+  const std = withTtm(std0, "sc:sales", ttmStd);
+  rows0 = V.company ? withTtm(rows0, rows0[0]?.id ?? "", ttmRows) : std;
+  // A partial quarter's column: its label stays, but it has no growth (G22 and the reviewer's rule, 2026-12-14).
+  const pi = o.partialKey ? ext.indexOf(o.partialKey) : -1;
+  const noPartialGrowth = (rws: TableRow[]) => (pi < 0 ? rws : rws.map((r) => (/:growth$/.test(r.id) ? { ...r, cells: r.cells.map((c, i) => (i === pi ? blank("A part of the quarter: no growth") : c)) } : r)));
+  const rows = noPartialGrowth(rows0);
+  const menus = segmentMenus(t.rows, ext, o.lines, o.splits, basis).map((mn) => (pi < 0 ? mn : { ...mn, parts: mn.parts.map((x) => ({ ...x, ...(x.growth ? { growth: x.growth.map((c, i) => (i === pi ? blank("A part of the quarter: no growth") : c)) } : {}) })) }));
+  const stdCols = pickColumns(noPartialGrowth(std), ext, cols);
   return {
     rows: pickColumns(rows, ext, cols),
     std: stdCols,
     ttm: ttmOn,
     boxes: grain === "Y" ? growthBoxes(stdCols, cols, basis, ttmNow ? { now: ttmNow, before: ttmBefore } : null) : [],
-    segments: pickSegments(segmentMenus(t.rows, ext, o.lines, o.splits, basis), ext, cols),
+    segments: pickSegments(menus, ext, cols),
     sources: columnSources(o.lines, cols, o.oneSource, o.fileNames),
     view,
   };

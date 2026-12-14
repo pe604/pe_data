@@ -29,6 +29,7 @@ import {
   inRange,
   partialQuarter,
   periodsFor,
+  profitAt,
   TAB_LABELS,
   TABS,
   trimColumns,
@@ -215,7 +216,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
       const rows = screenerRows(state.companyId, d, entity, lines, headlines, ps, new Set(), false);
       ps.forEach((p, i) => {
         const f = plFigures(rows, i);
-        out[p] = { op: f.op ?? null, sales: f.sales ?? null };
+        // Strict (2026-12-14): chip = tile = the P&L's Operating profit for every period, a blank one too.
+        out[p] = { op: f.op ?? null, sales: f.sales ?? null, strict: true };
       });
     }
     if (flowOneFile) for (const p of Object.keys(flowOneFile.plan)) out[p] = { op: flowOneFile.op[p] ?? null, sales: flowOneFile.sales?.[p] ?? null, strict: true };
@@ -226,7 +228,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const shown = useMemo(() => {
     if (grain !== "Q" || !d) return inView;
     const rows = screenerRows(state.companyId, d, entity, lines, headlines, inView, new Set(), false);
-    return startAtFirstData(inView, rows, headlines?.revenue, (p) => lines.some((l) => (l.std === "PBT" || l.std === "PAT") && figure(l, p) !== null));
+    return startAtFirstData(inView, rows, headlines?.revenue, profitAt(lines));
   }, [inView, grain, d, entity, lines, headlines, state.companyId]);
   // The months after the last whole quarter: one column of their own after the quarters in the tables, never a quarter,
   // and never in the key figures, charts or TTM (2026-12-09, StayVista's Jul-26).

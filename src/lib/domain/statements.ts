@@ -165,6 +165,14 @@ export function periodsFor(grain: Grain, lines: LineData[], upTo?: string): stri
   return all.filter((p) => (!upTo || (endMonth(p) ?? "") <= upTo) && money.some((l) => (grain === "Y" ? figure(l, p) !== null : hasOwnFigure(l, p))));
 }
 
+/**
+ * Whether a period has a profit figure that makes a zero-revenue quarter real (a pre-revenue quarter has a loss): a PBT
+ * or PAT line with a figure other than 0 (2026-12-14: a channel MIS's template months carry 0.00 PBT too).
+ */
+export function profitAt(lines: readonly (LineData & { std?: string | null })[]): (period: string) => boolean {
+  return (p) => lines.some((l) => (l.std === "PBT" || l.std === "PAT") && (figure(l, p)?.value ?? 0) !== 0);
+}
+
 /** A balance carried from a year to its last quarter or month ("as at FY24"): the year's figure, not the quarter's own. */
 export const isAnnualCarry = (f: { how: string | null } | null) => !!f && /^as at FY\d{2}$/.test(f.how ?? "");
 

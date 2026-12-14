@@ -499,7 +499,7 @@ function SegmentBlocks({ menu, periods, cut, basis, span }: { menu: SegmentMenu;
   return (
     <>
       {block(
-        `Revenue by ${menu.label.toLowerCase()}`,
+        `${menu.base.label} by ${menu.label.toLowerCase()}`,
         [
           ["amount", "Amount"],
           ["growth", "Growth %"],
@@ -509,17 +509,31 @@ function SegmentBlocks({ menu, periods, cut, basis, span }: { menu: SegmentMenu;
         menu.parts,
         (p) => (rev === "growth" ? growth(p) : p.cells),
         (m) => (m === "amount" ? "INR_CR" : "PCT"),
-        menu.unrec && rev === "amount" ? (
-          <tr className="np-unrec">
-            <th scope="row" className="np-label" style={{ paddingLeft: "28px" }} title="Revenue less the parts: they don't add up to it">
-              Unreconciled
-            </th>
-            {cut(menu.unrec).map((c, i) => (
-              <td key={i} title={c.how ?? undefined}>
-                {fmt(c.value, "INR_CR")}
-              </td>
-            ))}
-          </tr>
+        rev === "amount" ? (
+          <>
+            {menu.unrec ? (
+              <tr className="np-unrec">
+                <th scope="row" className="np-label" style={{ paddingLeft: "28px" }} title={`${menu.base.label} less the parts: they don't add up to it`}>
+                  Unallocated ({menu.base.label.toLowerCase()} less the parts)
+                </th>
+                {cut(menu.unrec).map((c, i) => (
+                  <td key={i} title={c.how ?? undefined}>
+                    {fmt(c.value, "INR_CR")}
+                  </td>
+                ))}
+              </tr>
+            ) : null}
+            <tr className="np-segtotal">
+              <th scope="row" className="np-label">
+                {menu.base.label}
+              </th>
+              {cut(menu.base.cells).map((c, i) => (
+                <td key={i} title={c.how ?? undefined}>
+                  {fmt(c.value, "INR_CR")}
+                </td>
+              ))}
+            </tr>
+          </>
         ) : null,
       )}
       {res0 &&

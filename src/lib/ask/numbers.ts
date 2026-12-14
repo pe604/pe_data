@@ -11,7 +11,7 @@ import { specTableRows, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { recipeFor } from "@/lib/domain/plRecipes";
 import { buildScreenerPnl, PL_LABELS } from "@/lib/domain/screenerPnl";
 import { loadStatements, type StatementsData } from "@/lib/numbers/statementsData";
-import { buildTable, defaultGrain, endMonth, figure, inRange, periodsFor, type Grain, type StatementLine } from "@/lib/domain/statements";
+import { buildTable, defaultGrain, endMonth, figure, inRange, periodsFor, profitAt, type Grain, type StatementLine } from "@/lib/domain/statements";
 import { UserError } from "@/lib/server/action";
 
 // The numbers and compare_metrics tools (SPEC §18.2). Lines are loaded by the numbers page's own loader (loadStatements
@@ -123,8 +123,8 @@ export function standardPnlOf(loaded: Loaded, entity: string, from?: string, to?
   const headline = headlineLines(lines, d.pnlSpec, entity);
   const month = todayISO().slice(0, 7);
   return (["Q", "Y"] as const).map((grain) => {
-    const periods = periodsFor(grain, lines, month).filter((p) => periodIn(p, from, to));
-    const t = buildScreenerPnl({
+    const every = periodsFor(grain, lines, month).filter((p) => periodIn(p, from, to));
+    const build = (periods: string[]) => buildScreenerPnl({
       lines,
       spec: group ? d.pnlSpec : null,
       headline,
@@ -139,10 +139,15 @@ export function standardPnlOf(loaded: Loaded, entity: string, from?: string, to?
       basis: d.basis,
       oneSource: group ? d.oneSource : null,
     });
+    // As the page: the quarterly view starts at the first quarter with revenue (startAtFirstData).
+    const periods = grain === "Q" && every.length ? startAtFirstData(every, build(every).rows, headline.revenue, profitAt(lines)) : every;
+    const t = build(periods);
     const std = t.rows.filter((r) => r.id.startsWith("sc:"));
     // Compact, so the standard P&L fits one page whole (2026-12-14): each row's label once per grain, and an "other
     // source" note row only where it has a figure, a blank's reason at most 200 characters, figures to four decimals.
     const keyOf = (r: (typeof std)[number]) => r.id.slice(3) as keyof typeof PL_LABELS;
+    const opRow = std.find((r) => r.id === "sc:op");
+    const opAt = (i: number): number | null => (opRow ? (opRow.cells[i]?.value ?? null) : headline.ebitda ? (figure(headline.ebitda, periods[i] ?? "")?.value ?? null) : null);
     return {
       grain: grain === "Q" ? "quarterly" : "annual",
       /** The reason of a blank cell whose blank is "" (the common one, sent once) */
@@ -151,7 +156,8 @@ export function standardPnlOf(loaded: Loaded, entity: string, from?: string, to?
       periods: periods.map((p, i) => ({
         period: p,
         ...(basisOf(d.basis, p) ? { basis: basisOf(d.basis, p) } : {}),
-        ebitdaHeadline: headline.ebitda ? r4(figure(headline.ebitda, p)?.value ?? null) : null,
+        // One EBITDA (G20): the P&L's Operating profit, as the page's chip and tiles (alignHeadline); a blank stays blank.
+        ebitdaHeadline: r4(opAt(i)),
         rows: std.flatMap((r) => {
           const c = r.cells[i];
           const key = keyOf(r);
@@ -183,7 +189,7 @@ export function compareOf(loaded: Loaded, metrics: readonly CompareMetric[], opt
   const pickFrom = (p: string | undefined) => (p && periods.includes(p) ? p : p ? (periods.find((x) => periodIn(x, p, undefined)) ?? null) : null);
   const inView = inRange(periods, pickFrom(opts.from), pick(opts.to), grain);
   // As the page: quarters start at the first where revenue or any of its parts has a figure.
-  const shown = grain === "Q" ? startAtFirstData(inView, loaded.pnlSpec ? specTableRows(loaded.pnlSpec, lines, inView, new Set()) : buildTable(lines, "pnl", inView, new Set(), false, { keep: new Set() }), headline.revenue, (p) => lines.some((l) => (l.std === "PBT" || l.std === "PAT") && figure(l, p) !== null)) : inView;
+  const shown = grain === "Q" ? startAtFirstData(inView, loaded.pnlSpec ? specTableRows(loaded.pnlSpec, lines, inView, new Set()) : buildTable(lines, "pnl", inView, new Set(), false, { keep: new Set() }), headline.revenue, profitAt(lines)) : inView;
   const picks: ComparePick[] = metrics.map((m) => ("line" in m ? { kind: "line", id: m.line } : { kind: "ratio", num: m.numerator, den: m.denominator }));
   const missing = picks.flatMap((p) => (p.kind === "line" ? [p.id] : [p.num, p.den])).filter((id) => !byId.has(id));
   const built = compareBuild(picks, byId, shown);

@@ -54,7 +54,7 @@ import { headlineLines } from "../src/lib/domain/headline";
 import { startAtFirstData } from "../src/lib/domain/numbersRules";
 import { recipeFor } from "../src/lib/domain/plRecipes";
 import { buildScreenerPnl, FLOW_KEYS, PL_LABELS } from "../src/lib/domain/screenerPnl";
-import { defaultGrain, endMonth, figure, periodBefore, periodsFor } from "../src/lib/domain/statements";
+import { defaultGrain, endMonth, figure, partialQuarter, periodBefore, periodsFor, profitAt } from "../src/lib/domain/statements";
 import { loadStatements } from "../src/lib/numbers/statementsData";
 import { applyOneSource, mixedColumns } from "../src/lib/domain/oneSource";
 import { alignHeadline, companyLevels, pnlViewModel, VIEW_TIE } from "../src/lib/domain/numbersView";
@@ -69,7 +69,7 @@ const arg = (name) => {
 const only = arg("--company");
 const skipTests = process.argv.includes("--skip-tests");
 const baseFile = arg("--bscf-base") ?? "thesis/bscf-base.json";
-const FROM = "2024-06"; // the first quarter of FY25
+const FROM = "0000-00"; // every period shown (2026-12-14: no longer from FY25 only)
 const TOL = 0.02;
 const month = todayISO().slice(0, 7);
 const r2 = (x) => (x === null || x === undefined ? null : Math.round(x * 100) / 100);
@@ -156,7 +156,7 @@ for (const c of companies) {
       const ps = periodsFor(g, lines, month);
       if (!ps.length) continue;
       const t = build(ps);
-      ps.forEach((p, i) => (cols1[p] = { op: val(t, "op", i), sales: val(t, "sales", i) }));
+      ps.forEach((p, i) => (cols1[p] = { op: val(t, "op", i), sales: val(t, "sales", i), strict: true }));
     }
     for (const ps of [plan.filter((p) => !p.includes("-Q")).sort(), plan.filter((p) => p.includes("-Q")).sort()]) {
       if (!ps.length) continue;
@@ -169,7 +169,9 @@ for (const c of companies) {
 
   const T = {};
   for (const grain of ["Q", "Y"]) {
-    const periods = periodsFor(grain, lines, month).filter(inRange);
+    const every = periodsFor(grain, lines, month).filter(inRange);
+    // As the page: the quarterly view starts at the first quarter with revenue (startAtFirstData).
+    const periods = grain === "Q" && every.length ? startAtFirstData(every, build(every).rows, headline.revenue, profitAt(lines)) : every;
     if (!periods.length) continue;
     const t = build(periods);
     T[grain] = { periods, t };
@@ -250,7 +252,7 @@ for (const c of companies) {
   {
     const grain = defaultGrain(lines, month);
     const all = periodsFor(grain, lines, month);
-    const shown = grain === "Q" ? startAtFirstData(all, build(all).rows, headline.revenue, (p) => lines.some((l) => (l.std === "PBT" || l.std === "PAT") && figure(l, p) !== null)) : all;
+    const shown = grain === "Q" ? startAtFirstData(all, build(all).rows, headline.revenue, profitAt(lines)) : all;
     const latest = shown[shown.length - 1];
     if (latest) {
       const op = val(build([latest]), "op", 0);
@@ -503,13 +505,17 @@ for (const c of companies) {
     const specIds = new Set(d.pnlSpec ? (function ids(rs) { return rs.flatMap((r) => [r.id, ...ids(r.children ?? []), ...ids(r.other ?? [])]); })(d.pnlSpec.rows) : []);
     const quartersAll = periodsFor("Q", lines, month);
     out.views = {};
+    const qViews = {};
     for (const grain of ["Q", "Y"]) {
       if (!T[grain]) continue;
       const allP = periodsFor(grain, lines, month);
-      const cols = T[grain].periods;
+      // The partial quarter's column, as the page shows it (its label stays; no growth, never in TTM)
+      const pq = grain === "Q" ? partialQuarter(lines, month) : null;
+      const cols = [...T[grain].periods, ...(pq ? [pq.key] : [])];
       for (const view of company ? ["company", "standard"] : ["standard"]) {
-        const m = pnlViewModel({ build: (ps, ttm) => build(ps, ttm), cols, periods: allP, partialKey: null, grain, basis: d.basis, quarters: grain === "Y" ? quartersAll : [], view, company, issues, lines, oneSource: d.oneSource, fileNames: d.fileNames ?? {}, splits: flow?.splits ?? [] });
+        const m = pnlViewModel({ build: (ps, ttm) => build(ps, ttm), cols, periods: allP, partialKey: pq?.key ?? null, grain, basis: d.basis, quarters: grain === "Y" ? quartersAll : [], view, company, issues, lines, oneSource: d.oneSource, fileNames: d.fileNames ?? {}, splits: flow?.splits ?? [] });
         const tag = `${view}-${grain}`;
+        if (grain === "Q") qViews[view] = { m, cols };
         out.views[tag] = { rows: m.rows.length, segments: m.segments.map((x) => x.label), ttm: m.ttm, boxes: m.boxes.length };
         renderJobs.push({ company: c.id, table: `pnl-${tag}`, grain, periods: cols, rows: m.rows, ttm: m.ttm, sources: m.sources, segments: m.segments });
         const R = (id) => m.rows.find((r) => r.id === id);
@@ -577,14 +583,25 @@ for (const c of companies) {
             if (!specIds.has(r.id.slice(3))) fail("G21", null, `${r.label}: a level the company's P&L setting doesn't have`);
         }
         // G22
-        for (const sm of m.segments)
+        // Every segment menu: the parts plus the Unallocated row are the base (revenue, or the line they split) in every
+        // period; the Unallocated row is the base less the parts (never a stored balancing line among the parts).
+        for (const sm of m.segments) {
+          for (const x of sm.parts) if (/^unallocated\b|^unreconciled|\bbalancing\b/i.test(x.label)) fail("G22", null, `segments by ${sm.label}: "${x.label}" is a balancing line shown as a part`);
           cols.forEach((p, i) => {
-            const s = v(sales, i);
+            const s = sm.base.cells[i]?.value ?? null;
             const ps = sm.parts.map((x) => x.cells[i]?.value ?? null);
             if (s === null || ps.every((x) => x === null)) return;
-            const g = s - ps.reduce((a, x) => a + (x ?? 0), 0) - (sm.unrec?.[i]?.value ?? 0);
-            if (Math.abs(g) > VIEW_TIE) fail("G22", p, `segments by ${sm.label} off revenue by ${r2(g)} with no Unreconciled row`);
+            const gap = s - ps.reduce((a, x) => a + (x ?? 0), 0);
+            const u = sm.unrec?.[i]?.value ?? null;
+            if (Math.abs(gap) > VIEW_TIE && u === null) fail("G22", p, `${sm.base.label} by ${sm.label}: parts off by ${r2(gap)} with no Unallocated row`);
+            else if (u !== null && Math.abs(gap - u) > VIEW_TIE) fail("G22", p, `${sm.base.label} by ${sm.label}: Unallocated ${r2(u)} but ${sm.base.label.toLowerCase()} less the parts is ${r2(gap)}`);
           });
+        }
+        if (pq) {
+          const pi = cols.indexOf(pq.key);
+          for (const r of m.rows.filter((x) => /:growth$/.test(x.id))) if (v(r, pi) !== null) fail("G22", pq.key, `${r.label}: growth shown for the part quarter`);
+          for (const sm of m.segments) for (const x of sm.parts) if ((x.growth?.[pi]?.value ?? null) !== null) fail("G22", pq.key, `${sm.label} ${x.label}: growth shown for the part quarter`);
+        }
         const growthRows = [...m.rows.filter((r) => /:growth$/.test(r.id)).map((r) => [r.label, r.cells]), ...m.segments.flatMap((sm) => sm.parts.map((x) => [`${sm.label} ${x.label}`, x.growth ?? []]))];
         for (const [label, cells] of growthRows)
           cols.forEach((p, i) => {
@@ -592,13 +609,33 @@ for (const c of companies) {
             const c0 = cells[i];
             if (prev && basisOf(d.basis, p) !== basisOf(d.basis, prev) && c0?.value !== null && c0?.value !== undefined) fail("G22", p, `${label}: growth ${r2(c0.value)}% across a basis break`);
           });
-        if (m.ttm && grain === "Q") {
-          const qs = cols.filter((p) => /-Q[1-4]$/.test(p)).slice(-4);
-          if (new Set(qs.map((q) => basisOf(d.basis, q))).size > 1) fail("G22", null, "TTM shown across a basis break");
-        }
+        // TTM: the annual view's only; there, Sales, Operating profit and the view's revenue and EBITDA rows have it,
+        // and OPM and each level's % are ratios of the TTM sums.
+        if (grain !== "Y" && (m.ttm || m.rows.some((r) => r.ttm !== null && r.ttm !== undefined))) fail("G22", null, `TTM shown in the ${grain === "Q" ? "quarterly" : "monthly"} view`);
         if (m.ttm && grain === "Y") {
-          const qs = quartersAll.slice(-4);
-          if (qs.length < 4 || new Set(qs.map((q) => basisOf(d.basis, q))).size > 1) fail("G22", null, "annual TTM shown without four quarters on one basis");
+          const T = (id) => m.rows.find((r) => r.id === id)?.ttm ?? m.std.find((r) => r.id === id)?.ttm ?? null;
+          if (T("sc:sales") === null) fail("G22", null, "annual TTM shown with no Sales");
+          // Each money row: where the quarterly view has all four of the TTM's quarters, TTM is their sum.
+          const qv = qViews[view];
+          const qsTtm = qv ? (() => { const full = qv.cols.filter((p) => /^FY\d{2}-Q[1-4]$/.test(p)); const S = qv.m.std.find((r) => r.id === "sc:sales"); let e = full.length - 1; while (e >= 0 && v(S, qv.cols.indexOf(full[e])) === null) e--; return e >= 3 ? full.slice(e - 3, e + 1) : null; })() : null;
+          if (qv && qsTtm) {
+            for (const r of m.rows.filter((x) => x.unit === "INR_CR" && (x.kind === "FLOW" || x.kind === "MARGIN") && !/:(growth|note|unrec|qsum)$/.test(x.id))) {
+              const qr = qv.m.rows.find((x) => x.id === r.id);
+              if (!qr) continue;
+              const vs = qsTtm.map((q) => v(qr, qv.cols.indexOf(q)));
+              if (vs.some((x) => x === null)) continue;
+              const sum = vs.reduce((a, x) => a + x, 0);
+              if (r.ttm === null || r.ttm === undefined) fail("G22", null, `annual TTM blank for ${r.label} (its four quarters add to ${r2(sum)})`);
+              else if (Math.abs(r.ttm - sum) > VIEW_TIE) fail("G22", null, `annual TTM for ${r.label} ${r2(r.ttm)} vs its four quarters ${r2(sum)}`);
+            }
+          }
+          const opm = T("sc:opm"), so = T("sc:op"), ss = T("sc:sales");
+          if (opm !== null && so !== null && ss) { if (Math.abs(opm - (so / ss) * 100) > 0.05) fail("G23", null, `TTM OPM ${r2(opm)} is not Operating profit ÷ Sales (${r2((so / ss) * 100)})`); }
+          const rev0 = m.rows[0];
+          for (const r of m.rows.filter((x) => x.owner && x.unit === "PCT" && x.ttm !== null && x.ttm !== undefined)) {
+            const o2 = m.rows.find((x) => x.id === r.owner)?.ttm;
+            if (o2 !== null && o2 !== undefined && rev0?.ttm && Math.abs(r.ttm - (o2 / rev0.ttm) * 100) > 0.05) fail("G23", null, `TTM ${r.label} is not a ratio of the sums`);
+          }
         }
         // G23
         const costRow = (r) => r.unit === "INR_CR" && r.kind === "FLOW" && !r.key && !/:(note|unrec|qsum|growth|before)$/.test(r.id) && r.label !== "Other breakdowns" && r.id !== "sc:exp:own" &&

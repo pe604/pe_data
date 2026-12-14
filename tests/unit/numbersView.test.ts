@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseBasis } from "@/lib/domain/basis";
-import { alignHeadline, annualTtm, growthBoxes, growthCells, pickColumns, withShare } from "@/lib/domain/numbersView";
+import { alignHeadline, annualTtm, growthBoxes, growthCells, pickColumns, segmentMenus, withShare } from "@/lib/domain/numbersView";
 import type { Cell, StatementLine, TableRow } from "@/lib/domain/statements";
 
 const c = (v: number | null): Cell => ({ value: v, how: null, issue: false });
@@ -85,5 +85,25 @@ describe("cutting columns", () => {
   it("keeps the asked periods in order, blank where not built", () => {
     const r = pickColumns([tr("x", [1, 2, 3])], ["A", "B", "C"], ["C", "A", "D"]);
     expect(r[0]?.cells.map((x) => x.value)).toEqual([3, 1, null]);
+  });
+});
+
+describe("segments tie to their base (G22)", () => {
+  const kid = (id: string, label: string, vs: (number | null)[]) => ({ ...tr(id, vs), label, parent: "sc:sales" });
+  const ps = ["FY27-Q1", "FY27-Q2"];
+  it("never shows a balancing line as a part; the Unallocated row is revenue less the parts, every period", () => {
+    const rows = [{ ...tr("sc:sales", [74.21, 50.05]), children: ["a", "b", "u"] }, kid("a", "North", [40, 30]), kid("b", "South", [32.2, 19.05]), kid("u", "Unallocated (consolidated)", [2.01, 1])];
+    const m = segmentMenus(rows, ps, [])[0];
+    expect(m?.parts.map((x) => x.label)).toEqual(["North", "South"]);
+    expect(m?.unrec?.map((c) => c.value)).toEqual([expect.closeTo(2.01, 5), expect.closeTo(1, 5)]);
+    expect(m?.base.label).toBe("Revenue");
+  });
+  it("ties to one of revenue's own lines when the parts are that line's", () => {
+    const rows = [{ ...tr("sc:sales", [100, 90]), children: ["stay", "fnb"] }, kid("stay", "Stay revenue", [80, 70]), kid("fnb", "F&B revenue", [20, 20])];
+    const clusters = [{ ...tr("o", [null, null]), label: "Other breakdowns", parent: "sc:sales", children: ["byc"] }, { ...tr("byc", [null, null]), label: "By cluster", parent: "o", children: ["c1", "c2"] }, { ...tr("c1", [50, 40]), label: "East", parent: "byc" }, { ...tr("c2", [30, 30]), label: "West", parent: "byc" }];
+    const all = [{ ...rows[0], children: ["stay", "fnb", "o"] } as TableRow, ...rows.slice(1), ...clusters] as TableRow[];
+    const m = segmentMenus(all, ps, []).find((x) => x.label === "Cluster");
+    expect(m?.base.label).toBe("Stay revenue");
+    expect(m?.unrec).toBeNull();
   });
 });
