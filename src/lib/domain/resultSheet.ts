@@ -8,10 +8,12 @@ import { metricCatalog, type MetricWhat } from "./metrics";
 import { periodLabel, periodMonths } from "./misHistory";
 import { quarterLabel } from "./quarters";
 import { halfKey, parseQuarter } from "./resultCalc";
-import { changeText, fmtNum, fmtPct, NA, shortChange, type Change, type FigureKind, type GoodWay } from "./resultChange";
+import { changeText, fmtNum, fmtPct, NA, NOT_LFL, shortChange, type Change, type FigureKind, type GoodWay } from "./resultChange";
 import { refPeriod, type CompareKind, type MetricDef, type ResultFormatV2, type RowV2 } from "./resultFormat";
 import { autoEssence, autoHeadline, type HeadlineCompare } from "./resultHeadline";
 import { mixFor, type BuiltMix } from "./resultMix";
+import { basisOf, type BasisSetting } from "./basis";
+import { formulaValue, readsPart } from "./resultTerms";
 import { figure, type StatementLine } from "./statements";
 
 export interface SheetInput {
@@ -26,6 +28,8 @@ export interface SheetInput {
   base: string;
   /** "<lineId>|<period>" with an open data issue */
   issueKeys?: ReadonlySet<string>;
+  /** The company's basis per column (SPEC §15.20; a recipe's where none is stored): a change across two bases is not like for like */
+  basis?: BasisSetting | null;
 }
 
 export interface SheetCell {
@@ -75,6 +79,8 @@ export interface SheetMix extends BuiltMix {
   /** "share of net revenue · YoY vs Q2 FY26" */
   note: string;
   changeHead: string;
+  /** Where the mix's total isn't the table's revenue: what it covers and what is not split; null when it is */
+  scope: string | null;
 }
 
 export interface Sheet {
@@ -272,19 +278,8 @@ export function buildSheet(input: SheetInput): Sheet {
     let out: { value: number; how: string | null } | null = null;
     if (depth > 6 || r.kind === "heading") out = null;
     else if (r.kind === "line") out = lineVal(r.lineId, p);
-    else if (r.kind === "formula") {
-      let sum = 0;
-      out = { value: 0, how: null };
-      for (const t of r.terms) {
-        const v = lineVal(t.lineId, p);
-        if (!v) {
-          out = null;
-          break;
-        }
-        sum += t.sign * v.value;
-      }
-      if (out) out = { value: sum, how: r.terms.map((t, i) => `${i === 0 ? (t.sign < 0 ? "−" : "") : t.sign < 0 ? " − " : " + "}${byId.get(t.lineId)?.label ?? ""}`).join("") };
-    } else {
+    else if (r.kind === "formula") out = formulaValue(r, p, (id, q) => lineVal(id, q)?.value ?? null, (id) => byId.get(id)?.label ?? "");
+    else {
       const side = (id: string) => {
         const row = rowsById.get(id);
         return row ? rowVal(row, p, depth + 1) : lineVal(id, p);
@@ -311,18 +306,31 @@ export function buildSheet(input: SheetInput): Sheet {
   };
   const marginBase = (f.marginBase ? rowsById.get(f.marginBase) : undefined) ?? f.rows.find((r) => r.style === "key" && r.kind !== "heading" && rowKind(r) === "money");
 
+  // A change between two periods on different bases (the company's basis setting, or a row reading its recipe's
+  // first-entity part in one period only) is not like for like: both figures show, the change says so (2026-12-14).
+  const basis = input.basis ?? null;
+  const otherBasis = (c: ComparePeriods) => {
+    const a = basisOf(basis, c.a);
+    const b = basisOf(basis, c.b);
+    return !!a && !!b && a !== b;
+  };
+  const crossesPart = (r: RowV2 | undefined, c: ComparePeriods) => r?.kind === "formula" && readsPart(r, c.a) !== readsPart(r, c.b);
+  const notLfl = new Set<ComparePeriods>();
   const cellOf = (v: { value: number; how: string | null } | null, kind: FigureKind): SheetCell => ({ text: figureText(kind, v?.value ?? null), value: v?.value ?? null, how: v?.how ?? null });
-  const sheetRow = (id: string, labelId: string, label: string, look: SheetRow["look"], kind: FigureKind, good: GoodWay, at: (p: string) => { value: number; how: string | null } | null): SheetRow => ({
+  const sheetRow = (id: string, labelId: string, label: string, look: SheetRow["look"], kind: FigureKind, good: GoodWay, at: (p: string) => { value: number; how: string | null } | null, src?: RowV2): SheetRow => ({
     id,
     labelId,
     label,
     look,
     kind,
     cur: cellOf(at(cur), kind),
-    compares: compares.map((c) => ({
-      figure: cellOf(at(c.shown), kind),
-      change: changeText(kind, at(c.a)?.value, at(c.b)?.value, f.lossChange, good),
-    })),
+    compares: compares.map((c) => {
+      const cross = otherBasis(c) || crossesPart(src, c) || crossesPart(marginBase, c);
+      const a = at(c.a)?.value;
+      const b = at(c.b)?.value;
+      if (cross && a != null && b != null) notLfl.add(c);
+      return { figure: cellOf(at(c.shown), kind), change: cross && a != null && b != null ? { text: NOT_LFL, tone: "neutral" as const } : changeText(kind, a, b, f.lossChange, good) };
+    }),
   });
 
   const groups = groupLinks([...input.links]);
@@ -340,7 +348,7 @@ export function buildSheet(input: SheetInput): Sheet {
     if (r.kind === "formula") r.terms.forEach((t) => usedLines.add(t.lineId));
     const kind = rowKind(r);
     const look: SheetRow["look"] = kind === "pct" || r.style === "sub" ? "sub" : r.style === "key" ? "key" : "line";
-    const row = sheetRow(r.id, `row:${r.id}`, label, look, kind, rowGood(r), (p) => rowVal(r, p));
+    const row = sheetRow(r.id, `row:${r.id}`, label, look, kind, rowGood(r), (p) => rowVal(r, p), r);
     if (row.cur.value == null) missing.push(`${label}: not in the files for ${curLabel}`);
     rows.push(row);
     // Its parts, indented under it (max 8, the rest as Others).
@@ -351,7 +359,7 @@ export function buildSheet(input: SheetInput): Sheet {
       for (const c of shown) {
         usedLines.add(c.id);
         const l = byId.get(c.id);
-        rows.push(sheetRow(`${r.id}:${c.id}`, `part:${r.id}:${c.id}`, say(labels, `part:${r.id}:${c.id}`, l?.label ?? ""), "part", "money", rowGood(r), (p) => lineVal(c.id, p)));
+        rows.push(sheetRow(`${r.id}:${c.id}`, `part:${r.id}:${c.id}`, say(labels, `part:${r.id}:${c.id}`, l?.label ?? ""), "part", "money", rowGood(r), (p) => lineVal(c.id, p), r));
       }
       const rest = parts.slice(8);
       if (rest.length) {
@@ -364,7 +372,7 @@ export function buildSheet(input: SheetInput): Sheet {
           }
           return { value: s, how: null };
         };
-        rows.push(sheetRow(`${r.id}:others`, `part:${r.id}:others`, say(labels, `part:${r.id}:others`, "Others"), "part", "money", rowGood(r), sum));
+        rows.push(sheetRow(`${r.id}:others`, `part:${r.id}:others`, say(labels, `part:${r.id}:others`, "Others"), "part", "money", rowGood(r), sum, r));
       }
     }
     // Its margin (a profit row) or share of revenue (a cost row), as a sub row.
@@ -376,7 +384,7 @@ export function buildSheet(input: SheetInput): Sheet {
           const n = rowVal(r, p);
           const d = rowVal(marginBase, p);
           return n && d && d.value !== 0 ? { value: (n.value / d.value) * 100, how: null } : null;
-        }),
+        }, r),
       );
     }
   }
@@ -467,6 +475,21 @@ export function buildSheet(input: SheetInput): Sheet {
   // ─── Mixes ───
   const yoy = compares.find((c) => c.kind === "sameQuarterLastYear" || c.kind === "sameHalfLastYear") ?? compares[0];
   const mixBase = yoy?.b ?? lastYear ?? "";
+  const mixScope = (total: string, title: string): string | null => {
+    if (!marginBase || (marginBase.kind === "line" && marginBase.lineId === total)) return null;
+    const r = rowVal(marginBase, cur)?.value;
+    const t = lineVal(total, cur)?.value;
+    if (r == null || t == null || Math.abs(r - t) <= Math.abs(r) * 0.02) return null;
+    const crCr = (v: number) => `₹${fmtNum(v, Math.abs(v) >= 1000 ? 0 : 1)}\u00a0Cr`;
+    const name = (id: string, own?: string) => own ?? byId.get(id)?.label ?? "";
+    if (marginBase.kind === "formula") {
+      const ts = marginBase.terms;
+      const mine = ts.find((x) => x.lineId === total);
+      const rest = ts.filter((x) => x.lineId !== total).map((x) => ({ x, v: lineVal(x.lineId, cur)?.value ?? null })).filter((y) => y.v != null && Math.abs(y.v) >= 0.005);
+      if (mine && rest.length) return `${title} covers ${name(mine.lineId, mine.label)}; ${rest.map((y) => `${name(y.x.lineId, y.x.label)} ${crCr(y.x.sign * (y.v ?? 0))}`).join(", ")} not split`;
+    }
+    return `${title} splits ${name(total)} (${crCr(t)}); the table's revenue is ${crCr(r)}`;
+  };
   const mixes: SheetMix[] = f.mix.map((d) => {
     const g = d.group ? groups.find((x) => x.groupId === d.group) : undefined;
     const ids = (g ? g.children.map((c) => c.id) : d.parts).filter((id) => byId.has(id));
@@ -480,6 +503,9 @@ export function buildSheet(input: SheetInput): Sheet {
     const head = /\bby (\w+)/i.exec(d.title)?.[1] ?? "Part";
     const totalLabel = (byId.get(d.total)?.label ?? "revenue").toLowerCase();
     const changeHead = yoy && (yoy.kind === "previousQuarter" || yoy.kind === "previousHalf") ? (yoy.kind === "previousQuarter" ? "QoQ" : "HoH") : "YoY";
+    // The mix must split the table's revenue (Image 1's): where its total is another line (one entity's revenue under
+    // a group row), it says what it covers and what is not split (2026-12-14).
+    const scope = mixScope(d.total, title);
     return {
       ...built,
       parts: built.parts.map((p) => ({ ...p, label: say(labels, `mixpart:${d.id}:${p.id}`, p.label) })),
@@ -489,8 +515,9 @@ export function buildSheet(input: SheetInput): Sheet {
       shiftId: `mix-shift:${d.id}`,
       shift: say(labels, `mix-shift:${d.id}`, built.shift),
       partsHead: head[0]?.toUpperCase() + head.slice(1),
-      note: `share of ${totalLabel}${mixBase ? ` · ${changeHead} vs ${periodLabel(mixBase)}` : ""}`,
+      note: `share of ${totalLabel}${mixBase ? ` · ${changeHead} vs ${periodLabel(mixBase)}` : ""}${scope ? ` · ${scope}` : ""}`,
       changeHead,
+      scope,
     };
   });
   const tying = mixes.filter((m) => m.ties);
@@ -513,7 +540,7 @@ export function buildSheet(input: SheetInput): Sheet {
   const revRow = marginBase;
   const visibleMoney = f.rows.filter((r) => !r.hidden && r.kind !== "heading" && rowKind(r) === "money");
   const ebitdaRow = visibleMoney.find((r) => r.kind === "line" && what.get(r.lineId) === "EBITDA") ?? visibleMoney.find((r) => /\bebitda\b/i.test(r.label) && !/margin/i.test(r.label));
-  const firstMix = layout.image2 ? tying[0] : undefined;
+  const firstMix = layout.image2 ? tying.find((m) => !m.scope) : undefined;
   const firstMixDef = firstMix ? f.mix.find((d) => d.id === firstMix.id) : undefined;
   const hCompares: HeadlineCompare[] = compares
     .filter((c) => c.kind !== "ytd" && c.kind !== "fullYear")
@@ -527,6 +554,8 @@ export function buildSheet(input: SheetInput): Sheet {
               .filter((p) => p.id !== "others")
               .map((p) => ({ label: p.label, delta: p.value - (lineVal(p.id, c.b)?.value ?? p.value) }))
           : [];
+      // Not like for like: no growth is claimed across it.
+      if (notLfl.has(c)) return { ...words, revenue: null, ebitda: null, movers: [] };
       return { ...words, revenue: revRow ? (rowVal(revRow, c.b)?.value ?? null) : null, ebitda: ebitdaRow ? (rowVal(ebitdaRow, c.b)?.value ?? null) : null, movers };
     });
   const auto = autoHeadline({ revenue: revRow ? (rowVal(revRow, cur)?.value ?? null) : null, ebitda: ebitdaRow ? (rowVal(ebitdaRow, cur)?.value ?? null) : null, compares: hCompares });
@@ -537,10 +566,26 @@ export function buildSheet(input: SheetInput): Sheet {
   const derived = f.rows
     .filter((r): r is Extract<RowV2, { kind: "formula" }> => r.kind === "formula" && !r.hidden)
     .map((r) => `${say(labels, `row:${r.id}`, r.label)} = ${r.terms.map((t, i) => `${i === 0 ? (t.sign < 0 ? "−" : "") : t.sign < 0 ? " − " : " + "}${(byId.get(t.lineId)?.label ?? "").replace(/^[A-Z][a-z]/, (s) => (i === 0 ? s : s.toLowerCase()))}`).join("")} (derived).`);
+  // A figure the Numbers page worked out (the files give no line for that quarter), named with how.
+  const filledNotes = [...usedLines].flatMap((id) => {
+    const l = byId.get(id);
+    const ps = shownPeriods.filter((p) => l?.filled?.[p]);
+    if (!l || !ps.length) return [];
+    const hows = [...new Set(ps.map((p) => l.filled?.[p] ?? ""))];
+    return [`${l.label} for ${ps.map(periodLabel).join(", ")} worked out as on the Numbers page: ${hows.join("; ")}.`];
+  });
+  const lflNotes = compares
+    .filter((c) => notLfl.has(c))
+    .map((c) => {
+      const b = basisOf(basis, c.b);
+      return `${periodLabel(c.b)}: ${b ?? "the first entity only (the group's later parts not in the files)"}, so ${c.changeHead} shows ${NOT_LFL} (not like for like).`;
+    });
   const anyNa = rows.some((r) => r.compares.some((c) => c.change.text === NA) || r.cur.value == null);
   const autoFoot = [
     "Changes: % where both periods are positive, ₹ Cr where either is a loss, bps for margins. Green or red = good or bad for the business (a cost going up is red).",
     ...derived,
+    ...filledNotes,
+    ...lflNotes,
     ...(anyNa ? ["n.a. = not in the files."] : []),
     "Source: company MIS.",
   ].join(" ");
@@ -560,7 +605,9 @@ export function buildSheet(input: SheetInput): Sheet {
       return `${low(m.label)}${m.as === "DAYS" && !/days/i.test(m.label) ? " days" : ""} = ${op}`;
     });
   const unalloc = tying.filter((m) => m.unallocated != null).map((m) => `${m.title} leaves ₹${fmtNum(Math.abs(m.unallocated ?? 0), 2)} Cr unallocated.`);
-  const image2Note = [derivedMetrics.length ? `Derived: ${derivedMetrics.join("; ")}.` : "", ...unalloc, "Source: company MIS."].filter(Boolean).join(" ");
+  // A mix that doesn't split the table's revenue says so in Image 2's footnote (2026-12-14).
+  const scopes = layout.image2 ? mixes.filter((m) => m.ties && m.scope).map((m) => `${m.scope}.`) : [];
+  const image2Note = [...scopes, derivedMetrics.length ? `Derived: ${derivedMetrics.join("; ")}.` : "", ...unalloc, "Source: company MIS."].filter(Boolean).join(" ");
   const half = f.grain === "half";
   return {
     company: f.title || input.company,

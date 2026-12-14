@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
+import type { BasisSetting } from "@/lib/domain/basis";
 import type { LinkItem } from "@/lib/domain/lineLinks";
 import { parseQuarter } from "@/lib/domain/resultCalc";
 import { carryForward, defaultDiff, diffSummary, isQuarterOnlyLabel } from "@/lib/domain/resultDefaults";
@@ -29,6 +30,8 @@ export interface MakerSetup {
   lines: StatementLine[];
   links: LinkItem[];
   issueKeys: string[];
+  /** The company's basis per column (SPEC §15.20), so a change across two bases says it is not like for like */
+  basis: BasisSetting | null;
   /** Built from the business map (SPEC §15.24 order: plan, P&L spec, recommended) */
   map: ResultFormatV2;
   mapSource: "plan" | "mis" | "recommended";
@@ -88,6 +91,7 @@ async function setupOf(cid: string, base: string): Promise<MakerSetup> {
     lines: data.lines,
     links: data.links,
     issueKeys: data.issueKeys,
+    basis: data.basis,
     map: data.built.format,
     mapSource: data.built.source,
     versions: versions.map((v) => ({ id: v.id, version: v.version, summary: v.summary, setBy: v.setBy, setAt: v.setAt, isLive: v.isLive })),

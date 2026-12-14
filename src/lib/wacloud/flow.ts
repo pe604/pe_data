@@ -9,7 +9,7 @@ import { isReadableFigures } from "@/lib/domain/misHistory";
 import { quarterLabel } from "@/lib/domain/quarters";
 import { quarterOfMonth } from "@/lib/domain/statements";
 import { buttonOf, closesPeriod, commandOf, companyFrom, isMisFileName, monthFrom, say, type CompanyName, type Inbound } from "@/lib/domain/waCloud";
-import { aiConfigured, appUrl, maxUploadBytes, runsJobs, waCloudConfigured } from "@/lib/env";
+import { aiConfigured, appUrl, maxUploadBytes, runsWaCloud, waCloudConfigured } from "@/lib/env";
 import { queueRead, type SavedRead } from "@/lib/mis/readJobs";
 import { buildResultWorkbook } from "@/lib/results/excel";
 import { audit } from "@/lib/server/company";
@@ -267,7 +267,7 @@ async function sheetFor(cid: string, period: string): Promise<{ sheet: Sheet; na
   const c = await db.company.findUniqueOrThrow({ where: { id: cid }, select: { name: true, subSector: true } });
   const d = await makerData(cid, c.name, period);
   const format = await formatFor(cid, d.built.format, period);
-  const sheet = buildSheet({ format, company: c.name, business: c.subSector, lines: d.lines, links: d.links, base: period, issueKeys: new Set(d.issueKeys) });
+  const sheet = buildSheet({ format, company: c.name, business: c.subSector, lines: d.lines, links: d.links, base: period, issueKeys: new Set(d.issueKeys), basis: d.basis });
   return { sheet, name: c.name };
 }
 
@@ -424,7 +424,7 @@ export function startWaCloudWorker() {
  * message waits in the database for the worker service's next tick (5 s).
  */
 export function kickWaCloud() {
-  if (!runsJobs()) return;
+  if (!runsWaCloud()) return;
   startWaCloudWorker();
   if (waCloudConfigured) void tick().catch((e) => console.error("[wa-cloud] tick failed", (e as Error)?.name));
 }

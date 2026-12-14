@@ -9,6 +9,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/env", () => ({
   env: { NODE_ENV: "test", PERF_LOG: "", OPENROUTER_API_KEY: "", MAX_UPLOAD_MB: 50 },
   runsJobs: () => state.jobs,
+  runsWaCloud: () => state.jobs, // WA_IN_PROCESS off, as in production
   jobsOn: false,
   fundingOnly: false,
   aiConfigured: true,

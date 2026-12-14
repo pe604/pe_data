@@ -78,6 +78,9 @@ const schema = z.object({
   // "off" = start no background jobs (no workers, pollers or schedulers): for a local preview against the real
   // database while the deployed app runs them. Default "on".
   JOBS: z.enum(["on", "off"]).optional().default("on"),
+  // Test server only (playwright.config.ts): handle a webhook's WhatsApp message in this process even with JOBS=off,
+  // without starting the other jobs. Never set in production: there the worker service handles it.
+  WA_IN_PROCESS: z.enum(["on", "off"]).optional().default("off"),
   // Sign-in codes by email (SPEC §3.1): the firm's Microsoft 365 mailbox over SMTP (STARTTLS on 587)
   MAIL_SERVER: z.string().optional().default(""),
   MAIL_PORT: z.coerce.number().int().positive().optional().default(587),
@@ -140,6 +143,10 @@ export const jobsOn = env.JOBS === "on";
  */
 export function runsJobs(): boolean {
   return jobsOn && !fundingOnly;
+}
+/** True when this process handles WhatsApp Cloud messages: the jobs process, or the test server (WA_IN_PROCESS=on). */
+export function runsWaCloud(): boolean {
+  return runsJobs() || (env.WA_IN_PROCESS === "on" && !fundingOnly);
 }
 /** The dashboard's address without a trailing slash, or null. */
 export const appUrl = env.APP_URL ? env.APP_URL.replace(/\/+$/, "") : null;

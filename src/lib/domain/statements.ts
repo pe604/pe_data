@@ -48,6 +48,8 @@ export interface StatementLine extends LineData {
    * column is read from one file's own figures, not the one shown (which may be a later MIS's).
    */
   readings?: Record<string, Record<string, { v: number; s: string }>>;
+  /** Quarters whose figure the result took from the Numbers page's standard P&L (resultFills.ts): period → how */
+  filled?: Record<string, string>;
 }
 
 // ─── Periods ────────────────────────────────────────────────────────────────
