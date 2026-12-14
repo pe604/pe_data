@@ -1052,12 +1052,49 @@ Image 2 layout, top to bottom: a one-line "what drives this business" sentence (
 
 **Summed rows read as the Numbers page's recipe (2026-12-14):** a group's summed rows (a P&L set out entity by entity, §17 recipes) are worked out the way the Numbers page's P&L recipe and basis rules work them out, never as an all-or-nothing sum.
 - A recipe's first-entity part ("part": until a month, the first entity's terms) is read for every quarter ending on or before that month, so a compared quarter from before the second entity's files still shows its figure.
-- Where the two periods of a change are on different bases (the company's basis rules, or one read on the part and the other not), the change shows "not LFL" instead of a number, and the footnote says why: "Q2 FY26: <basis label>, so YoY shows not LFL (not like for like)." The headline then claims no growth across that compare.
+- Where the two periods of a change are on different bases (the company's basis rules, or one read on the part and the other not), the change still shows, with an asterisk ("+40.0%*"), and the footnote says why (see "Changes that aren't like for like" below). Superseded on 2026-12-14: a bare "not LFL" is no longer shown.
 - A term that may be absent (an intercompany elimination) counts as 0 when it has no figure. A row is blank only when a term it needs has no figure.
 - A summed row with no figure for the result's quarter is hidden, as a line row is.
-- Where a line has no figure for a quarter but the Numbers page's standard P&L works one out (e.g. EBITDA as Sales − Expenses), and that standard row equals the line in the quarters both have, the result uses it and the footnote says "<line> for <periods> worked out as on the Numbers page: <how>." A line whose standard row differs anywhere is left as it is.
+- Where a line has no figure for a quarter but the Numbers page's standard P&L works one out (e.g. EBITDA as Sales − Expenses), and that standard row equals the line in the quarters both have, the result uses it and the footnote says "<line> for <periods> worked out as on the Numbers page: <how>." A line whose standard row differs anywhere is left as it is. A figure the files report (a results file's own line for that quarter, of the same item) always wins over a worked-out one: a fill only fills a real gap.
 
 **Image 1 and Image 2 on the same revenue (2026-12-14):** the table's revenue row is the group's summed row when it adds the revenue line to other entities' (never one taking anything away or adding other income). A mix's total should be that row; where it splits another line (one entity's revenue), the mix note and Image 2's footnote say so ("Revenue by segment covers Home revenue; Abroad ₹2.0 Cr not split", or "<mix> splits <line> (₹x Cr); the table's revenue is ₹y Cr" when the total differs by more than 2%), and the headline does not put the group's growth down to that mix's parts. With a group revenue row, Image 2 leaves out metric tiles on another revenue line or on a margin over it.
+
+**One basis per result (2026-12-14):** every row, margin, tile and headline of one result is on the same basis: the group (the default), one entity or one business line.
+- The basis is the table's revenue row's. Where a company's P&L spec gives a group revenue (a sum of entities' or business lines' revenues) and the headline EBITDA is the group's, the table is the group's.
+- A row on another basis (named for one of the group revenue's parts, e.g. "Line A CM1" where the group revenue is Line A + Line B) never takes the group revenue as its margin base: it leaves the table and shows as a tile in its own labelled group ("Line A"), with its margin over its own part's revenue.
+- A row that is one entity's line where the table's rows are the group's (a single line among summed rows) says so in its label ("Profit after tax (Home only)").
+- A tile on a line that is the first part of a summed row in the table (one entity's COGS under the group's COGS) is read as that row, so a ratio like inventory days has both sides on one basis.
+
+**Changes that aren't like for like (2026-12-14):** where a compared period is on another basis or covers fewer months than the period, the change still shows, with an asterisk: "+40.0%*". The footnote says why, once per compared period: "*Q2 FY26: <basis label>." or "*Q2 FY26 is Sep 2025 only." Where the row has a like-for-like part (the recipe's first entity), the footnote adds it: "Home revenue like for like: +25.0% (100.00 vs 80.00)."
+- A partial period: a quarter or half whose figure covers fewer months than it should (the company's files start inside it, or its basis rule says so).
+- The headline never presents an asterisked change as like for like: across another basis it says "Revenue up 40%* on last year" (or uses the like-for-like part: "Home revenue up 25% on last year"); a partial period is not used, and the headline leads with the other compare.
+
+**Headline words (2026-12-14):** a change of 500% or more is said in ₹ ("Revenue up ₹5.0 Cr on last year to ₹5.6 Cr"). "Turned positive" and "turned to a loss" only on a reported figure, never on an adjusted one (a row whose line or label says adjusted). Labels as shown on the image (a person's renames included) in the headline, mix legends and footnotes, in sentence case ("led by room revenue and F&B").
+
+**Quarter, columns and rows (2026-12-14):**
+- The maker opens on the latest quarter that has a figure for the format's own revenue row (else for any of its visible rows), not for any line.
+- A compare column with no figure in any row is dropped, and one line under the table says why ("YoY left out: no figures for Q2 FY26 in the files.").
+- A row with no figure in any period shown is hidden (summed rows too).
+- The margin base is revenue from operations, never total income.
+- **Clean up format:** the panel offers it when a format has duplicate rows (two rows on lines of one standard code, e.g. EBITDA twice under two spellings) or tax sub-lines; it keeps the first of each duplicate and folds tax sub-lines under Tax. It changes the draft only, when pressed; nothing is saved until the person saves.
+
+**Mixes (2026-12-14):**
+- A mix's total is the table's revenue row; a split of another line says what it covers (above).
+- A mix where one part is 90% or more of it is not offered ("one part is 9x% of it"); the default prefers a richer split.
+- The default looks at every split the business map and plan give (by channel, by category or product), and takes up to 2 that add up in the result's period, so a consumer brand gets both by channel and by category where both add up.
+- A count mix (units by channel) is checked against a total of the same unit, else the sum of its parts; never against ₹ revenue.
+
+**Mix chips: a pressed chip draws something (2026-12-14):** each chip is Shown, Can't draw or Off.
+- Can't draw: greyed, with the reason: the period, and whether the parts are missing, the total is missing, the parts are off the total by more than 2% (by how much), or one part is 90% or more. It can't be turned on. A saved mix that can't draw keeps its place in the format but shows as Can't draw.
+- A chip never shows as on while nothing is drawn.
+- Images "auto": a pressed mix that draws is enough for Image 2; without a pressed mix, Image 2 needs 6 tiles with figures.
+- Images "one" with a mix on: the chip says the pies go under the table, with a one-tap switch to two images.
+
+**Margin control (2026-12-14):** only on a visible ₹ row that is not the margin base and has no % row of its own already. Named by what it adds: "+ % of revenue" on a cost row, "+ margin" on a profit row (gross profit, CM, EBITDA, PBT, PAT); pressed again it takes the row away. No disabled buttons. On press, the preview scrolls to the new row and tints it olive for about 1.5 s.
+
+**Panel (2026-12-14):** one line per P&L row: show or hide, the % control where it applies, parts open or closed, reorder; rename and the formula sit behind a "⋯" menu. Image 2: the mixes first (with their state and reason), then the tiles in their groups. One line at the top says what Image 2 holds ("Image 2: 2 pies, 8 tiles" or "Image 2 off: no mix adds up and only 3 tiles have figures"). No control may be clickable without changing the preview.
+
+**Group rows with an adjusted EBITDA (2026-12-14):** an EBITDA row built on an adjusted line is labelled "Adjusted EBITDA"; where the files also give the reported EBITDA, a "Reported EBITDA" row is added (same entities), and the headline's turned positive or turned to a loss reads the reported one. A ₹ row labelled "Gross margin" is gross profit: it is labelled "Gross profit", its % row "Gross margin". A row summing several separate items (exceptional items, ESOP) shows its parts under it where the files give them; a part not given in a period counts as nothing there (the row is blank only when none is given). Two sub-rows of one cost ("Brand marketing – content", "– digital") become one row when either is missing in a period shown; where both are missing, the row is worked out from the rows around it when they tie in the other periods (CM2 − CM3), with a footnote.
 
 **Result maker screen:** the builder becomes a panel of numbered sections beside the live preview of both images (scaled down): 1 Compare with (chips, max 2; Columns show: Figures and changes | Change only) · 2 Image 1 lines (checkbox to show, drag to reorder, "+ margin" switch, an Open control listing the row's breakups from the business map, Add a line, Add a ratio) · 3 Headline (editable text) · 4 Image 2 (mix chips, metric chips, + Add metric from the metric list) · 5 Output (Auto / Always 1 / Always 2; Download images; Download Excel; Save as result note). Top bar: company, quarter, the default badge ("Business map" or "Default · v3 · Dushyant · 13 Dec"), "Changed from default" when edited, Save for this quarter, Set as default for <company>, Reset to default, Earlier defaults, Lock.
 
