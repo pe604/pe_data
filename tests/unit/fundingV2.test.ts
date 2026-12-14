@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FILED_ROUND, formDHq, formDKey, formDMatch, formDsOnly, formDSector, formIndexUrl, isNoiseFormD, isUsState, issuerName, parseFormD, parseFormIndex, primaryDocUrl } from "@/lib/domain/formD";
+import { FILED_ROUND, dayFromFullIndex, formDHq, formDKey, formDMatch, formDsOnly, formDSector, formIndexUrl, fullIndexUrl, isNoiseFormD, isUsState, issuerName, parseFormD, parseFormIndex, primaryDocUrl } from "@/lib/domain/formD";
 import { fundingNewsUrl, periodStats, rejectReason, sectorInfo, toDealRow, type ExtractedDeal, type FundingDealItem } from "@/lib/domain/funding";
 import { echo, echoLine, largestThemes, radarTiles, themeMomentum, type RadarDeal } from "@/lib/domain/fundingRadar";
 import {
@@ -179,6 +179,21 @@ describe("funding v2: Form D", () => {
     expect(formDsOnly(rows).map((r) => r.accession)).toEqual(["0002000002-26-000007", "0004000004-26-000003"]);
     expect(formIndexUrl("2026-12-02")).toBe("https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/form.20261202.idx");
     expect(primaryDocUrl("2000002", "0002000002-26-000007")).toBe("https://www.sec.gov/Archives/edgar/data/2000002/000200000226000007/primary_doc.xml");
+  });
+
+  it("reads the quarter's full index (dates written 2026-12-07) and picks a day out of it", () => {
+    const full = [
+      "Form Type   Company Name                                                  CIK         Date Filed  File Name",
+      "D           ZENTRIX ROBOTICS, INC.                                        2000002     2026-12-07  edgar/data/2000002/0002000002-26-000009.txt",
+      "D           MAPLE  GROWTH FUND II, L.P.                                   4000004     2026-12-09  edgar/data/4000004/0004000004-26-000011.txt",
+    ].join("\n");
+    const rows = parseFormIndex(full);
+    expect(rows.map((r) => [r.date, r.accession])).toEqual([["2026-12-07", "0002000002-26-000009"], ["2026-12-09", "0004000004-26-000011"]]);
+    expect(dayFromFullIndex(rows, "2026-12-07")).toHaveLength(1);
+    expect(dayFromFullIndex(rows, "2026-12-08")).toBe("none"); // a later day is listed: nothing filed
+    expect(dayFromFullIndex(rows, "2026-12-10")).toBe("waiting"); // not listed yet
+    expect(fullIndexUrl("2026-12-07")).toBe("https://www.sec.gov/Archives/edgar/full-index/2026/QTR4/form.idx");
+    expect(fullIndexUrl("2027-01-04")).toBe("https://www.sec.gov/Archives/edgar/full-index/2027/QTR1/form.idx");
   });
 
   const XML = `<?xml version="1.0"?>

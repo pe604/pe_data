@@ -28,7 +28,7 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
-const { backfillUsWeek, readFormD, BACKFILL_WEEKS } = await import("@/lib/funding/us");
+const { backfillUsWeek, readFormD, forgetFullIndex, BACKFILL_WEEKS } = await import("@/lib/funding/us");
 const taxonomy = { sectors: [] } as never;
 
 describe("US funding step of the worker", () => {
@@ -61,11 +61,63 @@ describe("US funding step of the worker", () => {
     expect(await backfillUsWeek("2026-12-14", taxonomy)).toBe(false);
   });
 
-  it("readFormD works on the newest unread weekday after 09:00, not before", async () => {
+  it("readFormD runs only after 09:00, and an unreadable sec.gov marks no day done", async () => {
     expect(await readFormD("2026-12-14", 8, taxonomy)).toBe(false);
+    expect(await readFormD("2026-12-14", 10, taxonomy)).toBe(true); // daily and full index both 404: stop, retry later
+    expect(formdKeys()).toEqual([]);
+  });
+});
+
+// Made-up filings in the quarter's full index (dates written 2026-12-04). Daily index files answer 403, as sec.gov
+// does for every day after 4 Dec 2026.
+const fullLine = (cik: number, date: string) =>
+  `D           MADE-UP ISSUER ${cik} INC                                     ${cik}     ${date}  edgar/data/${cik}/000${cik}-26-000001.txt`;
+const formdKeys = () => [...store.settings.keys()].filter((k) => k.startsWith("funding:formd:")).sort();
+
+describe("Form D when the daily index is missing", () => {
+  let fullIndex = "";
+  beforeEach(() => {
+    store.settings.clear();
+    forgetFullIndex();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.includes("/daily-index/")) return new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 });
+        if (u.includes("/full-index/")) return new Response(fullIndex, { status: 200 });
+        return new Response("", { status: 404 }); // a filing's document: marked seen, the day still finishes
+      }),
+    );
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void) => {
+      fn();
+      return 0;
+    }) as never);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("reads the day from the quarter's full index and marks it done", async () => {
+    fullIndex = [fullLine(7000001, "2026-12-10"), fullLine(7000002, "2026-12-11")].join("\n");
     expect(await readFormD("2026-12-14", 10, taxonomy)).toBe(true);
-    // 404 on a day more than 3 days back is a holiday: the day is finished. Friday 11 Dec is 3 days back, so it waits.
-    expect([...store.settings.keys()].filter((k) => k.startsWith("funding:formd:"))).toEqual([]);
+    expect(formdKeys()).toEqual(["funding:formd:2026-12-11"]);
+    expect(await readFormD("2026-12-14", 10, taxonomy)).toBe(true);
+    expect(formdKeys()).toEqual(["funding:formd:2026-12-10", "funding:formd:2026-12-11"]);
+  });
+
+  it("a day no index reaches yet doesn't hold up older days, and isn't marked done", async () => {
+    fullIndex = [fullLine(7000003, "2026-12-03"), fullLine(7000004, "2026-12-04")].join("\n");
+    expect(await readFormD("2026-12-14", 10, taxonomy)).toBe(true);
+    expect(formdKeys()).toEqual(["funding:formd:2026-12-04"]); // 7–11 Dec passed over, read once they're listed
+  });
+
+  it("a weekday with no filings before a listed later day is a holiday: done", async () => {
+    fullIndex = [fullLine(7000005, "2026-12-09"), fullLine(7000006, "2026-12-11")].join("\n");
+    for (let i = 0; i < 3; i++) await readFormD("2026-12-14", 10, taxonomy);
+    expect(formdKeys()).toEqual(["funding:formd:2026-12-09", "funding:formd:2026-12-10", "funding:formd:2026-12-11"]);
   });
 });
 
