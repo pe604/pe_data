@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { pickLines, rupeeFigures, uncheckedFigures, type FundingDealItem } from "@/lib/domain/funding";
 import type { FundingBrief } from "@/lib/domain/fundingBrief";
-import { briefCoverage, checkPicks, checkThemes, fundUses, investorLines, pickCandidates, secondariesOut, themeFigures, tractionRows } from "@/lib/domain/fundingLetter";
+import { bothMarkets, briefCoverage, checkPicks, checkThemes, cityOf, cityTotals, fundUses, investorLines, pickCandidates, repeatInvestors, secondariesOut, themeFigures, tractionRows, trendTitle } from "@/lib/domain/fundingLetter";
 
 // Made-up companies and figures only.
 const deal = (p: Partial<FundingDealItem>): FundingDealItem => ({
@@ -126,5 +126,37 @@ describe("letter highlights", () => {
     const lines = pickLines([{ company: "Zorbex", why: "Backs [[Zorbex]]'s plants.", facts: [{ label: "Valuation", value: "$300M" }] }], 1);
     expect(lines).toEqual(["", "*Round to know*", "🔎 *Zorbex* (Valuation: $300M): Backs Zorbex's plants."]);
     expect(pickLines(undefined, 2)).toEqual([]);
+  });
+
+  it("sums money by city, and says nothing when too few rounds have one", () => {
+    expect(cityOf("Bangalore, Karnataka")).toBe("Bengaluru");
+    expect(cityOf("Gurgaon")).toBe("Gurugram");
+    expect(cityOf(null)).toBeNull();
+    const ds = [deal({ company: "A", hq: "Bengaluru", amountUsdM: 10 }), deal({ company: "B", hq: "Bangalore", amountUsdM: 5 }), deal({ company: "C", hq: "Pune", amountUsdM: 20 })];
+    expect(cityTotals(ds)).toEqual([
+      { name: "Pune", amount: 20, count: 1 },
+      { name: "Bengaluru", amount: 15, count: 2 },
+    ]);
+    expect(cityTotals([...ds.map((d) => ({ ...d, hq: null })), ds[0]])).toBeNull();
+  });
+
+  it("counts investors in two or more rounds, lead or not", () => {
+    const ds = [deal({ company: "A", lead: "Alpha Ventures", investors: ["Delta Fund"] }), deal({ company: "B", lead: "Delta Fund", investors: ["alpha ventures"] }), deal({ company: "C", investors: ["Solo Capital"] })];
+    expect(repeatInvestors(ds)).toEqual([
+      { name: "Alpha Ventures", count: 2, led: 1 },
+      { name: "Delta Fund", count: 2, led: 1 },
+    ]);
+  });
+
+  it("writes the trend headline from the figures", () => {
+    expect(trendTitle([{ label: "Sep", total: 100 }, { label: "Oct", total: 200 }, { label: "Nov", total: 250 }], "month")).toBe("Up 25% on Oct, the biggest month of the 3 shown");
+    expect(trendTitle([{ label: "Oct", total: 200 }, { label: "Nov", total: 50 }], "month")).toBe("Down 75% on Oct, the smallest month of the 2 shown");
+    expect(trendTitle([{ label: "Nov", total: 50 }], "week")).toBe("Equity raised by week");
+  });
+
+  it("finds sub-sectors backed in both markets", () => {
+    const india = [deal({ company: "A", subSector: "Payments", amountUsdM: 5 }), deal({ company: "B", subSector: "Other in fintech" })];
+    const us = [deal({ company: "X", region: "US", subSector: "Payments", amountUsdM: 50 }), deal({ company: "Y", region: "US", subSector: "Other in fintech" })];
+    expect(bothMarkets(india, us)).toEqual([{ name: "Payments", india: 1, us: 1, indiaAmount: 5, usAmount: 50 }]);
   });
 });
