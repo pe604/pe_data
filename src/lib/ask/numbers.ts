@@ -112,6 +112,10 @@ export function numbersOf(loaded: Loaded, f: NumbersInput) {
  * The standard P&L as the page shows it (Screener's rows, SPEC §15.20), quarters and years in range: each row's figure,
  * "d" where worked out, and the reason a cell is blank; with the page's one EBITDA (the tiles' and the header's).
  */
+/** Four decimals (₹ Cr): float tails like 49.105999999999995 only cost room. */
+const NO_LINE = "No line in the files for this period";
+const r4 = (v: number | null): number | null => (v === null ? null : Math.round(v * 1e4) / 1e4);
+
 export function standardPnlOf(loaded: Loaded, entity: string, from?: string, to?: string) {
   const lines = loaded.lines.filter((l) => l.entity === entity);
   const group = entity === "";
@@ -136,17 +140,23 @@ export function standardPnlOf(loaded: Loaded, entity: string, from?: string, to?
       oneSource: group ? d.oneSource : null,
     });
     const std = t.rows.filter((r) => r.id.startsWith("sc:"));
+    // Compact, so the standard P&L fits one page whole (2026-12-14): each row's label once per grain, and an "other
+    // source" note row only where it has a figure, a blank's reason at most 200 characters, figures to four decimals.
+    const keyOf = (r: (typeof std)[number]) => r.id.slice(3) as keyof typeof PL_LABELS;
     return {
       grain: grain === "Q" ? "quarterly" : "annual",
+      /** The reason of a blank cell whose blank is "" (the common one, sent once) */
+      blankReason: NO_LINE,
+      rowLabels: Object.fromEntries(std.map((r) => [keyOf(r), PL_LABELS[keyOf(r)] ?? r.label])),
       periods: periods.map((p, i) => ({
         period: p,
-        periodLabel: periodLabel(p),
         ...(basisOf(d.basis, p) ? { basis: basisOf(d.basis, p) } : {}),
-        ebitdaHeadline: headline.ebitda ? (figure(headline.ebitda, p)?.value ?? null) : null,
-        rows: std.map((r) => {
+        ebitdaHeadline: headline.ebitda ? r4(figure(headline.ebitda, p)?.value ?? null) : null,
+        rows: std.flatMap((r) => {
           const c = r.cells[i];
-          const key = r.id.slice(3) as keyof typeof PL_LABELS;
-          return { key, label: PL_LABELS[key] ?? r.label, value: c?.value ?? null, ...(c?.derived ? { derived: true } : {}), ...(c?.value === null && c?.how ? { blank: c.how } : {}), ...(c?.nm ? { nm: true } : {}) };
+          const key = keyOf(r);
+          if (key.endsWith(":note") && (c?.value ?? null) === null) return [];
+          return [{ key, value: r4(c?.value ?? null), ...(c?.derived ? { derived: true } : {}), ...(c?.value === null && c?.how ? { blank: c.how === NO_LINE ? "" : c.how.length > 200 ? `${c.how.slice(0, 199)}…` : c.how } : {}), ...(c?.nm ? { nm: true } : {}) }];
         }),
       })),
     };
