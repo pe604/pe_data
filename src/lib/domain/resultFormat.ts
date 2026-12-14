@@ -324,6 +324,11 @@ export const METRIC_AS_V2 = ["VALUE", "PCT", "TIMES", "PER_UNIT", "DAYS", "DIFF"
 export type MetricAsV2 = (typeof METRIC_AS_V2)[number];
 
 const lineId = z.string().min(1).max(60);
+/**
+ * A part of a summed row. opt: no figure counts as nothing (an intercompany elimination not yet given), as the Numbers
+ * page's recipes do (PlSource.opt). label: the part's name in the company's layout ("Home revenue", "Abroad").
+ */
+const termV2 = z.object({ lineId, sign: z.union([z.literal(1), z.literal(-1)]), opt: z.boolean().optional(), label: z.string().trim().min(1).max(120).optional() });
 const rowExtra = { showMargin: z.boolean().default(false), open: z.string().min(1).max(60).nullable().default(null), hidden: z.boolean().default(false) };
 const rowV2 = z.discriminatedUnion("kind", [
   z.object({ id: rid, kind: z.literal("line"), lineId, label, style, ...rowExtra }),
@@ -333,10 +338,15 @@ const rowV2 = z.discriminatedUnion("kind", [
   z.object({
     id: rid,
     kind: z.literal("formula"),
-    terms: z.array(z.object({ lineId, sign: z.union([z.literal(1), z.literal(-1)]) })).min(1).max(12),
+    terms: z.array(termV2).min(1).max(12),
     label,
     style,
     ...rowExtra,
+    /**
+     * A group's recipe (plRecipes.ts PlRecipe.part, 2026-12-14): months, quarters and halves ending up to `until` read
+     * these terms instead (the first entity's part, as the Numbers page does); their column's basis says so.
+     */
+    part: z.object({ until: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), terms: z.array(termV2).min(1).max(12) }).nullable().default(null),
   }),
 ]);
 

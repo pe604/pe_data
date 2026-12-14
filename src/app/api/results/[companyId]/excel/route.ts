@@ -31,7 +31,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ companyId: str
     let built;
     if ("version" in format && format.version === 2) {
       const [d, co] = await Promise.all([makerData(companyId, c.name, base), db.company.findUnique({ where: { id: companyId }, select: { subSector: true } })]);
-      const sheet = buildSheet({ format, company: c.name, business: co?.subSector ?? null, lines: d.lines, links: d.links, base, issueKeys: new Set(d.issueKeys) });
+      const sheet = buildSheet({ format, company: c.name, business: co?.subSector ?? null, lines: d.lines, links: d.links, base, issueKeys: new Set(d.issueKeys), basis: d.basis });
       built = sheetToBuilt(sheet);
     } else built = buildResult(format, await loadResultLines(companyId), base);
     const buf = await buildResultWorkbook(built, quarterLabel(base));

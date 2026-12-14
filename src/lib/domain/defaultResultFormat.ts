@@ -6,9 +6,11 @@
 import type { DashPlan } from "./dashPlan";
 import { breakdowns, groupLinks, type LinkItem } from "./lineLinks";
 import { metricCatalog, type MetricWhat } from "./metrics";
-import { specHeadlines, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
+import { specHeadlines, specRows, type PnlSpec, type PnlSpecRow } from "./pnlSpec";
+import { partSpec } from "./screenerPnl";
 import { halfKey, parseQuarter, quarterKey } from "./resultCalc";
 import { recommendedFormat, resultFormatV2Z, upgradeV1, type MetricDef, type MixDef, type ResultFormatV2, type RowV2 } from "./resultFormat";
+import { formulaValue } from "./resultTerms";
 import { figure, type StatementLine } from "./statements";
 
 export interface DefaultInput {
@@ -22,11 +24,19 @@ export interface DefaultInput {
   /** The headline revenue and EBITDA lines (headlineLines, SPEC §15.20 D1), when known */
   revenueId?: string | null;
   ebitdaId?: string | null;
+  /**
+   * The company's recipe part (plRecipes.ts PlRecipe.part): a group whose months and quarters up to `until` are the
+   * first entity's, read from each layout row's part (row id + suffix), as the Numbers page does. Null for none.
+   */
+  part?: { until: string; suffix: string } | null;
 }
 
 /** Where the default came from, for the panel's badge. */
 export type DefaultSource = "plan" | "mis" | "recommended";
 
+/** An intercompany elimination: a part that may have no figure yet, so it counts as nothing then (opt). */
+const ELIMINATION = /\binter-?company\b|\belimination\b/i;
+type Term = { lineId: string; sign: 1 | -1; opt?: boolean; label?: string };
 const BELOW = /\b(interest|finance cost|depreciation|amorti[sz]ation)\b/i;
 const CONTRIBUTION = /^cm\s*\d|\bcm\s*\d\b|contribution/i;
 
@@ -50,22 +60,35 @@ export function defaultFormat(input: DefaultInput): { format: ResultFormatV2; so
   let rows: RowV2[] = [];
   let source: DefaultSource = "recommended";
 
-  // The P&L spec's rows by id, and a spec row as lines with signs (a sum of sums, flattened).
-  const specById = new Map<string, PnlSpecRow>();
-  const walk = (rs: readonly PnlSpecRow[]) => rs.forEach((r) => (specById.set(r.id, r), walk(r.children ?? []), walk(r.other ?? [])));
-  walk(input.pnlSpec?.rows ?? []);
-  const termsOf = (r: PnlSpecRow, sign: 1 | -1, depth = 0): { lineId: string; sign: 1 | -1 }[] | null => {
+  // The P&L spec's rows by id, and a spec row as lines with signs (a sum of sums, flattened). Each term keeps the name of
+  // the row's own part it came from ("Home revenue", "Abroad"); an elimination with no figure counts as nothing (opt).
+  const index = (spec: PnlSpec | null | undefined) => new Map(specRows(spec?.rows ?? []).map((r) => [r.id, r] as const));
+  const specById = index(input.pnlSpec);
+  const termsIn = (idx: ReadonlyMap<string, PnlSpecRow>, r: PnlSpecRow, sign: 1 | -1, depth = 0, name?: string): Term[] | null => {
     if (depth > 6) return null;
-    if (r.line && byId.has(r.line)) return [{ lineId: r.line, sign }];
+    if (r.line && byId.has(r.line)) {
+      const l = byId.get(r.line);
+      const opt = ELIMINATION.test(r.label) || (!!l && ELIMINATION.test(l.label));
+      return [{ lineId: r.line, sign, ...(opt ? { opt: true } : {}), ...(name ? { label: name.slice(0, 120) } : {}) }];
+    }
     if (!r.sum) return null;
-    const out: { lineId: string; sign: 1 | -1 }[] = [];
+    const out: Term[] = [];
     for (const x of r.sum) {
-      const sub = specById.get(x.id);
-      const t = sub ? termsOf(sub, (sign * x.sign) as 1 | -1, depth + 1) : null;
+      const sub = idx.get(x.id);
+      const t = sub ? termsIn(idx, sub, (sign * x.sign) as 1 | -1, depth + 1, depth === 0 ? sub.label : name) : null;
       if (!t) return null;
       out.push(...t);
     }
     return out;
+  };
+  const termsOf = (r: PnlSpecRow, sign: 1 | -1) => termsIn(specById, r, sign);
+  // The recipe's first-entity part (as the Numbers page reads it): the same row of the layout read for one entity.
+  const partIdx = input.part && input.pnlSpec ? index(partSpec(input.pnlSpec, input.part.suffix)) : null;
+  const partOf = (r: PnlSpecRow): { until: string; terms: Term[] } | null => {
+    if (!input.part || !partIdx || !r.sum?.some((x) => x.id === r.id + input.part?.suffix)) return null;
+    const pr = partIdx.get(r.id);
+    const t = pr ? termsIn(partIdx, pr, 1) : null;
+    return t?.length ? { until: input.part.until, terms: t.slice(0, 12) } : null;
   };
   // The desk's one EBITDA (§15.20 D1) as a row: the P&L spec's headline EBITDA (a line, or a sum as a formula), else
   // the headline line, else the standard one.
@@ -74,7 +97,7 @@ export function defaultFormat(input: DefaultInput): { format: ResultFormatV2; so
     if (h) {
       if (h.line && byId.has(h.line)) return { ...(lineRow(byId.get(h.line) as StatementLine)), label: h.label, showMargin: true }; // has() checked
       const terms = termsOf(h, 1);
-      if (terms?.length) return { id: rowId(`s-${h.id}`), kind: "formula", terms: terms.slice(0, 12), label: h.label, style: "key", showMargin: true, open: null, hidden: false };
+      if (terms?.length) return { id: rowId(`s-${h.id}`), kind: "formula", terms: terms.slice(0, 12), label: h.label, style: "key", showMargin: true, open: null, hidden: false, part: partOf(h) };
     }
     const l = (input.ebitdaId ? byId.get(input.ebitdaId) : undefined) ?? std("EBITDA");
     return l ? lineRow(l, { showMargin: true }) : null;
@@ -121,7 +144,7 @@ export function defaultFormat(input: DefaultInput): { format: ResultFormatV2; so
         continue;
       }
       const terms = termsOf(r, 1);
-      if (terms?.length) rows.push({ id, kind: "formula", terms: terms.slice(0, 12), label: r.label, style: r.key ? "key" : "normal", showMargin: false, open: null, hidden: false });
+      if (terms?.length) rows.push({ id, kind: "formula", terms: terms.slice(0, 12), label: r.label, style: r.key ? "key" : "normal", showMargin: false, open: null, hidden: false, part: partOf(r) });
     }
   }
   if (!rows.length) {
@@ -185,14 +208,30 @@ export function defaultFormat(input: DefaultInput): { format: ResultFormatV2; so
     : half
       ? [0, 1, 2].map((k) => { const i = b.fy * 2 + (b.q <= 2 ? 0 : 1) - k; return halfKey(Math.floor(i / 2), (i % 2) + 1); })
       : [0, 1, 4].map((k) => { const i = b.fy * 4 + (b.q - 1) - k; return quarterKey(Math.floor(i / 4), (i % 4) + 1); });
+  // A summed row the same way, read as the sheet reads it (its recipe part, optional parts).
+  const valAt = (id: string, p: string) => { const l = byId.get(id); return l ? (figure(l, p)?.value ?? null) : null; };
   for (const r of rows) {
-    if (r.kind !== "line" || r.hidden) continue;
-    const l = byId.get(r.lineId);
-    if (!l) continue;
-    const vs = near.map((p) => figure(l, p)?.value ?? null);
+    if (r.hidden || (r.kind !== "line" && r.kind !== "formula")) continue;
+    let vs: (number | null)[];
+    if (r.kind === "line") {
+      const l = byId.get(r.lineId);
+      if (!l) continue;
+      vs = near.map((p) => figure(l, p)?.value ?? null);
+    } else vs = near.map((p) => formulaValue(r, p, valAt, () => "")?.value ?? null);
     if (vs[0] == null || vs.every((v) => v == null || v === 0)) r.hidden = true;
   }
-  const revRow = rows.find((r) => r.kind === "line" && r.lineId === rev?.id) ?? rows.find((r) => r.style === "key" && r.kind !== "heading");
+  // The revenue row: the revenue line's, unless a summed row above it adds that line to others (a group's revenue over
+  // its entities', never one taking anything away or adding other income): then the group's (2026-12-14).
+  const lineRevAt = rows.findIndex((r) => r.kind === "line" && r.lineId === rev?.id);
+  const groupRevAt = rows.findIndex(
+    (r) =>
+      r.kind === "formula" &&
+      !r.hidden &&
+      r.terms.some((t) => t.lineId === rev?.id) &&
+      r.terms.every((t) => t.opt || (t.sign === 1 && byId.get(t.lineId)?.std !== "OTHER_INC" && !/other income/i.test(byId.get(t.lineId)?.label ?? ""))),
+  );
+  const revAt = groupRevAt >= 0 && (lineRevAt < 0 || groupRevAt < lineRevAt) ? groupRevAt : lineRevAt;
+  const revRow = (revAt >= 0 ? rows[revAt] : undefined) ?? rows.find((r) => r.style === "key" && r.kind !== "heading");
   if (revRow) revRow.style = "key";
 
 
@@ -218,9 +257,17 @@ export function defaultFormat(input: DefaultInput): { format: ResultFormatV2; so
 
   // ─── Image 2: metrics (never a P&L line already on Image 1) ───
   const rowLines = new Set(rows.flatMap((r) => (r.kind === "line" ? [r.lineId] : [])));
+  // Image 2 stands on Image 1's revenue: where the table's revenue is a summed row (a group), a tile on another revenue
+  // line or on that line's P&L margins (one entity's) would show a different revenue, so it is left out (2026-12-14).
+  const groupRevenue = revRow?.kind === "formula";
+  const otherRevenue = (id: string | null | undefined) => {
+    const l = id ? byId.get(id) : undefined;
+    return !!l && (what.get(l.id) === "Revenue" || l.std === "REV_OPS" || /_PCT$/.test(l.std ?? ""));
+  };
   const metrics: MetricDef[] = [];
   for (const m of input.plan?.metrics ?? []) {
     if (metrics.length >= 6) break;
+    if (groupRevenue && [m.line, m.num, m.den].some(otherRevenue)) continue;
     if (m.as === "VALUE" && (!m.line || rowLines.has(m.line))) continue;
     if (m.as === "PCT" && m.num && rowLines.has(m.num) && m.den === rev?.id) continue;
     if (m.as !== "VALUE" && (!m.num || !m.den)) continue;

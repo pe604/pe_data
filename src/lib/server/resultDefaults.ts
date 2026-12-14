@@ -2,7 +2,12 @@ import "server-only";
 import type { Tx } from "@/lib/db";
 import { db } from "@/lib/db";
 import { defaultFormat } from "@/lib/domain/defaultResultFormat";
+import { todayISO } from "@/lib/domain/dates";
 import { headlineLines } from "@/lib/domain/headline";
+import { fillFromStandard } from "@/lib/domain/resultFills";
+import { buildScreenerPnl } from "@/lib/domain/screenerPnl";
+import { periodsFor } from "@/lib/domain/statements";
+import { recipeFor } from "@/lib/domain/plRecipes";
 import { parseFormat, type ResultFormatV2 } from "@/lib/domain/resultFormat";
 import { loadStatements } from "@/lib/numbers/statementsData";
 import { UserError } from "@/lib/server/action";
@@ -79,11 +84,42 @@ export async function addVersion(tx: Tx, cid: string, format: ResultFormatV2, su
 }
 
 /** The maker's figures, and the format built from the business map (no AI call). */
+/**
+ * The consolidated lines, with quarters a standard line has no figure for taken from the Numbers page's standard P&L
+ * (the same build the page and the connector use: recipe, basis, layout), where that row is the line's own figure in
+ * every quarter both have (resultFills.ts, 2026-12-14).
+ */
+function withStandardFills(cid: string, d: Awaited<ReturnType<typeof loadStatements>>) {
+  const main = d.lines.filter((l) => l.entity === "");
+  const periods = periodsFor("Q", main, todayISO().slice(0, 7)).slice(-12);
+  if (!periods.length) return main;
+  const t = buildScreenerPnl({
+    lines: main,
+    spec: d.pnlSpec,
+    headline: headlineLines(main, d.pnlSpec, ""),
+    periods,
+    issues: new Set(d.issueKeys),
+    recipe: recipeFor(cid),
+    derivedTips: d.derived,
+    segments: d.plan ? d.plan.plan.segments : [],
+    layout: d.plan ? (d.plan.plan.pnl ?? []) : [],
+    links: d.links,
+    allLines: d.lines,
+    basis: d.basis,
+    oneSource: d.oneSource,
+  });
+  return fillFromStandard(main, periods, t.rows);
+}
+
 export async function makerData(cid: string, name: string, base: string) {
   const d = await loadStatements(cid, name);
-  const lines = d.lines.filter((l) => l.entity === "");
+  const lines = withStandardFills(cid, d);
   const h = headlineLines(d.lines, d.pnlSpec, "");
+  // The group's recipe part (plRecipes.ts), as the Numbers page reads it: months and quarters before the second
+  // entity's files are the first entity's.
+  const part = recipeFor(cid)?.part;
   const built = defaultFormat({
+    part: part ? { until: part.until, suffix: part.suffix } : null,
     company: name,
     lines,
     links: d.links,
@@ -93,5 +129,5 @@ export async function makerData(cid: string, name: string, base: string) {
     revenueId: h.revenue?.id,
     ebitdaId: h.ebitda?.id,
   });
-  return { lines, links: d.links, issueKeys: d.issueKeys, built };
+  return { lines, links: d.links, issueKeys: d.issueKeys, basis: d.basis, built };
 }

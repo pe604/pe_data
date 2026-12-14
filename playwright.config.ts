@@ -111,6 +111,9 @@ export default defineConfig({
       MCP_TOKEN_ENABLED: "true",
       // WhatsApp Cloud API (SPEC §15.25) against the local mock only: made-up secrets, no real WhatsApp call.
       ...WA_TEST,
+      // .env's JOBS=off would leave a webhook's message for a worker the test server doesn't run: handle it here,
+      // without starting the news, events or funding schedulers.
+      WA_IN_PROCESS: "on",
       WA_API_BASE: `http://127.0.0.1:${WA_MOCK_PORT}/v21.0`,
       // The connector's write owner (SPEC §18.4.2): a made-up address, used by connector-write.spec.ts only.
       MCP_WRITE_OWNERS: "e2e.owner@niveshaay.com",

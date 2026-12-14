@@ -18,6 +18,8 @@ export const MINUS = "−";
 /** A change of this many percent or more is shown in ₹ Cr instead (a table row; mix legends keep the %). */
 export const PCT_CAP = 500;
 export const NA = "n.a.";
+/** A change between periods on different bases (2026-12-14): shown instead of a number, explained in the footnote. */
+export const NOT_LFL = "not LFL";
 
 const group = (n: number, decimals: number) => n.toLocaleString("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
