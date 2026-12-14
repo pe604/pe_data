@@ -15,8 +15,19 @@ type Edit = ((id: string, text: string) => void) | undefined;
 /** A word on the image: editable in place in the maker; saved into labels by its id. */
 function Words({ id, text, edit, as: Tag = "span", className }: { id: string; text: string; edit: Edit; as?: "span" | "p" | "div" | "h3"; className?: string }) {
   if (!edit) return <Tag className={className}>{text}</Tag>;
+  // The whole word is selected on focus (and by Cmd/Ctrl+A), so typing replaces it; keyed by its text, so a saved word
+  // remounts and React never writes into a node the person has edited (2026-12-14: typing mixed old and new text).
+  const selectAll = (el: HTMLElement) => {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  };
   return (
     <Tag
+      key={text}
       className={className}
       data-edit={id}
       contentEditable
@@ -27,7 +38,18 @@ function Words({ id, text, edit, as: Tag = "span", className }: { id: string; te
         const t = (e.currentTarget.textContent ?? "").replace(/\s+/g, " ").trim();
         if (t !== text) edit(id, t);
       }}
+      onFocus={(e) => selectAll(e.currentTarget)}
       onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+          e.preventDefault();
+          selectAll(e.currentTarget);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.currentTarget.textContent = text;
+          e.currentTarget.blur();
+          return;
+        }
         if (e.key === "Enter") {
           e.preventDefault();
           e.currentTarget.blur();

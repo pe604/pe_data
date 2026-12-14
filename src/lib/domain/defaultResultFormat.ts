@@ -12,6 +12,7 @@ import { specHeadlines, specRows, type PnlSpec, type PnlSpecRow } from "./pnlSpe
 import { partSpec } from "./screenerPnl";
 import { halfKey, parseQuarter, quarterKey } from "./resultCalc";
 import { recommendedFormat, resultFormatV2Z, upgradeV1, type MetricDef, type MixDef, type ResultFormatV2, type RowV2 } from "./resultFormat";
+import { shortLabel } from "./resultLabels";
 import { formulaValue } from "./resultTerms";
 import { figure, type StatementLine } from "./statements";
 
@@ -450,6 +451,14 @@ export function defaultFormat(input: DefaultInput): { format: ResultFormatV2; so
   if (debt) bs({ id: "debt", label: debt.label, as: "VALUE", line: debt.id, num: null, den: null });
   if (inv && cogs) bs({ id: "inv-days", label: "Inventory", as: "DAYS", line: null, num: inv.id, den: cogs.id });
   if (recv) bs({ id: "recv", label: "Receivables", as: "VALUE", line: recv.id, num: null, den: null });
+
+  // Short labels (2026-12-14): the common short form for a row or tile ("PBT", "D&A"), last, so every rule above read
+  // the full names. The stored line names never change; a label a person sets on the image wins.
+  for (const r of rows) {
+    if (r.kind === "line") r.label = shortLabel(r.label, { std: byId.get(r.lineId)?.std, revenue: r === revRow || r.lineId === rev?.id });
+    else if (r.kind === "formula") r.label = shortLabel(r.label, { revenue: r === revRow });
+  }
+  for (const m of metrics) m.label = shortLabel(m.label, { std: m.as === "VALUE" && m.line ? byId.get(m.line)?.std : null }).slice(0, 80);
 
   const format = resultFormatV2Z.parse({
     version: 2,

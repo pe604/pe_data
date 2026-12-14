@@ -187,7 +187,7 @@ export function comparePeriods(kind: CompareKind, grain: ResultFormatV2["grain"]
 
 // ─── Which way is good ───────────────────────────────────────────────────────
 
-const COST = /\b(costs?|logistics|freight|shipping|packaging|fulfil\w*|expenses?|expenditure|salar\w*|employee|payouts?|rent|cogs|purchases?|materials?|commission\w*|opex|overheads?|marketing|advertis\w*|discounts?|returns?|depreciation|interest|finance cost|tax|debt|borrowings?|days)\b/i;
+const COST = /(?:^|\s)(?:d&a|csr)\b|\b(costs?|logistics|freight|shipping|packaging|fulfil\w*|expenses?|expenditure|salar\w*|employee|payouts?|rent|cogs|purchases?|materials?|commission\w*|opex|overheads?|marketing|advertis\w*|discounts?|returns?|depreciation|interest|finance cost|tax|debt|borrowings?|days)\b/i;
 const GOOD_UP = /\b(realisation|realization|price|rate|aov|asp|share|revenues?|income|sales|gmv|profit|margin|pat|pbt|ebitda|ebit|cm\s*\d|contribution|cash|net worth|orders?|users?|customers?|units?|volume)\b/i;
 
 function goodOfWhat(what: MetricWhat | undefined, label: string): GoodWay {
@@ -272,7 +272,10 @@ export function buildSheet(input: SheetInput): Sheet {
     if (m?.[1] && m[1] !== "others" && v.trim()) renamed.set(m[1], v.trim());
   }
   for (const r of f.rows) if (r.kind === "line" && labels[`row:${r.id}`]?.trim()) renamed.set(r.lineId, labels[`row:${r.id}`]?.trim() ?? "");
-  const lineName = (id: string) => renamed.get(id) ?? byId.get(id)?.label ?? "";
+  // A line's name as shown: a person's label, else the label of the format's row for it, else the line's own name.
+  const rowLabelOf = new Map<string, string>();
+  for (const r of f.rows) if (r.kind === "line" && !rowLabelOf.has(r.lineId)) rowLabelOf.set(r.lineId, r.label);
+  const lineName = (id: string) => renamed.get(id) ?? rowLabelOf.get(id) ?? byId.get(id)?.label ?? "";
   const what = new Map(metricCatalog([...input.lines], [...input.links]).map((m) => [m.id, m.what]));
   const issue = input.issueKeys ?? new Set<string>();
   const cur = currentPeriod(f.grain, base);
@@ -451,7 +454,9 @@ export function buildSheet(input: SheetInput): Sheet {
     // Its margin (a profit row) or share of revenue (a cost row), as a sub row.
     if (r.showMargin && marginBase && marginBase.id !== r.id && kind === "money") {
       const cost = rowGood(r) === "down";
-      const mLabel = say(labels, `margin:${r.id}`, cost ? "as % of revenue" : marginLabel(r.label));
+      // Named from the row's label as shown (a person's label, else the format's), 2026-12-14.
+      const shownName = say(labels, `row:${r.id}`, r.label);
+      const mLabel = say(labels, `margin:${r.id}`, cost ? `${shownName} as % of revenue` : marginLabel(shownName));
       rows.push(
         sheetRow(`${r.id}:margin`, `margin:${r.id}`, mLabel, "sub", "pct", cost ? "down" : "up", (p) => {
           const n = rowVal(r, p);
