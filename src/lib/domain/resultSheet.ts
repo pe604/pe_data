@@ -12,7 +12,9 @@ import { changeText, fmtNum, fmtPct, NA, shortChange, type Change, type FigureKi
 import { refPeriod, type CompareKind, type MetricDef, type ResultFormatV2, type RowV2 } from "./resultFormat";
 import { autoEssence, autoHeadline, type HeadlineCompare } from "./resultHeadline";
 import { mixFor, type BuiltMix } from "./resultMix";
-import { figure, type StatementLine } from "./statements";
+import { basisOf, type BasisSetting } from "./basis";
+import { entityOfBasis } from "./entityTotals";
+import { figure, quarterOfMonth, type StatementLine } from "./statements";
 
 export interface SheetInput {
   format: ResultFormatV2;
@@ -26,6 +28,8 @@ export interface SheetInput {
   base: string;
   /** "<lineId>|<period>" with an open data issue */
   issueKeys?: ReadonlySet<string>;
+  /** The company's basis per column (SPEC §15.20): a compared period on another basis is named in the footnote */
+  basis?: BasisSetting | null;
 }
 
 export interface SheetCell {
@@ -537,10 +541,33 @@ export function buildSheet(input: SheetInput): Sheet {
   const derived = f.rows
     .filter((r): r is Extract<RowV2, { kind: "formula" }> => r.kind === "formula" && !r.hidden)
     .map((r) => `${say(labels, `row:${r.id}`, r.label)} = ${r.terms.map((t, i) => `${i === 0 ? (t.sign < 0 ? "−" : "") : t.sign < 0 ? " − " : " + "}${(byId.get(t.lineId)?.label ?? "").replace(/^[A-Z][a-z]/, (s) => (i === 0 ? s : s.toLowerCase()))}`).join("")} (derived).`);
+  // A line made from the group's entities (no consolidated line for it), named as derived.
+  const fromEntities = [...usedLines]
+    .map((id) => byId.get(id))
+    .filter((l): l is StatementLine => !!l?.derivedFrom)
+    .map((l) => `${l.label} = ${l.derivedFrom} (derived).`);
+  // A compared period on fewer entities (or another basis) still shows its figures, and says so (2026-12-14).
+  const quarterOf = (p: string) => (/^\d{4}-\d{2}$/.test(p) ? quarterOfMonth(p) : p);
+  const curCovers = (l: StatementLine) => l.covers?.[quarterOf(cur)] ?? [];
+  const likeForLike = compares.flatMap((c) => {
+    const curBasis = basisOf(input.basis ?? null, cur);
+    const theirs = basisOf(input.basis ?? null, c.b);
+    if (curBasis && theirs && theirs !== curBasis) {
+      const one = entityOfBasis(theirs);
+      return [one ? `${periodLabel(c.b)} covers ${one} only, so ${c.changeHead} is not fully like for like.` : `${periodLabel(c.b)} is on another basis (${theirs}), so ${c.changeHead} is not fully like for like.`];
+    }
+    const fewer = [...usedLines]
+      .map((id) => byId.get(id))
+      .find((l) => l?.covers && (l.covers[quarterOf(c.b)]?.length ?? 0) > 0 && (l.covers[quarterOf(c.b)]?.length ?? 0) < curCovers(l).length);
+    const names = fewer?.covers?.[quarterOf(c.b)];
+    return names ? [`${periodLabel(c.b)} covers ${names.join(" and ")} only, so ${c.changeHead} is not fully like for like.`] : [];
+  });
   const anyNa = rows.some((r) => r.compares.some((c) => c.change.text === NA) || r.cur.value == null);
   const autoFoot = [
     "Changes: % where both periods are positive, ₹ Cr where either is a loss, bps for margins. Green or red = good or bad for the business (a cost going up is red).",
     ...derived,
+    ...fromEntities,
+    ...[...new Set(likeForLike)],
     ...(anyNa ? ["n.a. = not in the files."] : []),
     "Source: company MIS.",
   ].join(" ");

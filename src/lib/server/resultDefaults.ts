@@ -2,6 +2,7 @@ import "server-only";
 import type { Tx } from "@/lib/db";
 import { db } from "@/lib/db";
 import { defaultFormat } from "@/lib/domain/defaultResultFormat";
+import { addsOntoConsolidated, withEntityTotals } from "@/lib/domain/entityTotals";
 import { headlineLines } from "@/lib/domain/headline";
 import { parseFormat, type ResultFormatV2 } from "@/lib/domain/resultFormat";
 import { loadStatements } from "@/lib/numbers/statementsData";
@@ -81,17 +82,21 @@ export async function addVersion(tx: Tx, cid: string, format: ResultFormatV2, su
 /** The maker's figures, and the format built from the business map (no AI call). */
 export async function makerData(cid: string, name: string, base: string) {
   const d = await loadStatements(cid, name);
-  const lines = d.lines.filter((l) => l.entity === "");
-  const h = headlineLines(d.lines, d.pnlSpec, "");
+  // The consolidated lines; a standard row they lack is made from the entities (entityTotals.ts). The P&L rows: the
+  // team's layout, unless it adds parts onto a consolidated line (a sum of entities), then the MIS's own (autoPnl), so
+  // a group's result never counts an entity twice (SPEC §15.24, 2026-12-14).
+  const lines = withEntityTotals(d.lines);
+  const spec = d.pnlSpec && !addsOntoConsolidated(d.pnlSpec, lines) ? d.pnlSpec : d.autoSpec;
+  const h = headlineLines(lines, spec, "");
   const built = defaultFormat({
     company: name,
     lines,
     links: d.links,
     plan: d.plan?.plan ?? null,
-    pnlSpec: d.pnlSpec,
+    pnlSpec: spec,
     base,
     revenueId: h.revenue?.id,
     ebitdaId: h.ebitda?.id,
   });
-  return { lines, links: d.links, issueKeys: d.issueKeys, built };
+  return { lines, links: d.links, issueKeys: d.issueKeys, basis: d.basis, built };
 }

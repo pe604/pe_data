@@ -267,7 +267,7 @@ async function sheetFor(cid: string, period: string): Promise<{ sheet: Sheet; na
   const c = await db.company.findUniqueOrThrow({ where: { id: cid }, select: { name: true, subSector: true } });
   const d = await makerData(cid, c.name, period);
   const format = await formatFor(cid, d.built.format, period);
-  const sheet = buildSheet({ format, company: c.name, business: c.subSector, lines: d.lines, links: d.links, base: period, issueKeys: new Set(d.issueKeys) });
+  const sheet = buildSheet({ format, company: c.name, business: c.subSector, lines: d.lines, links: d.links, base: period, issueKeys: new Set(d.issueKeys), basis: d.basis });
   return { sheet, name: c.name };
 }
 

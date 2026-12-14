@@ -104,6 +104,11 @@ export interface StatementsData {
   misLayout: MisLayout | null;
   /** The P&L as the team set it from the latest MIS (SPEC §15.18); null for the standard P&L */
   pnlSpec: PnlSpec | null;
+  /**
+   * The P&L read from the latest MIS's layout over the consolidated lines (autoPnl), whether or not the team set one by
+   * hand: the result's default rows come from it (SPEC §15.24), never from a hand-set sum of entities. Null when none.
+   */
+  autoSpec: PnlSpec | null;
   /** "<lineId>|<period>" of a derived figure → its tooltip ("Derived: …, from these files"), SPEC §15.20 */
   derived: Record<string, string>;
   /**
@@ -217,7 +222,8 @@ export async function loadStatements(cid: string, companyName: string): Promise<
       }
     }
     // The P&L as the latest MIS sets it out (SPEC §15.18, 2026-12-04): the team's where set, else read from the layout.
-    if (!pnlSpec) pnlSpec = autoPnl(misLayout, all, await loadReadingProfile(cid)).spec;
+    const autoSpec = autoPnl(misLayout, all, await loadReadingProfile(cid)).spec;
+    if (!pnlSpec) pnlSpec = autoSpec;
     const plan = await storedPlan(cid, main);
     // Missing or out of date: re-planned in the background; the page shows the stored plan and never waits on the AI.
     return {
@@ -241,6 +247,7 @@ export async function loadStatements(cid: string, companyName: string): Promise<
       openIssues: toItems(issues).length,
       misLayout,
       pnlSpec,
+      autoSpec,
       derived,
       bsSetting: setting,
       bsProposed: !bsSetting && !!setting,

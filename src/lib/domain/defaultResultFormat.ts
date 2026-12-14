@@ -29,6 +29,16 @@ export type DefaultSource = "plan" | "mis" | "recommended";
 
 const BELOW = /\b(interest|finance cost|depreciation|amorti[sz]ation)\b/i;
 const CONTRIBUTION = /^cm\s*\d|\bcm\s*\d\b|contribution/i;
+/** The contribution level a label names: "CM 2", "CM2 %", "Contribution Margin 2 (CM2)" → "2"; else null. */
+const cmLevel = (label: string) => /\bcm\s*-?\s*(\d)\b/i.exec(label.toLowerCase().replace(/contribution margin/g, "cm"))?.[1] ?? null;
+const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.02, Math.abs(b) * 0.005);
+/** The shared start of the labels, as a row name ("Brand Marketing - Content", "… - Digital" → "Brand Marketing"). */
+function sharedLabel(labels: readonly string[]): string | null {
+  let p = labels[0] ?? "";
+  for (const l of labels) while (p && !l.toLowerCase().startsWith(p.toLowerCase())) p = p.slice(0, -1);
+  const t = p.replace(/[\s\-–:,(]+$/, "").trim();
+  return t.length >= 4 && /\s|^[A-Za-z]+$/.test(t) && labels.every((l) => l.length === t.length || /[\s\-–:,(]/.test(l[t.length] ?? "")) ? t : null;
+}
 
 /** A company that reports half-yearly: no figure for the quarter, but one for the half it closes. */
 export function isHalfYearly(rev: StatementLine | undefined, base: string): boolean {
@@ -123,6 +133,7 @@ export function defaultFormat(input: DefaultInput): { format: ResultFormatV2; so
       const terms = termsOf(r, 1);
       if (terms?.length) rows.push({ id, kind: "formula", terms: terms.slice(0, 12), label: r.label, style: r.key ? "key" : "normal", showMargin: false, open: null, hidden: false });
     }
+    rows = tidyMisRows(rows, main, rev, input.base);
   }
   if (!rows.length) {
     // 3. The recommended format (§15.12), as v2.
@@ -158,10 +169,10 @@ export function defaultFormat(input: DefaultInput): { format: ResultFormatV2; so
     if (l?.unit === "PCT") continue;
     const w = l ? what.get(l.id) : undefined;
     const otherIncome = l?.std === "OTHER_INC" || /other (operating )?income/i.test(r.label);
-    const key = !otherIncome && (w === "Revenue" || w === "EBITDA" || w === "Profit" || CONTRIBUTION.test(r.label) || /gross profit/i.test(r.label));
+    const key = !otherIncome && (w === "Revenue" || w === "EBITDA" || w === "Profit" || CONTRIBUTION.test(r.label) || /gross (profit|margins?)\b/i.test(r.label));
     if (otherIncome && r.style === "key") r.style = "normal";
     if (key) r.style = "key";
-    if (source !== "plan" && key && w !== "Revenue" && !(rev && l?.id === rev.id) && (w === "EBITDA" || CONTRIBUTION.test(r.label) || /gross profit/i.test(r.label) || l?.std === "PAT")) r.showMargin = true;
+    if (source !== "plan" && key && w !== "Revenue" && !(rev && l?.id === rev.id) && (w === "EBITDA" || CONTRIBUTION.test(r.label) || /gross (profit|margins?)\b/i.test(r.label) || l?.std === "PAT")) r.showMargin = true;
     if (w === "Marketing" && firstMarketing) {
       r.showMargin = true;
       firstMarketing = false;
@@ -260,4 +271,62 @@ export function defaultFormat(input: DefaultInput): { format: ResultFormatV2; so
     lossChange: "abs",
   });
   return { format, source };
+}
+
+/**
+ * The MIS's P&L as a result (2026-12-14): its layout lists every cost under a subtotal at the same level and may tie a
+ * subtotal to its % line. A key row on a % line takes the ₹ line of the same contribution level (or whose share of
+ * revenue is that %), with its margin shown; a run of rows between two subtotals keeps only the row that is the gap
+ * between them (Direct cost = gross profit − CM1), or, when they share a name and add up to the gap, becomes one derived
+ * row (Brand marketing – content and – digital: Brand marketing = CM2 − CM3). Rows that do neither stay as they are.
+ */
+function tidyMisRows(input: RowV2[], main: readonly StatementLine[], rev: StatementLine | undefined, base: string): RowV2[] {
+  const byId = new Map(main.map((l) => [l.id, l]));
+  const at = (l: StatementLine | undefined) => (l ? (figure(l, base)?.value ?? null) : null);
+  const revAt = at(rev);
+  const money = main.filter((l) => l.unit !== "PCT" && l.kind !== "RATIO" && l.kind === "FLOW");
+  const rows = input.map((r): RowV2 => {
+    if (r.kind !== "line" || r.style !== "key") return r;
+    const l = byId.get(r.lineId);
+    if (!l || (l.unit !== "PCT" && l.kind !== "RATIO")) return r;
+    const level = cmLevel(r.label) ?? cmLevel(l.label);
+    const pct = at(l);
+    const m =
+      (level ? money.find((x) => cmLevel(x.label) === level) : undefined) ??
+      (pct != null && revAt ? money.find((x) => { const v = at(x); return v != null && near((v / revAt) * 100, pct); }) : undefined);
+    return m ? { ...r, lineId: m.id, showMargin: true } : r;
+  });
+  const val = (r: RowV2) => (r.kind === "line" ? at(byId.get(r.lineId)) : null);
+  const isKey = (r: RowV2) => r.kind === "line" && (r.style === "key" || r.lineId === rev?.id);
+  const out: RowV2[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const r = rows[i] as RowV2; // i < length
+    out.push(r);
+    i++;
+    if (!isKey(r)) continue;
+    let j = i;
+    while (j < rows.length && !isKey(rows[j] as RowV2)) j++; // j < length
+    const k2 = rows[j];
+    const run = rows.slice(i, j);
+    const a = val(r);
+    const b = k2 ? val(k2) : null;
+    if (run.length >= 2 && k2 && a != null && b != null && r.kind === "line" && k2.kind === "line" && run.every((x) => x.kind === "line")) {
+      const gap = a - b;
+      const whole = run.find((x) => { const v = val(x); return v != null && near(v, gap); });
+      const vs = run.map(val);
+      if (whole) {
+        out.push(whole);
+        i = j;
+        continue;
+      }
+      const label = sharedLabel(run.map((x) => x.label));
+      if (label && vs.every((v) => v != null) && near(vs.reduce<number>((s, v) => s + (v ?? 0), 0), gap)) {
+        out.push({ id: `d-${r.id}`.slice(0, 40), kind: "formula", terms: [{ lineId: r.lineId, sign: 1 }, { lineId: k2.lineId, sign: -1 }], label, style: "normal", showMargin: false, open: null, hidden: false });
+        i = j;
+        continue;
+      }
+    }
+  }
+  return out;
 }

@@ -49,6 +49,10 @@ export interface StatementLine extends LineData {
    * column is read from one file's own figures, not the one shown (which may be a later MIS's).
    */
   readings?: Record<string, Record<string, { v: number; s: string }>>;
+  /** A line made from the group's entities (entityTotals.ts): how, for the result's footnote ("Home + Abroad") */
+  derivedFrom?: string;
+  /** With derivedFrom: quarter → the entities with a figure in it */
+  covers?: Record<string, string[]>;
 }
 
 // ─── Periods ────────────────────────────────────────────────────────────────

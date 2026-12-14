@@ -105,7 +105,7 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
   const sheet = useMemo(
     () =>
       setup && draft && setup.base === base
-        ? buildSheet({ format: draft, company: setup.company, business: setup.business, lines: setup.lines, links: setup.links, base, issueKeys: new Set(setup.issueKeys) })
+        ? buildSheet({ format: draft, company: setup.company, business: setup.business, lines: setup.lines, links: setup.links, base, issueKeys: new Set(setup.issueKeys), basis: setup.basis })
         : null,
     [setup, draft, base],
   );
@@ -498,7 +498,7 @@ function Versions({
   const sheet = useMemo(
     () =>
       shown
-        ? buildSheet({ format: carryForward(shown.format), company: setup.company, business: setup.business, lines: setup.lines, links: setup.links, base, issueKeys: new Set(setup.issueKeys) })
+        ? buildSheet({ format: carryForward(shown.format), company: setup.company, business: setup.business, lines: setup.lines, links: setup.links, base, issueKeys: new Set(setup.issueKeys), basis: setup.basis })
         : null,
     [shown, setup, base],
   );
