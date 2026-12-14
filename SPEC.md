@@ -1157,6 +1157,12 @@ The Today tab (phones and tablets, mobile Phase 6) opens on what the signed-in p
 
 **Who is who.** A login stands for one person on the team lists through `User.teamMemberId` (the field Research logins already use, §3.2; for an Admin or Editor it decides only what Today shows, never what the login can see). A login with no link falls back to matching its own name or first name, and Today says it isn't linked. The founder and shared views are kept in AppSetting `home:views` as { userId: view }; personal is not stored. Both are set with `scripts/users.mts` (`link`, `view`, or `home <file.json>` for many at once: a dry run unless `--write`), never from the app. Research logins keep their limits (§3.2): their view only ever shows companies they can already see.
 
+**What each view shows (built 2026-12-14).**
+- Personal: "Your pipeline" grouped by stage (furthest stage first, longest waiting first), each deal with its days waiting and "No comment in 14+ days" when nothing has been written on it for 14 days (counted from the date received when it has no comment); "Your portfolio" (Invested, PE or Research, by name) with the sector and the date of the last company update; the team's lists in a folded "Team" section; events in the next two weeks.
+- Founder: "Decisions due" (P1, Allocation, Due Diligence; furthest stage first; days at the stage from the change log, from the date received when the log has none); "This week" (new deals, stage moves, rejections of the last 7 days, read by the `todayMoves` action, Admin and Editor only); "Your deals".
+- Shared: priority 1, waiting longest, new this week, events.
+- View as (founder and shared): a list of the PE and Research names; picking one shows that person's pipeline and portfolio, with "Viewing as <name>" and "Back to your view". It is kept for the tab (sessionStorage), so a reload or a fold keeps it.
+
 ## 16. Non-goals (for now)
 
 - Email ingestion
