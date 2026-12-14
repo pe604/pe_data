@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getAnalyse, type AnalyseData } from "@/actions/analyse";
+import { useNames } from "../numbers/names";
 import {
   alluvialView,
   also,
@@ -102,7 +103,29 @@ export function AnalyseTab({ companyId, page = false }: { companyId: string; pag
         <p>{data.unreadable ? "This company's Analyse data doesn't read. Load it again." : page ? "No story has been set up for this company yet." : "No Analyse story for this company yet. Its money flow is on Numbers."}</p>
       </div>
     );
-  return <Analyse co={data.co} />;
+  return <ShortNames co={data.co} />;
+}
+
+/**
+ * Short labels (SPEC §15.20): the cost blocks, their levels and their parts as shown on Numbers (a stored line's name
+ * takes its short label; a clash within one block keeps the full names). Revenue parts and KPIs keep their names: the
+ * story looks them up by name.
+ */
+function ShortNames({ co }: { co: AnalyseCo }) {
+  const names = useNames();
+  const shown = useMemo((): AnalyseCo => {
+    if (names.mode !== "short") return co;
+    const levels = names.many(co.steps.flatMap((s, i) => [{ key: `c${i}`, label: s.cost }, { key: `s${i}`, label: s.sub }]));
+    return {
+      ...co,
+      steps: co.steps.map((s, i) => {
+        const parts = names.many(s.parts.map((p, j) => ({ key: j, label: p[0] })));
+        return { ...s, cost: levels.get(`c${i}`)?.shown ?? s.cost, sub: levels.get(`s${i}`)?.shown ?? s.sub, parts: s.parts.map((p, j) => [parts.get(j)?.shown ?? p[0], p[1]] as [string, number[]]) };
+      }),
+      check: { ...co.check, label: names.one(co.check.label).shown },
+    };
+  }, [co, names]);
+  return <Analyse co={shown} />;
 }
 
 function Analyse({ co }: { co: AnalyseCo }) {

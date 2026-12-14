@@ -11,6 +11,7 @@ import { periodLabel } from "@/lib/domain/misHistory";
 import { figure, type StatementLine } from "@/lib/domain/statements";
 import { SPLIT_COLOURS } from "../charts/charts";
 import { SeriesChart, SeriesLegend } from "../charts/series";
+import { titleWith, useNames } from "./names";
 
 const MAX = 5;
 
@@ -66,12 +67,29 @@ export function Compare({ lines: given, links, periods, headline }: { lines: Sta
 
   const headers = periods.map(periodLabel);
   // The same figures as the connector's compare_metrics tool (SPEC §18.2): one function builds both.
-  const built = compareBuild(chosen, byId, periods);
+  // Short labels (SPEC §15.20): the chips, chart, legend and figures; a ratio names its two lines as shown.
+  const names = useNames();
+  const metricNames = useMemo(() => names.many(catalog.map((m) => ({ key: m.id, label: m.label, line: m.id }))), [names, catalog]);
+  const nm = (id: string, label: string) => metricNames.get(id)?.shown ?? names.one(label, id).shown;
+  const built = compareBuild(chosen, byId, periods).map((b, i) => {
+    const p = chosen[i];
+    if (!p || pickKey(p) !== b.key) return b;
+    if (p.kind === "line") return { ...b, label: nm(p.id, b.label) };
+    let label = b.label;
+    for (const id of [p.num, p.den]) {
+      const l = byId.get(id);
+      const full = l?.label.replace(/\s*\(.*\)\s*$/, "") ?? "";
+      if (!l || !full) continue;
+      const short = nm(id, l.label).replace(/\s*\(.*\)\s*$/, "");
+      label = label.replace(full, short).replace(full.toLowerCase(), short === short.toUpperCase() ? short : short.toLowerCase());
+    }
+    return { ...b, label };
+  });
   const cmp = compareSeries(built.map((b) => ({ label: b.label, unitKey: b.unitKey, values: b.values })));
   const series = cmp.series.map((s, i) => ({ label: s.label, values: s.values, colour: SPLIT_COLOURS[i % SPLIT_COLOURS.length] ?? "var(--green)" }));
   const unit = cmp.indexed ? "INDEX" : (built[0]?.unit ?? "INR_CR");
   const fmt = (v: number | null) => fmtIn(v, unit);
-  const filtered = q.trim() ? usable.filter((m) => `${m.label} ${m.section} ${m.what}`.toLowerCase().includes(q.trim().toLowerCase())) : usable;
+  const filtered = q.trim() ? usable.filter((m) => `${m.label} ${nm(m.id, m.label)} ${m.section} ${m.what}`.toLowerCase().includes(q.trim().toLowerCase())) : usable;
   const groups = METRIC_WHATS.map((w) => ({ w, items: filtered.filter((m) => m.what === w) })).filter((g) => g.items.length);
   const full = chosen.length >= MAX;
 
@@ -99,7 +117,7 @@ export function Compare({ lines: given, links, periods, headline }: { lines: Sta
                 <optgroup key={g.w} label={g.w}>
                   {g.items.map((m) => (
                     <option key={m.id} value={m.id} disabled={chosen.some((c) => c.kind === "line" && c.id === m.id)}>
-                      {m.label}
+                      {nm(m.id, m.label)}
                       {m.unit === "NUM" ? ` (${m.unitText})` : ""}
                     </option>
                   ))}
@@ -114,7 +132,7 @@ export function Compare({ lines: given, links, periods, headline }: { lines: Sta
             <option value="">This…</option>
             {usable.filter((m) => m.unit !== "PCT").map((m) => (
               <option key={m.id} value={m.id}>
-                {m.label}
+                {nm(m.id, m.label)}
               </option>
             ))}
           </select>
@@ -123,7 +141,7 @@ export function Compare({ lines: given, links, periods, headline }: { lines: Sta
             <option value="">…that</option>
             {usable.filter((m) => m.unit !== "PCT" && m.id !== num).map((m) => (
               <option key={m.id} value={m.id}>
-                {m.label}
+                {nm(m.id, m.label)}
               </option>
             ))}
           </select>
@@ -217,7 +235,9 @@ export function Compare({ lines: given, links, periods, headline }: { lines: Sta
 /** Every line as a metric (the layer on top of the business map), searchable. */
 function MetricList({ metrics }: { metrics: Metric[] }) {
   const [q, setQ] = useState("");
-  const shown = q.trim() ? metrics.filter((m) => `${m.label} ${m.what} ${m.parent ?? ""} ${m.section}`.toLowerCase().includes(q.trim().toLowerCase())) : metrics;
+  const names = useNames();
+  const listNames = useMemo(() => names.many(metrics.map((m) => ({ key: m.id, label: m.label, line: m.id }))), [names, metrics]);
+  const shown = q.trim() ? metrics.filter((m) => `${m.label} ${listNames.get(m.id)?.shown ?? ""} ${m.what} ${m.parent ?? ""} ${m.section}`.toLowerCase().includes(q.trim().toLowerCase())) : metrics;
   return (
     <details className="cmp-list">
       <summary>All metrics ({metrics.length})</summary>
@@ -238,13 +258,13 @@ function MetricList({ metrics }: { metrics: Metric[] }) {
           <tbody>
             {shown.map((m) => (
               <tr key={m.id}>
-                <th scope="row" className="np-label">
-                  {m.label}
+                <th scope="row" className="np-label" title={titleWith(null, listNames.get(m.id))}>
+                  {listNames.get(m.id)?.shown ?? m.label}
                 </th>
                 <td>{m.what}</td>
                 <td>{m.unitText}</td>
                 <td>{m.type}</td>
-                <td>{m.parent ?? "–"}</td>
+                <td>{m.parent ? names.one(m.parent).shown : "–"}</td>
               </tr>
             ))}
           </tbody>

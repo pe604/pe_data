@@ -8,6 +8,7 @@ import { staleBalanceNote } from "@/lib/domain/numbersRules";
 import { periodLabel } from "@/lib/domain/misHistory";
 import type { Grain, StatementLine } from "@/lib/domain/statements";
 import { Sparkline } from "../charts/charts";
+import { titleWith, useNames } from "./names";
 
 // Company numbers (SPEC §15.17, 2026-12-01): the key figures at the top of the page. Every figure is worked out by
 // code from the lines for the periods picked at the top. The Charts section was removed on 2026-12-14: Analyse has them.
@@ -49,6 +50,8 @@ export function KeyFigures({
     if (f.length || grain === "Y" || !years?.length) return f;
     return keyFigures(lines, years, "Y", [], headline, basis);
   }, [lines, periods, grain, kpis, headline, years, basis]);
+  const names = useNames();
+  const shownNames = useMemo(() => names.many(figs.map((f) => ({ key: f.id, label: f.label, line: f.id }))), [names, figs]);
   if (!figs.length) return <p className="muted">No figures in this range.</p>;
   return (
     <div className="kf" role="group" aria-label="Key figures">
@@ -56,7 +59,9 @@ export function KeyFigures({
         const old = f.last ? staleBalanceNote(f.last.period, f.period) : null;
         return (
         <div key={f.id} className={"kf-tile" + (old ? " stale" : "")}>
-          <span className="kf-lab">{f.label}</span>
+          <span className="kf-lab" title={titleWith(null, shownNames.get(f.id))}>
+            {shownNames.get(f.id)?.shown ?? f.label}
+          </span>
           <strong className="kf-v">
             {f.value === null ? (
               "–"

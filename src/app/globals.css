@@ -2669,3 +2669,8 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 .np-box th{text-align:left;font-weight:400;font-size:13px;color:var(--muted);padding:2px 0}
 .np-box td{text-align:right;font-size:13px;padding:2px 0}
 @media (max-width:760px){.np-boxes{grid-template-columns:1fr}}
+/* Numbers tab short labels (SPEC §15.20, 2026-12-14) */
+.mf-short{margin-left:6px;font-size:11px;color:var(--muted)}
+label.field .mf-short{display:block;margin:4px 0 0}
+.np-names{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+@media (max-width:759px){.np-names>.muted{display:none}}

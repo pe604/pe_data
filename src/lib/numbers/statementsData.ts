@@ -160,6 +160,7 @@ export async function loadStatements(cid: string, companyName: string): Promise<
         unitLabel: l.unitLabel,
         kind: l.kind as StatementLine["kind"],
         std: l.std,
+        ...(l.aliases.length ? { aliases: l.aliases } : {}),
         entity: l.entity,
         sortOrder: l.sortOrder,
         values: Object.fromEntries(l.values.map((v) => [v.period, Number(v.value)])),
