@@ -33,8 +33,10 @@ describe("classifyCfLine (SPEC §15.17, cash flow)", () => {
   it("groups operating lines", () => {
     const g = (l: string) => classifyCfLine(l, null, "Cash flow from operating activities").group;
     expect(g("Profit before tax")).toBe("Profit before tax");
-    expect(g("Depreciation and amortisation")).toBe("Adjustments");
-    expect(g("Finance costs")).toBe("Adjustments");
+    expect(g("Depreciation and amortisation")).toBe("Depreciation & amortisation");
+    expect(g("Finance costs")).toBe("Interest");
+    expect(g("Interest income")).toBe("Other adjustments");
+    expect(g("Share based payment expense")).toBe("Other adjustments");
     expect(g("(Increase) in trade receivables")).toBe("Receivables");
     expect(g("Decrease in inventories")).toBe("Inventory");
     expect(g("Increase in trade payables")).toBe("Payables");
@@ -90,7 +92,7 @@ describe("cash flow table", () => {
     const op = t?.rows.find((r) => r.id === "cf:op");
     expect(op?.children.length).toBeGreaterThan(0);
     const kids = t?.rows.filter((r) => r.parent === "cf:op").map((r) => r.label);
-    expect(kids).toEqual(["Profit before tax", "Adjustments", "Receivables", "Inventory"]);
+    expect(kids).toEqual(["Profit before tax", "Depreciation & amortisation", "Receivables", "Inventory"]);
     expect(t?.rows.filter((r) => r.parent === "cf:net").map((r) => r.label)).toEqual(["Cash at the beginning of the period", "Cash at the end of the period"]);
   });
   it("works out free cash flow and CFO over EBITDA", () => {

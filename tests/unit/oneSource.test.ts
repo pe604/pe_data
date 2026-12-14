@@ -204,3 +204,56 @@ describe("a quarter read from one file", () => {
     expect(out.rev?.["FY25-Q4"]?.m?.v).toBe(6);
   });
 });
+
+describe("where an MIS covers a quarter, never a results snapshot (2026-12-14)", () => {
+  const N: Record<string, string> = { snap: "Result Snapshot_Q1FY27.jpeg", mis: "Monthly MIS FY26.xlsx", india: "MIS (one entity).xlsx" };
+  const L = (id: string, std: string | null, vals: Record<string, [number, string, string]>, label = id): StatementLine => ({
+    id, section: "P&L", label, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0,
+    values: Object.fromEntries(Object.entries(vals).map(([p, [v]]) => [p, v])),
+    sources: Object.fromEntries(Object.entries(vals).map(([p, [, s]]) => [p, s])),
+    files: Object.fromEntries(Object.entries(vals).map(([p, [, , f]]) => [p, f])),
+  });
+  const R = (v: number): Reading => ({ v, s: "RESULT" });
+  const M = (v: number): Reading => ({ v, s: "MIS" });
+  const months = (v: number): Record<string, [number, string, string]> => ({ "2025-10": [v / 3, "MIS", "mis"], "2025-11": [v / 3, "MIS", "mis"], "2025-12": [v / 3, "MIS", "mis"] });
+  it("plans a quarter a snapshot shows while the MIS has its three months, and reads it from the MIS", () => {
+    const ls = [L("rev", "REV_OPS", { "FY26-Q3": [100, "RESULT", "snap"], ...months(99) }), L("ebitda", "EBITDA", { "FY26-Q3": [10, "RESULT", "snap"] }), L("pbt", "PBT", { "FY26-Q3": [6, "RESULT", "snap"] })];
+    expect(mixedColumns(ls, N)).toEqual(["FY26-Q3"]);
+    const rd = { rev: { "FY26-Q3": { snap: R(100), mis: M(99.5) } }, ebitda: { "FY26-Q3": { snap: R(10), mis: M(12) } }, pbt: { "FY26-Q3": { snap: R(6) } } };
+    const plan = planOneSource(ls, N, rd);
+    expect(plan["FY26-Q3"]?.file).toBe(N.mis);
+    // The MIS stops at EBITDA: PBT is blank in the column, the snapshot's figure a note
+    expect(plan["FY26-Q3"]?.rows.pbt).toBeNull();
+    expect(plan["FY26-Q3"]?.notes.find((n) => n.row === "pbt")?.value).toBe(6);
+  });
+  it("never for an MIS of another scope (its revenue more than 2% off), nor with the rule off", () => {
+    const ls = [L("rev", "REV_OPS", { "FY26-Q3": [100, "RESULT", "snap"], ...months(90) }), L("ebitda", "EBITDA", { "FY26-Q3": [10, "MIS", "india"] }), L("pbt", "PBT", { "FY26-Q3": [6, "RESULT", "snap"] })];
+    const rd = { rev: { "FY26-Q3": { snap: R(100), india: M(90) } }, ebitda: { "FY26-Q3": { snap: R(10), india: M(9) } }, pbt: { "FY26-Q3": { snap: R(6) } } };
+    expect(planOneSource(ls, N, rd)["FY26-Q3"]?.file).toBe(N.snap);
+    const rd2 = { rev: { "FY26-Q3": { snap: R(100), india: M(100) } }, ebitda: { "FY26-Q3": { snap: R(10), india: M(9) } }, pbt: { "FY26-Q3": { snap: R(6) } } };
+    expect(planOneSource(ls, N, rd2)["FY26-Q3"]?.file).toBe(N.india);
+    expect(planOneSource(ls, N, rd2, { misRule: false })["FY26-Q3"]?.file).toBe(N.snap);
+  });
+  it("works the one cost row the MIS lacks out from its own revenue and EBITDA, where its other cost lines are that piece", () => {
+    const ls = [
+      L("rev", "REV_OPS", { "FY26-Q3": [100, "RESULT", "snap"] }),
+      L("cogs", "COGS", { "FY26-Q3": [70, "RESULT", "snap"] }),
+      L("emp", "EMPLOYEE", { "FY26-Q3": [8, "MIS", "mis"] }),
+      L("oth", "OTHER_EXP", { "FY26-Q3": [12, "MIS", "mis"] }),
+      L("ebitda", "EBITDA", { "FY26-Q3": [10, "MIS", "mis"] }),
+      L("pur", null, {}, "Purchase cost"),
+      L("dir", null, {}, "Direct expenses"),
+    ];
+    const rd = {
+      rev: { "FY26-Q3": { snap: R(100), mis: M(100) } }, cogs: { "FY26-Q3": { snap: R(70) } }, emp: { "FY26-Q3": { snap: R(8), mis: M(8) } },
+      oth: { "FY26-Q3": { snap: R(12), mis: M(12) } }, ebitda: { "FY26-Q3": { snap: R(10), mis: M(10) } }, pur: { "FY26-Q3": { mis: M(60) } }, dir: { "FY26-Q3": { mis: M(10) } },
+    };
+    const col = planOneSource(ls, N, rd)["FY26-Q3"];
+    expect(col?.file).toBe(N.mis);
+    expect(col?.rows.cogs?.v).toBe(70);
+    expect(col?.rows.cogs?.s).toBe("DERIVED");
+    // Not where the file's other cost lines are something else (the builder may read them too)
+    const rd2 = { ...rd, dir: { "FY26-Q3": { mis: M(25) } } };
+    expect(planOneSource(ls, N, rd2)["FY26-Q3"]?.rows.cogs).toBeNull();
+  });
+});

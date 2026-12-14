@@ -1058,6 +1058,22 @@ export function buildRatios(all: StatementLine[], periods: string[], only?: read
       },
     },
     {
+      // Screener's working capital days (2026-12-14): receivables + inventory − payables, over revenue, a year's worth.
+      // Only where the balance sheet and the P&L have the same period.
+      id: "ratio:wc",
+      label: "Working capital days",
+      unit: "NUM",
+      unitLabel: "days",
+      how: "Receivables + inventory − payables over revenue, a year's worth",
+      f: (p) => {
+        const r = at("RECEIVABLES", p);
+        const inv = at("INVENTORY", p);
+        const pay = at("PAYABLES", p);
+        const rev = yearly("REV_OPS", p);
+        return r !== null && rev && rev > 0 && (inv !== null || pay !== null) ? ((r + (inv ?? 0) - (pay ?? 0)) / rev) * 365 : null;
+      },
+    },
+    {
       id: "ratio:leverage",
       label: "Net debt / EBITDA",
       unit: "NUM",
@@ -1099,7 +1115,8 @@ export function buildRatios(all: StatementLine[], periods: string[], only?: read
   // Only the ones that mean something for this business, when the plan says which (2026-12-02: debtor days are
   // no measure for a platform that is paid upfront).
   return rows
-    .filter((r) => !only || only.includes(r.id.replace("ratio:", "")))
+    // Working capital days go with the cash conversion cycle the plan kept.
+    .filter((r) => !only || only.includes(r.id.replace("ratio:", "")) || (r.id === "ratio:wc" && only.includes("ccc")))
     .map((r) => ({
       id: r.id,
       label: r.label,

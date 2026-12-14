@@ -209,7 +209,7 @@ export async function loadStatements(cid: string, companyName: string): Promise<
           ((readings[r.lineId] ??= {})[r.period] ??= {})[r.fileId] = { v: Number(r.value), s: r.source };
           names[r.fileId] = r.file.originalName;
         }
-        oneSource = planOneSource(all, names, withMonths(all, readings, mixed));
+        oneSource = planOneSource(all, names, withMonths(all, readings, mixed), { misRule: !recipeFor(cid)?.part });
         // A company whose months and quarters are built from its first entity's part (a recipe's part) keeps those
         // quarters as they are: the group's files don't give them (the gate lists them as mixed).
         const until = recipeFor(cid)?.part?.until;

@@ -39,7 +39,7 @@ import { db } from "../src/lib/db";
 import { buildBalanceSheet } from "../src/lib/domain/balanceSheet";
 import { basisOf } from "../src/lib/domain/basis";
 import { buildCashFlow, cashFlowEntity, ebitdaForCashFlow } from "../src/lib/domain/cashFlow";
-import { chartSet, keyFigures } from "../src/lib/domain/dashPlan";
+import { keyFigures } from "../src/lib/domain/dashPlan";
 import { todayISO } from "../src/lib/domain/dates";
 import { headlineLines } from "../src/lib/domain/headline";
 import { startAtFirstData } from "../src/lib/domain/numbersRules";
@@ -208,9 +208,8 @@ for (const c of companies) {
       const kf = keyFigures(lines, shown, grain, [], headline, d.basis);
       const tileF = kf.find((f) => (headline.ebitda && f.id === headline.ebitda.id) || /ebitda/i.test(f.label));
       const tile = tileF ? (tileF.period === latest ? tileF.value : null) : null;
-      // The chip under the EBITDA chart ("x · EBITDA margin y% · Q2 FY27", SPEC §15.20 D1): the chart's latest figure.
-      const chart = chartSet(lines, shown, [], headline, d.basis).find((c) => c.id === "ebitda");
-      const chip = chart && chart.kind === "pair" ? (chart.top[0]?.values[shown.length - 1] ?? null) : null;
+      // The header chip (the page's one EBITDA series, SPEC §15.20 D1; the Charts section moved to Analyse on 2026-12-14).
+      const chip = headline.ebitda ? (figure(headline.ebitda, latest)?.value ?? null) : null;
       out.g4 = { period: latest, chip: r2(chip), tile: r2(tile), op: r2(op) };
       const xs = [chip, tile, op];
       if (xs.some((x) => x === null) && xs.some((x) => x !== null)) fail("G4", latest, `chip ${r2(chip)}, tile ${r2(tile)}, P&L ${r2(op)}: one is missing`);
@@ -294,6 +293,8 @@ for (const c of companies) {
           if (t.rows.some((r) => r.cells[i]?.value !== null && r.cells[i]?.value !== undefined && Math.abs(r.cells[i].value - was) <= 0.011)) return;
           // A line the column's one file doesn't give (G17): gone from that column on purpose.
           if (d.oneSource?.[p] && ((line && d.oneSource[p].rows?.[line] === null) || /%\s*$/.test(label))) return void out.flagged.push({ gate: "G12", period: p, detail: `${label}: was ${was}, not in ${d.oneSource[p].file} (one source per column, G17)` });
+          const bl = isBlocked(c.id, `g12:${label}`, p);
+          if (bl) return void out.blocked.push({ gate: "G12", period: p, row: label, why: bl.why });
           fail("G12", p, `${label}: was ${was}, now blank`);
         });
       }
@@ -429,14 +430,7 @@ for (const c of companies) {
           if (grain !== "Y" && pb && basisOf(d.basis, p) !== basisOf(d.basis, pb) && f.prev && !f.prev.nm) fail("G6", p, `${f.label}: change on the period before ${f.prev.text} across a basis break`);
         }
       }
-      const chart = chartSet(lines, periods, [], headline, d.basis);
-      for (const def of chart) for (const s of def.series ?? []) {
-        if (s.label !== "YoY growth") continue;
-        periods.forEach((p, i) => {
-          const yb = periodBefore(p, back);
-          if (inRange(p) && yb && basisOf(d.basis, p) !== basisOf(d.basis, yb) && s.values[i] !== null && s.values[i] !== undefined) fail("G6", p, `growth chart shows ${r2(s.values[i])}% across a basis break`);
-        });
-      }
+      // The growth chart moved to Analyse (2026-12-14); the P&L's growth rows are checked under G22.
     }
   }
 
