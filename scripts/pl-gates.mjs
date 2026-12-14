@@ -36,6 +36,7 @@
 // G24 extras only with their inputs: free cash flow only with a cash flow; working capital days and ROCE only where the
 //    balance sheet has the period; growth boxes only where the years exist.
 // G25 no split or cost line in a column's file missing from that column's view (P&L, cost +, Segments, Business KPIs).
+// G26 no Unreconciled row equal (within 0.05) to a stored money line of that period that shows nowhere in the column.
 // G17 one source per column: a year or quarter never mixes audited with provisional, or consolidated with standalone,
 //    across Sales and the costs; such a column is read from the one file that gives the most of its P&L lines, another
 //    file's figure showing as a note under its row (src/lib/domain/oneSource.ts).
@@ -62,6 +63,10 @@ import { alignHeadline, companyLevels, pnlViewModel, VIEW_TIE } from "../src/lib
 import { buildRatios } from "../src/lib/domain/statements";
 import { withBalanceMemo } from "../src/lib/domain/balanceSheet";
 import { partSpec } from "../src/lib/domain/screenerPnl";
+const SPEC_OVERRIDE = (() => {
+  const k = process.argv.indexOf("--spec-override");
+  return k > 0 && process.argv[k + 1] ? JSON.parse(readFileSync(process.argv[k + 1], "utf8")) : {};
+})();
 
 const arg = (name) => {
   const i = process.argv.indexOf(name);
@@ -124,6 +129,8 @@ for (const c of companies) {
   let d;
   for (let k = 0; k < 3 && !d; k++) d = await loadStatements(c.id, c.name).catch((e) => (k === 2 ? (out.skipped = `load failed: ${e?.code ?? e?.name ?? "error"}`, null) : undefined));
   if (!d) continue;
+  // A dry run of P&L setting changes before they are written: --spec-override <file> ({ companyId: spec }).
+  if (SPEC_OVERRIDE[c.id]) d = { ...d, pnlSpec: SPEC_OVERRIDE[c.id] };
   const lines = d.lines.filter((l) => l.entity === "");
   if (!lines.some((l) => l.section === "P&L" && Object.keys(l.values).length)) {
     out.skipped = "no P&L figures";
@@ -532,18 +539,24 @@ for (const c of companies) {
           cols.forEach((p, i) => {
             let level = walk[0];
             let costs = [];
+            // A level that is one part of revenue (":base") starts the walk again; a block "(its own block, added)" is
+            // another business's EBITDA, added on the way to EBITDA.
+            const ADDED = /\(its own block, added\)$/;
             for (const r of walk.slice(1)) {
-              if (r.key) {
+              if (r.key && r.id.endsWith(":base")) {
+                level = r;
+                costs = [];
+              } else if (r.key) {
                 const L = v(r, i), P = v(level, i);
                 if (L !== null && P !== null) {
-                  const g = P - costs.reduce((a, x) => a + (v(x, i) ?? 0), 0) - L;
+                  const g = P - costs.reduce((a, x) => a + (ADDED.test(x.label) ? -1 : 1) * (v(x, i) ?? 0), 0) - L;
                   if (Math.abs(g) > VIEW_TIE) fail("G19", p, `${view}: ${level.label} less costs vs ${r.label} off by ${r2(g)} with no Unreconciled row`);
                 }
                 level = r;
                 costs = [];
               } else costs.push(r);
             }
-            for (const b of walk.filter((r) => !r.key && r.children.length)) {
+            for (const b of walk.filter((r) => !r.key && r.children.length && !ADDED.test(r.label))) {
               const kids = b.children.map((id) => R(id)).filter((k) => k && k.label !== "Other breakdowns" && k.unit === "INR_CR");
               const B = v(b, i);
               if (B === null || kids.every((k) => v(k, i) === null)) continue;
@@ -583,7 +596,7 @@ for (const c of companies) {
           });
           // G21
           for (const r of m.rows.filter((x) => x.key && x.id.startsWith("co:")))
-            if (!specIds.has(r.id.slice(3))) fail("G21", null, `${r.label}: a level the company's P&L setting doesn't have`);
+            if (!specIds.has(r.id.slice(3).replace(/:base$/, ""))) fail("G21", null, `${r.label}: a level the company's P&L setting doesn't have`);
         }
         // G22
         // Every segment menu: the parts plus the Unallocated row are the base (revenue, or the line they split) in every
@@ -654,7 +667,9 @@ for (const c of companies) {
           const rev = m.rows.find((r) => r.depth === 0 && r.key);
           for (const r of m.rows.filter((x) => x.kind === "MARGIN" && x.owner))
             cols.forEach((p, i) => {
-              const o = R(r.owner), a = v(o, i), b = v(rev, i), x = v(r, i);
+              // A % "(of <part>)" is over the level that part of revenue is.
+              const den = / \(of .+\)$/.test(r.label) ? m.rows.find((y) => y.id.endsWith(":base")) ?? rev : rev;
+              const o = R(r.owner), a = v(o, i), b = v(den, i), x = v(r, i);
               if (x === null || a === null || b === null || b <= 0) return;
               if (Math.abs(x - (a / b) * 100) > 0.05) fail("G23", p, `${r.label}: ${r2(x)} is not ${o.label} ÷ revenue`);
             });
@@ -702,6 +717,59 @@ for (const c of companies) {
             fail("G25", p, `${r.label} (${r2(x)}) is in the column's file but not on view [under ${raw.find((y) => y.id === r.parent)?.label ?? "top"}${r.key ? ", a level" : ""}]`);
           });
         }
+      }
+      // G26: an Unreconciled row is never a stored line the view leaves out: a gap within 0.05 of a money line of that
+      // period that shows nowhere in the column means the line isn't mapped (2026-12-14).
+      {
+        const GAP = /^unreconciled\b/i;
+        const shownAt = (i) => {
+          const vals = [], labels = new Set();
+          for (const mm of gViews) {
+            for (const r of [...mm.rows, ...mm.std, ...mm.memos]) {
+              if (GAP.test(r.label.trim()) || /:unrec$/.test(r.id)) continue;
+              const x = r.cells[i]?.value;
+              if (x !== null && x !== undefined) { vals.push(x); labels.add(r.label); if (r.line) labels.add(`#${r.line}`); }
+            }
+            for (const sg of mm.segments) for (const pr of [...sg.parts, sg.base]) {
+              const x = pr.cells[i]?.value;
+              if (x !== null && x !== undefined) { vals.push(x); labels.add(pr.label); }
+            }
+          }
+          return { vals, labels };
+        };
+        const gaps = [];
+        for (const mm of gViews) {
+          // Gaps from revenue to EBITDA (levels, cost blocks, revenue splits); not a stored gap line, not the bridge below
+          // EBITDA or quarters against the year.
+          for (const r of [...mm.rows, ...mm.std]) if ((GAP.test(r.label.trim()) || /:unrec$/.test(r.id)) && !r.line && !/quarters vs year|to PBT|PBT − Tax|vs Net profit/i.test(r.label)) gaps.push({ label: r.label, cells: r.cells });
+          for (const sg of mm.segments) if (sg.unrec) gaps.push({ label: `${sg.label}: Unreconciled`, cells: sg.unrec });
+        }
+        // Revenue parts, segments and cost lines: not cash flow, balances, other income, tax or profit lines.
+        const NOT_POOL = /\b(interest|gains?|dividends?|tax|deferred|provisions?|proceeds|change in (trade|other|short|long)|share based|esop|depreciation|amortisation|finance cost|profit|loss|ebitda|ebit|pat|pbt|margin|cash|investments?|borrowings?|loans?|payables?|receivables?|unbilled|unearned)\b/i;
+        // The column's own lines (one file per column, as the views read them).
+        const pool = (d.oneSource && Object.keys(d.oneSource).length ? applyOneSource(lines, d.oneSource) : lines).filter((l) => l.unit === "INR_CR" && l.kind === "FLOW" && !/cash|balance|debt|fund|capex|bank|working capital/i.test(l.section) && !NOT_POOL.test(l.label) && !/^unreconciled|^unallocated\b|\bbalancing\b/i.test(l.label.trim()));
+        cols.forEach((p, i) => {
+          const at = shownAt(i);
+          const seen = new Set();
+          for (const gp of gaps) {
+            const g = gp.cells[i]?.value;
+            if (g === null || g === undefined || Math.abs(g) < 0.1) continue;
+            for (const l of pool) {
+              const f = figure(l, p);
+              // Signed: a missing part moves the gap its own way (a "Less:" line, stored positive, the other way).
+              if (!f || Math.abs(f.value) < 0.1) continue;
+              const want = /^less\b/i.test(l.label.trim()) ? -f.value : f.value;
+              if (Math.abs(want - g) > 0.05) continue;
+              if (at.labels.has(l.label) || at.labels.has(`#${l.id}`) || at.vals.some((y) => Math.abs(Math.abs(y) - Math.abs(f.value)) <= 0.011)) continue;
+              const k = `${gp.label}|${l.id}`;
+              if (seen.has(k)) continue;
+              seen.add(k);
+              const bl = blocked.find((b) => b.company === c.id && b.row === `g26:${l.label}` && (b.period === p || b.period === "*"));
+              if (bl) { out.blocked.push({ gate: "G26", period: p, row: l.label, why: bl.why }); continue; }
+              fail("G26", p, `${gp.label} ${r2(g)} = "${l.label}" ${r2(f.value)}, a stored line not on view: map it`);
+            }
+          }
+        });
       }
     }
     // G24: ratios only where the balance sheet has the period; FCF only with a cash flow.
@@ -751,7 +819,7 @@ if (!skipTests) {
   if (!testsOk) for (const r of results.filter((x) => !x.skipped)) r.fails.push({ gate: "G8", period: null, detail: "unit tests fail" });
 }
 
-const GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G19", "G20", "G21", "G22", "G23", "G24", "G25"];
+const GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10", "G11", "G12", "G13", "G14", "G15", "G16", "G17", "G19", "G20", "G21", "G22", "G23", "G24", "G25", "G26"];
 for (const r of results) for (const g of GATES) r.gates[g] = r.skipped ? "skip" : r.fails.some((f) => f.gate === g) ? "FAIL" : r.flagged.some((f) => f.gate === g) ? "flag" : "pass";
 writeFileSync("thesis/pl-gates.json", JSON.stringify({ at: new Date().toISOString(), testsOk, results }, null, 1));
 const md = [

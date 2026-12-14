@@ -229,7 +229,7 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
     const r = byRow.get(id);
     if (!r || seen.has(id)) return [];
     seen.add(id);
-    return [...(r.line ? [r.line] : []), ...(r.sum ?? []).flatMap((x) => specLines(x.id, seen)), ...(r.ratio ? [] : [])];
+    return [...(r.line ? [r.line, ...(r.alt ?? [])] : []), ...(r.sum ?? []).flatMap((x) => specLines(x.id, seen)), ...(r.ratio ? [] : [])];
   };
   // The lines that feed a source (G1): an add-on part (opt) alone does not make the row.
   const srcLines = (s: PlSource): string[] => {
@@ -309,7 +309,7 @@ function buildCore(inp: ScreenerInput): ScreenerPnl {
   // A layout's own cost blocks between revenue and EBITDA (not its subtotals, not the rows read as materials or
   // employee cost) are the other expenses, less an employee or materials line that sits inside them.
   const SUBTOTAL = /(gross (profit|margin)|contribution|\bcm ?\d?\b|ebitda|\bebit\b|operating profit|margin)/;
-  const under = (r: PnlSpecRow | undefined): string[] => (r ? [...(r.line ? [r.line] : []), ...specRows(r.children ?? []).flatMap((x) => (x.line ? [x.line] : []))] : []);
+  const under = (r: PnlSpecRow | undefined): string[] => (r ? [...(r.line ? [r.line, ...(r.alt ?? [])] : []), ...specRows(r.children ?? []).flatMap((x) => (x.line ? [x.line, ...(x.alt ?? [])] : []))] : []);
   const specCost = (): PlSource[] => {
     if (!spec || !revSpecId || !ebitdaSpecId) return [];
     const i0 = spec.rows.findIndex((r) => r.id === revSpecId), i1 = spec.rows.findIndex((r) => r.id === ebitdaSpecId);
