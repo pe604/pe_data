@@ -979,6 +979,121 @@ Rules for every company, applied by code after the model maps an Excel MIS (`src
 - **Kept light.** No call logs, reminders, follow-ups or stages for bankers. Nothing is read from LinkedIn or from outside our own files.
 - **Edits.** Contact fields and notes are edited on the page by Admins and Editors; each change writes an audit row (email and phone changes are noted without their values).
 
+### 15.24 Results generator v2: WhatsApp-friendly result, default format per company (2026-12-13, Dushyant)
+
+Results are shared on WhatsApp and read on phones. The v1 image is an Excel-style grid with small type that is hard to read on a phone, shows no change on margin rows, and has no mix or business metrics unless someone builds a table by hand. v2 keeps the fundamentals of §15.12 (one saved, lockable format per company; the period calculator; figures only from the figures history; PNG + Excel; Save as result note) and changes what the format can hold, how a default is made, and how the image looks. (Written as §15.20 in the build prompt; numbered §15.24 because §15.20–§15.23 were already taken. Agreed look: the Q2 FY27 portfolio results PDF of 2026-12-13; where an earlier mock-up differs, the PDF wins: Image 2 tiles four to a row, its essence line in a tinted box, the business named in the period line.)
+
+**Default format per company (no AI call).** Until a format is saved, a company gets a good default built by code from what the desk already knows, in this order:
+- P&L rows: DashPlan.pnl (§15.17) in its order, each row's own margin line (pct) shown under it; else the P&L from the latest MIS (autoPnl, §15.18); else recommendedFormat (§15.12).
+- Key rows by the metric list (src/lib/domain/metrics.ts): Revenue, gross profit, CM1/CM2 where the business has them, EBITDA, PAT. Interest and depreciation present but off.
+- Compare: previous quarter and same quarter last year. A company that reports half-yearly (no quarter figures): this half vs previous half and same half last year.
+- Image 2 mix: DashPlan MIX charts, else DashPlan.segments, else revenue's default breakup (§15.18 SUM links): at most 2 (e.g. by channel and by product).
+- Image 2 metrics: DashPlan.metrics (up to 6) plus cash and bank at quarter end when there is a cash line.
+
+The panel shows which default is in use: "Built from <company>'s business map" or "<company>'s default, set by <name> on <date>". A company default, once set (below), always wins over the built one. Existing saved v1 formats load as v2: tables → Image 1 rows (labels and styles kept), the first two change columns → compare, footnote kept, no mix or metrics (so they stay one image).
+
+**Changing the default (edit a result, then set it as the new default).** Two levels, kept apart:
+- The company default: the format every new quarter's result for that company starts from. One per company, versioned: each "Set as default" adds a version (who, when, a one-line summary of what changed); the latest version is live; earlier versions stay and can be restored.
+- This quarter's result: edits made while preparing one quarter (a hidden row, a reworded headline, a label) stay with that quarter's result note and don't touch the default.
+
+In the maker, after any change the top bar shows "Changed from default" and two actions:
+- **Save for this quarter**: saves the format with this quarter's result only.
+- **Set as default for <company>**: a confirm sheet lists what changes, in words ("adds CM3 and its margin; hides Interest; mix: adds Online revenue by site; Image 2 now always on"), then saves a new default version. From the next result on (and for this quarter), the result starts from it.
+
+Also: **Reset to default** (back to the live company default), **Reset to business map** (drop the company default and use the built one, as a new version, so it can be undone), and **Earlier defaults** (a list of versions; open one to preview; "Restore" makes it the live version again). A locked default can't be changed until it is unlocked (same rule as §15.12 Lock).
+
+What carries over from a default to a new quarter: rows (by line id, with order, show/hide, margin, breakups), compare, compareShows, mix groups, metrics, images setting and labels. What doesn't: the edited headline (each quarter starts from the automatic sentence) and quarter-only notes. When a row's line has no figure in the new quarter, the row is kept, shows "–", and the panel flags it ("Retail MBO: not in the files for Q3 FY27"). Lines added to the business map since the default was set are listed under "New in the business map" in section 2, to add with one tap; they are never added on their own.
+
+**Format v2** (zod, version 2; resultFormat.ts):
+- compare: 1 or 2 of previousQuarter | sameQuarterLastYear | ytd (vs same YTD last year) | fullYear (vs last year) | previousHalf | sameHalfLastYear. Image 1 has the current period, then per compare its figure and change (or the change alone with changeOnly).
+- compareShows: "figureAndChange" (default) | "changeOnly".
+  - figureAndChange: one row of symmetric columns, every figure on the same line at the same size and weight (no stacking, no smaller earlier-period figures): label | Q2 FY27 | Q1 FY27 | QoQ | Q2 FY26 | YoY. Widths: label 31%, each period figure 13%, each change 15%; a thin rule after the current period. Changes: % for money, bps for margins, ₹ Cr for losses, bold and coloured. With one compare the table is label | current | earlier | change.
+  - changeOnly: label | Q2 FY27 | QoQ | YoY (the change columns only).
+- rows: the v1 kinds (line, heading, ratio, formula) plus, per row: showMargin (its ratio to revenue printed under it as a sub row), open (a LineLink SUM group id, or null: the row's parts printed indented under it, max 8, the rest as "Others"), hidden (kept in the format but not printed).
+- headline: string or null (null = the automatic sentence, below).
+- mix: up to 2 of { total line, group id }.
+- metrics: up to 12 metric ids (from the metric list, DashPlan.metrics or a derived metric such as occupancy, take rate, receivable days), each with a group name; Image 2 shows them in groups of 4.
+- keyMetrics: up to 6 metric ids for the strip under the Image 1 table (used when there is no Image 2).
+- essence: string or null (the Image 2 sentence; null = automatic).
+- images: "auto" | "one" | "two".
+- labels: overrides by element id (row labels, section titles, metric labels, sub lines, footnote), so every word on the image can be edited and is saved with the format.
+- lossChange: "abs" (new default) | "nm" | "calc".
+
+**Changes, worked out by code (pure, unit-tested):**
+- Money rows: % change when both periods are positive. When either period is a loss or zero: the change in ₹ Cr with a sign ("+2.50 Cr", "−2.10 Cr"), never NM unless lossChange is "nm".
+- Margin, ratio and "% of revenue" rows: change in basis points ("+310 bps"). Never a % change of a ratio.
+- Colour shows good or bad for the business, not up or down: revenue, profit and margins up = good (green); a cost line or a cost ratio up = bad (red); taken from the metric list's kind (Cost, Marketing = cost). Counts and balances with no clear direction stay neutral.
+
+**Automatic headline (no AI):** one or two sentences from the figures only, using a fixed template: revenue change vs the first compare (and the second when it differs in sign); the largest one or two movers by ₹ change from the first mix group; EBITDA direction ("loss narrowed to ₹2.0 Cr from ₹4.0 Cr"). Shown in the panel as editable text; once edited it is saved as headline. Never states anything not in the figures on the image.
+
+**When there is a second image (Image 2), and what goes on Image 1 otherwise.** Image 2 is earned, not automatic: it is for companies that send rich operating data (channel and product splits, D2C economics, unit metrics: the D2C brands, the hospitality company and the platform companies in the portfolio). For the rest, Image 1 carries a "Key metrics" strip of 3 to 6 small tiles under the P&L table (no charts): the few numbers that matter for that business and are not already in the table (order book, receivable days, net debt, capacity used, customer concentration, contracted MWp). The default decides from the data (images "auto": Image 2 only when there is at least one mix that ties and at least 6 metrics with a figure); the user can override, and the choice is part of the default.
+
+Image 2 layout, top to bottom: a one-line "what drives this business" sentence (editable; built from the metrics, e.g. "Revenue = rooms × occupancy × rate per night. Occupancy rose to 60% from 50%..."); up to 2 pies side by side (each a donut with its legend under it: part, value, share, change); then the metrics in named groups of 4 (e.g. Discounts and returns · Channel economics · Spend and cash; Supply and demand · Pricing · Villa economics). Tiles show value and one change line (YoY, else vs last quarter, labelled). No sparklines or trend charts: highlight, don't decorate. Never repeat a P&L line from Image 1.
+
+**Image 2 · mix and business metrics (detail):**
+- Each mix: a donut (the latest period) and a table: part, ₹ Cr, share of total, YoY. Top 5 parts plus "Others" (named when 2–4 small parts: "A, B, C, D"); parts under 1% go to Others. Under each, an automatic line on the biggest share moves in points ("Website share up 5.0 pts to 40%"), editable.
+- A mix is offered only when its parts tie to the total within 2% in both periods shown (§15.18 proof); otherwise the panel shows it greyed out: "doesn't add up in Q2 FY27".
+- Metrics: tiles with value, unit and one sub line (YoY change, or "as of Sep 2026" for a balance, or a short context like "after ₹10 Cr bank debt"). Balances use the quarter's last month. Derived metrics (realisation = revenue ÷ units, inventory days = inventory ÷ quarter COGS × 92, net cash = cash − bank debt) are named in the footnote as derived.
+
+**How many images:** "auto" makes 2 separate PNGs by the rule above (a mix that ties and at least 6 metrics with a figure), else 1 with the Key metrics strip. "one" puts Image 2's content under Image 1 in one tall PNG. "two" always makes 2. File names: "<Company> result Q2 FY27 (1 of 2).png", "(2 of 2).png", or "<Company> result Q2 FY27.png" for one. Download images gives both; Save as result note saves the PNG(s) and the Excel file.
+
+**Look (a document with its own fixed colours, light only, like §15.12):** modern, not an Excel grid.
+- Width 800 CSS px, drawn at 2× = 1600 px: broad like the old results, not a strict phone layout, but readable on a phone in WhatsApp without zooming the table. Body text at least 13.5 px at 1× (27 px in the file); 40 px side margins. Height follows the content.
+- Niveshaay logo only (public/result-logo.png). No PE Desk rocket, no app wordmark.
+- Colours from the logo: olive #456134 (top rule, header underline, accents), ink #1B2316, muted #5B6352, hairline #E6E7DE, tint #EEF1E6 (headline box), good #3B6A1F, bad #A3341F; donut parts in an olive ramp #2F4423 #456134 #6E8A55 #9CB27F #C2CFAE #DDE3D1 (largest darkest, Others lightest).
+- Hanken Grotesk, tabular numerals. No Excel grid look, but a high-contrast table that reads at a glance: header row filled dark olive #2F4423 with white 13 px bold labels; key rows (revenue, gross profit, CM1, CM2, EBITDA, PAT) on an olive tint #E4EADA, label and figures 16 px bold, changes 14 px bold; line items (performance marketing, brand marketing, other costs) white, label and figures 15 px semibold; margin and "% of revenue" rows white, indented, 13.5–14 px in a dark muted tone (#3F4738). Rules between rows #D9DDD0; one rounded outer border #C9D1BC. Change colours are bold (good #2F6A12, bad #A3341F).
+- Image 1 top to bottom: olive top rule; logo and "Quarterly result · 1 of 2"; company name; period line "Q2 FY27 · Jul–Sep 2026 · ₹ Cr"; headline box; the table (no headline-figure tiles on Image 1: the table already carries them); footnote (how changes are shown, derived rows, "Source: company MIS"). Image 2: logo and "<Company> · Q2 FY27 · 2 of 2"; one section per mix; the metric tiles in a 3-column grid; footnote.
+- Data flags: where an open data issue touches a line on the image, the footnote says "n data flags" and names the lines (never figures). Figures with an open issue are still shown.
+- Excel download keeps its current look (§15.12 phase C) with the v2 rows and compare columns.
+
+**Saved when made (2026-12-14):** a result is saved as the quarter's result note as soon as it is made: Download images or Download Excel also saves the PNG(s) and the Excel as that quarter's **Result note** (keeping the format on screen for the quarter first, as Save as result note does). It is saved once per result: Halo keeps a fingerprint of the figures and format last saved for the quarter, so downloading the same result again saves nothing new, and the button then reads "Saved as result note (Q2 FY27)". A changed result is added alongside, marked revised; nothing is replaced. Save as result note stays for saving without a download. This replaces §15.12's "Downloads save nothing … only when clicked".
+
+**Result maker screen:** the builder becomes a panel of numbered sections beside the live preview of both images (scaled down): 1 Compare with (chips, max 2; Columns show: Figures and changes | Change only) · 2 Image 1 lines (checkbox to show, drag to reorder, "+ margin" switch, an Open control listing the row's breakups from the business map, Add a line, Add a ratio) · 3 Headline (editable text) · 4 Image 2 (mix chips, metric chips, + Add metric from the metric list) · 5 Output (Auto / Always 1 / Always 2; Download images; Download Excel; Save as result note). Top bar: company, quarter, the default badge ("Business map" or "Default · v3 · Dushyant · 13 Dec"), "Changed from default" when edited, Save for this quarter, Set as default for <company>, Reset to default, Earlier defaults, Lock.
+
+**Everything is editable:** every word on the preview (row labels, section titles, metric labels, sub lines, headline, footnote) can be clicked and typed over in place; it is saved into labels. Figures are never editable here: they are fixed in the figures grid or by an MIS read. Works at 390 px (panel stacks above the preview).
+
+### 15.25 WhatsApp: MIS in, result out (2026-12-13, Dushyant)
+
+Today an MIS arrives by mail, someone uploads it on the desk, makes the result and posts the image in the team's WhatsApp group by hand. §15.25 moves the two manual steps onto one WhatsApp number: a team member forwards the MIS file to the number; Halo files it, reads it, builds the result in the company's default format, sends it to that person to approve, and on approval posts it in the internal results group. Internal only: founders and companies never message this number and never receive anything from it. (Written as §15.21 in the build prompt. This is the WhatsApp Business Platform Cloud API, a separate number from the Evolution API intake of §14.)
+
+**Who can send.** Only team members: a phone number on a desk user (User.phone, verified once by a code sent to it). Anything from any other number is not downloaded, not read and not answered; it is listed for admins under Settings · WhatsApp as "From an unknown number" (number, time, file name) and dropped after 7 days.
+
+**What comes in.** A document (PDF, XLSX, XLS, CSV) or several in one go, with or without a caption. Images and voice notes get the reply "Send the MIS as a file (PDF or Excel)". Each file is downloaded from Meta's Media API at once (the media URL expires), its SHA-256 taken, and stored where portal uploads are stored.
+
+**Which company and period.** In this order, stopping at the first sure answer:
+1. The caption ("Company X Sep", "company y sep 26 mis"): company by name or alias, month by name.
+2. The file name.
+3. The MIS read itself (the company and period the reader finds in the file).
+
+If the company is not sure, Halo replies with a short list (up to 3 likely companies as reply buttons plus "Other"), and waits. Nothing is filed until the company is known. The period is shown in the acknowledgement so a wrong guess is caught early.
+
+**Duplicates and revisions.** The same file (same SHA-256) for the same company is not filed again: the reply says "Already have this file (received 12 Dec)". A different file for a company and month that already has an MIS is a revision: it is filed as a new upload with the same rules as a portal re-upload (§15.11), and the result made from it is marked "Revised" in the caption and file name.
+
+**Steps after a file is accepted:**
+1. Acknowledge within a minute: "Got it: Company X · MIS · Sep 2026 · reading now." (mis_received template if the 24-hour window is closed.) Reply "undo" within 10 minutes to un-file it.
+2. File it in the company's Quarterly tracker exactly as a portal upload (source "WhatsApp", uploaded by the sender), and run the existing MIS read. Data issues are raised as today.
+3. When the read finishes:
+   - If the month closes a reporting period for that company (a quarter, or a half for half-yearly reporters), build the result with the company's default format (§15.24, carryForward applies), make the image(s), and send them to the sender for review (below).
+   - If not (Jul or Aug), reply with a one-line summary: "Jul 2026 read: 142 lines, 2 data flags. The Q2 result will be made when Sep comes in." No result is made.
+   - If the read fails, reply "Couldn't read this file: <reason>. It's filed; open it on the desk." with a link.
+4. Review: the sender (and the company's PE owner, if different) gets the result image(s) with a line on data flags ("2 data flags: Retail MBO, Other income") and three buttons: Approve and send · Open in Halo · Hold. Changing the result happens on the desk (Result maker); after a change, Halo sends the new images for review again.
+5. On "Approve and send": Halo posts in the internal results group: the image(s), and the caption "<Company> · Q2 FY27 result · from the Sep 2026 MIS · approved by <name>". It also saves the result note (§15.12 Save as result note) and links the files. The approver gets "Sent to the results group".
+6. "Hold": nothing is posted; the result stays on the desk as a draft.
+
+**Auto-send (off by default).** Per company, an admin can switch on "Send without review" (Company setting). Even when on, Halo only sends without review when: the MIS read has no open data issues on lines in the result, the company's default format is locked, every mix in the result ties (§15.24), and it is not a revision. Otherwise it falls back to review. With auto-send, the review message becomes a notice: "Sending Company X Q2 FY27 in 2 hours unless you hold it" with a Hold button; the delay is a setting (default 2 hours).
+
+**The internal results group.** Created by Halo with the Groups API (invite-only; members join by an invite link Halo sends them; max 8 participants per group). Settings · WhatsApp shows the group, its members and "Send invite link". If the team grows past 8, a second group is added and results go to both. Halo only posts results and nothing else in the group; messages team members write in the group are ignored.
+
+**Commands (1:1 with the number, team only):** "status" (what's waiting for review), "resend <company>" (the last approved result, to the sender only), "help". Everything else gets a short help reply.
+
+**Privacy and safety.**
+- Verify every webhook with the app secret (X-Hub-Signature-256); reject anything unsigned.
+- Never log figures, file contents or message text; log ids, statuses and timings only.
+- Files are stored like portal uploads and follow the same access rules; WhatsApp media ids are deleted from our records after download.
+- Messages are processed once (unique WhatsApp message id); retries from Meta are safe.
+
+**Screens.** Settings · WhatsApp (admin): connection status, team numbers (verify / remove), the results group (members, invite link), templates status, the auto-send list by company, unknown-number list, and a log of the last 100 events (time, company, step, status; no figures). Company · Quarterly tracker: uploads from WhatsApp show "via WhatsApp · <name>". Results: a result made from WhatsApp shows its review status (waiting, approved by, sent at, held).
+
 ## 16. Non-goals (for now)
 
 - Email ingestion

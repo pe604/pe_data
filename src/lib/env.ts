@@ -48,6 +48,13 @@ const schema = z.object({
   EVOLUTION_INSTANCE: z.string().optional().default(""),
   EVOLUTION_Receiver: z.string().optional().default(""),
   WHATSAPP_POLL_SECONDS: z.coerce.number().int().min(15).default(60),
+  // WhatsApp Business Platform Cloud API, MIS in and result out (SPEC §15.25). A separate number from Evolution (§14).
+  // All four set = on. WA_API_BASE is the Graph API root (tests point it at a local mock; never a real call in tests).
+  WA_TOKEN: z.string().optional().default(""),
+  WA_PHONE_ID: z.string().regex(/^\d*$/).optional().default(""),
+  WA_APP_SECRET: z.string().optional().default(""),
+  WA_VERIFY_TOKEN: z.string().optional().default(""),
+  WA_API_BASE: z.string().url().default("https://graph.facebook.com/v21.0"),
   // Portfolio news agent (SPEC §15.10): LinkedIn posts via Apify; WhatsApp group for news (default: the intake group)
   APIFY_TOKEN: z.string().optional().default(""),
   NEWS_WHATSAPP_GROUP: z.string().optional().default(""),
@@ -101,6 +108,9 @@ export const maxUploadBytes = env.MAX_UPLOAD_MB * 1024 * 1024;
 export const whatsappConfigured = Boolean(
   env.EVOLUTION_API_URL && env.EVOLUTION_API_KEY && env.EVOLUTION_INSTANCE && env.EVOLUTION_Receiver,
 );
+
+/** The WhatsApp Cloud API results number (SPEC §15.25). */
+export const waCloudConfigured = Boolean(env.WA_TOKEN && env.WA_PHONE_ID && env.WA_APP_SECRET && env.WA_VERIFY_TOKEN);
 
 /** LinkedIn posts for the news agent need an Apify token. */
 export const apifyConfigured = Boolean(env.APIFY_TOKEN);

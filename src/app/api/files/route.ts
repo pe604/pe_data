@@ -135,6 +135,7 @@ export async function POST(req: Request) {
       uploadedBy: me.name,
       uploadedAt: saved.uploadedAt.toISOString(),
       quarter: saved.quarter,
+      via: null,
     };
     return Response.json({ file: item, jobId, reading });
   } catch (e) {
