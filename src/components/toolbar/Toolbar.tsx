@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { STAGE_LABELS, STAGES } from "@/lib/domain/constants";
-import { addDays, todayISO } from "@/lib/domain/dates";
+import { addDays, fmtDate, todayISO } from "@/lib/domain/dates";
 import type { CompanyRow } from "@/lib/domain/types";
 import {
   activeFilterCount,
@@ -18,6 +18,9 @@ import {
 } from "@/lib/domain/view";
 import { IconCaret, IconSearch } from "../ui/icons";
 import { Popover } from "../ui/overlay";
+import { Sheet } from "../ui/sheet";
+import { usePhone } from "../phone/useLayout";
+import { applyFilters } from "@/lib/domain/view";
 import { useStore } from "../store";
 import { companyThemes } from "@/lib/domain/thesis";
 import { VIEW_STAGE_LABELS, VIEW_STAGES } from "@/lib/domain/read";
@@ -98,6 +101,20 @@ export function Toolbar({ rows, view, setView }: Props) {
 
   const count = (k: FKey) => (k === "date" ? (f.from || f.to ? 1 : 0) : f[k].length);
   const any = activeFilterCount(f) > 0;
+  const phone = usePhone();
+
+  if (phone)
+    return (
+      <PhoneToolbar
+        rows={rows}
+        view={view}
+        setView={setView}
+        q={q}
+        setQ={setQ}
+        options={options}
+        setF={setF}
+      />
+    );
 
   return (
     <div className="toolbar">
@@ -228,5 +245,160 @@ function CheckList({
         </button>
       </div>
     </>
+  );
+}
+
+// ─── Phones (mobile Phase 1) ────────────────────────────────────────────────
+
+/** The filter sheet's sections, in this order (AI view sits with Highlights). */
+const PHONE_ORDER: FKey[] = ["priority", "stage", "sector", "theme", "highlight", "view", "pe", "research", "via", "onedrive", "date"];
+
+function PhoneToolbar({
+  rows,
+  view,
+  setView,
+  q,
+  setQ,
+  options,
+  setF,
+}: {
+  rows: CompanyRow[];
+  view: ViewState;
+  setView: Props["setView"];
+  q: string;
+  setQ: (v: string) => void;
+  options: Record<SetKey, [string, string][]>;
+  setF: (patch: Partial<Filters>) => void;
+}) {
+  const [sheet, setSheet] = useState<"filters" | "sort" | null>(null);
+  const f = view.f;
+  const shown = (k: FKey) => k === "date" || filtersForTab(view.tab).includes(k);
+  const keys = PHONE_ORDER.filter(shown);
+  const n = activeFilterCount(f) - (f.q ? 1 : 0);
+  const sorts = sortsForTab(view.tab);
+  const sortLabel = sorts.find(([k]) => k === view.sort)?.[1] ?? "Sort";
+  const matching = useMemo(() => applyFilters(rows, f).length, [rows, f]);
+  const noun = view.tab === "pipeline" ? (matching === 1 ? "deal" : "deals") : matching === 1 ? "company" : "companies";
+  const label = (k: SetKey, v: string) => options[k].find(([x]) => x === v)?.[1] ?? v;
+  const dateLabel = view.tab === "invested" ? "First invested" : "Date";
+
+  // Active filters as removable chips under the search.
+  const chips: { key: string; text: string; remove: () => void }[] = [];
+  if (f.from || f.to) chips.push({ key: "date", text: f.from && f.to ? `${dateLabel}: ${fmtDate(f.from)} to ${fmtDate(f.to)}` : f.from ? `${dateLabel}: from ${fmtDate(f.from)}` : `${dateLabel}: to ${fmtDate(f.to)}`, remove: () => setF({ from: "", to: "" }) });
+  for (const k of keys)
+    if (k !== "date") for (const v of f[k]) chips.push({ key: `${k}:${v}`, text: label(k, v), remove: () => setF({ [k]: f[k].filter((x) => x !== v) } as Partial<Filters>) });
+
+  return (
+    <div className="toolbar ptool">
+      <div className="search">
+        <IconSearch />
+        <input type="search" placeholder={view.tab === "invested" ? "Search companies and updates" : "Search companies and comments"} aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <div className="ptool-row">
+        <button className={"fbtn" + (n ? " on" : "")} type="button" aria-haspopup="dialog" onClick={() => setSheet("filters")}>
+          Filters
+          {n > 0 && <span className="ct">{n}</span>}
+        </button>
+        <button className="fbtn ptool-sort" type="button" aria-haspopup="dialog" aria-label={`Sort: ${sortLabel}`} onClick={() => setSheet("sort")}>
+          <span className="ptool-sort-l">{sortLabel}</span>
+          <IconCaret />
+        </button>
+      </div>
+      {chips.length > 0 && (
+        <ul className="fchips" aria-label="Active filters">
+          {chips.map((c) => (
+            <li key={c.key}>
+              <button type="button" className="fchip" aria-label={`Remove filter ${c.text}`} onClick={c.remove}>
+                <span>{c.text}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {sheet === "filters" && (
+        <Sheet
+          onClose={() => setSheet(null)}
+          label="Filters"
+          full
+          footer={
+            <>
+              <button
+                className="btn"
+                type="button"
+                onClick={() => setView((v) => ({ ...v, f: { ...emptyFilters(), q: v.f.q, fund: v.f.fund, toConfirm: v.f.toConfirm } }))}
+              >
+                Clear
+              </button>
+              <button className="btn primary" type="button" onClick={() => setSheet(null)}>
+                Show {matching} {noun}
+              </button>
+            </>
+          }
+        >
+          <div className="fsheet">
+            <h2 className="fsheet-h">Filters</h2>
+            {keys.map((k) => {
+              const c = k === "date" ? (f.from || f.to ? 1 : 0) : f[k].length;
+              return (
+                <details key={k} className="fsec" open={c > 0 || undefined}>
+                  <summary>
+                    <span>{k === "date" ? (view.tab === "invested" ? "First invested" : "Date received") : TITLES[k]}</span>
+                    {c > 0 && <span className="ct">{c}</span>}
+                  </summary>
+                  <div className="fsec-body pop sheet-pop">
+                    {k === "date" ? (
+                      <>
+                        <div className="grid2">
+                          <label className="field" style={{ margin: 0 }}>
+                            <span>From</span>
+                            <input className="inp" type="date" value={f.from} onChange={(e) => setF({ from: e.target.value })} />
+                          </label>
+                          <label className="field" style={{ margin: 0 }}>
+                            <span>To</span>
+                            <input className="inp" type="date" value={f.to} onChange={(e) => setF({ to: e.target.value })} />
+                          </label>
+                        </div>
+                        <div className="presets">
+                          {[7, 30, 90].map((d) => (
+                            <button key={d} type="button" onClick={() => setF({ from: addDays(todayISO(), -d), to: "" })}>
+                              Last {d} days
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <CheckList options={options[k]} selected={f[k]} onChange={(sel) => setF({ [k]: sel } as Partial<Filters>)} />
+                    )}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        </Sheet>
+      )}
+      {sheet === "sort" && (
+        <Sheet onClose={() => setSheet(null)} label="Sort">
+          <ul className="menu-list" role="list">
+            {sorts.map(([k, l]) => (
+              <li key={k}>
+                <button
+                  type="button"
+                  aria-pressed={view.sort === k}
+                  onClick={() => {
+                    setView((v) => ({ ...v, sort: k as SortKey }));
+                    setSheet(null);
+                  }}
+                >
+                  <span>{l}</span>
+                  {view.sort === k && <span className="menu-n">✓</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Sheet>
+      )}
+    </div>
   );
 }

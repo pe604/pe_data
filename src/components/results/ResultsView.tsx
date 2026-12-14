@@ -27,6 +27,7 @@ import { ResultMaker } from "./ResultMaker";
 import { nodePng } from "./resultExport";
 import { ResultImages } from "./ResultSheet";
 import { decideWaReview } from "@/actions/waCloud";
+import { usePhone } from "../phone/useLayout";
 
 /** The 800 px images, scaled down to the width they're given (the export draws the node itself, at its own size). */
 function Scaled({ children }: { children: ReactNode }) {
@@ -75,7 +76,10 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
   const [setup, setSetup] = useState<MakerSetup | null>(null);
   const [draft, setDraft] = useState<ResultFormatV2 | null>(null);
   const [busy, setBusy] = useState(false);
-  const [out, setOut] = useState<"png" | "xlsx" | "save" | null>(null);
+  const [out, setOut] = useState<"png" | "xlsx" | "save" | "share" | null>(null);
+  // Phones and tablets (mobile Phase 4): send the images straight to WhatsApp or mail through the share sheet.
+  const phone = usePhone();
+  const canShare = phone && typeof navigator !== "undefined" && typeof navigator.share === "function";
   const [ask, setAsk] = useState<"default" | "note" | "versions" | null>(null);
   const images = useRef<(HTMLDivElement | null)[]>([]);
 
@@ -226,7 +230,20 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
     const r = await getMaker(companyId, base);
     if (r.ok) setSetup(r.data);
   };
-  const run = async (what: "png" | "xlsx" | "save", fn: () => Promise<void>) => {
+  /** Shares the images through the phone's share sheet; it saves nothing (Save as result note does). */
+  const shareImages = async () => {
+    const blobs = await pngs();
+    const files = blobs.map((b, i) => new File([b], names[i] ?? "result.png", { type: "image/png" }));
+    if (navigator.canShare && !navigator.canShare({ files })) return files.forEach((f) => saveBlob(f, f.name));
+    try {
+      await navigator.share({ files, title: names[0] ?? "Result" });
+    } catch (e) {
+      // Closing the share sheet is not an error.
+      if (e instanceof Error && e.name === "AbortError") return;
+      throw e;
+    }
+  };
+  const run = async (what: "png" | "xlsx" | "save" | "share", fn: () => Promise<void>) => {
     setOut(what);
     try {
       await fn();
@@ -246,6 +263,11 @@ export function ResultsView({ companies, initialId }: { companies: CompanyRow[];
 
   const output = (
     <div className="rv-out">
+      {canShare && (
+        <button className="btn primary" type="button" disabled={!!out || !sheet} onClick={() => void run("share", shareImages)}>
+          {out === "share" ? "Drawing…" : names.length > 1 ? "Share images" : "Share image"}
+        </button>
+      )}
       <button className="btn primary" type="button" disabled={!!out || !sheet} onClick={() => void run("png", downloadImages)}>
         {out === "png" ? "Drawing…" : names.length > 1 ? "Download images" : "Download image"}
       </button>

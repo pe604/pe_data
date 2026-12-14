@@ -3,22 +3,38 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IconX } from "./icons";
+import { usePhone } from "../phone/useLayout";
+import { Sheet } from "./sheet";
 
 // ─── Popover ─────────────────────────────────────────────────────────────────
 
-export function Popover({
-  anchor,
-  onClose,
-  width = 280,
-  children,
-  label,
-}: {
+type PopoverProps = {
   anchor: HTMLElement;
   onClose: () => void;
   width?: number;
   children: React.ReactNode;
   label?: string;
-}) {
+};
+
+/** Anchored below its button on the desktop; a sheet on phones, foldables and tablets (mobile Phase 0). */
+export function Popover(props: PopoverProps) {
+  const phone = usePhone();
+  if (phone)
+    return (
+      <Sheet onClose={props.onClose} label={props.label}>
+        <div className="pop sheet-pop">{props.children}</div>
+      </Sheet>
+    );
+  return <AnchoredPopover {...props} />;
+}
+
+function AnchoredPopover({
+  anchor,
+  onClose,
+  width = 280,
+  children,
+  label,
+}: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const close = useRef(onClose);
@@ -95,19 +111,29 @@ export function Popover({
 
 // ─── Modal ───────────────────────────────────────────────────────────────────
 
-export function Modal({
-  onClose,
-  size,
-  busy,
-  children,
-  labelledBy,
-}: {
+type ModalProps = {
   onClose: () => void;
   size?: "" | "wide" | "full";
   busy?: boolean;
   children: React.ReactNode;
   labelledBy?: string;
-}) {
+  /** Open at full height on a phone (mobile Phase 5: Add company). */
+  phoneFull?: boolean;
+};
+
+/** Centred on the desktop; a sheet on phones, foldables and tablets (mobile Phase 0). */
+export function Modal(props: ModalProps) {
+  const phone = usePhone();
+  if (phone)
+    return (
+      <Sheet onClose={props.onClose} busy={props.busy} size={props.size} full={props.size === "full" || props.phoneFull} labelledBy={props.labelledBy}>
+        {props.children}
+      </Sheet>
+    );
+  return <CentredModal {...props} />;
+}
+
+function CentredModal({ onClose, size, busy, children, labelledBy }: ModalProps) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   const busyRef = useRef(busy);

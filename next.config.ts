@@ -22,6 +22,8 @@ const nextConfig: NextConfig = {
   // The E2E server runs alongside the normal dev server, so it builds into its own folder.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
+  // The dev-only route badge sits bottom-left, on top of the phone tab bar: the E2E server hides it (errors still show).
+  ...(process.env.E2E_NO_DEV_BADGE === "1" ? { devIndicators: false as const } : {}),
   // exceljs, archiver and the Prisma pg adapter are Node-only.
   serverExternalPackages: ["exceljs", "archiver", "@prisma/adapter-pg", "pg", "unpdf", "@react-pdf/renderer"],
   // The connector's OAuth metadata (SPEC §18.4.1) at the well-known paths Claude looks for.

@@ -44,6 +44,7 @@ import { Compare } from "./Compare";
 import { MoneyFlow } from "./MoneyFlow";
 import { AnalyseTab } from "../analyse/AnalyseTab";
 import { StatementTable } from "./StatementTable";
+import { useLayout } from "../phone/useLayout";
 
 /** The view's state, kept in the address (SPEC §15.17) so a link opens the same view. `tab` is the section to open at. */
 export interface NumbersState {
@@ -136,6 +137,8 @@ function screenerRows(
  */
 export function NumbersPage({ state, setState, onBack }: { state: NumbersState; setState: (s: NumbersState) => void; onBack: () => void }) {
   const { toast, openResults } = useStore();
+  // Phones (mobile Phase 2): data issues are reviewed on a computer.
+  const compact = useLayout().layout === "compact";
   const [data, setData] = useState<{ id: string; d: StatementsData } | null>(null);
   const [version, setVersion] = useState(0);
   const [active, setActive] = useState<Tab>("summary");
@@ -656,7 +659,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 {TAB_LABELS.issues}
                 <span className="np-h-sub">only what needs a person; the rest is settled by the rules</span>
               </h3>
-              <DataIssues key={state.tab === "issues" ? "open" : "shut"} companyId={state.companyId} version={version} onFixed={() => setVersion((n) => n + 1)} startOpen={state.tab === "issues"} />
+              {compact ? <p className="mis-phone-note">Open PE Desk on a computer to upload or review MIS.</p> : <DataIssues key={state.tab === "issues" ? "open" : "shut"} companyId={state.companyId} version={version} onFixed={() => setVersion((n) => n + 1)} startOpen={state.tab === "issues"} />}
             </section>
           )}
 

@@ -5,6 +5,7 @@ import { STAGE_LABELS, STAGES } from "@/lib/domain/constants";
 import type { CompanyRow } from "@/lib/domain/types";
 import { applyFilters, type ViewState } from "@/lib/domain/view";
 import { useStore } from "../store";
+import { usePhone } from "../phone/useLayout";
 import { ManageTeamModal } from "./ManageTeamModal";
 import { RemindersModal } from "./RemindersModal";
 
@@ -20,10 +21,51 @@ const initials = (name: string) => {
 
 const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
+/** Short stage names for the phone ladder (mobile Phase 1); the full name stays in aria-label and title. */
+const SHORT: Record<(typeof STAGES)[number], string> = {
+  NOT_ASSIGNED: "Not asg.",
+  CALL_PENDING: "Call",
+  INTERNAL_DISCUSSION: "Int. disc.",
+  SCUTTLEBUTT: "Scuttlebutt",
+  ALLOCATION: "Alloc.",
+  DUE_DILIGENCE: "DD",
+};
+
 /** Six stage segments. Counts apply every filter except the stage filter (SPEC §5.3). */
 export function StagesBar({ rows, view, setView }: Props) {
   const base = useMemo(() => applyFilters(rows, view.f, "stage"), [rows, view.f]);
   const dim = view.f.stage.length > 0;
+  const phone = usePhone();
+  if (phone)
+    // Phones (mobile Phase 1): one row of six bars rising by step, never by count, the count inside; short names below.
+    return (
+      <div className={"ladder" + (dim ? " dim" : "")} role="group" aria-label="Stages">
+        <div className="ladder-bars">
+          {STAGES.map((s, i) => {
+            const n = base.filter((c) => c.stage === s).length;
+            return (
+              <button
+                key={s}
+                className={"lad" + (n === 0 ? " zero" : "")}
+                type="button"
+                aria-pressed={view.f.stage.includes(s)}
+                aria-label={`${STAGE_LABELS[s]}: ${n}`}
+                title={`Show only ${STAGE_LABELS[s]}`}
+                style={{ "--c": `var(--s${i})`, "--tc": `var(--t${i})`, height: `${40 + i * 9}px` } as React.CSSProperties}
+                onClick={() => setView((v) => ({ ...v, f: { ...v.f, stage: toggle(v.f.stage, s) } }))}
+              >
+                {n}
+              </button>
+            );
+          })}
+        </div>
+        <div className="ladder-labels" aria-hidden="true">
+          {STAGES.map((s) => (
+            <span key={s}>{SHORT[s]}</span>
+          ))}
+        </div>
+      </div>
+    );
   return (
     <div className={"strip strip-stages" + (dim ? " dim" : "")} role="group" aria-label="Stages">
       {STAGES.map((s, i) => {
@@ -59,6 +101,32 @@ export function PeBar({ rows, view, setView }: Props) {
   );
   const base = useMemo(() => applyFilters(rows, view.f, "pe"), [rows, view.f]);
   const dim = view.f.pe.length > 0;
+  const phone = usePhone();
+  if (phone)
+    // Phones (mobile Phase 1): a row of chips; Manage and WhatsApp live in the top-bar menu.
+    return names.length === 0 ? null : (
+      <div className={"pe-chips" + (dim ? " dim" : "")} role="group" aria-label="PE team">
+        {names.map((n) => {
+          const cnt = base.filter((c) => c.pe.includes(n)).length;
+          return (
+            <button
+              key={n}
+              className="pe-chip"
+              type="button"
+              aria-pressed={view.f.pe.includes(n)}
+              aria-label={`${n}: ${cnt}`}
+              onClick={() => setView((v) => ({ ...v, f: { ...v.f, pe: toggle(v.f.pe, n) } }))}
+            >
+              <span className="av" aria-hidden="true">
+                {initials(n)}
+              </span>
+              <span className="sn">{n.trim().split(/\s+/)[0]}</span>
+              <span className="sc">{cnt}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
   return (
     <div className={"strip pe" + (dim ? " dim" : "")} role="group" aria-label="PE team">
       <div className="pe-lab">

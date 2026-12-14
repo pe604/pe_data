@@ -922,7 +922,7 @@ test("results: figures pasted in the company file build the result maker; defaul
 });
 
 test("result maker at 390 px: the panel stacks above the preview, nothing runs off the screen", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  // Set up at desktop width (390 px is the phone layout, with its own navigation); the maker is checked at 390 px below.
   const a = uniq("Phonres");
   await page.goto("/");
   await openTab(page, "Invested");
@@ -944,6 +944,7 @@ test("result maker at 390 px: the panel stacks above the preview, nothing runs o
   await paste.getByRole("button", { name: "Review figures" }).click();
   await page.getByRole("dialog", { name: /Review figures/ }).getByRole("button", { name: "Save 3 lines" }).click();
   await expect(page.locator(".toast")).toContainText("Saved 6 figures");
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Make result" }).click();
 
   const maker = page.getByLabel("Result maker");
