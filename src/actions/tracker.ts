@@ -44,7 +44,7 @@ async function loadQuarter(q: string): Promise<QuarterView> {
         files: {
           where: { quarter: q, kind: { in: [...QUARTER_FILE_KINDS] } },
           orderBy: { uploadedAt: "asc" },
-          select: { id: true, originalName: true, mime: true, kind: true, uploadedAt: true },
+          select: { id: true, originalName: true, mime: true, kind: true, uploadedAt: true, via: true, uploadedBy: { select: { name: true } } },
         },
         contacts: { orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }], take: 1, select: { name: true } },
       },
@@ -59,7 +59,7 @@ async function loadQuarter(q: string): Promise<QuarterView> {
       const k = c.checks[0];
       const mis = c.files.filter((f) => f.kind === "MIS");
       const notes = c.files.filter((f) => f.kind === "RESULT_NOTE");
-      const item = (f: (typeof c.files)[number]) => ({ id: f.id, name: f.originalName, mime: f.mime, uploadedAt: f.uploadedAt.toISOString() });
+      const item = (f: (typeof c.files)[number]) => ({ id: f.id, name: f.originalName, mime: f.mime, uploadedAt: f.uploadedAt.toISOString(), viaWhatsApp: f.via === "WHATSAPP" ? f.uploadedBy.name : null });
       return {
         companyId: c.id,
         name: c.name,

@@ -3,15 +3,17 @@
 import { useState } from "react";
 import { signOut } from "@/actions/login";
 import { useStore } from "../store";
-import { IconCoin, IconDownload, IconPlus } from "../ui/icons";
+import { IconChat, IconCoin, IconDownload, IconPlus } from "../ui/icons";
 import { saveBlob } from "../ui/download";
 import { AskButton } from "../ask/AskPanel";
 import { CostsModal } from "../bars/CostsModal";
+import { WaSettingsModal } from "../bars/WaSettingsModal";
 
 export function Header() {
   const { openAdd, toast, me, access } = useStore();
   const [busy, setBusy] = useState(false);
   const [costs, setCosts] = useState(false);
+  const [wa, setWa] = useState(false);
 
   const exportExcel = async () => {
     setBusy(true);
@@ -46,6 +48,13 @@ export function Header() {
           <span className="btn-label">Costs</span>
         </button>
         )}
+        {/* Settings · WhatsApp (SPEC §15.25): the Admin role only, like adding sectors (the actions check it too) */}
+        {me.role === "ADMIN" && (
+        <button className="btn btn-wa" type="button" onClick={() => setWa(true)} aria-haspopup="dialog" aria-label="Settings · WhatsApp">
+          <IconChat />
+          <span className="btn-label">WhatsApp</span>
+        </button>
+        )}
         {access.admin && (
         <button className="btn btn-export" type="button" onClick={exportExcel} disabled={busy} aria-label={busy ? "Preparing the Excel file" : "Export to Excel"}>
           <IconDownload />
@@ -69,6 +78,7 @@ export function Header() {
         </form>
       </div>
       {costs && <CostsModal onClose={() => setCosts(false)} />}
+      {wa && <WaSettingsModal onClose={() => setWa(false)} />}
     </header>
   );
 }

@@ -72,6 +72,7 @@ export const fileItemSelect = {
   sizeBytes: true,
   uploadedAt: true,
   quarter: true,
+  via: true,
   uploadedBy: { select: { name: true } },
 } satisfies Prisma.FileSelect;
 
@@ -84,6 +85,7 @@ export const toFileItem = (f: Prisma.FileGetPayload<{ select: typeof fileItemSel
   uploadedBy: f.uploadedBy.name,
   uploadedAt: f.uploadedAt.toISOString(),
   quarter: f.quarter,
+  via: f.via === "WHATSAPP" ? "WHATSAPP" : null,
 });
 
 /** Prisma Decimal | null → number | null. */

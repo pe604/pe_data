@@ -119,6 +119,8 @@ export interface FileItem {
   uploadedAt: string;
   /** MIS / result-note files: the quarter they are for (e.g. "FY27-Q2"). */
   quarter: string | null;
+  /** "WHATSAPP": came in on the results number (SPEC §15.25); null for desk uploads. */
+  via: "WHATSAPP" | null;
 }
 
 export interface SummaryItem {
@@ -277,6 +279,8 @@ export interface QuarterFile {
   name: string;
   mime: string;
   uploadedAt: string;
+  /** The sender's name when the file came in on the WhatsApp results number (SPEC §15.25), else null. */
+  viaWhatsApp: string | null;
 }
 
 export interface ContactItem {

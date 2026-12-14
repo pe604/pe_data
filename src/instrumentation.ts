@@ -13,6 +13,8 @@ export async function register() {
     startMisReadWorker();
     const { startWhatsAppPoller } = await import("@/lib/whatsapp/intake");
     startWhatsAppPoller();
+    const { startWaCloudWorker } = await import("@/lib/wacloud/flow");
+    startWaCloudWorker();
     const { startReminderScheduler } = await import("@/lib/whatsapp/reminders");
     startReminderScheduler();
     const { startNewsScheduler } = await import("@/lib/news/agent");
