@@ -92,10 +92,10 @@ describe("segments tie to their base (G22)", () => {
   const kid = (id: string, label: string, vs: (number | null)[]) => ({ ...tr(id, vs), label, parent: "sc:sales" });
   const ps = ["FY27-Q1", "FY27-Q2"];
   it("never shows a balancing line as a part; the Unallocated row is revenue less the parts, every period", () => {
-    const rows = [{ ...tr("sc:sales", [74.21, 50.05]), children: ["a", "b", "u"] }, kid("a", "North", [40, 30]), kid("b", "South", [32.2, 19.05]), kid("u", "Unallocated (consolidated)", [2.01, 1])];
+    const rows = [{ ...tr("sc:sales", [100, 60]), children: ["a", "b", "u"] }, kid("a", "North", [40, 30]), kid("b", "South", [57, 29]), kid("u", "Unallocated (consolidated)", [3, 1])];
     const m = segmentMenus(rows, ps, [])[0];
     expect(m?.parts.map((x) => x.label)).toEqual(["North", "South"]);
-    expect(m?.unrec?.map((c) => c.value)).toEqual([expect.closeTo(2.01, 5), expect.closeTo(1, 5)]);
+    expect(m?.unrec?.map((c) => c.value)).toEqual([3, 1]);
     expect(m?.base.label).toBe("Revenue");
   });
   it("ties to one of revenue's own lines when the parts are that line's", () => {
