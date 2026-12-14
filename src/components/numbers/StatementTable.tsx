@@ -2,7 +2,7 @@
 
 // The tables of the Numbers page (SPEC §15.17): one statement table with drill-down, the line menu and the figure
 // format. Its own file so a script can render it (scripts/pl-gates.mjs, G7) without the page's data loading.
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { linkLine } from "@/actions/links";
 import { basisCaptions, type BasisSetting } from "@/lib/domain/basis";
 import { monthsOf } from "@/lib/domain/dashPlan";
@@ -10,6 +10,7 @@ import { LINK_KINDS, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks
 import { periodLabel } from "@/lib/domain/misHistory";
 import { fitColumns, visibleRows, windowOf, WORKED_EBITDA_ID, type Cell, type Grain, type StatementLine, type TableRow } from "@/lib/domain/statements";
 import { growthCells, type ColumnSource, type SegmentMenu, type SegmentPart } from "@/lib/domain/numbersView";
+import { titleWith, useNames } from "./names";
 
 /** ₹ Cr with Indian grouping and 2 decimals, negatives in brackets; percentages to 1 decimal; counts grouped. */
 export function fmt(v: number | null, unit: TableRow["unit"]): string {
@@ -44,6 +45,7 @@ export function StatementTable({
   sources,
   segments,
   tools,
+  plainNames = false,
 }: {
   id: string;
   title: string;
@@ -68,6 +70,8 @@ export function StatementTable({
   segments?: SegmentMenu[];
   /** More controls in the header, before the others (the Company view switch) */
   tools?: ReactNode;
+  /** Every name as it is, whatever the Names switch says (the Standard view, SPEC §15.20) */
+  plainNames?: boolean;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [seg, setSeg] = useState<string | null>(null);
@@ -78,6 +82,10 @@ export function StatementTable({
   const menuLine = menuAt && menu && !menuAt.lineId.startsWith(WORKED_EBITDA_ID) ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
   const closeMenu = useCallback(() => setMenuAt(null), []);
   const rows = visibleRows(all, open);
+  // Short labels (SPEC §15.20): over the whole table, so a clash keeps both full names whatever is open.
+  const names = useNames();
+  const shownNames = useMemo(() => (plainNames ? null : names.many(all.map((r) => ({ key: r.id, label: r.label, line: r.line ?? (r.kind === "MARGIN" ? r.owner : r.id) })))), [plainNames, names, all]);
+  const nameOfRow = (r: TableRow) => shownNames?.get(r.id)?.shown ?? r.label;
   const toggle = (rid: string) => {
     const next = new Set(open);
     if (next.has(rid)) next.delete(rid);
@@ -116,7 +124,7 @@ export function StatementTable({
     // The whole range goes to Excel, not just the columns on screen.
     const head = ["", ...periods.map(colLabel), ...(hasTtm ? ["TTM"] : [])].join("\t");
     const body = rows.map((r) =>
-      [`${"  ".repeat(r.depth)}${r.label}`, ...r.cells.map((c) => (c.value === null ? "" : String(Math.round(c.value * 100) / 100))), ...(hasTtm ? [r.ttm === null ? "" : String(Math.round(r.ttm * 100) / 100)] : [])].join("\t"),
+      [`${"  ".repeat(r.depth)}${nameOfRow(r)}`, ...r.cells.map((c) => (c.value === null ? "" : String(Math.round(c.value * 100) / 100))), ...(hasTtm ? [r.ttm === null ? "" : String(Math.round(r.ttm * 100) / 100)] : [])].join("\t"),
     );
     try {
       await navigator.clipboard.writeText([head, ...body].join("\n"));
@@ -230,7 +238,7 @@ export function StatementTable({
             </tr>
           </thead>
           {segOpen ? (
-            <SegmentBlocks menu={segOpen} periods={periods} cut={cut} basis={basis} span={cols.length + 1 + (showTtm ? 1 : 0)} />
+            <SegmentBlocks menu={segOpen} periods={periods} cut={cut} basis={basis} span={cols.length + 1 + (showTtm ? 1 : 0)} plain={plainNames} />
           ) : (
           <tbody>
             {rows.map((r, ri) => {
@@ -245,13 +253,13 @@ export function StatementTable({
                     </tr>
                   )}
                   <tr className={`${r.key ? "np-key" : ""}${r.kind === "MARGIN" ? " np-margin" : ""}`}>
-                    <th scope="row" className="np-label" style={{ paddingLeft: `${12 + r.depth * 16}px` }} title={r.note}>
+                    <th scope="row" className="np-label" style={{ paddingLeft: `${12 + r.depth * 16}px` }} title={titleWith(r.note, shownNames?.get(r.id))}>
                       {r.children.length > 0 ? (
                         <button type="button" className="np-toggle" aria-expanded={open.has(r.id)} onClick={() => toggle(r.id)}>
-                          {r.label} <span aria-hidden="true">{open.has(r.id) ? "−" : "+"}</span>
+                          {nameOfRow(r)} <span aria-hidden="true">{open.has(r.id) ? "−" : "+"}</span>
                         </button>
                       ) : (
-                        r.label
+                        nameOfRow(r)
                       )}
                       {(r.unit === "NUM" || r.unit === "INR") && r.unitLabel ? <span className="muted np-unit"> {r.unitLabel}</span> : null}
                       {r.tag ? <span className="np-tag" title="What drives this line (business map)">{r.tag}</span> : null}
@@ -259,7 +267,7 @@ export function StatementTable({
                         <button
                           type="button"
                           className="np-more"
-                          aria-label={`Links for ${r.label}`}
+                          aria-label={`Links for ${nameOfRow(r)}`}
                           aria-haspopup="menu"
                           onClick={(e) => {
                             const b = e.currentTarget.getBoundingClientRect();
@@ -453,11 +461,13 @@ type SegMode = "amount" | "growth" | "margin" | "roce";
  * (amount, margin or growth) and capital employed (amount or ROCE). Parts that don't add up to revenue show an
  * Unreconciled row.
  */
-function SegmentBlocks({ menu, periods, cut, basis, span }: { menu: SegmentMenu; periods: string[]; cut: <T>(xs: T[]) => T[]; basis: BasisSetting | null; span: number }) {
+function SegmentBlocks({ menu, periods, cut, basis, span, plain }: { menu: SegmentMenu; periods: string[]; cut: <T>(xs: T[]) => T[]; basis: BasisSetting | null; span: number; plain: boolean }) {
   const [rev, setRev] = useState<SegMode>("amount");
   const [res, setRes] = useState<SegMode>("amount");
   const [cap, setCap] = useState<SegMode>("amount");
   const growth = (p: SegmentPart) => p.growth ?? growthCells(p.cells, periods, basis);
+  const names = useNames();
+  const one = (label: string) => (plain ? { shown: label, full: null, aliases: [] } : names.one(label));
   const ratio = (a: Cell[], b: Cell[], yearly: boolean): Cell[] =>
     a.map((c, i) => {
       const x = c.value;
@@ -481,8 +491,8 @@ function SegmentBlocks({ menu, periods, cut, basis, span }: { menu: SegmentMenu;
       </tr>
       {parts.map((p, k) => (
         <tr key={p.label}>
-          <th scope="row" className="np-label" style={{ paddingLeft: "28px" }}>
-            {p.label}
+          <th scope="row" className="np-label" style={{ paddingLeft: "28px" }} title={titleWith(null, one(p.label))}>
+            {one(p.label).shown}
           </th>
           {cut(show(p, k)).map((c, i) => (
             <td key={i} title={c.how ?? undefined}>
@@ -524,8 +534,8 @@ function SegmentBlocks({ menu, periods, cut, basis, span }: { menu: SegmentMenu;
               </tr>
             ) : null}
             <tr className="np-segtotal">
-              <th scope="row" className="np-label">
-                {menu.base.label}
+              <th scope="row" className="np-label" title={titleWith(null, one(menu.base.label))}>
+                {one(menu.base.label).shown}
               </th>
               {cut(menu.base.cells).map((c, i) => (
                 <td key={i} title={c.how ?? undefined}>

@@ -10,6 +10,7 @@ import {
   type StatementLine,
 } from "@/lib/domain/statements";
 import { todayISO } from "@/lib/domain/dates";
+import { useNames } from "./names";
 import type { FlowMap } from "@/lib/domain/moneyFlowMaps";
 import {
   CONCEPT_NAMES,
@@ -136,6 +137,8 @@ export function MoneyFlow({
     setOpen((s) => new Set(s).add("rev"));
   };
 
+  // Short labels (SPEC §15.20): a node named as a stored line shows that line's shown label.
+  const names = useNames();
   const graph = useMemo(
     () => (flow ? flowGraph(flow, open) : null),
     [flow, open],
@@ -203,7 +206,8 @@ export function MoneyFlow({
                     ? c.green
                     : c.coral;
       const byName = new Map(graph.nodes.map((n) => [n.name, n]));
-      const name = (s: string) => s.replace(/​/g, "");
+      const flowNames = names.many(graph.nodes.map((n) => ({ key: n.name, label: n.name.replace(/​/g, "") })));
+      const name = (s: string) => flowNames.get(s)?.shown ?? s.replace(/​/g, "");
       return {
         animation: !reducedMotion(),
         animationDuration: 450,
@@ -297,7 +301,7 @@ export function MoneyFlow({
         ],
       };
     },
-    [flow, graph, open],
+    [flow, graph, open, names],
     (p) => {
       if (p.dataType !== "node" || !p.name) return;
       const e = expandable(graph?.nodes.find((n) => n.name === p.name));
@@ -407,7 +411,7 @@ export function MoneyFlow({
                 onClick={() => toggle(`s${k}`)}
               >
                 <i aria-hidden="true">{open.has(`s${k}`) ? "−" : "+"}</i>
-                {s.block}
+                {names.one(s.block).shown}
               </button>
             ) : null,
           )}
@@ -421,14 +425,14 @@ export function MoneyFlow({
       />
       {negatives.length > 0 && (
         <p className="mf-note">
-          {negatives.map((p) => `${p.name} (${fCr(p.value, 2)})`).join(", ")} is
+          {negatives.map((p) => `${names.one(p.name.replace(/​/g, "")).shown} (${fCr(p.value, 2)})`).join(", ")} is
           netted against the rest of its block.
         </p>
       )}
       <div className="mf-reads">
         {flow.steps.map((s) => (
           <div key={s.block}>
-            <span>{s.after}</span>
+            <span>{names.one(s.after).shown}</span>
             <b>{fCr(s.sub)}</b>
             <em>{pctOf(s.sub, flow.revenue)} of revenue</em>
           </div>
@@ -436,7 +440,7 @@ export function MoneyFlow({
         {biggest && (
           <div>
             <span>Biggest cost</span>
-            <b>{biggest.block}</b>
+            <b>{names.one(biggest.block).shown}</b>
             <em>{pctOf(biggest.total, flow.revenue)} of revenue</em>
           </div>
         )}

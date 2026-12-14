@@ -36,6 +36,8 @@ export const TAB_LABELS: Record<Tab, string> = {
 /** A line as the tables need it. */
 export interface StatementLine extends LineData {
   std: string | null;
+  /** The line's other names (from the files), for the Numbers tab's hover; never shown as its label */
+  aliases?: string[];
   entity: string;
   unitLabel: string | null;
   sortOrder: number;

@@ -26,6 +26,8 @@ import { quarterOf } from "@/lib/domain/quarters";
 import type { MisLineItem } from "@/lib/domain/types";
 import { useStore } from "../store";
 import { Popover } from "../ui/overlay";
+import { useNames } from "../numbers/names";
+import { nameOf } from "@/lib/domain/numbersLabels";
 
 // Company file → MIS & results → Figures (SPEC §15.11): the figures history, sections × periods, editable.
 
@@ -46,6 +48,12 @@ export function MisFigures({ companyId, version, onChanged, readOnly = false }: 
   const [pop, setPop] = useState<Pop | null>(null);
   const [failed, setFailed] = useState<LoadFail | null>(null);
   const [attempt, setAttempt] = useState(0); // Retry bumps it to load again
+  // The short label each line takes on Numbers (SPEC §15.20), greyed beside the real name; none outside Numbers.
+  const { book } = useNames();
+  const shortOf = (l: MisLineItem) => {
+    const n = nameOf(l.label, book, "short", l.id).shown;
+    return n !== l.label ? n : null;
+  };
 
   useEffect(() => {
     let live = true;
@@ -149,6 +157,11 @@ export function MisFigures({ companyId, version, onChanged, readOnly = false }: 
                               <button className="mf-name" type="button" title="Edit or delete this line" onClick={(e) => setPop({ kind: "line", line: l, el: e.currentTarget })}>
                                 {l.label}
                               </button>
+                            )}
+                            {shortOf(l) && (
+                              <span className="mf-short" title="Its short label on Numbers">
+                                {shortOf(l)}
+                              </span>
                             )}
                             <span className="mf-unit">{l.unit === "NUM" ? (l.unitLabel ?? "") : LINE_UNIT_LABELS[l.unit]}</span>
                           </td>
@@ -293,6 +306,7 @@ function LinePop({
   onSave: (v: { label: string; section: string; unit: LineUnit; unitLabel: string | null; kind: LineKind }) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
 }) {
+  const { book } = useNames();
   const [f, setF] = useState({
     label: line?.label ?? "",
     section: line?.section ?? sections[0] ?? "P&L",
@@ -315,6 +329,7 @@ function LinePop({
       <label className="field">
         <span>Name</span>
         <input className="inp" autoFocus value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} />
+        {line && nameOf(line.label, book, "short", line.id).shown !== line.label && <span className="mf-short">Shown on Numbers as {nameOf(line.label, book, "short", line.id).shown}</span>}
       </label>
       <label className="field">
         <span>Section</span>

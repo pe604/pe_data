@@ -46,6 +46,7 @@ import { KeyFigures } from "./Charts";
 import { Compare } from "./Compare";
 import { MoneyFlow } from "./MoneyFlow";
 import { AnalyseTab } from "../analyse/AnalyseTab";
+import { NamesProvider, NamesSwitch } from "./names";
 import { StatementTable } from "./StatementTable";
 import { useLayout } from "../phone/useLayout";
 
@@ -152,8 +153,11 @@ function screenerTable(
  * figures, then the tables (P&L, balance sheet, cash flow, ratios, business KPIs) with drill-down, then Compare,
  * the few data issues that need a person, and the files. Monthly, quarterly (the default) or annual, for a range.
  */
+const NO_LINES: StatementLine[] = [];
+const NO_IDS: string[] = [];
+
 export function NumbersPage({ state, setState, onBack }: { state: NumbersState; setState: (s: NumbersState) => void; onBack: () => void }) {
-  const { toast, openResults } = useStore();
+  const { toast, openResults, me } = useStore();
   // Phones (mobile Phase 2): data issues are reviewed on a computer.
   const compact = useLayout().layout === "compact";
   const [data, setData] = useState<{ id: string; d: StatementsData } | null>(null);
@@ -424,6 +428,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   // page shows the stored plan and never waits on the AI. The button stays for picking again now.
 
   return (
+    <NamesProvider userId={me.id} lines={d?.lines ?? NO_LINES} revenue={headlines?.revenue ? [headlines.revenue.id] : NO_IDS}>
     <div className="pview np">
       <div className="np-head">
         <button className="linkbtn" type="button" onClick={onBack}>
@@ -448,6 +453,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
           </select>
         )}
         <span className="tb-spacer" />
+        <NamesSwitch />
         <button className="btn sm" type="button" onClick={() => openResults(state.companyId)}>
           Make result
         </button>
@@ -697,6 +703,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                     ) : null
                   }
                   colLabel={colLabel}
+                  plainNames={t === "pnl" && pview === "standard"}
                   grain={grain}
                   ttm={t === "pnl" && !!pnlView?.ttm}
                   grouped={false}
@@ -762,6 +769,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
         </>
       )}
     </div>
+    </NamesProvider>
   );
 }
 
