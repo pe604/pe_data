@@ -203,33 +203,44 @@ describe("cohorts", () => {
     expect(cohortPeaks(make(5, 2))).toBeNull();
   });
 
-  it("says newer cohorts are better only past a 2-point gap", () => {
-    const up = cohortNewer(make(12, 5));
-    expect(up.ok && up.say).toBe(
-      "Cohorts since Jul-24 repeat 3.0 pts more in month 3 than earlier ones (5.0% against 2.0%).",
-    );
-    const down = cohortNewer(
-      make(12, 2).map((r, i) =>
-        i >= 6 ? [r[0], r[1], r[2].map((v, k) => (k === 3 ? 0 : v))] : r,
-      ) as Row[],
-    );
-    expect(down.say).toBe(
-      "Newer cohorts repeat about as much as older ones in month 3: 0.0% since Jul-24, 2.0% before.",
-    );
-    const flat = cohortNewer(make(12, 3.5));
-    expect(flat.say).toBe(
-      "Newer cohorts repeat about as much as older ones in month 3: 3.5% since Jul-24, 2.0% before.",
-    );
+  // newer against older is like for like: each cohort against the one from the same month a year earlier
+  it("pairs each cohort with the same month a year earlier", () => {
+    // 24 cohorts: Jan-24..Dec-24 at 2% in month 3, Jan-25..Dec-25 at 5%: 12 pairs, all higher by 3 pts
+    const up = cohortNewer(make(24, 5));
+    expect(up.ok && up.line).toBe("Month 3, same month a year earlier: newer cohorts higher in 12 of 12 pairs, by +3.0 pts on average (weighted)");
+    expect(up.say).toBe("Newer cohorts repeat 3.0 pts more in month 3 than the cohort from the same month a year earlier (weighted, 12 pairs).");
+    // the chart's dotted reference: a year-earlier value only where the pair exists
+    expect(up.prior.slice(0, 12).every((v) => v == null)).toBe(true);
+    expect(up.prior.slice(12)).toEqual(Array(12).fill(2));
+    const less = cohortNewer(make(24, 2).map((r, i) => (i >= 12 ? [r[0], r[1], r[2].map((v, k) => (k === 3 ? 0 : v))] : r)) as Row[]);
+    expect(less.ok && less.line).toBe("Month 3, same month a year earlier: newer cohorts higher in 0 of 12 pairs, by −2.0 pts on average (weighted)");
+    // exactly 2 pts is not past the line
+    expect(less.say).toBe("Newer cohorts repeat about as much in month 3 as the cohort from the same month a year earlier: −2.0 pts on average (weighted, 12 pairs).");
+    const flat = cohortNewer(make(24, 3.5));
+    expect(flat.say).toBe("Newer cohorts repeat about as much in month 3 as the cohort from the same month a year earlier: +1.5 pts on average (weighted, 12 pairs).");
   });
 
-  it("says there isn't enough history with fewer than six cohorts at month 3", () => {
-    const rows = make(12, 9).map((r, i) =>
-      i >= 5 ? [r[0], r[1], r[2].slice(0, 3)] : r,
-    ) as Row[];
+  it("weights each pair by the newer cohort's size", () => {
+    // 6 pairs: one big newer cohort (9,000) up 4 pts, five small ones (200 each) down 1 pt
+    const rows = make(18, 2).map((r, i) => {
+      if (i < 12) return r;
+      const up = i === 12;
+      return [r[0], up ? 9000 : 200, r[2].map((v, k) => (k === 3 ? (up ? 6 : 1) : v))];
+    }) as Row[];
     const n = cohortNewer(rows);
+    // (9000 × 4 + 5 × 200 × −1) / 10000 = 3.5; a simple average would be −0.2
+    expect(n.ok && n.gap).toBe(3.5);
+    expect(n.ok && n.higher).toBe(1);
+    expect(n.say).toBe("Newer cohorts repeat 3.5 pts more in month 3 than the cohort from the same month a year earlier (weighted, 6 pairs).");
+  });
+
+  it("says there isn't enough history with fewer than six pairs", () => {
+    // 17 cohorts: only Jan-25..May-25 have a year-earlier cohort: 5 pairs
+    const n = cohortNewer(make(17, 9));
     expect(n.ok).toBe(false);
-    expect(n.say).toBe(
-      "Not enough history yet to say whether newer cohorts are better.",
-    );
+    expect(n.n).toBe(5);
+    expect(n.say).toBe("Not enough history yet to say whether newer cohorts are better.");
+    // many cohorts but none a year apart: no pairs at all
+    expect(cohortNewer(make(12, 9)).say).toBe("Not enough history yet to say whether newer cohorts are better.");
   });
 });

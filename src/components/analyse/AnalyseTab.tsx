@@ -446,7 +446,10 @@ function Cohort({ co, head }: { co: AnalyseCo; head: string }) {
           />
         </div>
       </div>
-      <p className="an-use">{V.use}</p>
+      <p className="an-use">
+        {V.use[0]} <span className="an-lt">Darker</span>
+        <span className="an-dk">Brighter</span> means more came back. {V.use[1]}
+      </p>
       {V.trend && T.ok && (
         <details className="an-fold">
           <summary>
@@ -462,7 +465,8 @@ function Cohort({ co, head }: { co: AnalyseCo; head: string }) {
           <p className="an-use">
             Each point is one cohort. A cohort gets a month-3 point only once it
             is three months old, and so on, so the newest cohorts have no
-            month-6 point yet.
+            month-6 point yet. The dotted line is month 3 of the cohort from
+            the same month a year earlier. {V.trendNote}
           </p>
         </details>
       )}
