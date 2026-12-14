@@ -9,7 +9,7 @@ import { isReadableFigures } from "@/lib/domain/misHistory";
 import { quarterLabel } from "@/lib/domain/quarters";
 import { quarterOfMonth } from "@/lib/domain/statements";
 import { buttonOf, closesPeriod, commandOf, companyFrom, isMisFileName, monthFrom, say, type CompanyName, type Inbound } from "@/lib/domain/waCloud";
-import { aiConfigured, appUrl, maxUploadBytes, waCloudConfigured } from "@/lib/env";
+import { aiConfigured, appUrl, maxUploadBytes, runsJobs, waCloudConfigured } from "@/lib/env";
 import { queueRead, type SavedRead } from "@/lib/mis/readJobs";
 import { buildResultWorkbook } from "@/lib/results/excel";
 import { audit } from "@/lib/server/company";
@@ -412,15 +412,19 @@ export async function tick(): Promise<void> {
 // One worker per process, kept on globalThis so dev reloads don't start a second one.
 const g = globalThis as unknown as { __waCloudWorker?: ReturnType<typeof setInterval> };
 
-/** Started with the other jobs (instrumentation.ts), or on the first webhook call in a process without jobs. */
+/** Started with the other jobs (instrumentation.ts), in the process that runs them (the worker service). */
 export function startWaCloudWorker() {
   if (g.__waCloudWorker || !waCloudConfigured) return;
   g.__waCloudWorker = setInterval(() => void tick().catch((e) => console.error("[wa-cloud] tick failed", (e as Error)?.name)), 5_000);
   g.__waCloudWorker.unref?.();
 }
 
-/** The webhook stored something: handle it now rather than at the next tick. */
+/**
+ * The webhook stored something: handle it now rather than at the next tick. With jobs off here (web service) the
+ * message waits in the database for the worker service's next tick (5 s).
+ */
 export function kickWaCloud() {
+  if (!runsJobs()) return;
   startWaCloudWorker();
   if (waCloudConfigured) void tick().catch((e) => console.error("[wa-cloud] tick failed", (e as Error)?.name));
 }

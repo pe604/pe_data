@@ -271,6 +271,7 @@ model Company {
   @@index([status])
   @@index([status, priority, dateReceived])
   @@index([themeCode])
+  @@index([sectorId])
 }
 
 /// PE / Research / Via assignments. Order within (company, role) is `position`.
@@ -361,6 +362,7 @@ model Summary {
   activeFor Company? @relation("ActiveSummary")
 
   @@unique([companyId, version])
+  @@index([sourceFileId])
 }
 
 /// Background generation job (SPEC §9.1). Survives a closed tab and a server restart.
@@ -390,6 +392,7 @@ model SummaryJob {
 
   @@index([status, createdAt])
   @@index([companyId, status])
+  @@index([sourceFileId])
 }
 
 // ─── History ─────────────────────────────────────────────────────────────────
@@ -798,6 +801,7 @@ model MisFigure {
   updatedAt    DateTime @updatedAt
 
   @@unique([companyId, quarter])
+  @@index([sourceFileId])
 }
 
 /// People to contact at a portfolio company (for MIS / data requests). Several per company, one primary.
@@ -954,6 +958,7 @@ model MisValue {
   updatedAt    DateTime @updatedAt
 
   @@unique([lineId, period])
+  @@index([sourceFileId])
 }
 
 /// Every figure every file gave for a line and period (SPEC §15.17). MisValue holds the one shown.
@@ -999,6 +1004,7 @@ model MisIssue {
 
   @@unique([companyId, key])
   @@index([companyId, status])
+  @@index([lineId])
 }
 
 /// How a company's lines connect (SPEC §15.18, business map): one row per child of an equation. Rows of one equation
@@ -1082,6 +1088,7 @@ model MisReadJob {
 
   @@index([status, createdAt])
   @@index([companyId, createdAt])
+  @@index([fileId])
 }
 
 /// A company's result format (SPEC §15.12): columns relative to the quarter, tables of rows. Validated by
@@ -1169,6 +1176,7 @@ model WaMessage {
 
   @@index([status, receivedAt])
   @@index([fromNumber, receivedAt])
+  @@index([userId, receivedAt])
 }
 
 /// A file from a number that isn't a verified team member: listed for admins, never downloaded, dropped after 7 days.
@@ -1462,6 +1470,7 @@ model OAuthRequest {
   createdAt     DateTime    @default(now())
 
   @@index([expiresAt])
+  @@index([clientId])
 }
 
 /// One person's sign-in in one client (SPEC §18.4.1): the refresh-token family. Ends 30 days after its last use, when
@@ -1483,6 +1492,7 @@ model OAuthGrant {
   tokens           OAuthToken[]
 
   @@index([userId])
+  @@index([clientId])
 }
 
 /// An access token (1 hour) or refresh token (rotated on every use) of a grant. Only the SHA-256 is stored.
@@ -1583,6 +1593,7 @@ model DealFirm {
 
   @@id([companyId, firmId])
   @@index([firmId])
+  @@index([fileId])
 }
 
 /// A person named on a deal, with the firm and title they had for it.
@@ -1603,6 +1614,7 @@ model DealBanker {
   @@id([companyId, bankerId])
   @@index([bankerId])
   @@index([firmId])
+  @@index([fileId])
 }
 
 /// Something the deck reader was unsure about, for a person to confirm (never linked by guess).
@@ -1635,4 +1647,5 @@ model BankerCheck {
   @@index([status, createdAt])
   @@index([companyId])
   @@index([bankerId])
+  @@index([fileId])
 }

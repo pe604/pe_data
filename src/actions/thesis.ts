@@ -10,7 +10,7 @@ import type { FundingDealItem } from "@/lib/domain/funding";
 import { companyThemes, dealsForTheme, eventsForTheme, themeByCode, themeOptions, type StoredThesisRow } from "@/lib/domain/thesis";
 import { plainDeep } from "@/lib/domain/read";
 import type { CompanyRow } from "@/lib/domain/types";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit, getRow } from "@/lib/server/company";
 import { dealsBetween } from "@/lib/funding/data";
 import { currentThesis, thesisAt, thesisVersions, type ThesisVersionInfo } from "@/lib/server/thesis";
@@ -28,7 +28,7 @@ export interface ThesisData {
 
 /** The thesis at a version (the current one by default). */
 export async function getThesis(version?: number | null) {
-  return run<ThesisData>(async () => {
+  return runRead<ThesisData>(async () => {
     await requireRole();
     const versions = await thesisVersions();
     const want = version === undefined || version === null ? null : z.number().int().min(1).parse(version);
@@ -66,7 +66,7 @@ const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
 /** The joins on outside data for a theme page (SPEC §17.4, blocks 5 and 6). No AI. */
 export async function getThemeMarket(themeCode: string) {
-  return run<ThemeMarket>(async () => {
+  return runRead<ThemeMarket>(async () => {
     await requireRole();
     const theme = themeByCode(await currentThesis(), code.parse(themeCode));
     if (!theme) throw new UserError("That theme is not in the current thesis.");

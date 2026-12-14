@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { appUrl, waCloudConfigured } from "@/lib/env";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 import { isLocked } from "@/lib/server/resultDefaults";
 import { createGroup, groupMembers, inviteLink, sendTemplate, sendText } from "@/lib/wacloud/client";
@@ -71,7 +71,7 @@ const needCloud = () => {
 };
 
 export async function getWaSettings() {
-  return run<WaSettings>(async () => {
+  return runRead<WaSettings>(async () => {
     await requireRole("ADMIN");
     return settings();
   });
