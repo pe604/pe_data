@@ -5,10 +5,9 @@
 import { z } from "zod";
 import { lineKey, periodMonths, type LineUnit } from "./misHistory";
 import { countScale, lineCountScale } from "./lineLinks";
-import { growthPct, NM_MARGIN_PCT, NM_MIN_REVENUE } from "./numbersRules";
-import type { Headline } from "./headline";
+import { growthPct } from "./numbersRules";
 import { basisOf, type BasisSetting } from "./basis";
-import { buildRatios, endMonth, figure, grainOf, partsTree, periodBefore, YEAR_BACK, type Grain, type StatementLine, type TableRow } from "./statements";
+import { endMonth, figure, partsTree, periodBefore, YEAR_BACK, type Grain, type StatementLine, type TableRow } from "./statements";
 
 /** How a metric is worked out: a line as is, or one line over another. */
 export const METRIC_AS = ["VALUE", "PCT", "TIMES", "PER_UNIT"] as const;
@@ -495,116 +494,6 @@ export function fmtMetric(v: number | null, unit: MetricUnit): string {
   else if (unit === "INR_CR") s = a.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   else s = a.toLocaleString("en-IN", { maximumFractionDigits: a >= 100 ? 0 : 2 });
   return neg ? `(${s})` : s;
-}
-
-// ─── Charts ─────────────────────────────────────────────────────────────────
-
-export interface ChartSeries {
-  label: string;
-  values: (number | null)[];
-}
-/**
- * A chart of the Charts section (SPEC §15.17, 2026-12-01). pair: an amount as bars (one series, or stacked parts)
- * with, lined up under it, its % as a line; lines: series on one axis; kpi: one business KPI, small.
- */
-export type ChartDef =
-  | { kind: "pair"; id: string; title: string; unit: MetricUnit; top: ChartSeries[]; stacked: boolean; bottom: ChartSeries[] }
-  | { kind: "lines"; id: string; title: string; unit: MetricUnit; series: ChartSeries[] }
-  | { kind: "kpi"; id: string; title: string; unit: MetricUnit; series: ChartSeries[] };
-
-const hasData = (s: ChartSeries) => s.values.some((v) => v !== null && v !== 0);
-/** A line needs two points to say anything. */
-const hasLine = (s: ChartSeries) => s.values.filter((v) => v !== null && v !== 0).length >= 2;
-
-/**
- * The Charts section, worked out by code from the lines (only what a company has): revenue with its YoY growth;
- * EBITDA and PAT with their margins; revenue mix; costs as % of revenue; cash and borrowings; working-capital days;
- * returns; then one small chart per business KPI from the plan. A chart with nothing but zeros or blanks is left out.
- */
-export function chartSet(lines: StatementLine[], periods: string[], kpis: Metric[] = [], headline: Headline = {}, basis: BasisSetting | null = null): ChartDef[] {
-  const stdLine = (code: string) => lines.find((l) => l.std === code && l.kind !== "RATIO");
-  // The one revenue and the one EBITDA of the page (SPEC §15.20): the tile's, the chip's, the P&L's.
-  const std = (code: string) => (code === "REV_OPS" ? (headline.revenue ?? stdLine(code)) : code === "EBITDA" ? (headline.ebitda ?? stdLine(code)) : stdLine(code));
-  const series = (l: StatementLine | undefined, label?: string): ChartSeries | null =>
-    l ? { label: label ?? l.label, values: periods.map((p) => figure(l, p)?.value ?? null) } : null;
-  // A margin over the revenue of the same period; n.m. (left out) where it means nothing (SPEC §15.20).
-  const ratio = (a: ChartSeries | null, b: ChartSeries | null, label: string, scale = 100): ChartSeries | null =>
-    a && b
-      ? {
-          label,
-          values: a.values.map((v, i) => {
-            const r = b.values[i];
-            if (v === null || !r) return null;
-            if (scale === 100 && (Math.abs(r) < NM_MIN_REVENUE || Math.abs((v / r) * 100) > NM_MARGIN_PCT)) return null;
-            return (v / r) * scale;
-          }),
-        }
-      : null;
-  const out: ChartDef[] = [];
-  const rev = series(std("REV_OPS"), "Revenue");
-  if (rev && hasData(rev)) {
-    const yoy: ChartSeries = {
-      label: "YoY growth",
-      values: periods.map((p, i) => {
-        const g = grainOf(p);
-        const b = g ? periodBefore(p, YEAR_BACK[g]) : null;
-        const l = std("REV_OPS");
-        const prev = b && l ? (figure(l, b)?.value ?? null) : null;
-        const v = rev.values[i] ?? null;
-        const gr = v !== null && v >= 0 && sameBasis(basis, p, b) ? growthPct(v, prev) : null;
-        return gr === "nm" ? null : gr;
-      }),
-    };
-    out.push({ kind: "pair", id: "revenue", title: "Revenue", unit: "INR_CR", top: [rev], stacked: false, bottom: hasLine(yoy) ? [yoy] : [] });
-  }
-  for (const [code, title, mLabel] of [
-    ["EBITDA", "EBITDA", "EBITDA margin"],
-    ["PAT", "PAT", "PAT margin"],
-  ] as const) {
-    const s = series(std(code), title);
-    if (!s || !hasData(s)) continue;
-    const m = ratio(s, rev, mLabel);
-    out.push({ kind: "pair", id: code.toLowerCase(), title, unit: "INR_CR", top: [s], stacked: false, bottom: m && hasLine(m) ? [m] : [] });
-  }
-  // The mix is the standard revenue line's parts (a spec headline row has no parts tree).
-  const revLine = stdLine("REV_OPS");
-  if (revLine) {
-    const kids = (partsTree(lines, periods).get(revLine.id) ?? []).map((id) => lines.find((l) => l.id === id)).filter((l): l is StatementLine => !!l && l.unit === revLine.unit);
-    const parts = kids.map((l) => series(l)).filter((s): s is ChartSeries => !!s && hasData(s));
-    // Only a current mix: parts that stopped being reported a while ago would show a stale picture.
-    const n = periods.length;
-    const current = parts.filter((s) => s.values.slice(Math.max(0, n - 2)).some((v) => v !== null)).length >= 2;
-    if (parts.length >= 2 && current) out.push({ kind: "pair", id: "mix", title: "Revenue mix", unit: "INR_CR", top: parts.slice(0, 7), stacked: true, bottom: [] });
-  }
-  const costs = (
-    [
-      ["COGS", "Materials"],
-      ["EMPLOYEE", "Employee cost"],
-      ["OTHER_EXP", "Other expenses"],
-    ] as const
-  )
-    .map(([code, label]) => {
-      const s = series(std(code));
-      return s ? ratio({ label, values: s.values.map((v) => (v === null ? null : Math.abs(v))) }, rev, label) : null;
-    })
-    .filter((s): s is ChartSeries => !!s && hasLine(s));
-  if (costs.length) out.push({ kind: "lines", id: "costs", title: "Costs, % of revenue", unit: "PCT", series: costs });
-  const cash = [series(std("CASH"), "Cash"), series(std("DEBT"), "Borrowings")].filter((s): s is ChartSeries => !!s && hasLine(s));
-  if (cash.length) out.push({ kind: "lines", id: "cash", title: "Cash and borrowings", unit: "INR_CR", series: cash });
-  const ratios = buildRatios(lines, periods);
-  const days = ratios.filter((r) => /days|cycle/i.test(r.label)).map((r) => ({ label: r.label, values: r.cells.map((c) => c.value) }));
-  if (days.some(hasLine)) out.push({ kind: "lines", id: "wc", title: "Working capital, days", unit: "NUM", series: days.filter(hasLine) });
-  const returns = ratios.filter((r) => r.unit === "PCT").map((r) => ({ label: r.label.replace(" %", ""), values: r.cells.map((c) => c.value) }));
-  if (returns.some(hasLine)) out.push({ kind: "lines", id: "returns", title: "Returns, %", unit: "PCT", series: returns.filter(hasLine) });
-
-  const byId = new Map(lines.map((l) => [l.id, l]));
-  const shown = new Set([stdLine("REV_OPS")?.id, stdLine("EBITDA")?.id, std("PAT")?.id, std("CASH")?.id, std("DEBT")?.id].filter(Boolean));
-  for (const m of kpis) {
-    if (m.as === "VALUE" && shown.has(m.line ?? "")) continue;
-    const s: ChartSeries = { label: m.label, values: dropSpikes(periods.map((p) => metricValue(m, byId, p))) };
-    if (hasData(s)) out.push({ kind: "kpi", id: `kpi:${m.id}`, title: m.label, unit: metricUnit(m, byId), series: [s] });
-  }
-  return out;
 }
 
 /**

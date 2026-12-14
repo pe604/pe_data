@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openCompany, openTab } from "./helpers";
 
 // Company numbers, one scroll (SPEC §15.17, 2026-12-01), on Mokobara's made-up figures from auth.setup.ts.
-test("numbers: key figures, tables with parts, months from a quarter, a range, charts, issues and files", async ({ page }) => {
+test("numbers: key figures, tables with parts, months from a quarter, a range, no charts, issues and files", async ({ page }) => {
   await page.goto("/");
   await openTab(page, "Invested");
   await openCompany(page, "Mokobara");
@@ -41,12 +41,8 @@ test("numbers: key figures, tables with parts, months from a quarter, a range, c
   await expect(page.locator("#np-bs")).toContainText("No full balance sheet in the files yet: they give only Total debt");
   await expect(page.locator("#np-ops tr", { hasText: "Stores open" })).toContainText("13");
 
-  // Charts: hover a period for its figures; a KPI's own chart
-  const charts = page.locator("#np-charts");
-  await charts.locator(".cg-card", { hasText: "Revenue" }).first().locator(".sc-hit").last().hover();
-  await expect(charts.locator(".sc-tip").first()).toContainText("Q2 FY27");
-  await expect(charts.locator(".sc-tip").first()).toContainText("36.00");
-  await expect(charts.locator(".cg-card", { hasText: "Stores open" })).toBeVisible();
+  // No Charts section (2026-12-14): the charts are in Analyse
+  await expect(page.locator("#np-charts")).toHaveCount(0);
 
   // A quarter's column opens its months
   await pnl.getByRole("button", { name: "Q2 FY27" }).click();

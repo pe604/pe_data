@@ -16,7 +16,7 @@ export const GRAIN_LABELS: Record<Grain, string> = { M: "Monthly", Q: "Quarterly
 export const DEFAULT_SPAN: Record<Grain, number> = { M: 12, Q: 12, Y: 10 };
 
 /** The sections of the one-scroll numbers page, in page order (SPEC §15.17, 2026-12-01). */
-export const TABS = ["summary", "flow", "pnl", "bs", "cf", "ratios", "ops", "charts", "compare", "issues", "files"] as const;
+export const TABS = ["summary", "flow", "pnl", "bs", "cf", "ratios", "ops", "compare", "issues", "files"] as const;
 export type Tab = (typeof TABS)[number];
 /** The sections that are statement tables built from lines (Ratios is worked out from them). */
 export type TableTab = "pnl" | "bs" | "cf" | "ops";
@@ -28,7 +28,6 @@ export const TAB_LABELS: Record<Tab, string> = {
   cf: "Cash flow",
   ratios: "Ratios",
   ops: "Business KPIs",
-  charts: "Charts",
   compare: "Compare",
   issues: "Data issues",
   files: "Files",
