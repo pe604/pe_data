@@ -2693,3 +2693,24 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .np-pill[aria-pressed="true"]{background:var(--green-soft);border-color:var(--green);color:var(--green)}
 .np-pill:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 @media (prefers-reduced-motion:no-preference){.np-table tbody tr>*{transition:background-color .12s}}
+/* Numbers, more contrast (2026-12-14), after Screener's and Tickertape's tables: a tinted header, striped rows, figures in full ink, key rows bold with a green bar, losses in red */
+.np-table{--neg:var(--brick)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .np-table{--neg:var(--coral)}}
+:root[data-theme="dark"] .np-table{--neg:var(--coral)}
+.np-scroll{border-color:var(--rule);box-shadow:var(--shadow-sm)}
+.np-table th,.np-table td{color:var(--ink)}
+.np-table thead th{background:var(--green-soft);color:var(--ink);font-weight:700;border-bottom:2px solid var(--green)}
+.np-table thead .np-label{background:var(--green-soft)}
+.np-table tbody tr:nth-child(even)>*{background:var(--surface-2)}
+.np-table tbody tr:hover>*,.np-table tbody tr:nth-child(even):hover>*{background:var(--hover)}
+.np-table tbody tr.np-key>*{background:var(--sel);color:var(--ink);font-weight:700;border-top:1px solid var(--rule)}
+.np-table tbody tr.np-key>.np-label{box-shadow:inset 3px 0 0 var(--green)}
+.np-table tbody tr.np-key:hover>*{background:var(--green-soft)}
+.np-table td.np-neg,.np-table td.np-neg .np-v{color:var(--neg)}
+.np-margin th,.np-margin td{color:var(--ink-2)}
+.np-table td.np-neg.np-derived,.np-margin td.np-neg{color:var(--neg)}
+.np-h{font-size:20px;font-weight:600}
+.np-h-sub{color:var(--ink-2)}
+.kf-tile{border-color:var(--rule);border-top:3px solid var(--green);box-shadow:var(--shadow-sm);padding:12px 14px}
+.kf-lab{font-size:12.5px;font-weight:700;color:var(--ink-2)}
+.kf-v{font-size:26px;font-weight:600}

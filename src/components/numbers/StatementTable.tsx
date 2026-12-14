@@ -295,7 +295,7 @@ export function StatementTable({
                       )}
                     </th>
                     {cut(r.cells).map((c, i) => (
-                      <td key={i} className={c.derived ? "np-derived np-dv-cell" : c.how && r.kind !== "MARGIN" && !r.id.startsWith("kpi:") ? "np-derived" : undefined} title={c.how ?? undefined}>
+                      <td key={i} className={[c.derived ? "np-derived np-dv-cell" : c.how && r.kind !== "MARGIN" && !r.id.startsWith("kpi:") ? "np-derived" : "", !c.nm && c.value !== null && c.value <= -0.005 ? "np-neg" : ""].filter(Boolean).join(" ") || undefined} title={c.how ?? undefined}>
                         <span className="np-v">{c.nm ? "n.m." : fmt(c.value, r.unit)}</span>
                         {showShare && c.share !== null && c.share !== undefined && c.value !== null && (
                           <span className="np-share" title="% of revenue">
@@ -311,7 +311,7 @@ export function StatementTable({
                       </td>
                     ))}
                     {showTtm && (
-                      <td>
+                      <td className={r.ttm !== null && r.ttm <= -0.005 ? "np-neg" : undefined}>
                         {fmt(r.ttm, r.unit)}
                         {showShare && r.ttmShare !== null && r.ttmShare !== undefined && r.ttm !== null && (
                           <span className="np-share" title="% of revenue">
