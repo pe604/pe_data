@@ -123,6 +123,22 @@ export function weekLabel(week: string): string {
 export const shortDate = dm;
 /** The last full week (Monday to Sunday) before today. */
 export const lastFullWeek = (todayISO: string) => weekOf(iso(new Date(utc(weekRange(weekOf(todayISO))[0]).getTime() - 86_400_000)));
+/** The `n` full weeks before today, newest first (the US backfill window, SPEC §15.16.1). */
+export function weeksBack(todayISO: string, n: number): string[] {
+  const out: string[] = [];
+  let w = lastFullWeek(todayISO);
+  while (out.length < n) {
+    out.push(w);
+    w = weekOf(iso(new Date(utc(weekRange(w)[0]).getTime() - 86_400_000)));
+  }
+  return out;
+}
+/** The days from yesterday back to `n` days ago, newest first (the Form D window). */
+export function daysBack(todayISO: string, n: number): string[] {
+  const out: string[] = [];
+  for (let i = 1; i <= n; i++) out.push(iso(new Date(utc(todayISO).getTime() - i * 86_400_000)));
+  return out;
+}
 export const periodRange = (p: string) => (p.includes("W") ? weekRange(p) : monthRange(p));
 export const periodLabel = (p: string) => (p.includes("W") ? `Week of ${weekLabel(p)}` : monthLabel(p));
 

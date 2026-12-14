@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { todayISO } from "@/lib/domain/dates";
 import { FILED_ROUND, formDHq, formDKey, formDMatch, formDsOnly, formDSector, formIndexUrl, isNoiseFormD, isUsState, issuerName, parseFormD, parseFormIndex, primaryDocUrl } from "@/lib/domain/formD";
-import { lastFullWeek, weekRange, weekOf } from "@/lib/domain/funding";
+import { daysBack, weekRange, weeksBack } from "@/lib/domain/funding";
 import { resolveSector, type Taxonomy } from "@/lib/domain/fundingTaxonomy";
 import { secUserAgent } from "@/lib/env";
 import { addDaysISO, day, errCode, headlines, readAndStore } from "./collect";
@@ -32,8 +32,9 @@ export async function collectUsRecent(now: Date, t: Taxonomy): Promise<void> {
 
 /** One unread week of the last 13, newest first. True when a week was read (so the tick does nothing else heavy). */
 export async function backfillUsWeek(today: string, t: Taxonomy): Promise<boolean> {
-  let w = lastFullWeek(today);
-  for (let i = 0; i < BACKFILL_WEEKS; i++, w = weekOf(addDaysISO(weekRange(w)[0], -1))) {
+  // The window is listed first, not stepped in the loop header: Next's server build left imported calls in a for
+  // header's update clause unrewritten here ("weekOf is not defined" on every run, 2026-12-14).
+  for (const w of weeksBack(today, BACKFILL_WEEKS)) {
     const key = `funding:us-backfill:${w}`;
     if (await has(key)) continue;
     const [from, to] = weekRange(w);
@@ -67,7 +68,7 @@ const isWeekday = (iso: string) => {
  */
 export async function readFormD(today: string, hour: number, t: Taxonomy): Promise<boolean> {
   if (!secUserAgent || hour < 9) return false;
-  for (let d = addDaysISO(today, -1); d >= addDaysISO(today, -BACKFILL_WEEKS * 7); d = addDaysISO(d, -1)) {
+  for (const d of daysBack(today, BACKFILL_WEEKS * 7)) {
     if (!isWeekday(d) || (await has(`funding:formd:${d}`))) continue;
     const finished = await readFormDDay(d, today, t);
     if (finished) await claim(`funding:formd:${d}`);
