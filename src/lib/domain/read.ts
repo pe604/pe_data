@@ -45,7 +45,7 @@ export const VIEW_STAGE_LABELS: Record<ViewStage, string> = {
 };
 /** What each stage means, as SPEC §17.7 writes it (the Thesis tab and the reader's brief). */
 export const VIEW_STAGE_MEANINGS: Record<ViewStage, string> = {
-  VERY_HIGH: "A strong match with the thesis or a spike, and something makes it timely.",
+  VERY_HIGH: "An exceptional business: a strong thesis match or a spike. It need not be timely.",
   HIGH: "A strong match, a spike or a clear clock.",
   MEDIUM: "Some match and nothing urgent. This is also where a deal sits when nothing raises it.",
   LOW: "Little was found to raise it. Never used because the reader did not understand the business, and never because a measure was missing.",
@@ -447,8 +447,8 @@ export const EARLIER_FORMAT: Reason = { code: "EARLIER_FORMAT", at: "schema", me
 
 /**
  * Every reason a valid-shaped read is refused (SPEC §17.6 and §17.7, the checks marked "code"): the five factor keys
- * in order; the stage checks (Very high needs a thesis or spike reason and a clock or trigger reason, High needs one of
- * those four, On hold needs a blocker, a blocker only with On hold and always sourced or from the deck); a spike cites
+ * in order; the stage checks (Very high needs a thesis or spike reason, no clock needed; High needs a clock, thesis,
+ * spike or trigger reason; On hold needs a blocker, a blocker only with On hold and always sourced or from the deck); a spike cites
  * a source from outside the company; source ids that resolve; http(s) URLs; a non-empty notChecked; no verdict word in
  * judgement text; no em dash anywhere; and principle, theme and highlight codes the current thesis knows.
  * Empty means the read can be loaded.
@@ -483,8 +483,8 @@ export function checkRead(read: Read, ctx: ReadContext): Reason[] {
   const kinds = new Set(read.view.reasons.map((r) => r.kind));
   const has = (...k: ReasonKind[]) => k.some((x) => kinds.has(x));
   const stage = VIEW_STAGE_LABELS[read.view.stage];
-  if (read.view.stage === "VERY_HIGH" && !(has("THESIS", "SPIKE") && has("CLOCK", "TRIGGER")))
-    add("STAGE_VERY_HIGH", "view.reasons", `${stage} needs a thesis match or a spike, and a clock or an outside trigger.`);
+  if (read.view.stage === "VERY_HIGH" && !has("THESIS", "SPIKE"))
+    add("STAGE_VERY_HIGH", "view.reasons", `${stage} needs a thesis match or a spike that says why the business is exceptional.`);
   if (read.view.stage === "HIGH" && !has("CLOCK", "THESIS", "SPIKE", "TRIGGER")) add("STAGE_HIGH", "view.reasons", `${stage} needs a clock, a thesis match, a spike or an outside trigger.`);
   if (read.view.stage === "ON_HOLD" && !has("BLOCKER")) add("STAGE_ON_HOLD", "view.reasons", `${stage} needs a blocker.`);
   read.view.reasons.forEach((r, i) => {

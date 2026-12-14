@@ -161,7 +161,7 @@ test("read: POST /api/reads refuses a read for each code check, and checks where
   expect(await refused({ ...base(), overall: { score: 7 } })).toContain("SHAPE");
   // Every code check
   expect(await refused(edit((r) => r.factors.reverse()))).toContain("FACTOR_KEYS");
-  expect(await refused(edit((r) => ((r.view.stage = "VERY_HIGH"), (r.view.reasons = [why("THESIS")]))))).toContain("STAGE_VERY_HIGH");
+  expect(await refused(edit((r) => ((r.view.stage = "VERY_HIGH"), (r.view.reasons = [why("CLOCK")]))))).toContain("STAGE_VERY_HIGH");
   expect(await refused(edit((r) => (r.view.reasons = [])))).toContain("STAGE_HIGH");
   expect(await refused(edit((r) => ((r.view.stage = "ON_HOLD"), (r.view.reasons = []))))).toContain("STAGE_ON_HOLD");
   expect(await refused(edit((r) => r.view.reasons.push(why("BLOCKER"))))).toContain("BLOCKER_STAGE");

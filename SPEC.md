@@ -1363,14 +1363,14 @@ These bind whoever writes a read. The checks marked **(code)** are also enforced
 - **What it is.** The AI's suggestion of how soon a person should look at a deal. It is not a judgement of how good the deal is, it is never a number, and it never changes a priority the team has set (§6, §17.9). The one exception to leaving priority alone: Very high sets P1 on a Pipeline deal no one has prioritised yet (§17.9).
 - **Why there is no score** (2026-11-28). The team found that a number biases the reader: a deal the AI under-rates or does not understand gets ignored. The stages below are built so that such a deal stays visible.
 - **Stages**, as shown:
-  - **Very high:** a strong match with the thesis or a spike, and something makes it timely.
+  - **Very high:** an exceptional business, shown by a strong thesis match or a spike. It does not need to be timely (2026-12-14: how good comes first; timing is shown separately).
   - **High:** a strong match, a spike or a clear clock.
   - **Medium:** some match and nothing urgent. This is also where a deal sits when nothing raises it.
   - **Low:** little was found to raise it. Never used because the reader did not understand the business, and never because a measure was missing.
   - **On hold:** a fact blocks it until someone checks.
   - **Unsure:** the reader could not judge the business. A person should look.
 - **Checks on the stage (code)**, in `checkRead`:
-  - VERY_HIGH needs at least one THESIS or SPIKE reason and at least one CLOCK or TRIGGER reason.
+  - VERY_HIGH needs at least one THESIS or SPIKE reason (no clock or trigger needed since 2026-12-14).
   - HIGH needs at least one CLOCK, THESIS, SPIKE or TRIGGER reason.
   - ON_HOLD needs at least one BLOCKER reason. Every BLOCKER cites a source or has `deck: true`.
   - A BLOCKER reason is allowed only with ON_HOLD.
