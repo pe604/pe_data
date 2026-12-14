@@ -39,7 +39,7 @@ import type { FileItem } from "@/lib/domain/types";
 import { DataIssues } from "../drawer/DataIssues";
 import { MisSection } from "../drawer/MisSection";
 import { useStore } from "../store";
-import { KeyFigures, NumbersCharts } from "./Charts";
+import { KeyFigures } from "./Charts";
 import { Compare } from "./Compare";
 import { MoneyFlow } from "./MoneyFlow";
 import { AnalyseTab } from "../analyse/AnalyseTab";
@@ -76,7 +76,8 @@ export function numbersQuery(s: NumbersState): string {
 }
 
 /** Old addresses named tabs that are now sections: overview → key figures. */
-const OLD_TABS: Record<string, Tab> = { overview: "summary", asmis: "pnl" };
+// charts: the Charts section was removed on 2026-12-14 (Analyse has the charts); an old link opens Compare
+const OLD_TABS: Record<string, Tab> = { overview: "summary", asmis: "pnl", charts: "compare" };
 
 export function numbersFromQuery(search: string): NumbersState | null {
   const p = new URLSearchParams(search);
@@ -132,7 +133,7 @@ function screenerRows(
 
 /**
  * Company numbers, full page (SPEC §15.17, 2026-12-01): one scroll in the manner of Screener's company page. Key
- * figures, then the tables (P&L, balance sheet, cash flow, ratios, business KPIs) with drill-down, then the charts,
+ * figures, then the tables (P&L, balance sheet, cash flow, ratios, business KPIs) with drill-down, then Compare,
  * the few data issues that need a person, and the files. Monthly, quarterly (the default) or annual, for a range.
  */
 export function NumbersPage({ state, setState, onBack }: { state: NumbersState; setState: (s: NumbersState) => void; onBack: () => void }) {
@@ -631,16 +632,6 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 />
               </section>
             ) : null,
-          )}
-
-          {periods.length > 0 && (
-            <section id="np-charts" className="np-sec" aria-labelledby="np-charts-h">
-              <h3 id="np-charts-h" className="np-h">
-                {TAB_LABELS.charts}
-                {grain !== "M" && <span className="np-h-sub">click a bar to see its months</span>}
-              </h3>
-              <NumbersCharts lines={figLines} periods={shown} grain={grain} kpis={kpis} headline={headlines ?? undefined} onDrill={drill} basis={basis} />
-            </section>
           )}
 
           {periods.length > 0 && (

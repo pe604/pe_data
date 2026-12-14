@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartSet, change, keyFigures } from "@/lib/domain/dashPlan";
+import { change, keyFigures } from "@/lib/domain/dashPlan";
 import { ebitdaChip, headlineLines } from "@/lib/domain/headline";
 import {
   derivationZ,
@@ -45,16 +45,12 @@ describe("tile = chip = P&L cell (D1)", () => {
   it("reads one series everywhere", () => {
     const h = headlineLines(lines, spec);
     const tile = keyFigures(lines, P, "Q", [], h).find((f) => f.id === "ebitda");
-    const chart = chartSet(lines, P, [], h).find((c) => c.id === "ebitda");
     const chip = ebitdaChip(h, "FY28-Q1");
     const cell = specTableRows(spec, lines, ["FY28-Q1"], new Set()).find((r) => r.id === "g")?.cells[0]?.value;
     expect(tile?.value).toBe(7.5);
-    expect(chart?.kind === "pair" && chart.top[0]?.values.at(-1)).toBe(7.5);
     expect(chip?.ebitda).toBe(7.5);
     expect(cell).toBe(7.5);
     expect(chip?.margin).toBeCloseTo((7.5 / 55) * 100, 6);
-    // the margin series on the chart is the same margin
-    expect(chart?.kind === "pair" && chart.bottom[0]?.values.at(-1)).toBeCloseTo((7.5 / 55) * 100, 6);
   });
 
   it("standard company: worked-out EBITDA is the tile, the chip and the P&L row, named EBITDA", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { basisOf, parseBasis } from "@/lib/domain/basis";
-import { chartSet, keyFigures, sameBasis } from "@/lib/domain/dashPlan";
+import { keyFigures, sameBasis } from "@/lib/domain/dashPlan";
 import { headlineLines } from "@/lib/domain/headline";
 import { pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { preferFileFigures } from "@/lib/domain/resultFigures";
@@ -184,7 +184,7 @@ describe("no growth across a basis break (G6)", () => {
   const basis = parseBasis(JSON.stringify({ rules: [{ to: "2027-03", label: "Old basis standalone" }, { from: "2027-04", label: "New basis consolidated" }] }));
   const P = ["FY27-Q1", "FY27-Q2", "FY27-Q3", "FY27-Q4", "FY28-Q1", "FY28-Q2", "FY28-Q3", "FY28-Q4", "FY29-Q1", "FY29-Q2", "FY29-Q3"];
   const lines = [line("rev", Object.fromEntries(P.map((p, i) => [p, 100 + i * 10])), "REV_OPS", "Revenue")];
-  it("says n.m. on the tile and leaves the chart's point out", () => {
+  it("says n.m. on the tile", () => {
     expect(basis && basisOf(basis, "FY28-Q1")).not.toBe(basis && basisOf(basis, "FY27-Q1"));
     expect(sameBasis(basis, "FY28-Q1", "FY27-Q1")).toBe(false);
     const upTo = (p: string) => P.slice(0, P.indexOf(p) + 1);
@@ -193,10 +193,6 @@ describe("no growth across a basis break (G6)", () => {
     expect(tile?.yoy?.text).toBe("n.m.");
     // a year later, both periods are on the new basis: the change shows
     expect(keyFigures(lines, P, "Q", [], {}, basis).find((f) => f.period === "FY29-Q1")?.yoy?.nm).toBeFalsy();
-    const chart = chartSet(lines, P, [], {}, basis).find((c) => c.id === "revenue");
-    const g = chart?.kind === "pair" ? chart.bottom[0]?.values : undefined;
-    expect(g?.slice(4, 8)).toEqual([null, null, null, null]);
-    expect(g?.[8]).not.toBeNull();
     // without a basis setting the change is shown
     expect(keyFigures(lines, upTo("FY28-Q2"), "Q", [], {}).find((f) => f.period === "FY28-Q2")?.yoy?.nm).toBeFalsy();
   });

@@ -776,7 +776,7 @@ test("results: figures pasted in the company file build the result maker; defaul
   await expect(page.locator(".toast")).toContainText("Saved 10 figures");
 
   // The one-scroll page redraws from the pasted figures (SPEC §15.17): pasted lines are standard lines too, so the key
-  // figures, the P&L with its parts and the charts all show them.
+  // figures and the P&L with its parts show them.
   const kf = np.getByRole("group", { name: "Key figures" });
   await expect(kf).toContainText("250.00");
   await expect(kf).toContainText("+25.0% QoQ");
@@ -786,8 +786,6 @@ test("results: figures pasted in the company file build the result maker; defaul
   await expect(pnl.getByText("Online")).toHaveCount(0);
   await pnl.getByRole("button", { name: "Sales", exact: true }).click();
   await expect(pnl.getByText("Online")).toBeVisible();
-  await expect(np.locator("#np-charts .sc-svg").first()).toHaveAttribute("aria-label", `Revenue: Revenue ${quarterLabel(prev)} 200.00, ${quarterLabel(q)} 250.00`);
-  await expect(np.locator("#np-charts .cg-card", { hasText: "Revenue mix" })).toBeVisible();
   // The company file's Overview has the key numbers; All numbers opens the full page again.
   await page.getByRole("button", { name: "Back to Invested" }).click();
   await openCompany(page, a);
