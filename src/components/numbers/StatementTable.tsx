@@ -499,7 +499,7 @@ function SegmentBlocks({ menu, periods, cut, basis, span }: { menu: SegmentMenu;
   return (
     <>
       {block(
-        `${menu.base.label} by ${menu.label.toLowerCase()}`,
+        menu.title,
         [
           ["amount", "Amount"],
           ["growth", "Growth %"],
