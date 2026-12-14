@@ -119,10 +119,10 @@ test("Today per person: personal pipeline and portfolio, the founder view, the s
       `insert into "CompanyPerson"("companyId", "teamMemberId", role, position) values ('e2e-home-a', 'e2e-home-pe', 'PE', 0),
          ('e2e-home-b', 'e2e-home-via', 'VIA', 0), ('e2e-home-i', 'e2e-home-pe', 'PE', 0)`,
     );
-    // Copperline Labs reached Due Diligence three days ago
+    // Copperline Labs reached Due Diligence three days ago (stored as UTC, as the app stores times)
     await sql(
       `insert into "AuditLog"(id, "companyId", "actorId", field, "fromValue", "toValue", at)
-       values ('e2e-home-aud', 'e2e-home-c', 'e2e-seed', 'stage', 'Allocation', 'Due Diligence', now() - interval '3 days')`,
+       values ('e2e-home-aud', 'e2e-home-c', 'e2e-seed', 'stage', 'Allocation', 'Due Diligence', (now() at time zone 'utc') - interval '3 days')`,
     );
 
     // Not linked: Today says so
