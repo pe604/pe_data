@@ -1,6 +1,7 @@
 import "server-only";
 import { forCompany } from "@/lib/ai/costLog";
 import { db } from "@/lib/db";
+import { runsJobs } from "@/lib/env";
 import { readMisHistory, type MisReadDraft } from "@/lib/ai/misRead";
 import { AiError, aiUsage } from "@/lib/ai/provider";
 import { storage } from "@/lib/storage";
@@ -136,7 +137,9 @@ export function startMisReadWorker() {
   void tick();
 }
 
+/** A read was queued: run it now. With jobs off here (web service) it waits in the database for the worker service. */
 function kick() {
+  if (!runsJobs()) return;
   if (!g.__misReadWorker) startMisReadWorker();
   else void tick();
 }

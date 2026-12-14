@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { updateCompany } from "@/actions/companies";
 import { STAGE_LABELS, STAGES, stageIndex, type PersonRole, type Stage } from "@/lib/domain/constants";
 import { ageClass, daysFor, fmtDate, todayISO } from "@/lib/domain/dates";
@@ -13,6 +13,7 @@ import { useStore, type DrawerTab } from "../store";
 import { CloudFill, CloudLine } from "../ui/icons";
 import { HighlightChips } from "../drawer/ReadTab";
 import { AiViewCell } from "../read/AiView";
+import { Sheet } from "../ui/sheet";
 import { BankerNames, ViaChips } from "../bankers/ViaLinks";
 
 type Props = {
@@ -318,9 +319,13 @@ export function DealTable({ rows, view, setView, openId }: Props) {
 }
 
 /**
- * Phones (SPEC §11): the same rows as cards instead of the wide table. Stage and priority stay editable in place;
- * everything else opens the company drawer. CSS shows either the cards or the table, never both.
+ * Phones, foldables and tablets (mobile Phase 1): dense two-line rows instead of the wide table, about eight to a
+ * screen. Line 1: name and priority pill; line 2: AI view, stage rail and stage; line 3: the next step; then days
+ * waiting, owners and files. The pill and the rail open small sheets; anywhere else opens the company. CSS shows either
+ * these rows or the table, never both. Rejected shows 50 rows at a time.
  */
+const PAGE = 50;
+
 function DealCards({
   list,
   today,
@@ -336,8 +341,30 @@ function DealCards({
   onStage: (c: CompanyRow, s: Stage) => void;
   onPriority: (c: CompanyRow, p: number | null) => void;
 }) {
-  const { openDrawer, access } = useStore();
+  const { openDrawer, access, getRow } = useStore();
   const ro = !access.edit;
+  const [quick, setQuick] = useState<{ kind: "pri" | "stage"; id: string } | null>(null);
+  const rejected = list.length > 0 && list[0].status === "REJECTED";
+  const [limit, setLimit] = useState(PAGE);
+  // A new filter or sort starts again from the top 50.
+  const [prevList, setPrevList] = useState(list);
+  if (prevList !== list && (prevList.length !== list.length || prevList[0]?.id !== list[0]?.id)) {
+    setPrevList(list);
+    setLimit(PAGE);
+  }
+  const shown = rejected ? list.slice(0, limit) : list;
+  const more = rejected && list.length > limit;
+  const sentinel = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !more || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) setLimit((n) => n + PAGE);
+    }, { rootMargin: "400px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, limit]);
+
   if (!list.length)
     return (
       <div className="dcards">
@@ -349,120 +376,179 @@ function DealCards({
         </div>
       </div>
     );
+  const qRow = quick ? getRow(quick.id) : undefined;
   return (
+    <>
     <ol className="dcards" aria-label="Companies">
-      {list.map((c, i) => {
+      {shown.map((c) => {
         const d = daysFor(c, today);
         const pipeline = c.status === "PIPELINE";
         const invested = c.status === "INVESTED";
+        const people = [...c.pe, ...c.research];
         return (
-          <li key={c.id} className={"dcard" + (c.id === openId ? " open" : "")}>
-            <div className="dc-top">
-              <span className="idx">{i + 1}</span>
-              <button className="co-name dc-name" type="button" onClick={() => openDrawer(c.id)}>
+          <li
+            key={c.id}
+            data-id={c.id}
+            className={"drow dcard" + (c.id === openId ? " open" : "")}
+            onClick={(e) => {
+              if ((e.target as Element).closest("button,a,select,input")) return;
+              openDrawer(c.id);
+            }}
+          >
+            <div className="dr-1">
+              <button className="co-name dr-name" type="button" onClick={() => openDrawer(c.id)}>
                 {c.name || "Untitled"}
               </button>
               {pipeline && (
-                <select
-                  className={"pri-sel p" + (c.priority ?? 0)}
-                  aria-label={`Priority for ${c.name}`}
-                  value={c.priority ?? ""}
+                <button
+                  type="button"
+                  className={"dr-pri p" + (c.priority ?? 0)}
+                  aria-label={`Priority for ${c.name}: ${c.priority ? "P" + c.priority : "not set"}`}
+                  aria-haspopup="dialog"
                   disabled={ro}
-                  onChange={(e) => onPriority(c, e.target.value ? Number(e.target.value) : null)}
+                  onClick={() => setQuick({ kind: "pri", id: c.id })}
                 >
-                  <option value="">Set</option>
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <option key={n} value={n}>
-                      P{n}
-                    </option>
-                  ))}
-                </select>
+                  {c.priority ? `P${c.priority}` : "Set"}
+                </button>
               )}
             </div>
-            {/* The AI view and its reason sit under the priority (SPEC §17.10). */}
-            {!invested && (
-              <div className="dc-view">
-                <AiViewCell c={c} open={() => openDrawer(c.id, "read")} />
-              </div>
-            )}
-            {/* The next step leads (SPEC §11): latest comment, reason or update right under the name. */}
-            <button type="button" className="dc-cm" onClick={() => openDrawer(c.id, cmTab(c))}>
-              <CommentCell c={c} />
+            <div className="dr-2">
+              {/* The AI view sits under the priority (SPEC §17.10). */}
+              {!invested && (
+                <div className="dc-view">
+                  <AiViewCell c={c} open={() => openDrawer(c.id, "read")} />
+                </div>
+              )}
+              {pipeline ? (
+                <button
+                  type="button"
+                  className="dr-stage"
+                  aria-label={`Stage for ${c.name}: ${STAGE_LABELS[c.stage]}`}
+                  aria-haspopup="dialog"
+                  disabled={ro}
+                  onClick={() => setQuick({ kind: "stage", id: c.id })}
+                >
+                  <StageRail stage={c.stage} />
+                  <span>{STAGE_LABELS[c.stage]}</span>
+                </button>
+              ) : invested ? (
+                <div className="dr-amt">
+                  {c.holding?.invested ? (
+                    <>
+                      <span className="amt">{fmtCr(c.holding.invested)}</span>
+                      <FundSplitLine split={c.holding.byFund} />
+                    </>
+                  ) : (
+                    <span className="ph">No rounds yet</span>
+                  )}
+                </div>
+              ) : (
+                <span className="dr-exit">
+                  Rejected {fmtDate(c.exitAt)}
+                  {!c.directInvested && <span className="muted"> · at {STAGE_LABELS[c.exitStage ?? c.stage]}</span>}
+                </span>
+              )}
+            </div>
+            {/* The next step: the latest comment, the rejection reason, or the latest update (no line when there is none). */}
+            {(c.status === "REJECTED" || (invested ? c.latestUpdate : c.latestComment)) && (
+            <button type="button" className="dr-cm" onClick={() => openDrawer(c.id, cmTab(c))}>
+              {c.status === "REJECTED" ? (
+                <span className="cm-text">{c.rejectReason || <span className="ph">No reason given</span>}</span>
+              ) : (
+                <CommentCell c={c} />
+              )}
             </button>
-            {(c.sector || c.subSector) && (
-              <p className="dc-sec">
-                {c.sector}
-                {c.sector && c.subSector && <span aria-hidden="true"> · </span>}
-                {c.subSector && <span className="sub">{c.subSector}</span>}
-              </p>
             )}
-            {!invested && <HighlightChips list={c.highlights} />}
-            {invested ? (
-              <div className="dc-amt">
-                {c.holding?.invested ? (
-                  <>
-                    <span className="amt">{fmtCr(c.holding.invested)}</span>
-                    <FundSplitLine split={c.holding.byFund} />
-                  </>
-                ) : (
-                  <span className="ph">No rounds yet</span>
-                )}
-              </div>
-            ) : (
-              <div className="dc-stage">
-                <StageCell c={c} onChange={(s) => onStage(c, s)} />
-              </div>
-            )}
-            {(c.pe.length > 0 || c.research.length > 0) && (
-              <dl className="dc-people">
-                {c.pe.length > 0 && (
-                  <div>
-                    <dt>PE</dt>
-                    <dd>{c.pe.join(", ")}</dd>
-                  </div>
-                )}
-                {c.research.length > 0 && (
-                  <div>
-                    <dt>Research</dt>
-                    <dd>{c.research.join(", ")}</dd>
-                  </div>
-                )}
-              </dl>
-            )}
-            <BankerNames companyId={c.id} className="dc-via" />
-            <div className="dc-foot">
-              <span className="c-date">
-                {invested
-                  ? c.holding?.firstDate
-                    ? `First invested ${fmtDate(c.holding.firstDate)}`
-                    : "First round not set"
-                  : c.dateReceived
-                    ? `Received ${fmtDate(c.dateReceived)}`
-                    : "No date received"}
-              </span>
+            <div className="dr-foot">
+              {pipeline && d !== null && (
+                <span className={"dr-days " + (d > 30 ? "late" : "")}>
+                  {d} d waiting
+                </span>
+              )}
+              {invested && c.holding?.firstDate && <span>First invested {fmtDate(c.holding.firstDate)}</span>}
+              {people.length > 0 && (
+                <span className="dr-people" title={people.join(", ")}>
+                  {people.map((n) => (
+                    <span key={n} className="dr-av" title={n}>
+                      {initialsOf(n)}
+                    </span>
+                  ))}
+                </span>
+              )}
               {c.fileCount > 0 && (
-                <span className="muted">
+                <span>
                   {c.fileCount} file{c.fileCount > 1 ? "s" : ""}
                 </span>
               )}
-              {c.oneDriveUrl && (
-                <a className="od-btn on" href={c.oneDriveUrl} target="_blank" rel="noopener noreferrer" aria-label={`Open the OneDrive folder for ${c.name}`}>
-                  <CloudFill />
-                </a>
-              )}
-              <span className="tb-spacer" />
-              {!invested && d !== null && (
-                <span className={"days " + ageClass(d, c.status)}>
-                  {d}
-                  <small>d</small>
-                </span>
-              )}
+              <BankerNames companyId={c.id} className="dc-via" />
             </div>
           </li>
         );
       })}
+      {more && (
+        <li ref={sentinel} className="dr-more">
+          <button className="btn" type="button" onClick={() => setLimit((n) => n + PAGE)}>
+            Show more ({list.length - limit} left)
+          </button>
+        </li>
+      )}
     </ol>
+    {quick && qRow && quick.kind === "pri" && (
+      <Sheet onClose={() => setQuick(null)} label={`Priority for ${qRow.name}`}>
+        <p className="quick-h">Priority for {qRow.name}</p>
+        <ul className="menu-list" role="list">
+          {[1, 2, 3, 4, 5, null].map((p) => (
+            <li key={p ?? "none"}>
+              <button
+                type="button"
+                aria-pressed={qRow.priority === p}
+                onClick={() => {
+                  setQuick(null);
+                  if (qRow.priority !== p) onPriority(qRow, p);
+                }}
+              >
+                <span className={"dr-pri p" + (p ?? 0)}>{p ? `P${p}` : "Not set"}</span>
+                {qRow.priority === p && <span className="menu-n">✓</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
+    )}
+    {quick && qRow && quick.kind === "stage" && (
+      <Sheet onClose={() => setQuick(null)} label={`Stage for ${qRow.name}`}>
+        <p className="quick-h">Stage for {qRow.name}</p>
+        <ul className="menu-list" role="list">
+          {STAGES.map((s) => (
+            <li key={s}>
+              <button
+                type="button"
+                aria-pressed={qRow.stage === s}
+                onClick={() => {
+                  setQuick(null);
+                  if (qRow.stage !== s) onStage(qRow, s);
+                }}
+              >
+                <span className="quick-stage">
+                  <StageRail stage={s} />
+                  {STAGE_LABELS[s]}
+                </span>
+                {qRow.stage === s && <span className="menu-n">✓</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
+    )}
+    </>
   );
+}
+
+/** "Arjun Bhattar" → "AB", "Urvi" → "UR". */
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "";
+  return (parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : parts[0].slice(0, 2)).toUpperCase();
 }
 
 /** Invested tab: total invested with the Hedgehogs / Sambhav split underneath. Click opens the Investment tab. */

@@ -162,6 +162,14 @@ describe("exceptional, extraordinary and prior-period items", () => {
     expect(c(ls, "sc:op")?.value).toBe(15);
     expect(c(ls, "sc:pbt:unrec")).toBeUndefined();
   });
+  it("puts the share of a joint venture in a row of its own, in the bridge to PBT (2026-12-14)", () => {
+    // OP 15; 15 + 2 − 3 − 1 = 13; a share of loss of a joint venture of 2 → PBT 11.
+    const ls = [...base, L("pre", null, "Loss before share of joint venture", 13), L("jv", null, "Share of joint venture, net of tax", -2), L("pbt", "PBT", "Profit before tax", 11)];
+    const b = (id: string) => buildScreenerPnl({ lines: ls, spec: null, headline: headlineLines(ls, null), periods: ["FY26"], issues: new Set() }).rows.find((x) => x.id === id)?.cells[0];
+    expect(b("sc:jv")?.value).toBe(-2);
+    expect(b("sc:prejv")?.value).toBe(13);
+    expect(b("sc:pbt:unrec")).toBeUndefined();
+  });
   it("never nets them into other income", () => {
     const ls = [...base, L("exc", "EXCEPTIONAL", "Exceptional items", 4), L("pbt", "PBT", "Profit before tax", 9)];
     expect(c(ls, "sc:oi")?.value).toBe(2);
@@ -202,5 +210,94 @@ describe("a quarter read from one file", () => {
     const ls = [L("rev", "REV_OPS", {})];
     const out = withMonths(ls, { rev: { "2025-01": { m: r(1) }, "2025-02": { m: r(2) }, "2025-03": { m: r(3) } } }, ["FY25-Q4"]);
     expect(out.rev?.["FY25-Q4"]?.m?.v).toBe(6);
+  });
+});
+
+describe("where an MIS covers a quarter, never a results snapshot (2026-12-14)", () => {
+  const N: Record<string, string> = { snap: "Result Snapshot_Q1FY27.jpeg", mis: "Monthly MIS FY26.xlsx", india: "MIS (one entity).xlsx" };
+  const L = (id: string, std: string | null, vals: Record<string, [number, string, string]>, label = id): StatementLine => ({
+    id, section: "P&L", label, unit: "INR_CR", unitLabel: null, kind: "FLOW", std, entity: "", sortOrder: 0,
+    values: Object.fromEntries(Object.entries(vals).map(([p, [v]]) => [p, v])),
+    sources: Object.fromEntries(Object.entries(vals).map(([p, [, s]]) => [p, s])),
+    files: Object.fromEntries(Object.entries(vals).map(([p, [, , f]]) => [p, f])),
+  });
+  const R = (v: number): Reading => ({ v, s: "RESULT" });
+  const M = (v: number): Reading => ({ v, s: "MIS" });
+  const months = (v: number): Record<string, [number, string, string]> => ({ "2025-10": [v / 3, "MIS", "mis"], "2025-11": [v / 3, "MIS", "mis"], "2025-12": [v / 3, "MIS", "mis"] });
+  it("plans a quarter a snapshot shows while the MIS has its three months, and reads it from the MIS", () => {
+    const ls = [L("rev", "REV_OPS", { "FY26-Q3": [100, "RESULT", "snap"], ...months(99) }), L("ebitda", "EBITDA", { "FY26-Q3": [10, "RESULT", "snap"] }), L("pbt", "PBT", { "FY26-Q3": [6, "RESULT", "snap"] })];
+    expect(mixedColumns(ls, N)).toEqual(["FY26-Q3"]);
+    const rd = { rev: { "FY26-Q3": { snap: R(100), mis: M(99.5) } }, ebitda: { "FY26-Q3": { snap: R(10), mis: M(12) } }, pbt: { "FY26-Q3": { snap: R(6) } } };
+    const plan = planOneSource(ls, N, rd);
+    expect(plan["FY26-Q3"]?.file).toBe(N.mis);
+    // The MIS stops at EBITDA: PBT is blank in the column, the snapshot's figure a note
+    expect(plan["FY26-Q3"]?.rows.pbt).toBeNull();
+    expect(plan["FY26-Q3"]?.notes.find((n) => n.row === "pbt")?.value).toBe(6);
+  });
+  it("still plans the quarter when another quarter of the year is added up from its months (not worked out from the year)", () => {
+    const q3 = { "2025-10": [33, "MIS", "mis"], "2025-11": [33, "MIS", "mis"], "2025-12": [33, "MIS", "mis"] } as Record<string, [number, string, string]>;
+    const q4m = { "2026-01": [33, "MIS", "mis"], "2026-02": [33, "MIS", "mis"], "2026-03": [34, "MIS", "mis"] } as Record<string, [number, string, string]>;
+    const ls = [
+      L("rev", "REV_OPS", { "FY26-Q1": [90, "RESULT", "snap"], "FY26-Q2": [95, "RESULT", "snap"], "FY26-Q4": [100, "RESULT", "snap"], FY26: [384, "MIS", "mis"], ...q3, ...q4m }),
+      L("ebitda", "EBITDA", { "FY26-Q4": [10, "RESULT", "snap"] }),
+      L("pbt", "PBT", { "FY26-Q4": [6, "RESULT", "snap"] }),
+    ];
+    const rd = { rev: { "FY26-Q4": { snap: R(100), mis: M(100) } }, ebitda: { "FY26-Q4": { snap: R(10), mis: M(11) } }, pbt: { "FY26-Q4": { snap: R(6) } } };
+    expect(planOneSource(ls, N, rd)["FY26-Q4"]?.file).toBe(N.mis);
+  });
+  it("never for an MIS of another scope (its revenue more than 2% off), nor with the rule off", () => {
+    const ls = [L("rev", "REV_OPS", { "FY26-Q3": [100, "RESULT", "snap"], ...months(90) }), L("ebitda", "EBITDA", { "FY26-Q3": [10, "MIS", "india"] }), L("pbt", "PBT", { "FY26-Q3": [6, "RESULT", "snap"] })];
+    const rd = { rev: { "FY26-Q3": { snap: R(100), india: M(90) } }, ebitda: { "FY26-Q3": { snap: R(10), india: M(9) } }, pbt: { "FY26-Q3": { snap: R(6) } } };
+    expect(planOneSource(ls, N, rd)["FY26-Q3"]?.file).toBe(N.snap);
+    const rd2 = { rev: { "FY26-Q3": { snap: R(100), india: M(100) } }, ebitda: { "FY26-Q3": { snap: R(10), india: M(9) } }, pbt: { "FY26-Q3": { snap: R(6) } } };
+    expect(planOneSource(ls, N, rd2)["FY26-Q3"]?.file).toBe(N.india);
+    expect(planOneSource(ls, N, rd2, { misRule: false })["FY26-Q3"]?.file).toBe(N.snap);
+  });
+  it("plans a quarter shown from a results working alone, and reads its MIS when the working's year is off the audited year", () => {
+    const W: Record<string, string> = { work: "Results Working_Q4FY26.xlsx", dash: "Investor Dashboard_Q3FY26.pdf", ar: "Annual report FY26.pdf" };
+    const ls = [L("rev", "REV_OPS", { "FY26-Q1": [52, "RESULT", "work"] }), L("ebitda", "EBITDA", { "FY26-Q1": [6, "RESULT", "work"] }), L("pbt", "PBT", { "FY26-Q1": [4, "RESULT", "work"] }), L("tax", "TAX", { "FY26-Q1": [1, "RESULT", "work"] })];
+    expect(mixedColumns(ls, W)).toEqual([]);
+    const rd = {
+      rev: { "FY26-Q1": { work: R(52), dash: M(50) }, FY26: { work: R(230), ar: { v: 200, s: "STATEMENT" } } },
+      ebitda: { "FY26-Q1": { work: R(6), dash: M(7) } }, pbt: { "FY26-Q1": { work: R(4), dash: M(5) } }, tax: { "FY26-Q1": { work: R(1) } },
+    };
+    const col = planOneSource(ls, W, rd)["FY26-Q1"];
+    expect(col?.file).toBe(W.dash);
+    expect(col?.rows.tax).toBeNull();
+    // A working whose year agrees with the audited one stays a scope reference: the MIS 4% off is another scope, and
+    // the quarter is left as it is (from the working)
+    const agree = { ...rd, rev: { ...rd.rev, FY26: { work: R(201), ar: { v: 200, s: "STATEMENT" } } } };
+    expect(planOneSource(ls, W, agree)["FY26-Q1"]).toBeUndefined();
+  });
+  it("reads a quarter from its own MIS (named for it) over a later file's restated quarter", () => {
+    const W: Record<string, string> = { work: "Results Working_Q4FY26.xlsx", own: "Financial Highlights_Q4FY26.xlsx", later: "Quarterly Numbers_FY27.xlsx" };
+    const ls = [L("rev", "REV_OPS", { "FY26-Q4": [60, "MIS", "own"] }), L("ebitda", "EBITDA", { "FY26-Q4": [6, "MIS", "own"] }), L("pbt", "PBT", { "FY26-Q4": [4, "MIS", "own"] }), L("tax", "TAX", { "FY26-Q4": [1, "MIS", "later"] })];
+    const rd = {
+      rev: { "FY26-Q4": { work: R(61), own: M(60), later: M(60.5) } }, ebitda: { "FY26-Q4": { work: R(6), own: M(6), later: M(6.2) } },
+      pbt: { "FY26-Q4": { work: R(4), own: M(4), later: M(4.1) } }, tax: { "FY26-Q4": { work: R(1), later: M(1) } },
+    };
+    expect(planOneSource(ls, W, rd)["FY26-Q4"]?.file).toBe(W.own);
+  });
+  it("works the one cost row the MIS lacks out from its own revenue and EBITDA, where its other cost lines are that piece", () => {
+    const ls = [
+      L("rev", "REV_OPS", { "FY26-Q3": [100, "RESULT", "snap"] }),
+      L("cogs", "COGS", { "FY26-Q3": [70, "RESULT", "snap"] }),
+      L("emp", "EMPLOYEE", { "FY26-Q3": [8, "MIS", "mis"] }),
+      L("oth", "OTHER_EXP", { "FY26-Q3": [12, "MIS", "mis"] }),
+      L("ebitda", "EBITDA", { "FY26-Q3": [10, "MIS", "mis"] }),
+      L("pur", null, {}, "Purchase cost"),
+      L("dir", null, {}, "Direct expenses"),
+    ];
+    const rd = {
+      rev: { "FY26-Q3": { snap: R(100), mis: M(100) } }, cogs: { "FY26-Q3": { snap: R(70) } }, emp: { "FY26-Q3": { snap: R(8), mis: M(8) } },
+      oth: { "FY26-Q3": { snap: R(12), mis: M(12) } }, ebitda: { "FY26-Q3": { snap: R(10), mis: M(10) } }, pur: { "FY26-Q3": { mis: M(60) } }, dir: { "FY26-Q3": { mis: M(10) } },
+    };
+    const col = planOneSource(ls, N, rd)["FY26-Q3"];
+    expect(col?.file).toBe(N.mis);
+    expect(col?.rows.cogs?.v).toBe(70);
+    expect(col?.rows.cogs?.s).toBe("DERIVED");
+    // Not where the file's other cost lines are something else (the builder may read them too)
+    const rd2 = { ...rd, dir: { "FY26-Q3": { mis: M(25) } } };
+    expect(planOneSource(ls, N, rd2)["FY26-Q3"]?.rows.cogs).toBeNull();
   });
 });

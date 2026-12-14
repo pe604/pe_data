@@ -9,7 +9,7 @@ import { accessFor, requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { isViewStage, MIN_REASON, shownRead, storedAnyZ, type ShownRead, type StoredAny, type ViewStage } from "@/lib/domain/read";
 import type { CompanyRow } from "@/lib/domain/types";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit, getRow } from "@/lib/server/company";
 import { currentThesis } from "@/lib/server/thesis";
 import type { Prisma } from "@/generated/prisma/client";
@@ -51,7 +51,7 @@ async function view(r: ReadRecord): Promise<ReadView> {
 
 /** Everything the Read tab shows (SPEC §17.10). */
 export async function getReadDetail(companyId: string) {
-  return run<ReadDetail>(async () => {
+  return runRead<ReadDetail>(async () => {
     const cid = id.parse(companyId);
     const me = await requireCompany(cid);
     const c = await db.company.findUnique({
@@ -76,7 +76,7 @@ export async function getReadDetail(companyId: string) {
 
 /** An earlier read, shown read-only. */
 export async function getEarlierRead(companyId: string, readId: string) {
-  return run<ReadView>(async () => {
+  return runRead<ReadView>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     const r = await db.analystRead.findFirst({ where: { id: id.parse(readId), companyId: cid }, include: { loadedBy: { select: { name: true } } } });

@@ -7,6 +7,7 @@ import { groupMeetings } from "@/lib/domain/quarters";
 import type { CompanyRow, MeetingItem } from "@/lib/domain/types";
 import { useStore } from "../store";
 import { MEETINGS_EVENT, MeetingForm, MeetingList } from "./meetings";
+import { SheetOnPhone } from "../ui/sheet";
 
 /** Invested tab → Meetings: every visit and call across the portfolio, past and upcoming (SPEC §15). */
 export function MeetingsView({ companies }: { companies: CompanyRow[] }) {
@@ -76,7 +77,8 @@ export function MeetingsView({ companies }: { companies: CompanyRow[] }) {
         )}
       </div>
       {editing !== null && (
-        <MeetingForm
+        <SheetOnPhone onClose={() => setEditing(null)} label="Meeting" className="mtg-sheet">
+          <MeetingForm
           key={editing === "new" ? "new" : editing.id + editing.status}
           initial={editing === "new" ? null : editing}
           companies={options}
@@ -84,6 +86,7 @@ export function MeetingsView({ companies }: { companies: CompanyRow[] }) {
           onDone={done}
           onCancel={() => setEditing(null)}
         />
+        </SheetOnPhone>
       )}
       {!list ? (
         <p className="muted">Loading…</p>
@@ -150,13 +153,15 @@ export function CompanyMeetings({ companyId }: { companyId: string }) {
         )}
       </div>
       {editing !== null && (
-        <MeetingForm
+        <SheetOnPhone onClose={() => setEditing(null)} label="Meeting" className="mtg-sheet">
+          <MeetingForm
           key={editing === "new" ? "new" : editing.id + editing.status}
           initial={editing === "new" ? null : editing}
           companyId={companyId}
           onDone={done}
           onCancel={() => setEditing(null)}
         />
+        </SheetOnPhone>
       )}
       {!list ? (
         <p className="muted">Loading…</p>

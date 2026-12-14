@@ -823,6 +823,8 @@ export function standardSplits(lines: readonly StatementLine[]): FlowSplitMap[] 
 export interface OneSourceColumns {
   plan: OneSourcePlan;
   op: Readonly<Record<string, number | null>>;
+  /** Its Sales, likewise (the page's headline revenue follows it, G20) */
+  sales?: Readonly<Record<string, number | null>>;
 }
 
 export function companyFlows(

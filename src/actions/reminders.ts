@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { nameKey, titleCase } from "@/lib/domain/names";
 import { normaliseWhatsapp, TEAM_LABELS, TEAMS, type Team } from "@/lib/domain/reminders";
 import { whatsappConfigured } from "@/lib/env";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit, listText, peopleOf, type Change } from "@/lib/server/company";
 import { sendText } from "@/lib/whatsapp/evolution";
 import { idleByMember, type MemberIdle } from "@/lib/whatsapp/reminders";
@@ -21,7 +21,7 @@ export interface ReminderPanel {
 }
 
 export async function getReminderPanel() {
-  return run<ReminderPanel>(async () => {
+  return runRead<ReminderPanel>(async () => {
     await requireRole();
     return { configured: whatsappConfigured, members: await idleByMember() };
   });
@@ -43,7 +43,9 @@ export async function saveReminderSettings(memberId: string, number: string, rem
         const other = await tx.teamMember.findFirst({ where: { whatsappNumber: n, id: { not: mid } } });
         if (other) throw new UserError(`That number is already saved for ${other.name}.`);
       }
-      await tx.teamMember.update({ where: { id: mid }, data: { whatsappNumber: n, remindersOn: on } });
+      // A changed number must be verified again before it can send MIS files to the results number (SPEC §15.25).
+      const moved = m.whatsappNumber !== n ? { whatsappVerifiedAt: null, waCodeHash: null, waCodeExpires: null } : {};
+      await tx.teamMember.update({ where: { id: mid }, data: { whatsappNumber: n, remindersOn: on, ...moved } });
       const changes: string[] = [];
       if (m.whatsappNumber !== n) changes.push(n ? "WhatsApp number saved" : "WhatsApp number removed");
       if (m.remindersOn !== on) changes.push(on ? "reminders turned on" : "reminders turned off");

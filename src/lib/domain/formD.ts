@@ -9,6 +9,17 @@ export function formIndexUrl(dateISO: string): string {
   return `https://www.sec.gov/Archives/edgar/daily-index/${y}/QTR${q}/form.${dateISO.replace(/-/g, "")}.idx`;
 }
 
+/**
+ * EDGAR's full form index for a date's quarter: every filing of the quarter so far, updated nightly. Used when the
+ * daily index for a day is missing (2026-12-14: no daily index files were published after 4 Dec, while this one
+ * listed every weekday's filings).
+ */
+export function fullIndexUrl(dateISO: string): string {
+  const y = dateISO.slice(0, 4);
+  const q = Math.floor((Number(dateISO.slice(5, 7)) - 1) / 3) + 1;
+  return `https://www.sec.gov/Archives/edgar/full-index/${y}/QTR${q}/form.idx`;
+}
+
 export interface IndexEntry {
   form: string;
   company: string;
@@ -19,17 +30,30 @@ export interface IndexEntry {
   accession: string;
 }
 
-/** The rows of a daily form index. Columns are padded with spaces; company names may hold single spaces. */
+/**
+ * The rows of a daily or full form index. Columns are padded with spaces; company names may hold single spaces. The
+ * daily index writes the date filed as 20261202, the full index as 2026-12-02.
+ */
 export function parseFormIndex(text: string): IndexEntry[] {
   const out: IndexEntry[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const m = /^(.+?)\s{2,}(.+?)\s+(\d{1,10})\s+(\d{8})\s+(edgar\/data\/\S+?\/([\d-]{20})\.txt)\s*$/.exec(line);
+    const m = /^(.+?)\s{2,}(.+?)\s+(\d{1,10})\s+(\d{8}|\d{4}-\d{2}-\d{2})\s+(edgar\/data\/\S+?\/([\d-]{20})\.txt)\s*$/.exec(line);
     if (!m) continue;
-    const d = m[4];
+    const d = m[4].replace(/-/g, "");
     out.push({ form: m[1].trim(), company: m[2].trim(), cik: String(Number(m[3])), date: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`, accession: m[6] });
   }
   return out;
 }
+/**
+ * One day's rows from a quarter's full index. "none": later days are listed but not this one (a US holiday, nothing
+ * filed). "waiting": the index doesn't reach this day yet (read it again later; never mark it done).
+ */
+export function dayFromFullIndex(rows: IndexEntry[], date: string): IndexEntry[] | "none" | "waiting" {
+  const day = rows.filter((r) => r.date === date);
+  if (day.length) return day;
+  return rows.some((r) => r.date > date) ? "none" : "waiting";
+}
+
 /** New Form D filings only (amendments, D/A, are skipped). */
 export const formDsOnly = (rows: IndexEntry[]) => rows.filter((r) => r.form === "D");
 

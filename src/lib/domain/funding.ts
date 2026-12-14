@@ -1,5 +1,7 @@
 // Funding tracker (SPEC §15.16): pure helpers shared by the collector, the AI writer, WhatsApp and the Funding tab.
 // No React or Prisma here, so it can be unit-tested. Sectors live in the database (§15.16.1, domain/fundingTaxonomy.ts).
+import type { FundingBrief } from "./fundingBrief";
+import type { LetterTheme, RoundPick } from "./fundingLetter";
 import { LEGACY_SECTORS, OTHER, SEED_TAXONOMY, type Region } from "./fundingTaxonomy";
 
 /** Rupees per US dollar for converting crore figures. Stated on the page. */
@@ -121,6 +123,22 @@ export function weekLabel(week: string): string {
 export const shortDate = dm;
 /** The last full week (Monday to Sunday) before today. */
 export const lastFullWeek = (todayISO: string) => weekOf(iso(new Date(utc(weekRange(weekOf(todayISO))[0]).getTime() - 86_400_000)));
+/** The `n` full weeks before today, newest first (the US backfill window, SPEC §15.16.1). */
+export function weeksBack(todayISO: string, n: number): string[] {
+  const out: string[] = [];
+  let w = lastFullWeek(todayISO);
+  while (out.length < n) {
+    out.push(w);
+    w = weekOf(iso(new Date(utc(weekRange(w)[0]).getTime() - 86_400_000)));
+  }
+  return out;
+}
+/** The days from yesterday back to `n` days ago, newest first (the Form D window). */
+export function daysBack(todayISO: string, n: number): string[] {
+  const out: string[] = [];
+  for (let i = 1; i <= n; i++) out.push(iso(new Date(utc(todayISO).getTime() - i * 86_400_000)));
+  return out;
+}
 export const periodRange = (p: string) => (p.includes("W") ? weekRange(p) : monthRange(p));
 export const periodLabel = (p: string) => (p.includes("W") ? `Week of ${weekLabel(p)}` : monthLabel(p));
 
@@ -160,6 +178,8 @@ export interface FundingDealItem {
   hidden: boolean;
   /** The company is in our own deal list ("deck seen"): its tab, e.g. "Rejected" */
   ours: string | null;
+  /** Facts from the round's news articles (new India rounds from 2026-12-13); null when not read */
+  brief?: FundingBrief | null;
 }
 
 /** $66M, $5.6M, $1.16bn, "Undisclosed". */
@@ -293,11 +313,19 @@ export interface FundingColumn {
   takeaways: string[];
   watch: string[];
   sectors: SectorTake[];
+  /** Rounds to know, from the article briefs (notes written from 2026-12-14; older notes have none) */
+  picks?: RoundPick[];
+  /** What investors are betting on (notes written from 2026-12-14) */
+  themes?: LetterTheme[];
+  /** A short take on the US rounds of the same period, tied back to India (notes written from 2026-12-14) */
+  us?: string;
 }
 export interface FundingWeekNote {
   headline: string;
   body: string[];
   highlights: string[];
+  picks?: RoundPick[];
+  us?: string;
 }
 /** Another outlet's monthly total, for comparison (Entrackr's report headline). */
 export interface Benchmark {
@@ -326,6 +354,15 @@ export function dollarFigures(text: string): number[] {
     const n = Number(m[1].replace(/,/g, ""));
     const unit = (m[2] ?? "m").toLowerCase();
     out.push(unit.startsWith("b") ? n * 1000 : n);
+  }
+  return out;
+}
+/** Rupee figures in a text, in crore ("Rs 1,259 crore", "₹70 cr", "INR 50 lakh" → 1259, 70, 0.5). */
+export function rupeeFigures(text: string): number[] {
+  const out: number[] = [];
+  for (const m of text.matchAll(/(?:₹|\bRs\.?|\bINR)\s?(\d+(?:,\d+)*(?:\.\d+)?)\s?(crore|cr\b|lakh|lac\b)?/gi)) {
+    const n = Number(m[1].replace(/,/g, ""));
+    out.push(/^la/i.test(m[2] ?? "") ? n / 100 : n);
   }
   return out;
 }
@@ -371,17 +408,30 @@ export function allowedFigures(deals: FundingDealItem[], stats: PeriodStats, pre
   return { dollars: [...dollars], percents: [...percents] };
 }
 
-/** Figures in the texts that match nothing allowed (within rounding: 3% for money, one point for percentages). */
-export function uncheckedFigures(texts: string[], allowed: { dollars: number[]; percents: number[] }): string[] {
+/**
+ * Figures in the texts that match nothing allowed (within rounding: 3% for money, one point for percentages). Rupee
+ * figures are checked too when `rupees` is given (they come only from the articles).
+ */
+export function uncheckedFigures(texts: string[], allowed: { dollars: number[]; percents: number[]; rupees?: number[] }): string[] {
   const bad = new Set<string>();
   for (const t of texts) {
     for (const v of dollarFigures(t)) if (!allowed.dollars.some((a) => Math.abs(a - v) <= Math.max(0.6, a * 0.03))) bad.add(money(v));
     for (const v of percentFigures(t)) if (!allowed.percents.some((a) => Math.abs(a - v) <= 1)) bad.add(`${v}%`);
+    if (allowed.rupees) for (const v of rupeeFigures(t)) if (!allowed.rupees.some((a) => Math.abs(a - v) <= a * 0.03)) bad.add(`Rs ${v} crore`);
   }
   return [...bad];
 }
-export const columnTexts = (c: FundingColumn) => [c.headline, c.standfirst, ...c.body, ...c.takeaways, ...c.watch, ...c.sectors.flatMap((s) => [s.headline, s.text])];
-export const weekTexts = (n: FundingWeekNote) => [n.headline, ...n.body, ...n.highlights];
+export const columnTexts = (c: FundingColumn) => [
+  c.headline,
+  c.standfirst,
+  ...c.body,
+  ...c.takeaways,
+  ...c.watch,
+  ...c.sectors.flatMap((s) => [s.headline, s.text]),
+  ...(c.picks ?? []).map((p) => p.why),
+  ...(c.themes ?? []).flatMap((t) => [t.name, t.text]),
+];
+export const weekTexts = (n: FundingWeekNote) => [n.headline, ...n.body, ...n.highlights, ...(n.picks ?? []).map((p) => p.why)];
 
 // ─── Reading the news ───
 
@@ -841,6 +891,13 @@ export function parseBenchmark(title: string, month: string): { totalUsdM: numbe
 
 // ─── WhatsApp ───
 
+/** The rounds to know as WhatsApp lines: the company, its key facts and why it matters. */
+export function pickLines(picks: RoundPick[] | undefined, max: number): string[] {
+  const ps = (picks ?? []).slice(0, max);
+  if (!ps.length) return [];
+  return ["", ps.length === 1 ? "*Round to know*" : "*Rounds to know*", ...ps.map((p) => `🔎 *${p.company}*${p.facts.length ? ` (${p.facts.map((f) => `${f.label}: ${f.value}`).join(", ")})` : ""}: ${plain(p.why)}`)];
+}
+
 const pctText = (p: number | null) => (p == null ? "" : `${p > 0 ? "+" : "−"}${Math.abs(p)}%`);
 
 export function monthWhatsapp(label: string, c: FundingColumn, s: PeriodStats, prevTotal: number | null, link: string | null): string {
@@ -853,6 +910,7 @@ export function monthWhatsapp(label: string, c: FundingColumn, s: PeriodStats, p
     "",
     `💰 ${money(s.total)} across ${s.count} equity rounds${ch == null ? "" : ` (${pctText(ch)} on last month)`}`,
     `📈 Median round ${money(s.median)} · growth stage ${money(s.growth.amount)}`,
+    ...pickLines(c.picks, 3),
     "",
     "*Where the money went*",
     ...s.sectors.filter((x) => x.amount > 0).slice(0, 5).map((x, i) => `${i + 1}. ${x.name}: ${money(x.amount)} (${x.count} deals)`),
@@ -872,6 +930,7 @@ export function weekWhatsapp(label: string, n: FundingWeekNote, s: PeriodStats, 
     plain(n.body[0] ?? ""),
     "",
     `💰 ${money(s.total)} across ${s.count} equity rounds`,
+    ...pickLines(n.picks, 2),
     "",
     "*Biggest rounds*",
     ...top.map((d) => `• ${d.company}: ${money(d.amountUsdM)}, ${d.round}${d.lead ? `, led by ${d.lead}` : ""}`),

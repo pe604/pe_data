@@ -18,6 +18,8 @@ import {
 } from "@/lib/domain/events";
 import { useStore } from "../store";
 import { ChipPicker } from "../ui/ChipPicker";
+import { usePhone } from "../phone/useLayout";
+import { Sheet, SheetOnPhone } from "../ui/sheet";
 
 type Input = Parameters<typeof saveEvent>[1];
 
@@ -192,6 +194,70 @@ function EventForm({ initial, sectors, pe, onDone, onCancel }: { initial: EventI
 function EventRow({ e, pe, onStatus, onAssign, onConfirm, onEdit, onDelete }: { e: EventItem; pe: Data["pe"]; onStatus: (s: EventItem["status"]) => void; onAssign: (name: string | null) => void; onConfirm: () => void; onEdit: () => void; onDelete: () => void }) {
   const url = safeEventUrl(e.url);
   const owner = e.assignee ? pe.find((m) => m.name === e.assignee) : null;
+  // Phones and tablets (mobile Phase 5): status and owner are buttons that open a sheet, so going is two taps.
+  const phone = usePhone();
+  const [pick, setPick] = useState<"status" | "owner" | null>(null);
+  const phoneActs = (
+    <div className="ev-acts ev-acts-phone">
+      <button className={"btn sm ev-rsvp s-" + e.status.toLowerCase()} type="button" aria-label={`Status of ${e.name}: ${EVENT_STATUS_LABELS[e.status]}`} onClick={() => setPick("status")}>
+        {EVENT_STATUS_LABELS[e.status]} ▾
+      </button>
+      <button className={"btn sm" + (e.assignee ? " ev-owner set" : "")} type="button" aria-label={`Assigned to, ${e.name}: ${e.assignee ?? "nobody"}`} onClick={() => setPick("owner")}>
+        {e.assignee ?? "Assign"} ▾
+      </button>
+      <button className="btn-ghost sm" type="button" onClick={onEdit}>
+        Edit
+      </button>
+      <button className="btn-ghost sm" type="button" aria-label={`Delete ${e.name}`} onClick={onDelete}>
+        Delete
+      </button>
+      {pick === "status" && (
+        <Sheet onClose={() => setPick(null)} label={`Status of ${e.name}`}>
+          <p className="quick-h">{e.name}</p>
+          <ul className="menu-list" role="list">
+            {EVENT_STATUSES.map((st) => (
+              <li key={st}>
+                <button
+                  type="button"
+                  aria-pressed={e.status === st}
+                  onClick={() => {
+                    setPick(null);
+                    if (st !== e.status) onStatus(st);
+                  }}
+                >
+                  {EVENT_STATUS_LABELS[st]}
+                  {e.status === st && <span className="menu-n">✓</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Sheet>
+      )}
+      {pick === "owner" && (
+        <Sheet onClose={() => setPick(null)} label={`Assign ${e.name}`}>
+          <p className="quick-h">Who owns {e.name}</p>
+          <p className="menu-head">Reminded on WhatsApp 7 days and 2 days before.</p>
+          <ul className="menu-list" role="list">
+            {[...pe.map((m) => m.name), null].map((n) => (
+              <li key={n ?? "none"}>
+                <button
+                  type="button"
+                  aria-pressed={e.assignee === n}
+                  onClick={() => {
+                    setPick(null);
+                    if (n !== e.assignee) onAssign(n);
+                  }}
+                >
+                  {n ?? "Nobody"}
+                  {e.assignee === n && <span className="menu-n">✓</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Sheet>
+      )}
+    </div>
+  );
   return (
     <li className={`ev-row${e.status === "SKIPPED" ? " off" : ""}`}>
       <div className="ev-date">{eventDateLabel(e)}</div>
@@ -224,6 +290,7 @@ function EventRow({ e, pe, onStatus, onAssign, onConfirm, onEdit, onDelete }: { 
         {e.notes && <div className="ev-why">{e.notes}</div>}
         {e.assignee && owner && !owner.hasNumber && <div className="ev-meta ev-warn">No WhatsApp number for {e.assignee}, so no reminders. Add it in Manage team.</div>}
       </div>
+      {phone ? phoneActs : (
       <div className="ev-acts">
         <select className={`sel sm ev-owner${e.assignee ? " set" : ""}`} aria-label={`Assigned to, ${e.name}`} title="Reminded on WhatsApp 7 days and 2 days before" value={e.assignee ?? ""} onChange={(x) => onAssign(x.target.value || null)}>
           <option value="">Assign…</option>
@@ -247,6 +314,7 @@ function EventRow({ e, pe, onStatus, onAssign, onConfirm, onEdit, onDelete }: { 
           Delete
         </button>
       </div>
+      )}
     </li>
   );
 }
@@ -261,6 +329,7 @@ export function EventsView() {
   const [sector, setSector] = useState("");
   const [status, setStatus] = useState("");
   const [topOnly, setTopOnly] = useState(false);
+  const phone = usePhone();
   const [showPast, setShowPast] = useState(false);
   const [showSectors, setShowSectors] = useState(false);
 
@@ -366,6 +435,32 @@ export function EventsView() {
             </option>
           ))}
         </select>
+        {phone ? (
+          // Phones and tablets (mobile Phase 5): the common views as one segmented control; type and sector stay above.
+          <div className="seg-switch ev-seg" role="tablist" aria-label="Show">
+            {(
+              [
+                ["all", "Upcoming"],
+                ["GOING", "Going"],
+                ["INTERESTED", "Interested"],
+                ["top", "Top"],
+              ] as const
+            ).map(([k, l]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={k === "top" ? topOnly : !topOnly && (k === "all" ? status === "" : status === k)}
+                onClick={() => {
+                  setTopOnly(k === "top");
+                  setStatus(k === "all" || k === "top" ? "" : k);
+                }}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        ) : (
         <select className="sel" aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">Not skipped</option>
           {EVENT_STATUSES.map((s) => (
@@ -374,10 +469,13 @@ export function EventsView() {
             </option>
           ))}
         </select>
+        )}
+        {!phone && (
         <label className="ev-check">
           <input type="checkbox" checked={topOnly} onChange={(e) => setTopOnly(e.target.checked)} />
           Top events only
         </label>
+        )}
         <span className="tb-spacer" />
         {editing === null && (
           <button className="btn primary" type="button" onClick={() => setEditing("new")}>
@@ -386,6 +484,7 @@ export function EventsView() {
         )}
       </div>
       {editing !== null && (
+        <SheetOnPhone onClose={() => setEditing(null)} label="Event" className="mtg-sheet">
         <EventForm
           key={editing === "new" ? "new" : editing.id}
           initial={editing === "new" ? null : editing}
@@ -397,6 +496,7 @@ export function EventsView() {
           }}
           onCancel={() => setEditing(null)}
         />
+        </SheetOnPhone>
       )}
       {!data ? (
         <p className="muted">Loading…</p>

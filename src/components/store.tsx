@@ -1,6 +1,7 @@
 "use client";
 
 import type { Access } from "@/lib/domain/access";
+import type { HomeInfo } from "@/lib/domain/home";
 import { createContext, useContext } from "react";
 import type { BankerLinks, BankerTarget } from "@/lib/domain/bankers";
 import type { PersonRole } from "@/lib/domain/constants";
@@ -20,10 +21,12 @@ import type {
  * summary, comments and history in Files). "mis" and "meetings" are kept as aliases for links into those sections.
  * `normaliseTab` maps a tab to the equivalent one for the company's status.
  */
-export type DrawerTab = "summary" | "read" | "materials" | "comments" | "history" | "overview" | "numbers" | "analyse" | "mis" | "updates" | "meetings" | "files";
+export const DRAWER_TABS = ["summary", "read", "materials", "comments", "history", "overview", "numbers", "analyse", "mis", "updates", "meetings", "files", "activity"] as const;
+export type DrawerTab = (typeof DRAWER_TABS)[number];
 
 export function normaliseTab(tab: DrawerTab, invested: boolean): DrawerTab {
   if (invested) {
+    if (tab === "activity") return "files";
     if (tab === "summary" || tab === "materials" || tab === "comments" || tab === "history") return "files";
     if (tab === "read") return "overview";
     if (tab === "mis") return "numbers";
@@ -31,14 +34,36 @@ export function normaliseTab(tab: DrawerTab, invested: boolean): DrawerTab {
     return tab;
   }
   if (tab === "files") return "materials";
+  if (tab === "activity") return "comments";
   if (tab === "overview" || tab === "numbers" || tab === "analyse" || tab === "mis" || tab === "updates" || tab === "meetings") return "summary";
   return tab;
+}
+
+/**
+ * The phone company sheet's four tabs (mobile Phase 2). Pipeline and Rejected: summary (Overview) · read · activity
+ * (comments and history together) · materials (Files). Invested: overview · numbers · updates · files. Any older tab
+ * name, from a link or the desktop, lands on the tab that now holds it.
+ */
+export function phoneTab(tab: DrawerTab, invested: boolean): DrawerTab {
+  if (invested) {
+    if (tab === "activity" || tab === "comments" || tab === "history" || tab === "materials" || tab === "summary") return "files";
+    if (tab === "analyse" || tab === "mis") return "numbers";
+    if (tab === "meetings") return "updates";
+    if (tab === "read") return "overview";
+    return tab;
+  }
+  if (tab === "comments" || tab === "history") return "activity";
+  if (tab === "files") return "materials";
+  if (tab === "summary" || tab === "read" || tab === "materials" || tab === "activity") return tab;
+  return "summary";
 }
 
 export interface Store {
   me: Me;
   /** What this login is shown (SPEC §3.2). The server enforces the same rule; this only decides what is drawn. */
   access: Access;
+  /** The Today screen's view and the team name this login stands for (SPEC §15.26) */
+  home: HomeInfo;
   companies: CompanyRow[];
   sectors: SectorOption[];
   /** Current thesis themes in display order, including cross-sector ones (SPEC §17.3) */

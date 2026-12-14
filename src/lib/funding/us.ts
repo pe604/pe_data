@@ -1,8 +1,8 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { todayISO } from "@/lib/domain/dates";
-import { FILED_ROUND, formDHq, formDKey, formDMatch, formDsOnly, formDSector, formIndexUrl, isNoiseFormD, isUsState, issuerName, parseFormD, parseFormIndex, primaryDocUrl } from "@/lib/domain/formD";
-import { lastFullWeek, weekRange, weekOf } from "@/lib/domain/funding";
+import { FILED_ROUND, formDHq, formDKey, formDMatch, formDsOnly, formDSector, formIndexUrl, fullIndexUrl, dayFromFullIndex, isNoiseFormD, isUsState, issuerName, parseFormD, parseFormIndex, primaryDocUrl, type IndexEntry } from "@/lib/domain/formD";
+import { daysBack, weekRange, weeksBack } from "@/lib/domain/funding";
 import { resolveSector, type Taxonomy } from "@/lib/domain/fundingTaxonomy";
 import { secUserAgent } from "@/lib/env";
 import { addDaysISO, day, errCode, headlines, readAndStore } from "./collect";
@@ -32,8 +32,9 @@ export async function collectUsRecent(now: Date, t: Taxonomy): Promise<void> {
 
 /** One unread week of the last 13, newest first. True when a week was read (so the tick does nothing else heavy). */
 export async function backfillUsWeek(today: string, t: Taxonomy): Promise<boolean> {
-  let w = lastFullWeek(today);
-  for (let i = 0; i < BACKFILL_WEEKS; i++, w = weekOf(addDaysISO(weekRange(w)[0], -1))) {
+  // The window is listed first, not stepped in the loop header: Next's server build left imported calls in a for
+  // header's update clause unrewritten here ("weekOf is not defined" on every run, 2026-12-14).
+  for (const w of weeksBack(today, BACKFILL_WEEKS)) {
     const key = `funding:us-backfill:${w}`;
     if (await has(key)) continue;
     const [from, to] = weekRange(w);
@@ -63,32 +64,64 @@ const isWeekday = (iso: string) => {
 
 /**
  * Form D, after 09:00 IST: the newest unread US business day of the last 13 weeks (yesterday or earlier), one a tick.
+ * A day with no index yet is passed over for older ones (it never holds them up) and read on a later tick.
  * Nothing runs without SEC_USER_AGENT. True when a day was worked on (scripts/funding-us-backfill.mts loops on it).
  */
 export async function readFormD(today: string, hour: number, t: Taxonomy): Promise<boolean> {
   if (!secUserAgent || hour < 9) return false;
-  for (let d = addDaysISO(today, -1); d >= addDaysISO(today, -BACKFILL_WEEKS * 7); d = addDaysISO(d, -1)) {
+  for (const d of daysBack(today, BACKFILL_WEEKS * 7)) {
     if (!isWeekday(d) || (await has(`funding:formd:${d}`))) continue;
-    const finished = await readFormDDay(d, today, t);
-    if (finished) await claim(`funding:formd:${d}`);
+    const r = await readFormDDay(d, t);
+    if (r === "waiting") continue; // not published yet: try the older days
+    if (r === "done") await claim(`funding:formd:${d}`);
     return true;
   }
   return false;
 }
 
-/** One day's Form D filings. True when the whole day is done (or has no index, e.g. a US holiday). */
-async function readFormDDay(date: string, today: string, t: Taxonomy): Promise<boolean> {
-  let index: string;
+// The quarter's full index (tens of MB), kept a few hours: each day missing from the daily index reads it.
+const FULL_INDEX_MS = 3 * 60 * 60_000;
+let fullIndex: { url: string; at: number; rows: IndexEntry[] } | null = null;
+/** Drops the kept full index (tests). */
+export function forgetFullIndex(): void {
+  fullIndex = null;
+}
+async function fullIndexRows(date: string): Promise<IndexEntry[]> {
+  const url = fullIndexUrl(date);
+  if (fullIndex?.url === url && Date.now() - fullIndex.at < FULL_INDEX_MS) return fullIndex.rows;
+  const res = await secFetch(url);
+  if (!res.ok) throw Object.assign(new Error("sec_http"), { status: res.status });
+  const rows = formDsOnly(parseFormIndex(await res.text()));
+  fullIndex = { url, at: Date.now(), rows };
+  return rows;
+}
+
+/**
+ * A day's Form D filings: from the daily index, else from the quarter's full index (SEC stopped publishing daily
+ * index files after 4 Dec 2026; a missing one answers 403). "none": nothing filed that day (a holiday).
+ */
+async function dayFilings(date: string): Promise<IndexEntry[] | "none" | "waiting"> {
+  const res = await secFetch(formIndexUrl(date));
+  if (res.ok) return formDsOnly(parseFormIndex(await res.text()));
+  if (res.status !== 404 && res.status !== 403) throw Object.assign(new Error("sec_http"), { status: res.status });
+  return dayFromFullIndex(await fullIndexRows(date), date);
+}
+
+/**
+ * One day's Form D filings. "done": the whole day is read, or nothing was filed (a holiday). "partial": more filings,
+ * failures, or an unreadable index (sec.gov down) left for the next tick. "waiting": no index lists the day yet.
+ */
+async function readFormDDay(date: string, t: Taxonomy): Promise<"done" | "partial" | "waiting"> {
+  let filings: IndexEntry[];
   try {
-    const res = await secFetch(formIndexUrl(date));
-    if (res.status === 404 || res.status === 403) return date < addDaysISO(today, -3); // a holiday, or not out yet
-    if (!res.ok) throw Object.assign(new Error("sec_http"), { status: res.status });
-    index = await res.text();
+    const found = await dayFilings(date);
+    if (found === "none") return "done";
+    if (found === "waiting") return "waiting";
+    filings = found;
   } catch (e) {
     console.error("[funding] form d index failed", errCode(e));
-    return false;
+    return "partial";
   }
-  const filings = formDsOnly(parseFormIndex(index));
   const seen = new Set((await db.fundingSeen.findMany({ where: { url: { in: filings.map((f) => `sec:${f.accession}`) } }, select: { url: true } })).map((s) => s.url));
   const todo = filings.filter((f) => !seen.has(`sec:${f.accession}`));
   let added = 0;
@@ -157,5 +190,5 @@ async function readFormDDay(date: string, today: string, t: Taxonomy): Promise<b
     await db.fundingSeen.createMany({ data: [{ url: `sec:${f.accession}` }], skipDuplicates: true });
   }
   console.log(`[funding] form d ${date}: ${todo.length} new filings, ${added} added, ${matched} matched, ${dropped} dropped, ${failed} failed`);
-  return todo.length <= FORM_D_PER_TICK && failed === 0;
+  return todo.length <= FORM_D_PER_TICK && failed === 0 ? "done" : "partial";
 }

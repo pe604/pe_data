@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { dbConfig } from "@/lib/db-config";
 import { MIS_PDF_MODEL } from "@/lib/ai/models";
+import { parseOwners } from "@/lib/domain/mcpWrite";
 
 // The only place that reads process.env. Never log these values.
 const schema = z.object({
@@ -15,6 +16,11 @@ const schema = z.object({
   DB_SSL_CA: z.string().optional(),
   DB_SCHEMA: z.string().regex(/^[A-Za-z0-9_-]+$/).optional(),
   DATABASE_URL: z.string().optional(),
+  // Connection pool per process (web and worker each have their own). The sum of all pools (web + worker + the
+  // funding-only app, which shares this database) must stay under the database's max_connections.
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).optional().default(10),
+  // How long a query waits for a free pooled connection before it fails (ms).
+  DB_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).optional().default(20_000),
   OPENROUTER_API_KEY: z.string().optional().default(""),
   OPENROUTER_MODEL: z.string().optional().default(""), // no longer read (SPEC §15.22); OPENROUTER_SUMMARY_MODEL instead
   OPENROUTER_SUMMARY_MODEL: z.string().optional().default(""),
@@ -48,6 +54,13 @@ const schema = z.object({
   EVOLUTION_INSTANCE: z.string().optional().default(""),
   EVOLUTION_Receiver: z.string().optional().default(""),
   WHATSAPP_POLL_SECONDS: z.coerce.number().int().min(15).default(60),
+  // WhatsApp Business Platform Cloud API, MIS in and result out (SPEC §15.25). A separate number from Evolution (§14).
+  // All four set = on. WA_API_BASE is the Graph API root (tests point it at a local mock; never a real call in tests).
+  WA_TOKEN: z.string().optional().default(""),
+  WA_PHONE_ID: z.string().regex(/^\d*$/).optional().default(""),
+  WA_APP_SECRET: z.string().optional().default(""),
+  WA_VERIFY_TOKEN: z.string().optional().default(""),
+  WA_API_BASE: z.string().url().default("https://graph.facebook.com/v21.0"),
   // Portfolio news agent (SPEC §15.10): LinkedIn posts via Apify; WhatsApp group for news (default: the intake group)
   APIFY_TOKEN: z.string().optional().default(""),
   NEWS_WHATSAPP_GROUP: z.string().optional().default(""),
@@ -66,6 +79,9 @@ const schema = z.object({
   // "off" = start no background jobs (no workers, pollers or schedulers): for a local preview against the real
   // database while the deployed app runs them. Default "on".
   JOBS: z.enum(["on", "off"]).optional().default("on"),
+  // Test server only (playwright.config.ts): handle a webhook's WhatsApp message in this process even with JOBS=off,
+  // without starting the other jobs. Never set in production: there the worker service handles it.
+  WA_IN_PROCESS: z.enum(["on", "off"]).optional().default("off"),
   // Sign-in codes by email (SPEC §3.1): the firm's Microsoft 365 mailbox over SMTP (STARTTLS on 587)
   MAIL_SERVER: z.string().optional().default(""),
   MAIL_PORT: z.coerce.number().int().positive().optional().default(587),
@@ -81,6 +97,9 @@ const schema = z.object({
   // for Claude Code only, and works only with MCP_TOKEN_ENABLED=true (off by default)
   MCP_TOKEN: z.string().optional().default(""),
   MCP_TOKEN_ENABLED: z.enum(["", "true", "false"]).optional().default(""),
+  // Who may change data from Claude (SPEC §18.4.2): comma-separated emails of signed-in people. Everyone else is read
+  // only. Empty = nobody can write.
+  MCP_WRITE_OWNERS: z.string().optional().default(""),
   // The model Ask uses (SPEC §18.5)
   OPENROUTER_ASK_MODEL: z.string().optional().default(""),
   // Ask's monthly cap in US$ (SPEC §18.5). Read leniently below: an unreadable value falls back to the default
@@ -102,6 +121,9 @@ export const whatsappConfigured = Boolean(
   env.EVOLUTION_API_URL && env.EVOLUTION_API_KEY && env.EVOLUTION_INSTANCE && env.EVOLUTION_Receiver,
 );
 
+/** The WhatsApp Cloud API results number (SPEC §15.25). */
+export const waCloudConfigured = Boolean(env.WA_TOKEN && env.WA_PHONE_ID && env.WA_APP_SECRET && env.WA_VERIFY_TOKEN);
+
 /** LinkedIn posts for the news agent need an Apify token. */
 export const apifyConfigured = Boolean(env.APIFY_TOKEN);
 /**
@@ -119,6 +141,17 @@ export const secUserAgent = env.SEC_USER_AGENT.trim();
 export const fundingOnly = env.APP_MODE === "funding";
 /** False when JOBS=off: no background jobs in this process. */
 export const jobsOn = env.JOBS === "on";
+/**
+ * True when this process runs the background jobs: JOBS=on and not the funding-only app. False on the web service
+ * (JOBS=off): there a queued job just waits in the database for the worker service's next tick.
+ */
+export function runsJobs(): boolean {
+  return jobsOn && !fundingOnly;
+}
+/** True when this process handles WhatsApp Cloud messages: the jobs process, or the test server (WA_IN_PROCESS=on). */
+export function runsWaCloud(): boolean {
+  return runsJobs() || (env.WA_IN_PROCESS === "on" && !fundingOnly);
+}
 /** The dashboard's address without a trailing slash, or null. */
 export const appUrl = env.APP_URL ? env.APP_URL.replace(/\/+$/, "") : null;
 
@@ -175,6 +208,9 @@ export const sharedTokenOn = env.MCP_TOKEN_ENABLED === "true" && env.MCP_TOKEN.l
 if (env.MCP_TOKEN_ENABLED === "true" && !sharedTokenOn) console.warn("shared connector token off: MCP_TOKEN is shorter than 32 characters");
 /** The shared token (never logged, never in a URL); empty when that path is off. */
 export const mcpToken = sharedTokenOn ? env.MCP_TOKEN : "";
+
+/** The connector's write owners (SPEC §18.4.2): lower-cased emails. Checked on the server only, never from the client. */
+export const mcpWriteOwners = parseOwners(env.MCP_WRITE_OWNERS);
 
 /**
  * Ask's model (SPEC §18.5): a fixed model, not the `~anthropic/claude-sonnet-latest` alias, so a silent model change

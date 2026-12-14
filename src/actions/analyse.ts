@@ -14,7 +14,7 @@ import { autoPnl, pnlSpecZ, type PnlSpec } from "@/lib/domain/pnlSpec";
 import { workedEbitda, type StatementLine } from "@/lib/domain/statements";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { loadReadingProfile } from "@/lib/numbers/readingProfile";
-import { run } from "@/lib/server/action";
+import { runRead } from "@/lib/server/action";
 import { loadFlowMap } from "@/lib/server/flowMap";
 import { investedCompany } from "@/lib/server/results";
 
@@ -36,7 +36,7 @@ export interface AnalyseData {
  * that tie.
  */
 export async function getAnalyse(companyId: string, standard = false) {
-  return run<AnalyseData>(async () => {
+  return runRead<AnalyseData>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     const std = z.boolean().parse(standard);

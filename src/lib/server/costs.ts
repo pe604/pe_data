@@ -1,4 +1,5 @@
 import "server-only";
+import { FUNDING_BRIEF_MODEL } from "@/lib/ai/fundingBrief";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
@@ -243,6 +244,7 @@ function configuredModels(): { purpose: AiPurpose; models: string[] }[] {
     funding_news: [FUNDING_DEALS_MODEL],
     funding_column: [fundingModel],
     funding_fill: [fundingFillModel],
+    funding_brief: [FUNDING_BRIEF_MODEL],
     funding_sectors: [FUNDING_DEALS_MODEL],
     funding_check: [fundingCheckModel],
     news: [newsModel],

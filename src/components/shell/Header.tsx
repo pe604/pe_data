@@ -3,28 +3,25 @@
 import { useState } from "react";
 import { signOut } from "@/actions/login";
 import { useStore } from "../store";
-import { IconCoin, IconDownload, IconPlus } from "../ui/icons";
-import { saveBlob } from "../ui/download";
+import { IconChat, IconCoin, IconDownload, IconMenu, IconPlus, IconSearch } from "../ui/icons";
+import { EXPORT_FAILED, exportExcel as downloadExcel } from "../ui/exportExcel";
 import { AskButton } from "../ask/AskPanel";
 import { CostsModal } from "../bars/CostsModal";
+import { WaSettingsModal } from "../bars/WaSettingsModal";
 
-export function Header() {
+/** On phones, foldables and tablets (mobile Phase 0) the header keeps the logo and has Search, Add company and Menu. */
+export type PhoneHeader = { onSearch: () => void; onMenu: () => void; menu: boolean };
+
+export function Header({ phone }: { phone?: PhoneHeader | null }) {
   const { openAdd, toast, me, access } = useStore();
   const [busy, setBusy] = useState(false);
   const [costs, setCosts] = useState(false);
+  const [wa, setWa] = useState(false);
 
   const exportExcel = async () => {
     setBusy(true);
-    try {
-      const res = await fetch("/api/export");
-      if (!res.ok) throw new Error();
-      const name = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
-      await saveBlob(await res.blob(), name ? decodeURIComponent(name) : "Niveshaay PE Desk.xlsx");
-    } catch {
-      toast("The Excel file could not be created. Reload the page and try again.");
-    } finally {
-      setBusy(false);
-    }
+    if (!(await downloadExcel())) toast(EXPORT_FAILED);
+    setBusy(false);
   };
 
   return (
@@ -35,6 +32,24 @@ export function Header() {
         <span className="wm">Niveshaay</span>
         <span className="app">PE Desk</span>
       </div>
+      {phone ? (
+        <div className="top-right top-phone">
+          {access.admin && <AskButton icon />}
+          <button className="btn icon-40" type="button" onClick={phone.onSearch} aria-label="Search">
+            <IconSearch />
+          </button>
+          {access.edit && (
+            <button className="btn primary icon-40" type="button" onClick={openAdd} aria-label="Add company">
+              <IconPlus />
+            </button>
+          )}
+          {phone.menu && (
+            <button className="btn icon-40" type="button" onClick={phone.onMenu} aria-label="Menu" aria-haspopup="dialog">
+              <IconMenu />
+            </button>
+          )}
+        </div>
+      ) : (
       <div className="top-right">
         {/* Ask (SPEC §18.5): a panel that answers from the dashboard's own data. Ask, Costs, Export and Add company
             are for the PE team only (SPEC §3.2). */}
@@ -44,6 +59,13 @@ export function Header() {
         <button className="btn btn-costs" type="button" onClick={() => setCosts(true)} aria-haspopup="dialog" aria-label="Running costs">
           <IconCoin />
           <span className="btn-label">Costs</span>
+        </button>
+        )}
+        {/* Settings · WhatsApp (SPEC §15.25): the Admin role only, like adding sectors (the actions check it too) */}
+        {me.role === "ADMIN" && (
+        <button className="btn btn-wa" type="button" onClick={() => setWa(true)} aria-haspopup="dialog" aria-label="Settings · WhatsApp">
+          <IconChat />
+          <span className="btn-label">WhatsApp</span>
         </button>
         )}
         {access.admin && (
@@ -68,7 +90,9 @@ export function Header() {
           </button>
         </form>
       </div>
+      )}
       {costs && <CostsModal onClose={() => setCosts(false)} />}
+      {wa && <WaSettingsModal onClose={() => setWa(false)} />}
     </header>
   );
 }

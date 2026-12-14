@@ -2,6 +2,8 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { deleteMisLine, getMisHistory, saveMisLine, setMisFigure } from "@/actions/misHistory";
+import { loadFail, loadWithRetry, type LoadFail } from "@/lib/domain/retry";
+import { LoadFailed } from "../ui/LoadFailed";
 import { todayISO } from "@/lib/domain/dates";
 import {
   comparePeriods,
@@ -35,25 +37,33 @@ type Pop =
   | { kind: "line"; line: MisLineItem | null; el: HTMLElement }
   | { kind: "period"; el: HTMLElement };
 
-export function MisFigures({ companyId, version, onChanged }: { companyId: string; version: number; onChanged: () => void }) {
+export function MisFigures({ companyId, version, onChanged, readOnly = false }: { companyId: string; version: number; onChanged: () => void; /** Phones (mobile Phase 2): figures only, no editing */ readOnly?: boolean }) {
   const { toast } = useStore();
   const [lines, setLines] = useState<MisLineItem[] | null>(null);
   const [type, setType] = useState<PeriodType | null>(null);
   const [all, setAll] = useState(false);
   const [extra, setExtra] = useState<string[]>([]);
   const [pop, setPop] = useState<Pop | null>(null);
+  const [failed, setFailed] = useState<LoadFail | null>(null);
+  const [attempt, setAttempt] = useState(0); // Retry bumps it to load again
 
   useEffect(() => {
     let live = true;
-    void getMisHistory(companyId).then((r) => {
-      if (!live) return;
+    // One silent retry after 1.5 s; a newer company or version (live = false) drops the answer.
+    void loadWithRetry(() => getMisHistory(companyId), () => live).then((r) => {
+      if (!r) return;
+      setFailed(loadFail(r));
       if (r.ok) setLines(r.data);
-      else toast(r.error);
     });
     return () => {
       live = false;
     };
-  }, [companyId, version, toast]);
+  }, [companyId, version, attempt]);
+
+  const retry = () => {
+    setFailed(null);
+    setAttempt((n) => n + 1);
+  };
 
   const periods = useMemo(() => {
     const s = new Set<string>(extra);
@@ -77,10 +87,11 @@ export function MisFigures({ companyId, version, onChanged }: { companyId: strin
     return true;
   };
 
-  if (!lines) return <p className="muted">Loading figures…</p>;
+  if (!lines) return failed ? <LoadFailed kind={failed} text="Couldn't load numbers." onRetry={retry} /> : <p className="muted">Loading figures…</p>;
 
   return (
     <div className="mf">
+      {failed && <LoadFailed bar kind={failed} text="Couldn't load numbers." onRetry={retry} />}
       <div className="mf-bar">
         {types.length > 0 && (
           <div className="seg-switch sm" role="tablist" aria-label="Periods">
@@ -92,12 +103,16 @@ export function MisFigures({ companyId, version, onChanged }: { companyId: strin
           </div>
         )}
         <span className="tb-spacer" />
-        <button className="btn sm" type="button" onClick={(e) => setPop({ kind: "period", el: e.currentTarget })}>
-          Add period
-        </button>
-        <button className="btn sm" type="button" onClick={(e) => setPop({ kind: "line", line: null, el: e.currentTarget })}>
-          Add line
-        </button>
+        {!readOnly && (
+          <>
+            <button className="btn sm" type="button" onClick={(e) => setPop({ kind: "period", el: e.currentTarget })}>
+              Add period
+            </button>
+            <button className="btn sm" type="button" onClick={(e) => setPop({ kind: "line", line: null, el: e.currentTarget })}>
+              Add line
+            </button>
+          </>
+        )}
       </div>
       {!lines.length ? (
         <p className="muted">No figures yet. Use Read figures on an MIS above, or Add line to type them in.</p>
@@ -128,13 +143,23 @@ export function MisFigures({ companyId, version, onChanged }: { companyId: strin
                       .map((l) => (
                         <tr key={l.id}>
                           <td className="mf-line">
-                            <button className="mf-name" type="button" title="Edit or delete this line" onClick={(e) => setPop({ kind: "line", line: l, el: e.currentTarget })}>
-                              {l.label}
-                            </button>
+                            {readOnly ? (
+                              <span className="mf-name">{l.label}</span>
+                            ) : (
+                              <button className="mf-name" type="button" title="Edit or delete this line" onClick={(e) => setPop({ kind: "line", line: l, el: e.currentTarget })}>
+                                {l.label}
+                              </button>
+                            )}
                             <span className="mf-unit">{l.unit === "NUM" ? (l.unitLabel ?? "") : LINE_UNIT_LABELS[l.unit]}</span>
                           </td>
                           {cols.map((p) => {
                             const c = l.values[p];
+                            if (readOnly)
+                              return (
+                                <td key={p} className={"num mf-cell" + (c?.source === "MANUAL" ? " mf-manual" : c?.source === "DERIVED" ? " mf-derived" : "")}>
+                                  {c ? fmtLineValue(c.value, l.unit) : <span className="ph">–</span>}
+                                </td>
+                              );
                             return (
                               <td
                                 key={p}
@@ -157,7 +182,7 @@ export function MisFigures({ companyId, version, onChanged }: { companyId: strin
               </tbody>
             </table>
           </div>
-          <p className="hint">Money in ₹ Cr. Figures entered by hand are in italics. Click a figure to change it; click a line to rename, re-unit or delete it.</p>
+          <p className="hint">{readOnly ? "Money in ₹ Cr. Figures entered by hand are in italics." : <>Money in ₹ Cr. Figures entered by hand are in italics. Click a figure to change it; click a line to rename, re-unit or delete it.</>}</p>
         </>
       )}
 

@@ -2,6 +2,7 @@ import "server-only";
 import { forCompany } from "./costLog";
 import { db, type Tx } from "@/lib/db";
 import { norm } from "@/lib/domain/names";
+import { runsJobs } from "@/lib/env";
 import { audit } from "@/lib/server/company";
 import { storage } from "@/lib/storage";
 import { buildMarkdown } from "@/lib/summary/markdown";
@@ -236,7 +237,9 @@ export function startWorker() {
   void tick();
 }
 
+/** A job was queued: run it now. With jobs off here (web service) it waits in the database for the worker service. */
 export function kickWorker() {
+  if (!runsJobs()) return;
   if (!g.__summaryWorker) startWorker();
   else void tick();
 }

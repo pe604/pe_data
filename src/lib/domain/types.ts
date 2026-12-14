@@ -4,6 +4,7 @@ import type { FileKind, Stage, Status } from "./constants";
 import type { Fund, Holding, RoundType } from "./portfolio";
 import type { ThemeOption } from "./thesis";
 import type { HighlightRow, StaleReason, ViewStage } from "./read";
+import type { HomeInfo } from "./home";
 
 /** One table row. Serialisable; sent from server to client. */
 export interface CompanyRow {
@@ -107,6 +108,8 @@ export interface DashboardData {
   bankerLinks: BankerLinks;
   /** What this login is shown (SPEC §3.2); the server enforces the same rule. */
   access: Access;
+  /** The Today screen's view and the team name this login stands for (SPEC §15.26) */
+  home: HomeInfo;
 }
 
 export interface FileItem {
@@ -119,6 +122,8 @@ export interface FileItem {
   uploadedAt: string;
   /** MIS / result-note files: the quarter they are for (e.g. "FY27-Q2"). */
   quarter: string | null;
+  /** "WHATSAPP": came in on the results number (SPEC §15.25); null for desk uploads. */
+  via: "WHATSAPP" | null;
 }
 
 export interface SummaryItem {
@@ -277,6 +282,8 @@ export interface QuarterFile {
   name: string;
   mime: string;
   uploadedAt: string;
+  /** The sender's name when the file came in on the WhatsApp results number (SPEC §15.25), else null. */
+  viaWhatsApp: string | null;
 }
 
 export interface ContactItem {

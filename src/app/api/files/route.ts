@@ -28,6 +28,8 @@ const fields = z.object({
   summarise: z.enum(["0", "1"]).default("0"),
   /** MIS / result-note files from the quarterly tracker: the quarter they are for. */
   quarter: z.string().refine(isQuarterKey, "Invalid quarter").nullable(),
+  /** A result made in Halo (the result maker): filed for the quarter, never read back into the figures. */
+  made: z.enum(["0", "1"]).default("0"),
 });
 
 /**
@@ -54,6 +56,7 @@ export async function POST(req: Request) {
       companyId: form.get("companyId") || null,
       summarise: form.get("summarise") ?? "0",
       quarter: form.get("quarter") || null,
+      made: form.get("made") ?? "0",
     });
     if (storeOnly) {
       if (!p.companyId) throw new AuthError(403, "Your login can't do that.");
@@ -114,7 +117,7 @@ export async function POST(req: Request) {
     // An MIS, statements or a result note for a portfolio company is read into figures straight away, in the
     // background, and saved with no review (SPEC §15.17). A failure here never fails the upload.
     let reading = false;
-    if ((p.kind === "MIS" || p.kind === "RESULT_NOTE") && p.companyId && !storeOnly && aiConfigured && isReadableFigures(name)) {
+    if ((p.kind === "MIS" || p.kind === "RESULT_NOTE") && p.made === "0" && p.companyId && !storeOnly && aiConfigured && isReadableFigures(name)) {
       try {
         const c = await db.company.findUnique({ where: { id: p.companyId }, select: { status: true } });
         if (c?.status === "INVESTED") {
@@ -135,6 +138,7 @@ export async function POST(req: Request) {
       uploadedBy: me.name,
       uploadedAt: saved.uploadedAt.toISOString(),
       quarter: saved.quarter,
+      via: null,
     };
     return Response.json({ file: item, jobId, reading });
   } catch (e) {

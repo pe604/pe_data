@@ -483,6 +483,14 @@ describe("every tool on made-up data", () => {
     }
     expect(seen.size).toBe(total);
     expect((first?.standardPnl as Data[]).map((g) => g.grain)).toEqual(["quarterly", "annual"]);
+    // Compact: labels once per grain, the common blank reason once, no empty "other source" rows
+    const q = (first?.standardPnl as Data[])[0] as Data;
+    expect((q.rowLabels as Data).sales).toBe("Sales");
+    expect(q.blankReason).toBe("No line in the files for this period");
+    for (const p of q.periods as Data[]) for (const r of p.rows as Data[]) {
+      expect(r.label).toBeUndefined();
+      if ((r.key as string).endsWith(":note")) expect(r.value).not.toBeNull();
+    }
   });
 
   it("search finds names, reasons, comments and reads (as the Read tab shows them), 200 characters at most", async () => {

@@ -303,3 +303,154 @@ export function resultQuarters(lines: LineData[], candidates: string[]): string[
   const m = new Map(Object.entries(main.values));
   return candidates.filter((q) => periodValue(main.kind, m, q) !== null);
 }
+
+// ─── Format v2 (SPEC §15.24) ─────────────────────────────────────────────────
+
+export const COMPARES = ["previousQuarter", "sameQuarterLastYear", "ytd", "fullYear", "previousHalf", "sameHalfLastYear"] as const;
+export type CompareKind = (typeof COMPARES)[number];
+export const COMPARE_NAMES: Record<CompareKind, string> = {
+  previousQuarter: "Previous quarter",
+  sameQuarterLastYear: "Same quarter last year",
+  ytd: "Year to date",
+  fullYear: "Full year",
+  previousHalf: "Previous half",
+  sameHalfLastYear: "Same half last year",
+};
+export const COMPARE_SHOWS = ["figureAndChange", "changeOnly"] as const;
+export const IMAGE_MODES = ["auto", "one", "two"] as const;
+export type ImageMode = (typeof IMAGE_MODES)[number];
+/** Derived metrics beyond the plan's (dashPlan.ts metricValue): days of a flow a balance covers, and a difference. */
+export const METRIC_AS_V2 = ["VALUE", "PCT", "TIMES", "PER_UNIT", "DAYS", "DIFF"] as const;
+export type MetricAsV2 = (typeof METRIC_AS_V2)[number];
+
+const lineId = z.string().min(1).max(60);
+/**
+ * A part of a summed row. opt: no figure counts as nothing (an intercompany elimination not yet given), as the Numbers
+ * page's recipes do (PlSource.opt). label: the part's name in the company's layout ("Home revenue", "Abroad").
+ */
+const termV2 = z.object({ lineId, sign: z.union([z.literal(1), z.literal(-1)]), opt: z.boolean().optional(), label: z.string().trim().min(1).max(120).optional() });
+/** open: a LineLink SUM group id whose parts print under the row, or "terms" for a summed row's own parts (2026-12-14) */
+const rowExtra = { showMargin: z.boolean().default(false), open: z.string().min(1).max(60).nullable().default(null), hidden: z.boolean().default(false) };
+const rowV2 = z.discriminatedUnion("kind", [
+  z.object({ id: rid, kind: z.literal("line"), lineId, label, style, ...rowExtra }),
+  z.object({ id: rid, kind: z.literal("heading"), label, style, ...rowExtra }),
+  // num and den: a row of this format (by its id) or a line (by its id): a margin over a worked-out subtotal
+  z.object({ id: rid, kind: z.literal("ratio"), num: lineId, den: lineId, label, style, ...rowExtra }),
+  z.object({
+    id: rid,
+    kind: z.literal("formula"),
+    terms: z.array(termV2).min(1).max(12),
+    label,
+    style,
+    ...rowExtra,
+    /**
+     * A group's recipe (plRecipes.ts PlRecipe.part, 2026-12-14): months, quarters and halves ending up to `until` read
+     * these terms instead (the first entity's part, as the Numbers page does); their column's basis says so.
+     */
+    part: z.object({ until: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), terms: z.array(termV2).min(1).max(12) }).nullable().default(null),
+    /**
+     * Where the row has no figure (its parts not in the files that quarter), it is `from` − `less`, two rows of the format
+     * around it that tie with it in the other quarters (CM2 − CM3 for the brand spend between them, 2026-12-14).
+     */
+    gap: z.object({ from: rid, less: rid }).nullable().default(null),
+  }),
+]);
+
+export const metricDefZ = z.object({
+  id: z.string().min(1).max(60),
+  label: z.string().trim().min(1).max(80),
+  /** The group on Image 2 ("Balance sheet") */
+  group: z.string().trim().min(1).max(60),
+  as: z.enum(METRIC_AS_V2),
+  /** VALUE: the line */
+  line: lineId.nullable(),
+  /** PCT, TIMES, PER_UNIT, DAYS (balance ÷ flow × days), DIFF (num − den) */
+  num: lineId.nullable(),
+  den: lineId.nullable(),
+});
+export type MetricDef = z.infer<typeof metricDefZ>;
+
+export const mixDefZ = z.object({
+  id: z.string().min(1).max(60),
+  title: z.string().trim().min(1).max(80),
+  total: lineId,
+  /** A LineLink SUM group (the business map's breakup); null when the parts come from the plan's chart */
+  group: z.string().min(1).max(60).nullable(),
+  /** The parts when there is no group (or the group's parts as they were when the default was set) */
+  parts: z.array(lineId).max(40),
+});
+export type MixDef = z.infer<typeof mixDefZ>;
+
+export const resultFormatV2Z = z.object({
+  version: z.literal(2),
+  title: label,
+  /** "half" for a company that reports half-yearly: the result is for the half the quarter closes */
+  grain: z.enum(["quarter", "half"]).default("quarter"),
+  compare: z.array(z.enum(COMPARES)).min(1).max(2),
+  compareShows: z.enum(COMPARE_SHOWS).default("figureAndChange"),
+  rows: z.array(rowV2).max(80),
+  /** The row margins are worked out on (revenue); null = the first key row */
+  marginBase: z.string().min(1).max(40).nullable().default(null),
+  headline: z.string().trim().max(600).nullable().default(null),
+  mix: z.array(mixDefZ).max(2).default([]),
+  metrics: z.array(metricDefZ).max(12).default([]),
+  /** Metric ids (from metrics) for the Key metrics strip under the Image 1 table */
+  keyMetrics: z.array(z.string().min(1).max(60)).max(6).default([]),
+  essence: z.string().trim().max(600).nullable().default(null),
+  images: z.enum(IMAGE_MODES).default("auto"),
+  /** Overrides of any word on the image by element id ("row:<id>", "margin:<id>", "metric:<id>", "mix:<id>", "footnote") */
+  labels: z.record(z.string().max(80), z.string().trim().max(400)).default({}),
+  footnote: z.string().trim().max(1500).default(""),
+  lossChange: z.enum(["abs", "nm", "calc"]).default("abs"),
+});
+export type ResultFormatV2 = z.infer<typeof resultFormatV2Z>;
+export type ResultFormatV2Input = z.input<typeof resultFormatV2Z>;
+export type RowV2 = ResultFormatV2["rows"][number];
+
+/** Which compare a v1 change column stands for, from the period it compares with. */
+function compareOfRef(ref: PeriodRef): CompareKind | null {
+  if (ref.type === "quarter") return ref.back === 1 ? "previousQuarter" : ref.back === 4 ? "sameQuarterLastYear" : null;
+  if (ref.type === "half") return ref.back === 1 ? "previousHalf" : ref.back === 2 ? "sameHalfLastYear" : null;
+  if (ref.type === "ytd") return ref.back === 1 ? "ytd" : null;
+  if (ref.type === "year") return ref.back === 1 ? "fullYear" : null;
+  return null;
+}
+
+/**
+ * A saved v1 format as v2 (SPEC §15.24): every table's rows in order (labels and styles kept; a table's caption, after
+ * the first, as a heading), the first two change columns as the compare, the footnote kept, no mix or metrics. A v1
+ * "NM for losses" stays "nm". Nothing is written back: the saved v1 stays as it is until someone saves.
+ */
+export function upgradeV1(f: ResultFormat): ResultFormatV2 {
+  const cols = new Map(f.columns.map((c) => [c.id, c]));
+  const compare: CompareKind[] = [];
+  for (const c of f.columns) {
+    if (c.kind !== "change" || compare.length >= 2) continue;
+    const b = cols.get(c.b);
+    const k = b?.kind === "period" ? compareOfRef(b.ref) : null;
+    if (k && !compare.includes(k)) compare.push(k);
+  }
+  const half = compare.some((c) => c === "previousHalf" || c === "sameHalfLastYear");
+  const rows: RowV2[] = [];
+  f.tables.forEach((t, i) => {
+    if (i > 0 && t.caption.trim()) rows.push({ id: `h-${t.id}`.slice(0, 40), kind: "heading", label: t.caption, style: "key", showMargin: false, open: null, hidden: false });
+    for (const r of t.rows) rows.push({ ...r, showMargin: false, open: null, hidden: false } as RowV2);
+  });
+  return resultFormatV2Z.parse({
+    version: 2,
+    title: f.title,
+    grain: half && !compare.some((c) => c === "previousQuarter" || c === "sameQuarterLastYear") ? "half" : "quarter",
+    compare: compare.length ? compare : ["previousQuarter", "sameQuarterLastYear"],
+    rows,
+    footnote: f.footnote,
+    lossChange: f.lossChange,
+  });
+}
+
+/** Any saved format (v1 or v2) as v2, or null when it doesn't parse. */
+export function parseFormat(raw: unknown): ResultFormatV2 | null {
+  const v2 = resultFormatV2Z.safeParse(raw);
+  if (v2.success) return v2.data;
+  const v1 = resultFormatZ.safeParse(raw);
+  return v1.success ? upgradeV1(v1.data) : null;
+}

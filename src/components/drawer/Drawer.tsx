@@ -12,11 +12,13 @@ import {
 import { getJob } from "@/actions/files";
 import { STAGE_LABELS } from "@/lib/domain/constants";
 import { daysFor, fmtDate, todayISO } from "@/lib/domain/dates";
+import { loadFail, loadWithRetry, type LoadFail } from "@/lib/domain/retry";
 import type { CompanyDetail } from "@/lib/domain/types";
-import { DatePopover, OneDrivePopover, SectorPopover } from "../cells/popovers";
+import { DatePopover, OneDrivePopover, PeoplePopover, SectorPopover } from "../cells/popovers";
 import { normaliseTab, useStore, type DrawerTab } from "../store";
 import { IconX } from "../ui/icons";
 import { Popover, ReasonModal } from "../ui/overlay";
+import { LoadFailed } from "../ui/LoadFailed";
 import { fmtCr } from "@/lib/domain/money";
 import { CommentsTab, HistoryTab } from "./CommentsHistory";
 import { InvestmentTab } from "./InvestmentTab";
@@ -28,29 +30,43 @@ import { ReadTab } from "./ReadTab";
 import { AnalyseTab } from "../analyse/AnalyseTab";
 import { ThemePopover, themeLabel } from "../thesis/ThemePicker";
 import { BankerNames } from "../bankers/ViaLinks";
+import { useLayout } from "../phone/useLayout";
+import { twoPanes } from "../phone/panes";
+import { useBackClose } from "../ui/sheet";
+import { PhoneDrawer, type PhonePop } from "./PhoneDrawer";
 
 type Props = { openId: string | null; tab: DrawerTab; setTab: (t: DrawerTab) => void; onClose: () => void };
 
 export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const { getRow, detailVersion, syncRow, toast } = useStore();
   const [detail, setDetail] = useState<CompanyDetail | null>(null);
+  // The company whose file failed to load twice (one silent retry), or since a deploy: a Retry or Reload state for it.
+  const [failedLoad, setFailedLoad] = useState<{ id: string; kind: LoadFail } | null>(null);
   const [busyEditing, setBusyEditing] = useState(false);
   const row = openId ? getRow(openId) : undefined;
   const closeBtn = useRef<HTMLButtonElement>(null);
   const reqId = useRef(0);
+  // Phones and tablets (mobile Phase 2): the file fills the screen and Back closes it. The same element on every
+  // layout, so a fold or rotation keeps the open company and tab.
+  const { layout, short } = useLayout();
+  const phone = layout !== "desk";
+  // Unfolded foldables and tablets (mobile Phase 3): the file sits beside the list instead of covering it.
+  const pane = twoPanes(layout, short);
 
   const reload = useCallback(async () => {
     if (!openId) return;
     const my = ++reqId.current;
-    const r = await getCompanyDetail(openId);
-    if (my !== reqId.current) return;
+    setFailedLoad(null);
+    // One silent retry after 1.5 s (a busy moment on the server); a newer company opened meanwhile wins.
+    const r = await loadWithRetry(() => getCompanyDetail(openId), () => my === reqId.current);
+    if (!r) return;
     if (r.ok) {
       setDetail(r.data);
       syncRow(r.data.row);
     } else {
-      toast(r.error);
+      setFailedLoad({ id: openId, kind: loadFail(r) ?? "failed" });
     }
-  }, [openId, syncRow, toast]);
+  }, [openId, syncRow]);
 
   // Stale detail for another company is ignored below (`d`), so no need to clear it here.
   useEffect(() => {
@@ -91,7 +107,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
     if (!openId) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || busyEditing) return;
-      if (document.querySelector(".pop, .modal-root")) return;
+      if (document.querySelector(".pop, .modal-root, .sheet-root")) return;
       onClose();
     };
     document.addEventListener("keydown", key);
@@ -99,17 +115,21 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   }, [openId, onClose, busyEditing]);
 
   const open = !!openId && !!row;
+  useBackClose(open && phone, onClose, busyEditing);
   const d = detail && row && detail.row.id === row.id ? detail : null;
+  const failed = row && failedLoad?.id === row.id ? failedLoad.kind : null;
 
   return (
     <>
-      <div className={"scrim" + (open ? " open" : "")} onClick={() => !busyEditing && onClose()} />
-      <aside className={"drawer" + (open ? " open" : "")} aria-hidden={!open} aria-label="Company file">
+      <div className={"scrim" + (open && !pane ? " open" : "")} onClick={() => !busyEditing && onClose()} />
+      <aside
+        className={"drawer" + (open ? " open" : "") + (phone ? " drawer-phone" : "") + (pane ? " drawer-pane" + (layout === "medium" ? " pane-bar" : "") : "")} aria-hidden={!open} aria-label="Company file">
         {open && row && (
           <DrawerBody
             key={row.id}
             closeBtn={closeBtn}
             detail={d}
+            failed={failed}
             tab={tab}
             setTab={setTab}
             onClose={onClose}
@@ -125,6 +145,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
 function DrawerBody({
   closeBtn,
   detail,
+  failed,
   tab,
   setTab,
   onClose,
@@ -133,6 +154,8 @@ function DrawerBody({
 }: {
   closeBtn: React.RefObject<HTMLButtonElement | null>;
   detail: CompanyDetail | null;
+  /** The last load failed twice (Retry) or hit a deploy (Reload): shown instead of "Loading…", or as a bar above a file already shown. */
+  failed: LoadFail | null;
   tab: DrawerTab;
   setTab: (t: DrawerTab) => void;
   onClose: () => void;
@@ -140,12 +163,13 @@ function DrawerBody({
   setBusyEditing: (b: boolean) => void;
 }) {
   const store = useStore();
+  const phone = useLayout().layout !== "desk";
   const { mutate, putRow, removeRow, toast, openNumbers } = store;
   // A Research login (SPEC §3.2) reads the whole file and can comment and upload, but changes nothing else.
   const ro = !store.access.edit;
   const [editName, setEditName] = useState(false);
   const [modal, setModal] = useState<"reject" | "delete" | null>(null);
-  const [pop, setPop] = useState<{ kind: "sector" | "theme" | "od" | "date" | "more"; el: HTMLElement } | null>(null);
+  const [pop, setPop] = useState<{ kind: PhonePop | "more"; el: HTMLElement } | null>(null);
   const openId = detail?.row.id;
   const c = store.companies.find((x) => x.id === openId) ?? detail?.row;
 
@@ -210,6 +234,88 @@ function DrawerBody({
       ];
   const current = normaliseTab(tab, invested);
   const h = c.holding;
+  const popups = (
+    <>
+      {pop?.kind === "sector" && <SectorPopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {pop?.kind === "theme" && <ThemePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {pop?.kind === "od" && <OneDrivePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {pop?.kind === "date" && <DatePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {(pop?.kind === "PE" || pop?.kind === "RESEARCH") && <PeoplePopover c={c} role={pop.kind} anchor={pop.el} onClose={() => setPop(null)} />}
+    </>
+  );
+  const modals = (
+    <>
+      {modal === "reject" && (
+        <ReasonModal
+          title={`Reject ${c.name}`}
+          sub="The company moves to Rejected with this reason. You can restore it later."
+          label="Reason for rejecting"
+          placeholder="e.g. Valuation too rich at ₹400 Cr pre-money on ₹55 Cr revenue"
+          okLabel="Reject company"
+          onCancel={() => setModal(null)}
+          onSubmit={async (reason) => {
+            const r = await rejectCompany(c.id, reason);
+            if (!r.ok) {
+              toast(r.error);
+              return false;
+            }
+            putRow(r.data);
+            setModal(null);
+            toast(`${c.name} moved to Rejected.`);
+            return true;
+          }}
+        />
+      )}
+      {modal === "delete" && (
+        <ReasonModal
+          title={`Delete ${c.name} permanently?`}
+          sub="This removes the company, its files and its history for everyone. Use Reject instead to keep a record."
+          label="Reason for deleting"
+          placeholder="e.g. Duplicate entry"
+          okLabel="Delete permanently"
+          onCancel={() => setModal(null)}
+          onSubmit={async (reason) => {
+            const r = await deleteCompany(c.id, reason);
+            if (!r.ok) {
+              toast(r.error);
+              return false;
+            }
+            setModal(null);
+            onClose();
+            removeRow(c.id);
+            toast(`${c.name} was deleted.`);
+            return true;
+          }}
+        />
+      )}
+    </>
+  );
+  if (phone)
+    return (
+      <>
+        <PhoneDrawer
+          c={c}
+          detail={detail}
+          failed={failed}
+          tab={tab}
+          setTab={setTab}
+          onClose={onClose}
+          reload={reload}
+          setBusyEditing={setBusyEditing}
+          closeBtn={closeBtn}
+          act={{
+            invest: () => void invest(),
+            restore: () => void restore(),
+            reject: () => setModal("reject"),
+            remove: () => setModal("delete"),
+            rename: saveName,
+            pop: (kind, el) => setPop({ kind, el }),
+          }}
+        />
+        {popups}
+        {modals}
+      </>
+    );
   return (
     <>
       <div className="dh">
@@ -342,8 +448,13 @@ function DrawerBody({
         </nav>
       </div>
       <div className="dbody">
+        {failed && detail && <LoadFailed bar kind={failed} text="Couldn't load this company." onRetry={() => void reload()} />}
         {!detail ? (
-          <p className="muted">Loading…</p>
+          failed ? (
+            <LoadFailed kind={failed} text="Couldn't load this company." onRetry={() => void reload()} />
+          ) : (
+            <p className="muted">Loading…</p>
+          )
         ) : current === "overview" ? (
           <InvestmentTab detail={detail} reload={reload} goUpdates={() => setTab("updates")} goNumbers={() => openNumbers(c.id)} />
         ) : current === "numbers" ? (
@@ -387,10 +498,7 @@ function DrawerBody({
         )}
       </div>
 
-      {pop?.kind === "sector" && <SectorPopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
-      {pop?.kind === "theme" && <ThemePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
-      {pop?.kind === "od" && <OneDrivePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
-      {pop?.kind === "date" && <DatePopover c={c} anchor={pop.el} onClose={() => setPop(null)} />}
+      {popups}
       {pop?.kind === "more" && (
         <Popover anchor={pop.el} onClose={() => setPop(null)} width={220} label="More actions">
           <div className="menu" role="menu">
@@ -419,49 +527,7 @@ function DrawerBody({
         </Popover>
       )}
 
-      {modal === "reject" && (
-        <ReasonModal
-          title={`Reject ${c.name}`}
-          sub="The company moves to Rejected with this reason. You can restore it later."
-          label="Reason for rejecting"
-          placeholder="e.g. Valuation too rich at ₹400 Cr pre-money on ₹55 Cr revenue"
-          okLabel="Reject company"
-          onCancel={() => setModal(null)}
-          onSubmit={async (reason) => {
-            const r = await rejectCompany(c.id, reason);
-            if (!r.ok) {
-              toast(r.error);
-              return false;
-            }
-            putRow(r.data);
-            setModal(null);
-            toast(`${c.name} moved to Rejected.`);
-            return true;
-          }}
-        />
-      )}
-      {modal === "delete" && (
-        <ReasonModal
-          title={`Delete ${c.name} permanently?`}
-          sub="This removes the company, its files and its history for everyone. Use Reject instead to keep a record."
-          label="Reason for deleting"
-          placeholder="e.g. Duplicate entry"
-          okLabel="Delete permanently"
-          onCancel={() => setModal(null)}
-          onSubmit={async (reason) => {
-            const r = await deleteCompany(c.id, reason);
-            if (!r.ok) {
-              toast(r.error);
-              return false;
-            }
-            setModal(null);
-            onClose();
-            removeRow(c.id);
-            toast(`${c.name} was deleted.`);
-            return true;
-          }}
-        />
-      )}
+      {modals}
     </>
   );
 }

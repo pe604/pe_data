@@ -19,7 +19,7 @@ export interface CfClass {
 
 /** The groups under each activity, in the order the table lists them. */
 export const CF_GROUPS: Record<Activity, string[]> = {
-  op: ["Profit before tax", "Adjustments", "Receivables", "Inventory", "Payables", "Other working capital", "Working capital changes", "Direct taxes paid", "Other operating items"],
+  op: ["Profit before tax", "Depreciation & amortisation", "Interest", "Other adjustments", "Receivables", "Inventory", "Payables", "Other working capital", "Working capital changes", "Direct taxes paid", "Other operating items"],
   inv: ["Fixed assets purchased", "Fixed assets sold", "Investments purchased / sold", "Interest & dividend received", "Acquisitions", "Other investing"],
   fin: ["Proceeds from shares", "Proceeds from borrowings", "Repayment of borrowings", "Interest paid", "Dividends paid", "Lease payments", "Other financing"],
 };
@@ -55,7 +55,10 @@ function opGroup(t: string): string {
   if (/inventor|stock in trade/.test(t)) return "Inventory";
   if (/payable|creditors/.test(t)) return "Payables";
   if (/working capital|loans and advances|other (current |financial |non current )?(assets|liabilities)|provisions?|trade|advances|deposits/.test(t)) return "Other working capital";
-  if (/depreciation|amorti[sz]ation|finance costs?|interest (expense|income|on)|share based|esop|written off|write off|unrealis|gain|loss on|non cash|bad debts?|impairment|fair value|adjustment|exceptional|dividend income|sundry balances/.test(t)) return "Adjustments";
+  // Screener's build of cash from operations (2026-12-14): depreciation and interest on their own rows, then the rest.
+  if (/depreciation|amorti[sz]ation/.test(t) && !/interest|finance/.test(t)) return "Depreciation & amortisation";
+  if (/finance costs?|interest (expense|cost|paid|on (borrowings|loans|lease))|^interest$|borrowing costs?/.test(t) && !/income|received/.test(t)) return "Interest";
+  if (/depreciation|amorti[sz]ation|finance costs?|interest (expense|income|on)|share based|esop|written off|write off|unrealis|gain|loss on|non cash|bad debts?|impairment|fair value|adjustment|exceptional|dividend income|sundry balances/.test(t)) return "Other adjustments";
   return "Other operating items";
 }
 function invGroup(t: string): string {

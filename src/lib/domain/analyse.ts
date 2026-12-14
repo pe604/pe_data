@@ -525,7 +525,7 @@ export function howToRead(k: ChartKey): { name: string; use: string } {
     case "alluvial":
       return { name: "Alluvial", use: "Things moving between states over time: added, kept, lost." };
     case "cohort":
-      return { name: "Cohort heatmap", use: "Each row is the customers who first bought in one month; each cell is the share of them who bought again that many months later." };
+      return { name: "Cohort heatmap", use: "Each row is the customers who first bought in one month; each cell is the share of them who bought again that many months later, or in that calendar month." };
     case "leak":
       return { name: "Where each order goes", use: "Every ₹100 of orders split into what customers got off, sent back, paid as tax, and what was left as revenue." };
   }
@@ -904,36 +904,199 @@ export function alluvialView(co: AnalyseCo) {
 
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 export type CohortMode = "c" | "r";
-/** Repeat buying by the month customers first bought (the prototype's vCohort) */
+/** "Months since first buy" (x is the months after the first buy) or "Calendar month" (x is the actual month) */
+export type CohortAxis = "since" | "cal";
+/** The month columns that keep their labels in the months-since view */
+export const COHORT_KEY = [1, 3, 6, 12] as const;
+/** At least this many cohorts with a month-3 value before newer and older cohorts are compared */
+export const COHORT_MIN = 6;
+/** A gap (pts) above this is "better" or "worse"; at or below it, about the same */
+export const COHORT_GAP = 2;
+
+/** A cohort label ("Jan-24", "Jan 2024", "Jan-2024") as a month count, or null when it isn't one */
+export function cohortMonth(lab: string): number | null {
+  const m = /^([A-Za-z]{3})[a-z]*[\s\-']*(\d{2}|\d{4})$/.exec(lab.trim());
+  const mi = m ? MONTHS.findIndex((x) => x.toLowerCase() === (m[1] ?? "").toLowerCase()) : -1;
+  if (!m || mi < 0) return null;
+  const y = Number(m[2]);
+  return (y < 100 ? 2000 + y : y) * 12 + mi;
+}
+/** A month count as a label in the style of `like` ("Jan-24" style unless the labels use four-digit years or spaces) */
+export function cohortLabel(n: number, like: string): string {
+  const y = Math.floor(n / 12);
+  const sep = /^[A-Za-z]{3}\s/.test(like) ? " " : "-";
+  return `${MONTHS[n % 12]}${sep}${/\d{4}$/.test(like) ? y : String(y % 100).padStart(2, "0")}`;
+}
+/** Nearest-rank percentile (p in 0..1) of numbers; 0 for none */
+export function pctile(xs: number[], p: number): number {
+  const s = [...xs].sort((a, b) => a - b);
+  if (!s.length) return 0;
+  return s[Math.min(s.length - 1, Math.max(0, Math.ceil(p * s.length) - 1))] ?? 0;
+}
+const r1 = (x: number) => Math.round(x * 10) / 10;
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+/** Calendar months as words: "Dec", "Nov and Dec", "Nov–Jan" (a run of three or more), "Mar, Jul and Nov" */
+export function monthWords(ms: number[]): string {
+  const s = [...new Set(ms)].sort((a, b) => a - b);
+  const n = s.length;
+  if (!n) return "";
+  // a run that wraps the year (Nov, Dec, Jan) starts after the largest gap
+  let start = 0;
+  let gap = -1;
+  s.forEach((m, i) => {
+    const prev = s[(i + n - 1) % n] ?? m;
+    const g = (m - prev + 12) % 12 || 12;
+    if (g > gap) {
+      gap = g;
+      start = i;
+    }
+  });
+  const ord = [...s.slice(start), ...s.slice(0, start)];
+  const run = n >= 3 && ord.every((m, i) => i === 0 || (m - (ord[i - 1] ?? m) + 12) % 12 === 1);
+  const w = ord.map((m) => MONTHS[m] ?? "");
+  if (run) return `${w[0]}–${w[n - 1]}`;
+  return n === 1 ? (w[0] ?? "") : `${w.slice(0, -1).join(", ")} and ${w[n - 1]}`;
+}
+
+/** Of the cohorts with a full year after the first buy, the calendar months in which most came back most */
+export function cohortPeaks(rows: readonly (readonly [string, number, readonly (number | null)[]])[]) {
+  const wins = new Array<number>(12).fill(0);
+  let of = 0;
+  for (const [lab, , c] of rows) {
+    const m0 = cohortMonth(lab);
+    if (m0 == null || c.length < 13 || c.slice(1, 13).some((v) => v == null)) continue;
+    let b = -1;
+    let bk = -1;
+    for (let k = 1; k <= 12; k++) {
+      const v = c[k] ?? -1;
+      if (v > b) {
+        b = v;
+        bk = k;
+      }
+    }
+    of++;
+    const at = (m0 + bk) % 12;
+    wins[at] = (wins[at] ?? 0) + 1;
+  }
+  if (of < COHORT_MIN) return null;
+  // fewest months (at most three) that hold at least half of those cohorts' peaks
+  const order = wins.map((w, m) => [m, w] as const).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const pick: number[] = [];
+  let got = 0;
+  for (const [m, w] of order) {
+    if (got * 2 >= of || pick.length === 3 || w === 0) break;
+    pick.push(m);
+    got += w;
+  }
+  if (got * 2 < of) return null;
+  return { months: pick, words: monthWords(pick), got, of };
+}
+
+/**
+ * Newer cohorts against older ones, like for like: each cohort's month-3 share against the cohort from the same month a
+ * year earlier, where both have one. Each pair counts by the newer cohort's new customers (the same weighting as the
+ * month-3 figure in "What this tells us"). `prior[i]` is row i's same-month-last-year month-3 share, for the chart.
+ */
+export function cohortNewer(rows: readonly (readonly [string, number, readonly (number | null)[]])[]) {
+  const at = new Map<number, number>();
+  rows.forEach((r, i) => {
+    const m = cohortMonth(r[0]);
+    if (m != null) at.set(m, i);
+  });
+  const prior = rows.map((r) => {
+    const m = cohortMonth(r[0]);
+    const j = m == null ? undefined : at.get(m - 12);
+    const p = j == null ? undefined : rows[j];
+    return p && p[2][3] != null && r[2][3] != null ? (p[2][3] ?? null) : null;
+  });
+  const pairs = rows.flatMap((r, i) => {
+    const p = prior[i];
+    const v = r[2][3];
+    return p != null && v != null ? [{ w: r[1], d: v - p }] : [];
+  });
+  const n = pairs.length;
+  if (n < COHORT_MIN) return { ok: false as const, n, prior, say: "Not enough history yet to say whether newer cohorts are better." };
+  const w = pairs.reduce((s, x) => s + x.w, 0);
+  const gap = r1(w > 0 ? pairs.reduce((s, x) => s + x.w * x.d, 0) / w : mean(pairs.map((x) => x.d)));
+  const higher = pairs.filter((x) => x.d > 0).length;
+  const line = `Month 3, same month a year earlier: newer cohorts higher in ${higher} of ${n} pairs, by ${pts2(gap)} on average (weighted)`;
+  const say =
+    Math.abs(gap) > COHORT_GAP
+      ? `Newer cohorts repeat ${Math.abs(gap).toFixed(1)} pts ${gap > 0 ? "more" : "less"} in month 3 than the cohort from the same month a year earlier (weighted, ${n} pairs).`
+      : `Newer cohorts repeat about as much in month 3 as the cohort from the same month a year earlier: ${pts2(gap)} on average (weighted, ${n} pairs).`;
+  return { ok: true as const, n, higher, gap, prior, line, say };
+}
+
+/** Repeat buying by the month customers first bought: the heatmap's cells and scale, and what the data says */
 export function cohortView(co: AnalyseCo, mode: CohortMode) {
   const K = co.cohort;
   if (!K?.rows.length) return null;
   const rows = K.rows;
   const cells = mode === "c" ? rows.map((r) => r[2]) : K.rev;
   const cal = (lab: string, k: number) => MONTHS[(MONTHS.indexOf(lab.slice(0, 3)) + k) % 12] ?? "";
-  const peak = rows
-    .map((r, i) => {
-      let b = -1;
-      let bk = -1;
-      (cells[i] ?? []).forEach((v, k) => {
-        if (k >= 1 && v != null && v > b) {
-          b = v;
-          bk = k;
-        }
-      });
-      return bk < 0 ? null : cal(r[0], bk);
-    })
-    .filter((x): x is string => !!x);
-  const win = peak.filter((m) => ["Nov", "Dec", "Jan"].includes(m)).length;
-  const head = `${win} of ${peak.length} cohorts came back most in Nov–Jan, whatever month they first bought`;
-  const m12 = K.m12.map((x) => x[1]);
-  const use =
-    `Read across a row: of the customers who first bought in that month, the % who bought again in each month after (0 = the same month). Brighter green means more came back. A dash means that month hasn't happened yet for that cohort, so the newest cohorts have the shortest rows.` +
-    (m12.length ? ` Within 12 months, ${Math.min(...m12).toFixed(0)}–${Math.max(...m12).toFixed(0)}% of each cohort from ${K.m12[0]?.[0]} to ${K.m12[K.m12.length - 1]?.[0]} bought again.` : "") +
-    ` Source: ${K.src}.`;
+  const sizes = rows.map((r) => r[1]);
+  // the colour scale: months after the first buy only (the same month is drawn apart), capped at the 95th percentile
+  const later = cells.flatMap((c) => c.slice(1).filter((v): v is number => v != null));
+  const cap = r1(pctile(later, 0.95));
+  const top = later.length ? Math.max(...later) : 0;
+  // small cohorts: under 100 new customers, or the bottom 10% by size, whichever line is lower
+  const smallUnder = Math.min(100, pctile(sizes, 0.1));
+  const small = sizes.map((s) => s < smallUnder);
+  const m12 = new Map(K.m12.map((x) => [x[0], x[1]] as const));
+  // calendar view: only when every label reads as a month
+  const starts = rows.map((r) => cohortMonth(r[0]));
+  const calOk = starts.every((s) => s != null);
+  const first = calOk ? Math.min(...(starts as number[])) : 0;
+  const last = calOk ? Math.max(...rows.map((r, i) => (starts[i] ?? 0) + Math.max(0, ...(cells[i] ?? []).map((v, k) => (v != null ? k : 0))))) : 0;
+  const calMonths = calOk ? [...Array(last - first + 1)].map((_, j) => cohortLabel(first + j, rows[0]?.[0] ?? "")) : [];
+  // what the data says, from the customer rows only
+  const cr = rows;
+  const reach = (k: number) => {
+    const have = cr.filter((r) => r[2][k] != null);
+    if (have.length < 3) return null;
+    const w = have.reduce((a, r) => a + r[1], 0);
+    return r1(have.reduce((a, r) => a + r[1] * (r[2][k] ?? 0), 0) / w);
+  };
+  const m12Have = K.m12.filter((x) => typeof x[1] === "number");
+  const m12w = m12Have.length >= 3 ? r1(m12Have.reduce((a, x) => a + x[1] * (rows.find((r) => r[0] === x[0])?.[1] ?? 0), 0) / Math.max(1, m12Have.reduce((a, x) => a + (rows.find((r) => r[0] === x[0])?.[1] ?? 0), 0))) : null;
+  const reachK = { m1: reach(1), m3: reach(3), m6: reach(6), m12: m12w };
+  const peaks = cohortPeaks(cr);
+  const newer = cohortNewer(cr);
+  const more1 = [reachK.m3 != null ? `${reachK.m3.toFixed(1)}% in month 3` : "", reachK.m6 != null ? `${reachK.m6.toFixed(1)}% in month 6` : ""].filter(Boolean);
+  const reachSay =
+    reachK.m1 != null
+      ? `About ${reachK.m1.toFixed(1)}% of customers buy again in the first month after their first buy${more1.length ? ", " + more1.join(" and ") : ""}${reachK.m12 != null ? `; within 12 months about ${reachK.m12.toFixed(0)}% have bought again` : ""}.`
+      : "";
+  const peakSay = peaks ? `Repeat buying peaks in ${peaks.words}, whatever month people first bought: ${peaks.got} of ${peaks.of} cohorts with a full year came back most then.` : "";
+  const says = [reachSay, newer.say, peakSay].filter(Boolean).slice(0, 3);
+  const head = peaks
+    ? `Repeat buying peaks in ${peaks.words}: ${peaks.got} of ${peaks.of} cohorts with a full year came back most then, whatever month they first bought`
+    : reachK.m3 != null
+      ? `About ${reachK.m3.toFixed(1)}% of customers buy again in the third month after their first buy`
+      : `${rows.length} cohorts of customers, by the month they first bought`;
+  // newer against older, cohort by cohort: a point only once the cohort has reached that month
+  const trend = newer.ok ? { months: rows.map((r) => r[0]), m1: rows.map((r) => r[2][1] ?? null), m3: rows.map((r) => r[2][3] ?? null), m6: rows.map((r) => r[2][6] ?? null), m3prior: newer.prior } : null;
+  // the cohorts whose first three months run into the peak: their neighbours aren't a fair comparison
+  const intoPeak = peaks ? [...new Set(peaks.months.flatMap((p) => [1, 2, 3].map((k) => (p - k + 12) % 12)))].filter((m) => !peaks.months.includes(m)) : [];
+  const trendNote = intoPeak.length
+    ? `${monthWords(intoPeak)} cohorts reach month 3 in the ${peaks?.words} peak, so compare them with the same month a year earlier, not with their neighbours.`
+    : "Compare each cohort with the same month a year earlier, not with its neighbours: the season moves repeat buying.";
+  // the colour sentence sits between these two in the view: "Darker" in light mode, "Brighter" in dark (the scale runs
+  // from the surface to green, so which way is "more" depends on the scheme)
+  const use = [
+    `Read across a row: of the customers who first bought in that month, the % who bought again in each month after. The same month is shown apart in grey and is left out of the colour scale.`,
+    `The scale stops at ${cap.toFixed(1)}% so one strong cell doesn't wash out the rest. A dash means that month hasn't happened yet for that cohort. Source: ${K.src}.`,
+  ] as const;
   const split = K.split.filter((r) => r[2] != null && r[5] != null).map((r) => ({ month: r[0], a: r[2] ?? 0, b: r[5] ?? 0 }));
   const [a, b] = K.splitNames ?? ["First group", "Second group"];
-  return { head, use, rows, cells, cal, split: K.splitNames ? split : [], names: [a, b] as const };
+  const sp = K.splitNames ? split : [];
+  const more = sp.filter((r) => r.a > r.b).length;
+  const avgGap = sp.length ? r1(mean(sp.map((r) => r.a - r.b))) : 0;
+  const lead = avgGap >= 0 ? a : b;
+  const trail = avgGap >= 0 ? b : a;
+  const leadN = avgGap >= 0 ? more : sp.filter((r) => r.b > r.a).length;
+  const splitSay = sp.length >= COHORT_MIN && Math.abs(avgGap) > 0 ? `${lead}-first buyers have bought again more so far than ${trail.toLowerCase()}-first buyers in ${leadN} of ${sp.length} cohorts, by ${Math.abs(avgGap).toFixed(1)} pts on average.` : "";
+  return { head, use, rows, cells, cal, sizes, small, smallUnder, cap, top, m12, calOk, calMonths, starts: starts.map((s) => (s ?? 0) - first), reach: reachK, peaks, newer, trend, trendNote, says, split: sp, splitSay, names: [a, b] as const };
 }
 
 /** The headline of a chart: what its tile answers and what sits above it in the panel. */

@@ -6,6 +6,8 @@ import { addNamesToTeam, namePools } from "@/lib/domain/team";
 import type { CompanyRow, DashboardData } from "@/lib/domain/types";
 import {
   SET_KEYS,
+  activeFilterCount,
+  applyFilters,
   defaultSortFor,
   TAB_STATUS,
   filtersForTab,
@@ -27,7 +29,11 @@ import { ResultsView } from "./results/ResultsView";
 import { QuarterlyTracker } from "./portfolio/QuarterlyTracker";
 import { Drawer } from "./drawer/Drawer";
 import { Header } from "./shell/Header";
-import { StoreCtx, type DrawerTab, type Store } from "./store";
+import { stepId, twoPanes } from "./phone/panes";
+import { useCellLabels } from "./phone/useCellLabels";
+import { TodayView } from "./phone/TodayView";
+import { OfflineBanner, PullToRefresh } from "./phone/PhoneStatus";
+import { DRAWER_TABS, StoreCtx, type DrawerTab, type Store } from "./store";
 import { DealTable } from "./table/DealTable";
 import { EventsView } from "./events/EventsView";
 import { FundingView } from "./funding/FundingView";
@@ -37,6 +43,12 @@ import { ThesisView } from "./thesis/ThesisView";
 import { NumbersPage, numbersFromQuery, numbersQuery, type NumbersState } from "./numbers/NumbersPage";
 import { Toolbar } from "./toolbar/Toolbar";
 import { ToastProvider, useToast } from "./ui/toast";
+import { useLayout } from "./phone/useLayout";
+import { PhoneNav, type NavKey } from "./phone/PhoneNav";
+import { PhoneMenu } from "./phone/PhoneMenu";
+import { TapTips } from "./phone/TapTips";
+import { FoldBar } from "./phone/FoldBar";
+import { SHEET_POP } from "./ui/sheet";
 
 export function Dashboard({ initial, query }: { initial: DashboardData; query: string }) {
   return (
@@ -69,8 +81,15 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     const v = queryToView(bankersFromQuery(query) || thesisLink ? "" : query);
     return tabShown(v.tab) ? v : { ...v, tab: "pipeline" };
   });
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>("summary");
+  // "?open=<id>&tab=comments" opens a company file (mobile Phase 2: Copy link). Old tab names still land right.
+  const [openId, setOpenId] = useState<string | null>(() => {
+    const id = new URLSearchParams(query).get("open");
+    return id && initial.companies.some((c) => c.id === id) ? id : null;
+  });
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>(() => {
+    const t = new URLSearchParams(query).get("tab");
+    return t && (DRAWER_TABS as readonly string[]).includes(t) ? (t as DrawerTab) : "summary";
+  });
   const [addOpen, setAddOpen] = useState(false);
   const [detailVersion, setDetailVersion] = useState(0);
   // Invested tab sub-view (SPEC §15).
@@ -91,6 +110,72 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // And its period (SPEC §15.16.2): "&period=L90"; none = Last 3 months.
   const [fundingPeriod, setFundingPeriod] = useState<string | null>(() => periodFromQuery(query));
 
+  // Phones, foldables and tablets (mobile Phase 0): the bottom bar or rail and the top-bar menu. Never keyed on the
+  // layout, so a fold, unfold or rotation keeps the open company, tab, filters and drafts.
+  const { layout, short, touch } = useLayout();
+  const phone = layout !== "desk";
+  const rail = phone && (layout === "expanded" || short);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Today and Pipeline both show the pipeline until the Today screen exists (mobile Phase 6).
+  const [navPick, setNavPick] = useState<"today" | "pipeline">("pipeline");
+
+  // Two panes (mobile Phase 3): the list stays on the left, the open company beside it. Up and down arrows step
+  // through the list while a company is open (not while typing, in a sheet, or reading the file's body).
+  const pane = twoPanes(layout, short);
+  useEffect(() => {
+    if (!pane || !openId) return;
+    const key = (e: KeyboardEvent) => {
+      if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.altKey || e.ctrlKey || e.metaKey) return;
+      const t = e.target as Element | null;
+      if (t?.closest("input,textarea,select,[contenteditable],.pd-body,.sheet-root")) return;
+      if (document.querySelector(".sheet-root, .modal-root")) return;
+      const rows = Array.from(document.querySelectorAll<HTMLElement>("#app .dcards > li.drow[data-id]"));
+      const next = stepId(
+        rows.map((r) => r.dataset.id ?? ""),
+        openId,
+        e.key === "ArrowDown" ? 1 : -1,
+      );
+      if (!next) return;
+      e.preventDefault();
+      setOpenId(next);
+      rows.find((r) => r.dataset.id === next)?.scrollIntoView({ block: "nearest" });
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [pane, openId]);
+
+  // The pinned header's height, so sticky bars below it (the Invested switcher, mobile Phase 4) sit just under it.
+  useEffect(() => {
+    if (!phone) return;
+    const top = document.querySelector<HTMLElement>("#app header.top");
+    const app = document.getElementById("app");
+    if (!top || !app || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => app.style.setProperty("--top-h", `${top.offsetHeight}px`));
+    ro.observe(top);
+    return () => ro.disconnect();
+  }, [phone]);
+
+  // Thesis tables on phones are stacked rows; each cell carries its column's name (mobile Phase 5).
+  const appRef = useRef<HTMLDivElement>(null);
+  useCellLabels(appRef, layout === "compact" && side === "thesis");
+
+  // A phone opens on Today (mobile Phase 6): the first load in a browser tab, on a touch phone, from a plain link.
+  // A reload, a link to a view or a company, a tablet and a computer open where they always did.
+  useEffect(() => {
+    if (layout !== "compact" || !touch) return;
+    let first = false;
+    try {
+      first = !window.sessionStorage.getItem("pe-landed");
+      window.sessionStorage.setItem("pe-landed", "1");
+    } catch {
+      // No storage: stay on the pipeline.
+    }
+    // Set once after the layout is known (the server renders the desktop), not derived from render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (first && !query) setNavPick("today");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout === "compact" && touch]);
+
   const rowsRef = useRef(companies);
   useEffect(() => {
     rowsRef.current = companies;
@@ -100,6 +185,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // Keep filters and sort (or the Thesis page) in the URL so a view can be shared. Switching a company's full page
   // between Numbers and Analyse is a step of its own in the history, so Back and Forward switch between them.
   const shownMode = useRef<string | null>(null);
+  const writeUrl = useRef<() => void>(() => {});
   useEffect(() => {
     const q =
       side === "thesis"
@@ -111,6 +197,10 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
             : !side && view.tab === "pipeline" && pipeView === "bankers"
               ? bankersQuery(bankerPage, bankerSort)
               : viewToQuery(view);
+    // Leaving a sheet's history entry (back, or closing it) lands on the entry below, which may hold an older query.
+    writeUrl.current = () => {
+      if (q !== window.location.search) window.history.replaceState(null, "", window.location.pathname + q);
+    };
     const mode = side === "numbers" && numbers ? `${numbers.companyId}:${numbers.mode ?? "numbers"}` : null;
     const step = mode !== null && shownMode.current !== null && mode !== shownMode.current && mode.split(":")[0] === shownMode.current.split(":")[0];
     shownMode.current = mode;
@@ -119,9 +209,16 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     else window.history.replaceState(null, "", window.location.pathname + q);
   }, [view, side, themePage, numbers, fundingRegion, fundingPeriod, pipeView, bankerPage, bankerSort]);
   useEffect(() => {
+    const onSheet = () => writeUrl.current();
+    window.addEventListener(SHEET_POP, onSheet);
+    return () => window.removeEventListener(SHEET_POP, onSheet);
+  }, []);
+  useEffect(() => {
     const onPop = () => {
       const n = numbersFromQuery(window.location.search);
       if (!n) return;
+      // Back from a sheet on the same page (mobile Phase 0) is not a step between Numbers and Analyse.
+      if (shownMode.current === `${n.companyId}:${n.mode ?? "numbers"}`) return;
       shownMode.current = `${n.companyId}:${n.mode ?? "numbers"}`;
       setNumbers(n);
       setSide("numbers");
@@ -231,10 +328,21 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     return () => clearInterval(t);
   }, [load]);
 
+  // Phones and tablets (mobile Phase 6): coming back to the app fetches what changed while it was away.
+  useEffect(() => {
+    if (!phone) return;
+    const back = () => {
+      if (document.visibilityState === "visible" && pending.current === 0) void load(true);
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [phone, load]);
+
   const store: Store = useMemo(
     () => ({
       me: initial.me,
       access: initial.access,
+      home: initial.home,
       companies,
       sectors,
       themes,
@@ -289,13 +397,65 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     }),
     [companies],
   );
+  const shownList = useMemo(() => (phone && view.tab === "pipeline" ? applyFilters(inTab, view.f) : []), [phone, inTab, view.f, view.tab]);
   const bankersOn = view.tab === "pipeline" && pipeView === "bankers" && access.bankers;
   const showBars = view.tab === "pipeline" && counts.pipeline > 0 && !bankersOn;
 
   return (
     <StoreCtx.Provider value={store}>
-      <div id="app">
-        <Header />
+      <div ref={appRef} id="app" data-layout={layout} data-short={short} data-touch={touch} data-nav={phone ? (rail ? "rail" : "bar") : undefined} data-pane={pane && openId ? "" : undefined}>
+        <Header
+          phone={
+            phone
+              ? {
+                  onSearch: () => {
+                    // The search lives in the list toolbar: go to a list that has one, then focus it.
+                    const subView = view.tab === "invested" && counts.invested > 0 && invView !== "portfolio";
+                    const hasToolbar = !side && !bankersOn && !subView;
+                    if (side) setTab("pipeline");
+                    else if (bankersOn) setPipeView("deals");
+                    else if (subView) setInvView("portfolio");
+                    setTimeout(() => document.querySelector<HTMLInputElement>(".toolbar .search input")?.focus(), hasToolbar ? 0 : 80);
+                  },
+                  onMenu: () => setMenuOpen(true),
+                  menu: !rail,
+                }
+              : null
+          }
+        />
+        {phone && (
+          <PhoneNav
+            rail={rail}
+            showPortfolio={access.invested}
+            active={
+              side === "funding"
+                ? "funding"
+                : side === "events"
+                  ? "events"
+                  : side
+                    ? null
+                    : view.tab === "invested"
+                      ? "portfolio"
+                      : view.tab === "pipeline"
+                        ? navPick
+                        : null
+            }
+            onPick={(k: NavKey) => {
+              setOpenId(null);
+              if (k === "funding" || k === "events") setSide(k);
+              else if (k === "portfolio") {
+                setInvView("portfolio");
+                setTab("invested");
+              } else {
+                setNavPick(k);
+                setPipeView("deals");
+                setTab("pipeline");
+              }
+              window.scrollTo({ top: 0 });
+            }}
+            onMenu={() => setMenuOpen(true)}
+          />
+        )}
         <nav className="tabs" role="tablist" aria-label="Lists">
           {(
             [
@@ -321,7 +481,15 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
             </button>
           )}
         </nav>
-        {side === "events" ? (
+        {phone && navPick === "today" && !side && view.tab === "pipeline" ? (
+          <TodayView
+            onPipeline={() => {
+              setNavPick("pipeline");
+              window.scrollTo({ top: 0 });
+            }}
+            onEvents={() => setSide("events")}
+          />
+        ) : side === "events" ? (
           <EventsView />
         ) : side === "funding" ? (
           <FundingView region={fundingRegion} setRegion={setFundingRegion} period={fundingPeriod} setPeriod={setFundingPeriod} />
@@ -358,14 +526,15 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           <>
             <StagesBar rows={inTab} view={view} setView={setView} />
             {access.admin && <PeBar rows={inTab} view={view} setView={setView} />}
+            {phone && <FoldBar live={shownList.length} dd={shownList.filter((c) => c.stage === "DUE_DILIGENCE").length} filters={activeFilterCount(view.f)} />}
           </>
         )}
         {view.tab === "invested" && counts.invested > 0 && (
-          <div className="seg-switch" role="tablist" aria-label="Invested views">
+          <div className={"seg-switch" + (phone ? " inv-seg" : "")} role="tablist" aria-label="Invested views">
             {(
               [
                 ["portfolio", "Portfolio"],
-                ["quarterly", "Quarterly tracker"],
+                ["quarterly", phone ? "Quarterly" : "Quarterly tracker"],
                 ["meetings", "Meetings"],
                 ["results", "Results"],
               ] as const
@@ -399,6 +568,16 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         tab={drawerTab}
         setTab={setDrawerTab}
         onClose={() => setOpenId(null)}
+      />
+      <TapTips on={touch} />
+      {phone && <OfflineBanner />}
+      {phone && touch && <PullToRefresh onRefresh={() => load(true)} />}
+      <PhoneMenu
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        rejectedCount={counts.rejected}
+        onRejected={() => setTab("rejected")}
+        onThesis={() => setSide("thesis")}
       />
       {addOpen && (
         <AddCompanyModal

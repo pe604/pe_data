@@ -16,7 +16,7 @@ export const GRAIN_LABELS: Record<Grain, string> = { M: "Monthly", Q: "Quarterly
 export const DEFAULT_SPAN: Record<Grain, number> = { M: 12, Q: 12, Y: 10 };
 
 /** The sections of the one-scroll numbers page, in page order (SPEC §15.17, 2026-12-01). */
-export const TABS = ["summary", "flow", "pnl", "bs", "cf", "ratios", "ops", "charts", "compare", "issues", "files"] as const;
+export const TABS = ["summary", "flow", "pnl", "bs", "cf", "ratios", "ops", "compare", "issues", "files"] as const;
 export type Tab = (typeof TABS)[number];
 /** The sections that are statement tables built from lines (Ratios is worked out from them). */
 export type TableTab = "pnl" | "bs" | "cf" | "ops";
@@ -28,7 +28,6 @@ export const TAB_LABELS: Record<Tab, string> = {
   cf: "Cash flow",
   ratios: "Ratios",
   ops: "Business KPIs",
-  charts: "Charts",
   compare: "Compare",
   issues: "Data issues",
   files: "Files",
@@ -49,6 +48,8 @@ export interface StatementLine extends LineData {
    * column is read from one file's own figures, not the one shown (which may be a later MIS's).
    */
   readings?: Record<string, Record<string, { v: number; s: string }>>;
+  /** Quarters whose figure the result took from the Numbers page's standard P&L (resultFills.ts): period → how */
+  filled?: Record<string, string>;
 }
 
 // ─── Periods ────────────────────────────────────────────────────────────────
@@ -164,6 +165,14 @@ export function periodsFor(grain: Grain, lines: LineData[], upTo?: string): stri
   return all.filter((p) => (!upTo || (endMonth(p) ?? "") <= upTo) && money.some((l) => (grain === "Y" ? figure(l, p) !== null : hasOwnFigure(l, p))));
 }
 
+/**
+ * Whether a period has a profit figure that makes a zero-revenue quarter real (a pre-revenue quarter has a loss): a PBT
+ * or PAT line with a figure other than 0 (2026-12-14: a channel MIS's template months carry 0.00 PBT too).
+ */
+export function profitAt(lines: readonly (LineData & { std?: string | null })[]): (period: string) => boolean {
+  return (p) => lines.some((l) => (l.std === "PBT" || l.std === "PAT") && (figure(l, p)?.value ?? 0) !== 0);
+}
+
 /** A balance carried from a year to its last quarter or month ("as at FY24"): the year's figure, not the quarter's own. */
 export const isAnnualCarry = (f: { how: string | null } | null) => !!f && /^as at FY\d{2}$/.test(f.how ?? "");
 
@@ -185,12 +194,13 @@ export function hasOwnFigure(l: LineData, period: string): boolean {
 export function defaultGrain(lines: LineData[], upTo?: string): Grain {
   const qs = periodsFor("Q", lines, upTo);
   // A quarter or none: annual when there are years to show.
-  if (qs.length < 2) return periodsFor("Y", lines, upTo).length >= 2 || !qs.length ? "Y" : "Q";
+  if (qs.length < 2) return periodsFor("Y", lines, upTo).length || !qs.length ? "Y" : "Q";
   const rev = lines.find((l) => (l as Partial<StatementLine>).std === "REV_OPS" && l.kind !== "RATIO");
   const has = (q: string) => (rev ? figure(rev, q) !== null : true);
   const idx = (q: string) => Number(q.slice(2, 4)) * 4 + Number(q.slice(-1));
   const withFig = qs.filter(has);
-  if (withFig.length < 2) return "Y";
+  // Fewer than four quarters (a year's worth) open on the years, where there are any (2026-12-14).
+  if (withFig.length < 4) return periodsFor("Y", lines, upTo).length || !withFig.length ? "Y" : "Q";
   const span = idx(withFig[withFig.length - 1] ?? "") - idx(withFig[0] ?? "") + 1;
   return withFig.length / span >= 0.6 ? "Q" : "Y";
 }
@@ -274,6 +284,8 @@ export interface Cell {
   nm?: boolean;
   /** The figure is a derived one (source DERIVED); `how` then holds the tooltip */
   derived?: boolean;
+  /** A cost row's figure as a % of revenue for the same column (Numbers, 2026-12-14), shown under it */
+  share?: number | null;
 }
 
 /** A row of the plan's P&L layout (statements can't import the plan: same shape as dashPlan's PnlItem). */
@@ -303,6 +315,8 @@ export interface TableRow {
   cells: Cell[];
   /** Trailing twelve months (quarterly view, flows only) */
   ttm: number | null;
+  /** The TTM as a % of TTM revenue (a cost row): a ratio of sums */
+  ttmShare?: number | null;
   /** A margin row's line (it shows whenever that line shows) */
   owner?: string | null;
   /** The line this row shows, when its id is not the line's own (a driver, a business unit's row) */
@@ -1057,6 +1071,22 @@ export function buildRatios(all: StatementLine[], periods: string[], only?: read
       },
     },
     {
+      // Screener's working capital days (2026-12-14): receivables + inventory − payables, over revenue, a year's worth.
+      // Only where the balance sheet and the P&L have the same period.
+      id: "ratio:wc",
+      label: "Working capital days",
+      unit: "NUM",
+      unitLabel: "days",
+      how: "Receivables + inventory − payables over revenue, a year's worth",
+      f: (p) => {
+        const r = at("RECEIVABLES", p);
+        const inv = at("INVENTORY", p);
+        const pay = at("PAYABLES", p);
+        const rev = yearly("REV_OPS", p);
+        return r !== null && rev && rev > 0 && (inv !== null || pay !== null) ? ((r + (inv ?? 0) - (pay ?? 0)) / rev) * 365 : null;
+      },
+    },
+    {
       id: "ratio:leverage",
       label: "Net debt / EBITDA",
       unit: "NUM",
@@ -1098,7 +1128,8 @@ export function buildRatios(all: StatementLine[], periods: string[], only?: read
   // Only the ones that mean something for this business, when the plan says which (2026-12-02: debtor days are
   // no measure for a platform that is paid upfront).
   return rows
-    .filter((r) => !only || only.includes(r.id.replace("ratio:", "")))
+    // Working capital days go with the cash conversion cycle the plan kept.
+    .filter((r) => !only || only.includes(r.id.replace("ratio:", "")) || (r.id === "ratio:wc" && only.includes("ccc")))
     .map((r) => ({
       id: r.id,
       label: r.label,

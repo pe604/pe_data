@@ -11,6 +11,7 @@ import { canView, downloadFile, FileViewer, type ViewableFile } from "../ui/File
 import { IconUpload } from "../ui/icons";
 import { Popover } from "../ui/overlay";
 import { uploadFile } from "../ui/upload";
+import { usePhone } from "../phone/useLayout";
 
 // Invested tab → Quarterly tracker (SPEC §15.2): MIS received, Result note and Other files are uploads straight from the table.
 
@@ -32,6 +33,7 @@ const shows = (r: QuarterRow, s: Show) =>
 
 export function QuarterlyTracker() {
   const { toast, openDrawer } = useStore();
+  const phone = usePhone();
   const today = todayISO();
   const [quarter, setQuarter] = useState(() => lastEndedQuarter(today));
   const [data, setData] = useState<QuarterView | null>(null);
@@ -125,7 +127,29 @@ export function QuarterlyTracker() {
         <p className="muted" style={{ margin: "8px 28px" }}>
           No companies match &ldquo;{SHOW.find(([v]) => v === show)?.[1]}&rdquo; for this quarter.
         </p>
-      )) : (
+      )) : phone ? (
+        // Phones and tablets (mobile Phase 4): one row per company, the three files as chips.
+        <ol className="q-list" aria-label="Quarterly tracker">
+          {rows.map((r) => (
+            <li key={r.companyId} className="q-card">
+              <div className="q-card-1">
+                <button className="co-name" type="button" onClick={() => openDrawer(r.companyId, "mis")}>
+                  {r.name}
+                </button>
+                <span className="q-card-pe">{[r.pe.join(", "), r.poc].filter(Boolean).join(" · ")}</span>
+              </div>
+              <div className="q-chips">
+                {(["MIS", "RESULT_NOTE", "OTHER"] as const).map((k) => (
+                  <FileChip key={k} row={r} kind={k} onOpen={(el) => setPop({ kind: "files", row: r, file: k, el })} />
+                ))}
+              </div>
+              <button className="q-card-rem" type="button" aria-label={`Remarks for ${r.name}`} onClick={(e) => setPop({ kind: "remarks", row: r, el: e.currentTarget })}>
+                {r.remarks ?? <span className="ph">Add remarks</span>}
+              </button>
+            </li>
+          ))}
+        </ol>
+      ) : (
         <div className="table-wrap">
           <table className="grid qgrid">
             <thead>
@@ -196,6 +220,21 @@ export function QuarterlyTracker() {
       )}
       {viewing && <FileViewer file={viewing} onClose={() => setViewing(null)} />}
     </div>
+  );
+}
+
+/** The phone chip for one kind of file: green with the date once received, plain until then. */
+function FileChip({ row, kind, onOpen }: { row: QuarterRow; kind: Kind; onOpen: (el: HTMLElement) => void }) {
+  const count = filesOf(row, kind).length;
+  const at = kind === "MIS" ? row.misAt : kind === "RESULT_NOTE" ? row.resultNoteAt : null;
+  const name = kind === "MIS" ? "MIS" : kind === "RESULT_NOTE" ? "Result note" : "Other";
+  const done = !!at || (kind === "OTHER" && count > 0);
+  return (
+    <button type="button" className={"q-chip" + (done ? " done" : "")} aria-label={`${LABEL[kind]} for ${row.name}`} onClick={(e) => onOpen(e.currentTarget)}>
+      {done ? "✓ " : ""}
+      {name}
+      {at ? ` ${short(at)}` : kind === "OTHER" && count > 0 ? ` ${count}` : ""}
+    </button>
   );
 }
 
@@ -311,6 +350,7 @@ function FilesPop({
                 {f.name}
               </span>
               <span className="sub">{short(todayISO(new Date(f.uploadedAt)))}</span>
+              {f.viaWhatsApp && <span className="via-wa">via WhatsApp · {f.viaWhatsApp}</span>}
               {canView(f) && (
                 <button className="btn-ghost sm" type="button" onClick={() => onView({ id: f.id, name: f.name, mime: f.mime })}>
                   View

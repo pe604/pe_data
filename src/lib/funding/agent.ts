@@ -1,5 +1,5 @@
 import "server-only";
-import { writeColumn, writeWeekNote } from "@/lib/ai/fundingColumn";
+import { writeColumn, writeUsTake, writeWeekNote } from "@/lib/ai/fundingColumn";
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { todayISO } from "@/lib/domain/dates";
@@ -19,12 +19,14 @@ import {
   type Benchmark,
   type FundingColumn,
   type FundingWeekNote,
+  type PeriodStats,
 } from "@/lib/domain/funding";
 import { parseGoogleNewsRss } from "@/lib/domain/news";
 import { aiConfigured, appUrl, fundingModel, fundingWhatsappTo, whatsappConfigured } from "@/lib/env";
 import { sendDocument, sendText } from "@/lib/whatsapp/evolution";
 import { addDaysISO, errCode, headlines, readAndStore } from "./collect";
 import { dealsBetween, ourSectorCounts } from "./data";
+import { briefNewRounds } from "./briefs";
 import { dedupeRounds } from "./dedupe";
 import { fillGaps } from "./fill";
 import { letterCaption, letterFileName, renderLetter } from "./letter";
@@ -87,6 +89,30 @@ async function findBenchmark(month: string): Promise<Benchmark | null> {
   return null;
 }
 
+/**
+ * The US take for a note (SPEC §15.16, "The letter"). The team version writes it; the shareable version reuses the
+ * team note's text (it carries none of our own data), so it is paid for once. Never blocks the note: on a failure
+ * or too few US rounds the note goes without it.
+ */
+async function usTake(period: string, label: string, range: [string, string], prevRange: [string, string], india: PeriodStats, shared: boolean): Promise<{ us?: string; unchecked: string[] }> {
+  if (shared) {
+    const note = await db.fundingNote.findUnique({ where: { period }, select: { data: true } });
+    const us = (note?.data as { us?: unknown } | null)?.us;
+    return typeof us === "string" ? { us, unchecked: [] } : { unchecked: [] };
+  }
+  try {
+    const [deals, prev] = await Promise.all([dealsBetween(...range, { region: "US" }), dealsBetween(...prevRange, { region: "US" })]);
+    const stats = periodStats(deals);
+    if (stats.count < 3) return { unchecked: [] };
+    const ps = periodStats(prev);
+    const r = await writeUsTake({ label, deals, stats, prevTotal: ps.count >= 3 ? ps.total : null, india });
+    return { us: r.text, unchecked: r.unchecked };
+  } catch (e) {
+    console.error("[funding] US take failed", errCode(e));
+    return { unchecked: [] };
+  }
+}
+
 /** Writes the column for a finished month; `shared` writes the shareable version into the existing note. */
 export async function writeMonth(month: string, shared = false): Promise<boolean> {
   const [from, to] = monthRange(month);
@@ -96,10 +122,12 @@ export async function writeMonth(month: string, shared = false): Promise<boolean
   const ps = periodStats(prev);
   const r = await writeColumn({ label: monthLabel(month), nextMonth: monthName(addMonths(month, 1)), deals, stats, prevTotal: ps.count >= 10 ? ps.total : null, prevCount: ps.count >= 10 ? ps.count : null, bench, ...counts, shared });
   const sectors = new Set(stats.sectors.map((s) => s.name));
-  const data: FundingColumn = { ...r.data, sectors: r.data.sectors.filter((s) => sectors.has(s.name as never)) };
-  if (shared) return savePublic(month, data, r.unchecked);
-  await db.fundingNote.upsert({ where: { period: month }, create: { period: month, kind: "MONTH", data: data as object, model: fundingModel, unchecked: r.unchecked }, update: { data: data as object, model: fundingModel, unchecked: r.unchecked, sentAt: null } });
-  console.log(`[funding] column ${month} written, ${r.unchecked.length} unchecked figures`);
+  const u = await usTake(month, monthLabel(month), [from, to], monthRange(addMonths(month, -1)), stats, shared);
+  const data: FundingColumn = { ...r.data, sectors: r.data.sectors.filter((s) => sectors.has(s.name as never)), ...(u.us ? { us: u.us } : {}) };
+  const unchecked = [...r.unchecked, ...u.unchecked];
+  if (shared) return savePublic(month, data, unchecked);
+  await db.fundingNote.upsert({ where: { period: month }, create: { period: month, kind: "MONTH", data: data as object, model: fundingModel, unchecked }, update: { data: data as object, model: fundingModel, unchecked, sentAt: null } });
+  console.log(`[funding] column ${month} written, ${unchecked.length} unchecked figures`);
   return true;
 }
 
@@ -111,9 +139,12 @@ export async function writeWeek(week: string, shared = false): Promise<boolean> 
   if (stats.count < 3) return false;
   const ps = periodStats(prev);
   const r = await writeWeekNote({ label: weekLabel(week), deals, stats, prevTotal: ps.count >= 3 ? ps.total : null, prevCount: ps.count >= 3 ? ps.count : null, ...counts, shared });
-  if (shared) return savePublic(week, r.data, r.unchecked);
-  await db.fundingNote.upsert({ where: { period: week }, create: { period: week, kind: "WEEK", data: r.data as object, model: fundingModel, unchecked: r.unchecked }, update: { data: r.data as object, model: fundingModel, unchecked: r.unchecked, sentAt: null } });
-  console.log(`[funding] week ${week} written, ${r.unchecked.length} unchecked figures`);
+  const u = await usTake(week, weekLabel(week), [from, to], [addDaysISO(from, -7), from], stats, shared);
+  const data: FundingWeekNote = { ...r.data, ...(u.us ? { us: u.us } : {}) };
+  const unchecked = [...r.unchecked, ...u.unchecked];
+  if (shared) return savePublic(week, data, unchecked);
+  await db.fundingNote.upsert({ where: { period: week }, create: { period: week, kind: "WEEK", data: data as object, model: fundingModel, unchecked }, update: { data: data as object, model: fundingModel, unchecked, sentAt: null } });
+  console.log(`[funding] week ${week} written, ${unchecked.length} unchecked figures`);
   return true;
 }
 
@@ -210,6 +241,12 @@ export async function fundingTick(now = new Date()): Promise<void> {
       } catch (e) {
         console.error("[funding] dedupe failed", region, errCode(e));
       }
+    }
+    // New India rounds: their articles read once for a brief; secondary sales left out (SPEC §15.16).
+    try {
+      await briefNewRounds();
+    } catch (e) {
+      console.error("[funding] briefs failed", errCode(e));
     }
   }
 

@@ -8,7 +8,8 @@ import { basisCaptions, type BasisSetting } from "@/lib/domain/basis";
 import { monthsOf } from "@/lib/domain/dashPlan";
 import { LINK_KINDS, type LinkItem, type LinkKind } from "@/lib/domain/lineLinks";
 import { periodLabel } from "@/lib/domain/misHistory";
-import { fitColumns, visibleRows, windowOf, WORKED_EBITDA_ID, type Grain, type StatementLine, type TableRow } from "@/lib/domain/statements";
+import { fitColumns, visibleRows, windowOf, WORKED_EBITDA_ID, type Cell, type Grain, type StatementLine, type TableRow } from "@/lib/domain/statements";
+import { growthCells, type ColumnSource, type SegmentMenu, type SegmentPart } from "@/lib/domain/numbersView";
 
 /** ₹ Cr with Indian grouping and 2 decimals, negatives in brackets; percentages to 1 decimal; counts grouped. */
 export function fmt(v: number | null, unit: TableRow["unit"]): string {
@@ -40,6 +41,9 @@ export function StatementTable({
   menu,
   colLabel = periodLabel,
   basis = null,
+  sources,
+  segments,
+  tools,
 }: {
   id: string;
   title: string;
@@ -58,8 +62,17 @@ export function StatementTable({
   colLabel?: (p: string) => string;
   /** The accounting basis under the headings, where it starts or changes (SPEC §15.20) */
   basis?: BasisSetting | null;
+  /** The file each column is read from, a row under the table (Numbers, 2026-12-14) */
+  sources?: ColumnSource[];
+  /** Ways revenue splits: a Segments button (a menu when there are several) replaces the table with blocks */
+  segments?: SegmentMenu[];
+  /** More controls in the header, before the others (the Company view switch) */
+  tools?: ReactNode;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const [seg, setSeg] = useState<string | null>(null);
+  const [segPick, setSegPick] = useState(false);
+  const segOpen = segments?.find((m) => m.id === seg) ?? null;
   const [menuAt, setMenuAt] = useState<{ lineId: string; top: number; left: number } | null>(null);
   // A line worked out on the page (EBITDA from the statements) has nothing stored to link.
   const menuLine = menuAt && menu && !menuAt.lineId.startsWith(WORKED_EBITDA_ID) ? menu.lines.find((l) => l.id === menuAt.lineId) : undefined;
@@ -130,8 +143,45 @@ export function StatementTable({
               </button>
             </span>
           )}
+          {tools}
+          {segments && segments.length > 0 && (
+            <span className="np-segtool">
+              {segOpen ? (
+                <button className="linkbtn" type="button" onClick={() => setSeg(null)}>
+                  Close segments
+                </button>
+              ) : segments.length === 1 ? (
+                <button className="linkbtn" type="button" onClick={() => setSeg(segments[0]?.id ?? null)}>
+                  Segments
+                </button>
+              ) : (
+                <>
+                  <button className="linkbtn" type="button" aria-haspopup="menu" aria-expanded={segPick} onClick={() => setSegPick((v) => !v)}>
+                    Segments ▾
+                  </button>
+                  {segPick && (
+                    <span className="pop np-segmenu" role="menu">
+                      {segments.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setSeg(m.id);
+                            setSegPick(false);
+                          }}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </span>
+                  )}
+                </>
+              )}
+            </span>
+          )}
           {extra}
-          {expandable.length > 0 && (
+          {!segOpen && expandable.length > 0 && (
             <>
               <button className="linkbtn" type="button" onClick={() => setOpen(new Set(expandable.map((r) => r.id)))}>
                 Open all
@@ -179,6 +229,9 @@ export function StatementTable({
               {showTtm && <th scope="col">TTM</th>}
             </tr>
           </thead>
+          {segOpen ? (
+            <SegmentBlocks menu={segOpen} periods={periods} cut={cut} basis={basis} span={cols.length + 1 + (showTtm ? 1 : 0)} />
+          ) : (
           <tbody>
             {rows.map((r, ri) => {
               const head = heads[ri] ?? null;
@@ -220,6 +273,11 @@ export function StatementTable({
                     {cut(r.cells).map((c, i) => (
                       <td key={i} className={c.derived ? "np-derived np-dv-cell" : c.how && r.kind !== "MARGIN" && !r.id.startsWith("kpi:") ? "np-derived" : undefined} title={c.how ?? undefined}>
                         {c.nm ? "n.m." : fmt(c.value, r.unit)}
+                        {c.share !== null && c.share !== undefined && c.value !== null && (
+                          <span className="np-share" title="% of revenue">
+                            {fmt(c.share, "PCT")}
+                          </span>
+                        )}
                         {c.derived && (
                           <span className="np-dv" aria-label="Derived figure">
                             d
@@ -232,12 +290,43 @@ export function StatementTable({
                         )}
                       </td>
                     ))}
-                    {showTtm && <td>{fmt(r.ttm, r.unit)}</td>}
+                    {showTtm && (
+                      <td>
+                        {fmt(r.ttm, r.unit)}
+                        {r.ttmShare !== null && r.ttmShare !== undefined && r.ttm !== null && (
+                          <span className="np-share" title="% of revenue">
+                            {fmt(r.ttmShare, "PCT")}
+                          </span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 </Fragment>
               );
             })}
           </tbody>
+          )}
+          {sources && sources.length === periods.length && (
+            <tfoot>
+              <tr className="np-srcrow">
+                <th scope="row" className="np-label">
+                  Source
+                </th>
+                {cut(sources).map((x, i) => (
+                  <td key={i} title={x.title}>
+                    {x.fileId ? (
+                      <a href={`/api/files/${encodeURIComponent(x.fileId)}`} target="_blank" rel="noopener noreferrer">
+                        {x.label}
+                      </a>
+                    ) : (
+                      x.label
+                    )}
+                  </td>
+                ))}
+                {showTtm && <td />}
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
       {menu && menuAt && menuLine && <LineMenu key={menuAt.lineId} at={menuAt} line={menuLine} {...menu} onClose={closeMenu} />}
@@ -354,5 +443,126 @@ function LineMenu({ at, line, lines, links, onLink, onUnlink, onClose }: MenuPro
         </form>
       )}
     </div>
+  );
+}
+
+type SegMode = "amount" | "growth" | "margin" | "roce";
+
+/**
+ * Screener's segment blocks (2026-12-14): revenue by part (amount or growth), the segment result where the file has it
+ * (amount, margin or growth) and capital employed (amount or ROCE). Parts that don't add up to revenue show an
+ * Unreconciled row.
+ */
+function SegmentBlocks({ menu, periods, cut, basis, span }: { menu: SegmentMenu; periods: string[]; cut: <T>(xs: T[]) => T[]; basis: BasisSetting | null; span: number }) {
+  const [rev, setRev] = useState<SegMode>("amount");
+  const [res, setRes] = useState<SegMode>("amount");
+  const [cap, setCap] = useState<SegMode>("amount");
+  const growth = (p: SegmentPart) => p.growth ?? growthCells(p.cells, periods, basis);
+  const ratio = (a: Cell[], b: Cell[], yearly: boolean): Cell[] =>
+    a.map((c, i) => {
+      const x = c.value;
+      const y = b[i]?.value ?? null;
+      const months = yearly ? (/^FY\d{2}-Q[1-4]$/.test(periods[i] ?? "") ? 3 : /^\d{4}-\d{2}$/.test(periods[i] ?? "") ? 1 : 12) : 12;
+      return x !== null && y !== null && y > 0 ? { value: ((x * (12 / months)) / y) * 100, how: null, issue: false } : { value: null, how: null, issue: false };
+    });
+  const block = (title: string, modes: [SegMode, string][], mode: SegMode, setMode: (m: SegMode) => void, parts: SegmentPart[], show: (p: SegmentPart, k: number) => Cell[], unit: (m: SegMode) => TableRow["unit"], extra?: ReactNode) => (
+    <tbody className="np-segblock">
+      <tr className="np-group">
+        <th scope="rowgroup" colSpan={span}>
+          <span className="np-segtitle">{title}</span>
+          <span className="seg-switch sm" role="radiogroup" aria-label={`${title}: show`}>
+            {modes.map(([m, l]) => (
+              <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}>
+                {l}
+              </button>
+            ))}
+          </span>
+        </th>
+      </tr>
+      {parts.map((p, k) => (
+        <tr key={p.label}>
+          <th scope="row" className="np-label" style={{ paddingLeft: "28px" }}>
+            {p.label}
+          </th>
+          {cut(show(p, k)).map((c, i) => (
+            <td key={i} title={c.how ?? undefined}>
+              {c.nm ? "n.m." : fmt(c.value, unit(mode))}
+            </td>
+          ))}
+        </tr>
+      ))}
+      {extra}
+    </tbody>
+  );
+  const res0 = menu.results;
+  const capParts = menu.capital;
+  return (
+    <>
+      {block(
+        menu.title,
+        [
+          ["amount", "Amount"],
+          ["growth", "Growth %"],
+        ],
+        rev,
+        setRev,
+        menu.parts,
+        (p) => (rev === "growth" ? growth(p) : p.cells),
+        (m) => (m === "amount" ? "INR_CR" : "PCT"),
+        rev === "amount" ? (
+          <>
+            {menu.unrec ? (
+              <tr className="np-unrec">
+                <th scope="row" className="np-label" style={{ paddingLeft: "28px" }} title={`${menu.base.label} less the parts: they don't add up to it`}>
+                  Unallocated ({menu.base.label.toLowerCase()} less the parts)
+                </th>
+                {cut(menu.unrec).map((c, i) => (
+                  <td key={i} title={c.how ?? undefined}>
+                    {fmt(c.value, "INR_CR")}
+                  </td>
+                ))}
+              </tr>
+            ) : null}
+            <tr className="np-segtotal">
+              <th scope="row" className="np-label">
+                {menu.base.label}
+              </th>
+              {cut(menu.base.cells).map((c, i) => (
+                <td key={i} title={c.how ?? undefined}>
+                  {fmt(c.value, "INR_CR")}
+                </td>
+              ))}
+            </tr>
+          </>
+        ) : null,
+      )}
+      {res0 &&
+        block(
+          `Segment result (${res0.title})`,
+          [
+            ["amount", "Amount"],
+            ["margin", "Margin %"],
+            ["growth", "Growth %"],
+          ],
+          res,
+          setRes,
+          res0.parts,
+          (p, k) => (res === "growth" ? growth(p) : res === "margin" ? ratio(p.cells, menu.parts[k]?.cells ?? [], false) : p.cells),
+          (m) => (m === "amount" ? "INR_CR" : "PCT"),
+        )}
+      {capParts &&
+        block(
+          "Capital employed",
+          [
+            ["amount", "Amount"],
+            ["roce", "ROCE %"],
+          ],
+          cap,
+          setCap,
+          capParts,
+          (p, k) => (cap === "roce" ? ratio(res0?.parts[k]?.cells ?? [], p.cells, true) : p.cells),
+          (m) => (m === "amount" ? "INR_CR" : "PCT"),
+        )}
+    </>
   );
 }

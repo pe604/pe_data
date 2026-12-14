@@ -10,7 +10,9 @@ import { todayISO } from "@/lib/domain/dates";
 import { buildCashFlow, cashFlowEntity, cashFlowNote, ebitdaForCashFlow, hasCashFlow } from "@/lib/domain/cashFlow";
 import { balanceSheetNote, buildBalanceSheet, withBalanceMemo } from "@/lib/domain/balanceSheet";
 import { isContribution, unitRows } from "@/lib/domain/lineLinks";
-import { buildScreenerPnl, plFigures } from "@/lib/domain/screenerPnl";
+import { buildScreenerPnl, partSpec, plFigures, type ScreenerPnl } from "@/lib/domain/screenerPnl";
+import { applyOneSource } from "@/lib/domain/oneSource";
+import { alignHeadline, companyLevels, pickSegments, pnlViewModel, type GrowthBox } from "@/lib/domain/numbersView";
 import type { OneSourceColumns } from "@/lib/domain/moneyFlow";
 import { recipeFor } from "@/lib/domain/plRecipes";
 import { headlineLines } from "@/lib/domain/headline";
@@ -27,6 +29,7 @@ import {
   inRange,
   partialQuarter,
   periodsFor,
+  profitAt,
   TAB_LABELS,
   TABS,
   trimColumns,
@@ -39,11 +42,12 @@ import type { FileItem } from "@/lib/domain/types";
 import { DataIssues } from "../drawer/DataIssues";
 import { MisSection } from "../drawer/MisSection";
 import { useStore } from "../store";
-import { KeyFigures, NumbersCharts } from "./Charts";
+import { KeyFigures } from "./Charts";
 import { Compare } from "./Compare";
 import { MoneyFlow } from "./MoneyFlow";
 import { AnalyseTab } from "../analyse/AnalyseTab";
 import { StatementTable } from "./StatementTable";
+import { useLayout } from "../phone/useLayout";
 
 /** The view's state, kept in the address (SPEC §15.17) so a link opens the same view. `tab` is the section to open at. */
 export interface NumbersState {
@@ -75,7 +79,8 @@ export function numbersQuery(s: NumbersState): string {
 }
 
 /** Old addresses named tabs that are now sections: overview → key figures. */
-const OLD_TABS: Record<string, Tab> = { overview: "summary", asmis: "pnl" };
+// charts: the Charts section was removed on 2026-12-14 (Analyse has the charts); an old link opens Compare
+const OLD_TABS: Record<string, Tab> = { overview: "summary", asmis: "pnl", charts: "compare" };
 
 export function numbersFromQuery(search: string): NumbersState | null {
   const p = new URLSearchParams(search);
@@ -110,6 +115,19 @@ function screenerRows(
   issues: ReadonlySet<string>,
   ttm: boolean,
 ): TableRow[] {
+  return screenerTable(companyId, d, entity, lines, headlines, periods, issues, ttm).rows;
+}
+
+function screenerTable(
+  companyId: string,
+  d: StatementsData,
+  entity: string,
+  lines: StatementLine[],
+  headlines: { revenue?: StatementLine; ebitda?: StatementLine } | null,
+  periods: string[],
+  issues: ReadonlySet<string>,
+  ttm: boolean,
+): ScreenerPnl {
   const group = entity === "";
   return buildScreenerPnl({
     lines,
@@ -126,16 +144,18 @@ function screenerRows(
     allLines: d.lines,
     basis: d.basis,
     oneSource: group ? d.oneSource : null,
-  }).rows;
+  });
 }
 
 /**
  * Company numbers, full page (SPEC §15.17, 2026-12-01): one scroll in the manner of Screener's company page. Key
- * figures, then the tables (P&L, balance sheet, cash flow, ratios, business KPIs) with drill-down, then the charts,
+ * figures, then the tables (P&L, balance sheet, cash flow, ratios, business KPIs) with drill-down, then Compare,
  * the few data issues that need a person, and the files. Monthly, quarterly (the default) or annual, for a range.
  */
 export function NumbersPage({ state, setState, onBack }: { state: NumbersState; setState: (s: NumbersState) => void; onBack: () => void }) {
   const { toast, openResults } = useStore();
+  // Phones (mobile Phase 2): data issues are reviewed on a computer.
+  const compact = useLayout().layout === "compact";
   const [data, setData] = useState<{ id: string; d: StatementsData } | null>(null);
   const [version, setVersion] = useState(0);
   const [active, setActive] = useState<Tab>("summary");
@@ -170,19 +190,45 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     if (!d?.oneSource || entity !== "") return null;
     const plan = Object.fromEntries(Object.entries(d.oneSource).filter(([p]) => /^FY\d{2}(-Q[1-4])?$/.test(p)));
     const op: Record<string, number | null> = {};
+    const sales: Record<string, number | null> = {};
     // Years and quarters each in a table of their own grain
     for (const ps of [Object.keys(plan).filter((p) => !p.includes("-Q")).sort(), Object.keys(plan).filter((p) => p.includes("-Q")).sort()]) {
       if (!ps.length) continue;
       const rows = screenerRows(state.companyId, d, entity, lines, headlines, ps, new Set(), false);
-      ps.forEach((p, i) => (op[p] = plFigures(rows, i).op ?? null));
+      ps.forEach((p, i) => {
+        const f = plFigures(rows, i);
+        op[p] = f.op ?? null;
+        sales[p] = f.sales ?? null;
+      });
     }
-    return Object.keys(plan).length ? { plan, op } : null;
+    return Object.keys(plan).length ? { plan, op, sales } : null;
   }, [d, entity, lines, headlines, state.companyId]);
+  // The tiles, the header chip, Compare, the money flow and CFO / EBITDA read the P&L's own Sales and Operating profit
+  // for the columns read from one file (G20, 2026-12-14).
+  // Every year and quarter takes the P&L's figure where it has one (an audited year read from its statement too).
+  const plCols = useMemo(() => {
+    if (!d) return null;
+    const out: Record<string, { op: number | null; sales: number | null; strict?: boolean }> = {};
+    const upTo = todayISO().slice(0, 7);
+    for (const g of ["Y", "Q"] as const) {
+      const ps = periodsFor(g, lines, upTo);
+      if (!ps.length) continue;
+      const rows = screenerRows(state.companyId, d, entity, lines, headlines, ps, new Set(), false);
+      ps.forEach((p, i) => {
+        const f = plFigures(rows, i);
+        // Strict (2026-12-14): chip = tile = the P&L's Operating profit for every period, a blank one too.
+        out[p] = { op: f.op ?? null, sales: f.sales ?? null, strict: true };
+      });
+    }
+    if (flowOneFile) for (const p of Object.keys(flowOneFile.plan)) out[p] = { op: flowOneFile.op[p] ?? null, sales: flowOneFile.sales?.[p] ?? null, strict: true };
+    return out;
+  }, [d, entity, lines, headlines, state.companyId, flowOneFile]);
+  const shownHeadlines = useMemo(() => alignHeadline(headlines, plCols), [headlines, plCols]);
   // The quarterly view starts at the first quarter where revenue or any of its parts in the P&L has a figure (2026-12-11).
   const shown = useMemo(() => {
     if (grain !== "Q" || !d) return inView;
     const rows = screenerRows(state.companyId, d, entity, lines, headlines, inView, new Set(), false);
-    return startAtFirstData(inView, rows, headlines?.revenue, (p) => lines.some((l) => (l.std === "PBT" || l.std === "PAT") && figure(l, p) !== null));
+    return startAtFirstData(inView, rows, headlines?.revenue, profitAt(lines));
   }, [inView, grain, d, entity, lines, headlines, state.companyId]);
   // The months after the last whole quarter: one column of their own after the quarters in the tables, never a quarter,
   // and never in the key figures, charts or TTM (2026-12-09, StayVista's Jul-26).
@@ -202,7 +248,42 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const set = (patch: Partial<NumbersState>) => setState({ ...state, ...patch });
   const analyse = state.mode === "analyse";
   const range = defaultRange(grain, periods);
-  const ttm = grain === "Q";
+  // The Company view (the company's own margin levels) or Screener's standard rows (2026-12-14): the Company view by
+  // default where the company's P&L setting has levels of its own beyond gross profit.
+  const levels = useMemo(() => (d && entity === "" ? companyLevels(d.pnlSpec, lines) : null), [d, entity, lines]);
+  const [viewPick, setViewPick] = useState<{ id: string; v: "company" | "standard" } | null>(null);
+  const pview: "company" | "standard" = levels ? (viewPick?.id === state.companyId ? viewPick.v : levels.ownLevels ? "company" : "standard") : "standard";
+  // The P&L as Screener's page works it: built over the columns and the same periods a year before (for growth), then
+  // cut to the columns; segments, each column's file, the annual TTM and growth boxes.
+  const pnlView = useMemo(() => {
+    if (!d) return null;
+    const recipe = recipeFor(state.companyId);
+    const flow = d.flowMap && d.flowMap !== "unreadable" ? d.flowMap : null;
+    return pnlViewModel({
+      build: (ps, withTtm) => screenerTable(state.companyId, d, entity, lines, headlines, ps, issues, withTtm),
+      cols,
+      periods,
+      partialKey: partial?.key ?? null,
+      grain,
+      basis,
+      quarters: grain === "Y" ? periodsFor("Q", lines, todayISO().slice(0, 7)) : [],
+      view: pview,
+      company:
+        levels && d.pnlSpec && entity === ""
+          ? {
+              spec: d.pnlSpec,
+              lines: d.oneSource && Object.keys(d.oneSource).length ? applyOneSource(lines, d.oneSource) : lines,
+              part: recipe?.part ? { spec: partSpec(d.pnlSpec, recipe.part.suffix), until: recipe.part.until } : null,
+              steps: flow?.steps ?? [],
+            }
+          : null,
+      issues,
+      lines,
+      oneSource: entity === "" ? d.oneSource : null,
+      fileNames: d.fileNames ?? {},
+      splits: flow?.splits ?? [],
+    });
+  }, [d, cols, periods, partial, state.companyId, entity, lines, headlines, issues, grain, basis, pview, levels]);
 
   const segments = useMemo(() => (d?.plan && entity === "" ? d.plan.plan.segments : []), [d, entity]);
   const layout = useMemo(() => (d?.plan && entity === "" ? (d.plan.plan.pnl ?? []) : []), [d, entity]);
@@ -220,8 +301,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   // that entity's own EBITDA (the tile's only for the main entity), never one on another basis.
   const cfShown = entity === "" ? cfEntity : entity;
   const cashFlow = useMemo(
-    () => (d ? buildCashFlow(d.lines, ebitdaForCashFlow(entity === "" ? headlines?.ebitda : null, d.lines, cfShown), issues, { entity: cfShown, upTo: todayISO().slice(0, 7) }) : null),
-    [entity, d, headlines, issues, cfShown],
+    () => (d ? buildCashFlow(d.lines, ebitdaForCashFlow(entity === "" ? shownHeadlines?.ebitda : null, d.lines, cfShown), issues, { entity: cfShown, upTo: todayISO().slice(0, 7) }) : null),
+    [entity, d, shownHeadlines, issues, cfShown],
   );
   const cfNote = useMemo(() => (d ? cashFlowNote(d.lines, cfShown) : ""), [d, cfShown]);
   // Cash flow lines that are not a full statement (a lone capex line): shown as they are, by year, under the note.
@@ -271,15 +352,16 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
       // Excel MIS; the standard P&L where neither can be used. "As in the MIS" is no longer a section of its own.
       // The P&L in Screener's layout for every company (SPEC §15.20, 2026-12-12): the standard rows, each filled from
       // whichever line that period's files carry, with the MIS detail under each row's +.
-      pnl: tidy(d ? screenerRows(state.companyId, d, entity, lines, headlines, cols, issues, ttm) : []),
+      pnl: tidy(pnlView?.rows ?? []),
       bs: bsSetting ? (balance?.rows ?? []) : tidy(buildTable(lines, "bs", cols, issues, false, none, [], [], links)),
       cf: cashFlow?.rows ?? (d && hasCashFlow(d.lines, cfShown) ? [] : tidy(buildTable(d ? d.lines.filter((l) => l.entity === cfShown) : [], "cf", cfYears, issues, false, none, [], [], links))),
       // The ratios this business is read by: the standard ones the plan kept, then its own; all of them without a plan.
       ratios: dropEmptyRows(plan ? [...buildRatios(figLines, shown, plan.stdRatios), ...kpiRows(plan.ratios, lines, shown, issues, false)] : buildRatios(figLines, shown)),
       // Lines the P&L already shows (its rows and segments) are not repeated among the files' other lines.
-      ops: tidy([...planned, ...blocks, ...(curated ? [] : foldAll(buildTable(rest, "ops", cols, issues, false), "ops:all", (n) => `All lines from the files (${n})`))]),
+      // Memo lines from the P&L file (advances received, capital deployed, …): not P&L rows, listed here (2026-12-14).
+      ops: tidy([...planned, ...blocks, ...(pnlView?.memos ?? []), ...(curated ? [] : foldAll(buildTable(rest, "ops", cols, issues, false), "ops:all", (n) => `All lines from the files (${n})`))]),
     };
-  }, [state.companyId, d, entity, lines, shown, cols, issues, ttm, allKpis, placed, plan, links, units, headlines, derivedTips, cashFlow, cfShown, cfYears, bsSetting, balance, figLines]);
+  }, [d, lines, shown, cols, issues, allKpis, placed, plan, links, units, derivedTips, cashFlow, cfShown, cfYears, bsSetting, balance, figLines, pnlView]);
   const onLink = async (input: Parameters<typeof linkLine>[1]) => {
     const r = await linkLine(state.companyId, input).catch(() => null);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
@@ -457,7 +539,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 <p>Upload an MIS, statements or a result note under Files. They are read and saved automatically.</p>
               </div>
             ) : (
-              <KeyFigures lines={figLines} periods={shown} grain={grain} kpis={kpis} headline={headlines ?? undefined} years={years} basis={basis} />
+              <KeyFigures lines={figLines} periods={shown} grain={grain} kpis={kpis} headline={shownHeadlines ?? undefined} years={years} basis={basis} />
             )}
           </section>
 
@@ -467,7 +549,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 {TAB_LABELS.flow}
                 <span className="np-h-sub">revenue to EBITDA, checked against the EBITDA line</span>
               </h3>
-              <MoneyFlow company={d.company} ownMap={entity === "" ? d.flowMap : null} lines={lines} spec={entity === "" ? d.pnlSpec : null} headline={headlines} grain={grain} shown={shown} oneFile={flowOneFile} />
+              <MoneyFlow company={d.company} ownMap={entity === "" ? d.flowMap : null} lines={lines} spec={entity === "" ? d.pnlSpec : null} headline={shownHeadlines} grain={grain} shown={shown} oneFile={flowOneFile} />
             </section>
           )}
 
@@ -588,18 +670,35 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
               </section>
             ) : t === "cf" ? null : tables[t].length ? (
               <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>
+                {(() => {
+                  const t1 = trimColumns(tables[t], t === "ratios" ? shown : cols);
+                  const fit = dropEmptyColumns(t1.rows, t1.periods);
+                  const pnl = t === "pnl" && pnlView;
+                  return (
+                <>
                 <StatementTable
-                  key={`${t}:${grain}:${shown[0] ?? ""}:${shown.length}`}
+                  key={`${t}:${grain}:${shown[0] ?? ""}:${shown.length}:${t === "pnl" ? pview : ""}`}
                   id={t}
-                  title={TAB_LABELS[t]}
+                  title={t === "pnl" && pview === "company" ? `${TAB_LABELS[t]}, company view` : TAB_LABELS[t]}
                   basis={basis}
-                  {...(() => {
-                    const t1 = trimColumns(tables[t], t === "ratios" ? shown : cols);
-                    return dropEmptyColumns(t1.rows, t1.periods);
-                  })()}
+                  {...fit}
+                  sources={pnl ? fit.periods.map((p) => pnl.sources[cols.indexOf(p)] ?? { label: "", fileId: null, title: "" }) : undefined}
+                  segments={pnl ? pickSegments(pnl.segments, cols, fit.periods) : undefined}
+                  tools={
+                    t === "pnl" && levels ? (
+                      <span className="seg-switch sm" role="radiogroup" aria-label="P&L view">
+                        <button type="button" role="radio" aria-checked={pview === "company"} onClick={() => setViewPick({ id: state.companyId, v: "company" })}>
+                          Company view
+                        </button>
+                        <button type="button" role="radio" aria-checked={pview === "standard"} onClick={() => setViewPick({ id: state.companyId, v: "standard" })}>
+                          Standard (Screener)
+                        </button>
+                      </span>
+                    ) : null
+                  }
                   colLabel={colLabel}
                   grain={grain}
-                  ttm={ttm && t === "pnl"}
+                  ttm={t === "pnl" && !!pnlView?.ttm}
                   grouped={false}
                   onIssue={() => go("issues")}
                   onDrill={grain === "M" ? undefined : drill}
@@ -626,18 +725,12 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                     ) : null
                   }
                 />
+                {pnl && grain === "Y" && pnl.boxes.length > 0 && <GrowthBoxes boxes={pnl.boxes} />}
+                </>
+                  );
+                })()}
               </section>
             ) : null,
-          )}
-
-          {periods.length > 0 && (
-            <section id="np-charts" className="np-sec" aria-labelledby="np-charts-h">
-              <h3 id="np-charts-h" className="np-h">
-                {TAB_LABELS.charts}
-                {grain !== "M" && <span className="np-h-sub">click a bar to see its months</span>}
-              </h3>
-              <NumbersCharts lines={figLines} periods={shown} grain={grain} kpis={kpis} headline={headlines ?? undefined} onDrill={drill} basis={basis} />
-            </section>
           )}
 
           {periods.length > 0 && (
@@ -646,7 +739,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 {TAB_LABELS.compare}
                 <span className="np-h-sub">pick up to five metrics, or a ratio of two, over the periods on view</span>
               </h3>
-              <Compare key={`${state.companyId}:${entity}`} lines={lines} links={links} periods={shown} headline={headlines ?? undefined} />
+              <Compare key={`${state.companyId}:${entity}`} lines={lines} links={links} periods={shown} headline={shownHeadlines ?? undefined} />
             </section>
           )}
 
@@ -656,7 +749,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
                 {TAB_LABELS.issues}
                 <span className="np-h-sub">only what needs a person; the rest is settled by the rules</span>
               </h3>
-              <DataIssues key={state.tab === "issues" ? "open" : "shut"} companyId={state.companyId} version={version} onFixed={() => setVersion((n) => n + 1)} startOpen={state.tab === "issues"} />
+              {compact ? <p className="mis-phone-note">Open PE Desk on a computer to upload or review MIS.</p> : <DataIssues key={state.tab === "issues" ? "open" : "shut"} companyId={state.companyId} version={version} onFixed={() => setVersion((n) => n + 1)} startOpen={state.tab === "issues"} />}
             </section>
           )}
 
@@ -691,4 +784,27 @@ function FilesTab({ companyId, onChanged }: { companyId: string; onChanged: () =
   }, [companyId]);
   if (!files) return <p className="muted">Loading…</p>;
   return <MisSection companyId={companyId} files={files} reload={reload} onFiguresChanged={onChanged} />;
+}
+
+/** Screener's compounded growth boxes under the annual P&L: Revenue, EBITDA and PAT over 3 years, 2 years and TTM. */
+function GrowthBoxes({ boxes }: { boxes: GrowthBox[] }) {
+  return (
+    <div className="np-boxes" role="group" aria-label="Compounded growth">
+      {boxes.map((b) => (
+        <div key={b.label} className="np-box">
+          <h4>{b.label === "Revenue" ? "Compounded sales growth" : b.label === "EBITDA" ? "Compounded EBITDA growth" : "Compounded profit growth"}</h4>
+          <table>
+            <tbody>
+              {b.items.map((x) => (
+                <tr key={x.k} title={x.how}>
+                  <th scope="row">{x.k === "TTM" ? "TTM" : `${x.k.replace("Y", "")} years`}</th>
+                  <td>{x.nm || x.value === null ? "n.m." : `${x.value.toFixed(0)}%`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </div>
+  );
 }

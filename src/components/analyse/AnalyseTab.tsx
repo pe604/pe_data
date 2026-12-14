@@ -42,6 +42,7 @@ import {
   UNIT_LABEL,
   type AnalyseCo,
   type ChartKey,
+  type CohortAxis,
   type Family,
   type Fact,
   type MovedBasis,
@@ -50,7 +51,7 @@ import {
 } from "@/lib/domain/analyse";
 import { CONCEPT_NAMES, insights, type Concept } from "@/lib/domain/moneyFlow";
 import { useStore } from "../store";
-import { Chart, cohortHeight, cohortOpt, cohortSplitOpt, engineOpt, eatOption, growthOption, movedOption, ownOption, sparkOption, storyHeight, storyOption, unitOption } from "./charts";
+import { Chart, cohortCalWidth, cohortHeight, cohortOpt, cohortSplitOpt, cohortTrendOpt, engineOpt, eatOption, growthOption, movedOption, ownOption, sparkOption, storyHeight, storyOption, unitOption } from "./charts";
 
 const ICON: Record<Family, string> = {
   sell: "M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8",
@@ -386,32 +387,118 @@ function EnginePanels({ co }: { co: AnalyseCo }) {
   );
 }
 
-/** Repeat buying: the heatmap (customers or revenue), then the two first-purchase groups side by side */
+/** Repeat buying: the heatmap (customers or revenue, months since first buy or calendar month), newer against older
+ *  cohorts, the two first-purchase groups, and what the data says */
 function Cohort({ co, head }: { co: AnalyseCo; head: string }) {
   const [mode, setMode] = useState<"c" | "r">("c");
+  const [axis, setAxis] = useState<CohortAxis>("since");
   const V = cohortView(co, mode);
   if (!V) return null;
+  const isCal = axis === "cal" && V.calOk;
   const hasSplit = V.split.length > 0;
+  const T = V.newer;
   return (
     <>
-      <Chart label={head} build={(t, nar) => cohortOpt(co, mode, t, nar)} deps={[co, mode]} height={cohortHeight(co, false)} />
-      <div className="an-seg" role="group" aria-label="Show">
-        <button type="button" aria-pressed={mode === "c"} onClick={() => setMode("c")}>
-          Customers who came back
-        </button>
-        <button type="button" aria-pressed={mode === "r"} onClick={() => setMode("r")}>
-          Revenue that came back
-        </button>
+      <div className="an-ctl an-cohort-ctl">
+        {V.calOk && (
+          <div className="an-seg" role="group" aria-label="Across">
+            <button
+              type="button"
+              aria-pressed={axis === "since"}
+              onClick={() => setAxis("since")}
+            >
+              Months since first buy
+            </button>
+            <button
+              type="button"
+              aria-pressed={axis === "cal"}
+              onClick={() => setAxis("cal")}
+            >
+              Calendar month
+            </button>
+          </div>
+        )}
+        <div className="an-seg" role="group" aria-label="Show">
+          <button
+            type="button"
+            aria-pressed={mode === "c"}
+            onClick={() => setMode("c")}
+          >
+            Customers
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === "r"}
+            onClick={() => setMode("r")}
+          >
+            Revenue
+          </button>
+        </div>
       </div>
-      <p className="an-use">{V.use}</p>
+      <div className={isCal ? "an-hscroll" : undefined}>
+        <div style={isCal ? { minWidth: cohortCalWidth(co) } : undefined}>
+          <Chart
+            key={axis}
+            label={head}
+            build={(t, nar) => cohortOpt(co, mode, axis, t, nar)}
+            deps={[co, mode, axis]}
+            height={cohortHeight(co, false)}
+          />
+        </div>
+      </div>
+      <p className="an-use">
+        {V.use[0]} <span className="an-lt">Darker</span>
+        <span className="an-dk">Brighter</span> means more came back. {V.use[1]}
+      </p>
+      {V.trend && T.ok && (
+        <details className="an-fold">
+          <summary>
+            <span className="an-fold-q">Are newer cohorts better?</span>{" "}
+            <span className="an-fold-a">{T.line}</span>
+          </summary>
+          <Chart
+            label="Are newer cohorts better?"
+            build={(t, nar) => cohortTrendOpt(co, t, nar)}
+            deps={[co]}
+            height={260}
+          />
+          <p className="an-use">
+            Each point is one cohort. A cohort gets a month-3 point only once it
+            is three months old, and so on, so the newest cohorts have no
+            month-6 point yet. The dotted line is month 3 of the cohort from
+            the same month a year earlier. {V.trendNote}
+          </p>
+        </details>
+      )}
       {hasSplit && (
-        <>
-          <h4 className="an-sub">
-            {V.names[0]}-first against {V.names[1].toLowerCase()}-first buyers: share who have bought again so far
-          </h4>
-          <Chart label={`${V.names[0]}-first against ${V.names[1].toLowerCase()}-first buyers`} build={(t, nar) => cohortSplitOpt(co, t, nar)} deps={[co]} height={240} />
-          <p className="an-use">Both lines in a cohort have had the same time to come back, so the gap is fair within a month; recent cohorts are lower on both lines because they are younger.</p>
-        </>
+        <details className="an-fold">
+          <summary>
+            <span className="an-fold-q">
+              {V.names[0]}-first against {V.names[1].toLowerCase()}-first buyers
+            </span>{" "}
+            {V.splitSay && <span className="an-fold-a">{V.splitSay}</span>}
+          </summary>
+          <Chart
+            label={`${V.names[0]}-first against ${V.names[1].toLowerCase()}-first buyers`}
+            build={(t, nar) => cohortSplitOpt(co, t, nar)}
+            deps={[co]}
+            height={240}
+          />
+          <p className="an-use">
+            Share of each group who have bought again so far. Both lines in a
+            cohort have had the same time to come back, so the gap is fair
+            within a month; recent cohorts are lower on both lines because they
+            are younger.
+          </p>
+        </details>
+      )}
+      {V.says.length > 0 && (
+        <div className="an-docs an-tells">
+          <h4>What this tells us</h4>
+          {V.says.map((s) => (
+            <p key={s}>{s}</p>
+          ))}
+        </div>
       )}
     </>
   );

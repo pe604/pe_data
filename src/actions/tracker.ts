@@ -12,7 +12,7 @@ import { QUARTER_FILE_KINDS, QUARTER_FILE_LABELS, type QuarterFileKind } from "@
 import { isReadableFigures } from "@/lib/domain/misHistory";
 import { aiConfigured } from "@/lib/env";
 import { queueRead } from "@/lib/mis/readJobs";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 
 const id = z.string().min(1).max(40);
@@ -44,7 +44,7 @@ async function loadQuarter(q: string): Promise<QuarterView> {
         files: {
           where: { quarter: q, kind: { in: [...QUARTER_FILE_KINDS] } },
           orderBy: { uploadedAt: "asc" },
-          select: { id: true, originalName: true, mime: true, kind: true, uploadedAt: true },
+          select: { id: true, originalName: true, mime: true, kind: true, uploadedAt: true, via: true, uploadedBy: { select: { name: true } } },
         },
         contacts: { orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }], take: 1, select: { name: true } },
       },
@@ -59,7 +59,7 @@ async function loadQuarter(q: string): Promise<QuarterView> {
       const k = c.checks[0];
       const mis = c.files.filter((f) => f.kind === "MIS");
       const notes = c.files.filter((f) => f.kind === "RESULT_NOTE");
-      const item = (f: (typeof c.files)[number]) => ({ id: f.id, name: f.originalName, mime: f.mime, uploadedAt: f.uploadedAt.toISOString() });
+      const item = (f: (typeof c.files)[number]) => ({ id: f.id, name: f.originalName, mime: f.mime, uploadedAt: f.uploadedAt.toISOString(), viaWhatsApp: f.via === "WHATSAPP" ? f.uploadedBy.name : null });
       return {
         companyId: c.id,
         name: c.name,
@@ -78,7 +78,7 @@ async function loadQuarter(q: string): Promise<QuarterView> {
 }
 
 export async function getQuarterView(q: string) {
-  return run<QuarterView>(async () => {
+  return runRead<QuarterView>(async () => {
     const me = await requireViewer({ invested: true });
     const [view, visible] = await Promise.all([loadQuarter(quarter.parse(q)), visibleCompanyIds(me)]);
     // A Research login sees only its own portfolio companies (SPEC §3.2).
@@ -183,7 +183,7 @@ async function loadMeetings(): Promise<MeetingItem[]> {
 }
 
 export async function listMeetings() {
-  return run<MeetingItem[]>(async () => {
+  return runRead<MeetingItem[]>(async () => {
     const me = await requireViewer({ invested: true });
     const [items, visible] = await Promise.all([loadMeetings(), visibleCompanyIds(me)]);
     return visible ? items.filter((m) => visible.has(m.companyId)) : items;

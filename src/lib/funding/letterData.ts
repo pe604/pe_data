@@ -3,7 +3,10 @@ import { db } from "@/lib/db";
 import {
   addMonths,
   monthLabel,
+  monthName,
+  monthOf,
   periodStats,
+  shortDate,
   weekLabel,
   weekOf,
   weekRange,
@@ -14,6 +17,7 @@ import {
   type FundingWeekNote,
   type PeriodStats,
 } from "@/lib/domain/funding";
+import { secondariesOut } from "@/lib/domain/fundingLetter";
 import { dealsBetween } from "./data";
 
 // What the funding letter PDF needs (SPEC §15.16): the note, the period's figures and every equity round.
@@ -35,6 +39,12 @@ export interface LetterData {
   unchecked: string[];
   /** The shareable version (funding-only deployment): no "us", no team-only wording */
   shared: boolean;
+  /** Secondary sales left out of the totals (public news, so in both versions) */
+  secondaries: { count: number; total: number };
+  /** India equity by period, oldest first, this period last: 6 months for the letter, 8 weeks for the note */
+  trend: { label: string; total: number; count: number }[];
+  /** The US rounds of the same period (public news, so in both versions); null when fewer than 3 */
+  us: { stats: PeriodStats; deals: FundingDealItem[]; prevTotal: number | null } | null;
 }
 
 const dayBefore = (iso: string) => new Date(Date.parse(iso + "T00:00:00Z") - 86_400_000).toISOString().slice(0, 10);
@@ -55,6 +65,21 @@ export async function loadLetter(period: string, opts: { shareable?: boolean } =
   ]);
   const ps = periodStats(prevDeals);
   const min = month ? 10 : 3;
+  // The trend: one query back to the first period shown, bucketed by month or week.
+  const keys: string[] = [period];
+  for (let i = 1; i < (month ? 6 : 8); i++) keys.unshift(month ? addMonths(keys[0], -1) : weekOf(dayBefore(weekRange(keys[0])[0])));
+  const first = month ? monthRange(keys[0])[0] : weekRange(keys[0])[0];
+  const [span, usDeals, usPrev] = await Promise.all([
+    dealsBetween(first, range[1]),
+    dealsBetween(...range, { region: "US" }),
+    dealsBetween(...(month ? monthRange(prevKey) : weekRange(prevKey)), { region: "US" }),
+  ]);
+  const trend = keys.map((k) => {
+    const st = periodStats(span.filter((d) => (month ? monthOf(d.date) : weekOf(d.date)) === k));
+    return { label: month ? monthName(k).slice(0, 3) : shortDate(weekRange(k)[0]), total: st.total, count: st.count };
+  });
+  const usStats = periodStats(usDeals);
+  const usPs = periodStats(usPrev);
   return {
     kind: month ? "MONTH" : "WEEK",
     period,
@@ -70,5 +95,8 @@ export async function loadLetter(period: string, opts: { shareable?: boolean } =
     bench: bench ? (JSON.parse(bench.value) as Benchmark) : null,
     unchecked: opts.shareable ? note.publicUnchecked : note.unchecked,
     shared: !!opts.shareable,
+    secondaries: secondariesOut(all),
+    trend,
+    us: usStats.count >= 3 ? { stats: usStats, deals: usDeals.filter((d) => d.kind === "EQUITY" && !d.hidden), prevTotal: usPs.count >= 3 ? usPs.total : null } : null,
   };
 }

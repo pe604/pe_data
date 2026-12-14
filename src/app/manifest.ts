@@ -10,7 +10,7 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    background_color: "#000000",
+    background_color: "#0F3B3A", // the band: the splash screen of a home-screen install
     // The header band (SPEC §11 --band, light theme): a manifest takes plain colours, not CSS variables.
     theme_color: "#0F3B3A",
     icons: [

@@ -44,10 +44,13 @@ export async function storedRounds(region: Region, from: string): Promise<Stored
 export async function applyDuplicates(found: ReturnType<typeof duplicateRounds>): Promise<number> {
   for (const { keep, drop, patch } of found) {
     const { date, sources, ...rest } = patch;
+    // A brief the dropped row had travels to the kept one when it has none (a secondary sale stays left out).
+    const [k, d] = await Promise.all([keep.id, drop.id].map((id) => db.fundingDeal.findUnique({ where: { id }, select: { brief: true, briefAt: true, edited: true } })));
+    const moveBrief = !k?.brief && d?.brief ? { brief: d.brief as object, briefAt: d.briefAt, ...((d.brief as { money?: string }).money === "secondary" && !k?.edited ? { hidden: true } : {}) } : {};
     await db.$transaction([
       db.fundingDeal.update({
         where: { id: keep.id },
-        data: { ...rest, ...(date ? { date: day(date) } : {}), ...(sources ? { sources: sources as object[] } : {}) },
+        data: { ...rest, ...moveBrief, ...(date ? { date: day(date) } : {}), ...(sources ? { sources: sources as object[] } : {}) },
       }),
       db.fundingDeal.delete({ where: { id: drop.id } }),
     ]);

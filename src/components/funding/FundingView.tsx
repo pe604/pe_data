@@ -15,6 +15,8 @@ import {
 import { fmtDate, todayISO } from "@/lib/domain/dates";
 import { FILED_ROUND } from "@/lib/domain/formD";
 import { change, DEAL_KINDS, INR_PER_USD, linkPieces, money, periodStats, sectorInfo, shortDate, type FundingDealItem, type PeriodStats, type SectorStat } from "@/lib/domain/funding";
+import { BRIEF_FIELDS, BRIEF_LABELS, briefHasFacts, type FundingBrief } from "@/lib/domain/fundingBrief";
+import { briefCoverage, dealFor, fundUses, investorLines, secondariesOut, themeFigures, tractionRows, type LetterTheme, type RoundPick } from "@/lib/domain/fundingLetter";
 import { echoLine, largestThemes, radarTiles, SIGNAL_LABEL, themeMomentum, type ThemeRow } from "@/lib/domain/fundingRadar";
 import { BUSINESS_MODELS, INDIA_PULL_LABEL, isOtherSub, LEGACY_SECTORS, SORT_LABELS, sortRounds, subKey, type IndiaPull, type Region, type SortMode } from "@/lib/domain/fundingTaxonomy";
 import { customKey, customProblem, dayLabel, DEFAULT_RANGE, QUICK_RANGES } from "@/lib/domain/fundingRange";
@@ -167,6 +169,173 @@ function Kpis({ s, data, filed }: { s: PeriodStats; data: Data; filed: FundingDe
 
 const writerName = (model: string | null) => (model ? model.replace(/^[^/]+\//, "").replace(/^claude-/, "Claude ").replace(/-(\d)/g, " $1").replace(/\b(opus|sonnet|haiku)\b/, (m) => m[0].toUpperCase() + m.slice(1)) : "AI");
 
+/** Rounds to know (SPEC §15.16): a card each, the key facts as large figures. */
+function Picks({ picks, deals, urlFor }: { picks: RoundPick[]; deals: FundingDealItem[]; urlFor: (n: string) => string | null }) {
+  if (!picks.length) return null;
+  return (
+    <section className="fd-picks" aria-label="Rounds to know">
+      <h3 className="fd-picks-h">{picks.length === 1 ? "Round to know" : "Rounds to know"}</h3>
+      <div className="fd-picks-row">
+        {picks.map((p) => {
+          const x = dealFor(deals, p.company);
+          const href = urlFor(p.company);
+          return (
+            <article key={p.company} className="fd-card fd-pick">
+              <div className="fd-pick-co">
+                {href ? (
+                  <a href={href} target="_blank" rel="noopener noreferrer">
+                    {p.company}
+                  </a>
+                ) : (
+                  p.company
+                )}
+              </div>
+              {x && <div className="fd-pick-meta">{[money(x.amountUsdM), x.round, x.lead].filter(Boolean).join(" · ")}</div>}
+              {p.facts.length > 0 && (
+                <dl className="fd-pick-facts">
+                  {p.facts.map((f, i) => (
+                    <div key={i}>
+                      <dt>{f.label}</dt>
+                      <dd>{f.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              <p className="fd-pick-why">
+                <Linked text={p.why} urlFor={urlFor} />
+              </p>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** What investors are betting on: the monthly column's themes, rounds and totals counted by code. */
+function Themes({ themes, deals, urlFor }: { themes: LetterTheme[]; deals: FundingDealItem[]; urlFor: (n: string) => string | null }) {
+  if (!themes.length) return null;
+  return (
+    <div className="fd-themes">
+      <h3>What investors are betting on</h3>
+      {themes.map((t) => {
+        const f = themeFigures(t, deals);
+        return (
+          <div key={t.name} className="fd-theme">
+            <div>
+              <strong>{t.name}</strong>
+              <span>
+                {f.count} {f.count === 1 ? "round" : "rounds"}
+                {f.total ? ` · ${money(f.total)}` : ""}
+              </span>
+            </div>
+            <p>
+              <Linked text={t.text} urlFor={urlFor} />
+            </p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** What the articles add: traction behind the money, where it goes, what investors said, secondaries left out. */
+function FromArticles({ deals, picks, month }: { deals: FundingDealItem[]; picks: RoundPick[]; month: boolean }) {
+  const cov = briefCoverage(deals);
+  if (!cov.read) return null;
+  const rows = tractionRows(deals, month ? 12 : 6);
+  const uses = fundUses(deals);
+  const said = investorLines(deals, picks, month ? 3 : 2);
+  const sec = secondariesOut(deals);
+  const maxUse = Math.max(1, ...uses.map((u) => u.count));
+  return (
+    <section className="fd-card fd-arts" aria-label="From the articles">
+      <div className="fd-eyebrow">
+        <span className="fd-dot" />
+        From the articles
+      </div>
+      <p className="fd-arts-sub">
+        Articles read for {cov.read} of {cov.of} rounds. Figures as the articles wrote them; nothing here is worked out.
+      </p>
+      {rows.length > 0 && (
+        <div className="fd-arts-block">
+          <h3>Traction behind the money</h3>
+          <div className="fd-trac-wrap">
+            <table className="fd-trac">
+              <thead>
+                <tr>
+                  <th scope="col">Round</th>
+                  <th scope="col">Traction</th>
+                  <th scope="col">Valuation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <strong>{r.company}</strong>
+                      <span>
+                        {money(r.amountUsdM)} · {r.round}
+                      </span>
+                    </td>
+                    <td>{r.brief?.traction ?? "–"}</td>
+                    <td>{r.brief?.valuation ?? "–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      <div className="fd-arts-two">
+        {uses.length > 0 && (
+          <div className="fd-arts-block">
+            <h3>Where the money goes</h3>
+            <p className="fd-arts-note">Rounds by stated use of funds; a round can count twice.</p>
+            {uses.slice(0, 7).map((u) => (
+              <div key={u.name} className="fd-use" title={u.companies.join(", ")}>
+                <span>{u.name}</span>
+                <span className="fd-use-track">
+                  <span style={{ width: `${(u.count / maxUse) * 100}%` }} />
+                </span>
+                <span className="fd-use-n">{u.count}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {said.length > 0 && (
+          <div className="fd-arts-block">
+            <h3>What investors said</h3>
+            <p className="fd-arts-note">As the articles reported it.</p>
+            {said.map((q) => (
+              <blockquote key={q.company} className="fd-said">
+                <p>{q.text}</p>
+                <footer>
+                  {q.company}
+                  {q.url && q.outlet && (
+                    <>
+                      , via{" "}
+                      <a href={q.url} target="_blank" rel="noopener noreferrer">
+                        {q.outlet}
+                      </a>
+                    </>
+                  )}
+                </footer>
+              </blockquote>
+            ))}
+          </div>
+        )}
+      </div>
+      {sec.count > 0 && (
+        <p className="fd-arts-sec">
+          <strong>Shares that changed hands:</strong> {sec.count} secondary {sec.count === 1 ? "sale" : "sales"}
+          {sec.total ? ` worth ${money(sec.total)}` : ""} left out of the totals, as no new money went to the company.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function Column({ data, count, urlFor }: { data: Data; count: number; urlFor: (n: string) => string | null }) {
   // A range has no column: it is written for each month and week (SPEC §15.16.2).
   if (data.period.kind === "RANGE")
@@ -184,79 +353,88 @@ function Column({ data, count, urlFor }: { data: Data; count: number; urlFor: (n
   );
   if (c)
     return (
-      <section className="fd-card fd-column" aria-label="Month in review">
-        <article className="fd-art">
-          <div className="fd-eyebrow">
-            <span className="fd-dot" />
-            {data.period.label.replace(/ \d{4}$/, "")} in review
-          </div>
-          <h2>
-            <Linked text={c.headline} urlFor={urlFor} />
-          </h2>
-          <p className="fd-stand">
-            <Linked text={c.standfirst} urlFor={urlFor} />
-          </p>
-          {by}
-          {c.body.map((p, i) => (
-            <p key={i} className="fd-b">
-              <Linked text={p} urlFor={urlFor} />
-            </p>
-          ))}
-        </article>
-        <aside className="fd-side">
-          <h3>{data.readOnly ? "What it means for growth investors" : "What it means for us"}</h3>
-          {c.takeaways.map((t, i) => (
-            <div key={i} className="fd-tk">
-              <span>{i + 1}</span>
-              <div>
-                <Linked text={t} urlFor={urlFor} />
-              </div>
+      <>
+        <Picks picks={c.picks ?? []} deals={data.deals} urlFor={urlFor} />
+        <section className="fd-card fd-column" aria-label="Month in review">
+          <article className="fd-art">
+            <div className="fd-eyebrow">
+              <span className="fd-dot" />
+              {data.period.label.replace(/ \d{4}$/, "")} in review
             </div>
-          ))}
-          {c.watch.length > 0 && (
-            <div className="fd-watch">
-              <h3>What to watch</h3>
-              {c.watch.map((t, i) => (
-                <div key={i} className="fd-wt">
+            <h2>
+              <Linked text={c.headline} urlFor={urlFor} />
+            </h2>
+            <p className="fd-stand">
+              <Linked text={c.standfirst} urlFor={urlFor} />
+            </p>
+            {by}
+            {c.body.map((p, i) => (
+              <p key={i} className="fd-b">
+                <Linked text={p} urlFor={urlFor} />
+              </p>
+            ))}
+            <Themes themes={c.themes ?? []} deals={data.deals} urlFor={urlFor} />
+          </article>
+          <aside className="fd-side">
+            <h3>{data.readOnly ? "What it means for growth investors" : "What it means for us"}</h3>
+            {c.takeaways.map((t, i) => (
+              <div key={i} className="fd-tk">
+                <span>{i + 1}</span>
+                <div>
                   <Linked text={t} urlFor={urlFor} />
                 </div>
-              ))}
-            </div>
-          )}
-        </aside>
-      </section>
+              </div>
+            ))}
+            {c.watch.length > 0 && (
+              <div className="fd-watch">
+                <h3>What to watch</h3>
+                {c.watch.map((t, i) => (
+                  <div key={i} className="fd-wt">
+                    <Linked text={t} urlFor={urlFor} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </aside>
+        </section>
+        <FromArticles deals={data.deals} picks={c.picks ?? []} month />
+      </>
     );
   if (w)
     return (
-      <section className="fd-card fd-column" aria-label="Week in review">
-        <article className="fd-art">
-          <div className="fd-eyebrow">
-            <span className="fd-dot" />
-            {data.weekOf ? `Latest weekly note, ${data.weekOf}` : "The week in review"}
-          </div>
-          <h2>
-            <Linked text={w.headline} urlFor={urlFor} />
-          </h2>
-          {by}
-          {w.body.map((p, i) => (
-            <p key={i} className="fd-b">
-              <Linked text={p} urlFor={urlFor} />
-            </p>
-          ))}
-        </article>
-        <aside className="fd-side">
-          <h3>Worth noting</h3>
-          {w.highlights.map((t, i) => (
-            <div key={i} className="fd-tk">
-              <span>{i + 1}</span>
-              <div>
-                <Linked text={t} urlFor={urlFor} />
-              </div>
+      <>
+        <Picks picks={w.picks ?? []} deals={data.deals} urlFor={urlFor} />
+        <section className="fd-card fd-column" aria-label="Week in review">
+          <article className="fd-art">
+            <div className="fd-eyebrow">
+              <span className="fd-dot" />
+              {data.weekOf ? `Latest weekly note, ${data.weekOf}` : "The week in review"}
             </div>
-          ))}
-          {data.period.kind === "MONTH" && <p className="fd-side-note">The full column for {data.period.label.replace(/ \d{4}$/, "")} is written once the month is over.</p>}
-        </aside>
-      </section>
+            <h2>
+              <Linked text={w.headline} urlFor={urlFor} />
+            </h2>
+            {by}
+            {w.body.map((p, i) => (
+              <p key={i} className="fd-b">
+                <Linked text={p} urlFor={urlFor} />
+              </p>
+            ))}
+          </article>
+          <aside className="fd-side">
+            <h3>Worth noting</h3>
+            {w.highlights.map((t, i) => (
+              <div key={i} className="fd-tk">
+                <span>{i + 1}</span>
+                <div>
+                  <Linked text={t} urlFor={urlFor} />
+                </div>
+              </div>
+            ))}
+            {data.period.kind === "MONTH" && <p className="fd-side-note">The full column for {data.period.label.replace(/ \d{4}$/, "")} is written once the month is over.</p>}
+          </aside>
+        </section>
+        {data.period.kind === "WEEK" && <FromArticles deals={data.deals} picks={w.picks ?? []} month={false} />}
+      </>
     );
   return (
     <section className="fd-card fd-column-empty">
@@ -658,6 +836,38 @@ function DealEdit({ d, sectors, onSave, onCancel }: { d: FundingDealItem; sector
   );
 }
 
+/** What a round's news articles say (SPEC §15.16): every figure in it is written in the articles. */
+function Brief({ b }: { b: FundingBrief }) {
+  const money = b.money === "secondary" ? "Secondary sale: existing shareholders sold shares, the company raised no new money. Left out of the figures." : b.money === "mixed" ? "Part new money, part shares sold by existing shareholders." : null;
+  return (
+    <div className="fd-brief">
+      {money && <p className="fd-brief-money">{money}</p>}
+      <dl>
+        {BRIEF_FIELDS.filter((f) => b[f]).map((f) => (
+          <div key={f}>
+            <dt>{BRIEF_LABELS[f]}</dt>
+            <dd>{b[f]}</dd>
+          </div>
+        ))}
+      </dl>
+      {b.sources.length > 0 && (
+        <p className="fd-brief-src">
+          From{" "}
+          {b.sources.map((x, i) => (
+            <Fragment key={x.url}>
+              {i > 0 && ", "}
+              <a href={x.url} target="_blank" rel="noopener noreferrer">
+                {x.outlet}
+              </a>
+            </Fragment>
+          ))}
+          . Read by AI; figures checked against the articles.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function DealTable({
   rows,
   data,
@@ -672,6 +882,7 @@ function DealTable({
   showSector: boolean;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
+  const [reading, setReading] = useState<string | null>(null);
   const readOnly = data.readOnly;
   const us = data.region === "US";
   const cols = 6 + Number(showSector) + Number(!readOnly);
@@ -701,9 +912,16 @@ function DealTable({
             <Fragment key={d.id}>
               <tr className={d.hidden ? "fd-off" : undefined}>
                 <td>
-                  <span className="fd-co">{d.company}</span>
+                  {briefHasFacts(d.brief ?? null) ? (
+                    <button type="button" className="fd-co fd-brief-btn" aria-expanded={reading === d.id} title="What the articles say" onClick={() => setReading(reading === d.id ? null : d.id)}>
+                      {d.company}
+                      <span className="fd-brief-tag">Brief</span>
+                    </button>
+                  ) : (
+                    <span className="fd-co">{d.company}</span>
+                  )}
                   {d.ours && <span className="fd-ours">{d.ours}</span>}
-                  {d.hidden && <span className="fd-ours muted">Left out</span>}
+                  {d.hidden && <span className="fd-ours muted">{d.brief?.money === "secondary" ? "Secondary sale, left out" : "Left out"}</span>}
                   {us && d.hq && <span className="fd-hq">{d.hq}</span>}
                   {(d.what || d.businessModel) && (
                     <span className="fd-w">
@@ -759,6 +977,13 @@ function DealTable({
                   </td>
                 )}
               </tr>
+              {reading === d.id && d.brief && (
+                <tr className="fd-brief-row">
+                  <td colSpan={cols}>
+                    <Brief b={d.brief} />
+                  </td>
+                </tr>
+              )}
               {editing === d.id && (
                 <tr className="fd-edit-row">
                   <td colSpan={cols}>

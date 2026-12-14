@@ -5,13 +5,13 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { asLookedAt, THREADS_SHOWN, type AskThreadItem, type AskTurnItem } from "@/lib/domain/ask";
-import { run, UserError } from "@/lib/server/action";
+import { runRead, UserError } from "@/lib/server/action";
 
 const id = z.string().min(1).max(40);
 
 /** The person's last 20 threads, newest first. */
 export async function listAskThreads() {
-  return run<AskThreadItem[]>(async () => {
+  return runRead<AskThreadItem[]>(async () => {
     const me = await requireRole();
     const rows = await db.askThread.findMany({
       where: { userId: me.id, logs: { some: { ok: true } } },
@@ -25,7 +25,7 @@ export async function listAskThreads() {
 
 /** One of the person's threads: its answered questions, oldest first. */
 export async function getAskThread(threadId: string) {
-  return run<{ thread: AskThreadItem; turns: AskTurnItem[] }>(async () => {
+  return runRead<{ thread: AskThreadItem; turns: AskTurnItem[] }>(async () => {
     const me = await requireRole();
     const t = await db.askThread.findFirst({ where: { id: id.parse(threadId), userId: me.id }, select: { id: true, title: true, updatedAt: true } });
     if (!t) throw new UserError("That chat no longer exists.");

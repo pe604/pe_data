@@ -6,7 +6,7 @@ import { requireRole } from "@/lib/auth/session";
 import { requireCompany } from "@/lib/server/access";
 import { db } from "@/lib/db";
 import { resultFormatZ, type LineData, type ResultFormat } from "@/lib/domain/resultFormat";
-import { run, UserError } from "@/lib/server/action";
+import { run, runRead, UserError } from "@/lib/server/action";
 import { audit } from "@/lib/server/company";
 import { investedCompany, loadResultLines } from "@/lib/server/results";
 
@@ -48,7 +48,7 @@ async function setupOf(companyId: string): Promise<ResultSetup> {
 }
 
 export async function getResultSetup(companyId: string) {
-  return run<ResultSetup>(async () => {
+  return runRead<ResultSetup>(async () => {
     const cid = id.parse(companyId);
     await requireCompany(cid);
     await investedCompany(cid);

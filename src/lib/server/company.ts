@@ -20,6 +20,7 @@ export const asFund = (f: string | null): Fund | null => (FUNDS as readonly stri
 export const asRoundType = (t: string): RoundType => (t === "SECONDARY" ? "SECONDARY" : "PRIMARY");
 import { aiConfigured, env } from "@/lib/env";
 import { Prisma } from "@/generated/prisma/client";
+import { loadHome } from "./home";
 
 /** The shape of a row's sources (built by loadRowSources, which loads each relation as its own query). */
 export const rowInclude = {
@@ -72,6 +73,7 @@ export const fileItemSelect = {
   sizeBytes: true,
   uploadedAt: true,
   quarter: true,
+  via: true,
   uploadedBy: { select: { name: true } },
 } satisfies Prisma.FileSelect;
 
@@ -84,6 +86,7 @@ export const toFileItem = (f: Prisma.FileGetPayload<{ select: typeof fileItemSel
   uploadedBy: f.uploadedBy.name,
   uploadedAt: f.uploadedAt.toISOString(),
   quarter: f.quarter,
+  via: f.via === "WHATSAPP" ? "WHATSAPP" : null,
 });
 
 /** Prisma Decimal | null → number | null. */
@@ -234,7 +237,7 @@ export async function loadAllRows(ids: string[] | null = null): Promise<CompanyR
 export async function loadDashboard(me: Me): Promise<DashboardData> {
   const [visible, access] = await Promise.all([visibleCompanyIds(me), accessFor(me)]);
   const ids = visible ? [...visible] : null;
-  const [companies, sectors, team, peLog, thesis, bankerLinks] = await Promise.all([
+  const [companies, sectors, team, peLog, thesis, bankerLinks, home] = await Promise.all([
     loadAllRows(ids),
     db.sector.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }),
     db.teamMember.findMany({ orderBy: { name: "asc" } }),
@@ -245,6 +248,7 @@ export async function loadDashboard(me: Me): Promise<DashboardData> {
     }),
     access.thesis ? currentThesis() : Promise.resolve(null),
     access.bankers ? loadBankerLinks() : Promise.resolve(emptyBankerLinks()),
+    loadHome(me),
   ]);
   return {
     companies,
@@ -257,6 +261,7 @@ export async function loadDashboard(me: Me): Promise<DashboardData> {
     maxUploadMb: env.MAX_UPLOAD_MB,
     bankerLinks,
     access,
+    home,
   };
 }
 
