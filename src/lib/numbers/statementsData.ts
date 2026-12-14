@@ -18,7 +18,7 @@ import { loadReadingProfile } from "@/lib/numbers/readingProfile";
 import { loadMisLayout } from "@/lib/numbers/misLayout";
 import { loadBsSetting } from "@/lib/numbers/bsMap";
 import { proposeBsSetting, withReadings, type BsSetting } from "@/lib/domain/balanceSheet";
-import { mixedColumns, planOneSource, quarterMonths, withMonths, type OneSourcePlan, type Reading } from "@/lib/domain/oneSource";
+import { mixedColumns, planOneSource, quarterMonths, resultQuarters, withMonths, type OneSourcePlan, type Reading } from "@/lib/domain/oneSource";
 import { parseBasis, type BasisSetting } from "@/lib/domain/basis";
 import { recipeFor } from "@/lib/domain/plRecipes";
 import { storedPlan } from "@/lib/numbers/plan";
@@ -206,15 +206,19 @@ export async function loadStatements(cid: string, companyName: string): Promise<
       const fileIds = [...new Set(all.flatMap((l) => Object.values(l.files ?? {})))];
       const names = Object.fromEntries((fileIds.length ? await db.file.findMany({ where: { id: { in: fileIds }, companyId: cid }, select: { id: true, originalName: true } }) : []).map((f) => [f.id, f.originalName]));
       colFiles = { ...names };
-      const mixed = mixedColumns(all, names);
+      // Quarters shown from a results file are planned too (an MIS that covers one is read instead), with their years
+      // (the audited year the MIS's scope is checked against), 2026-12-14.
+      const misRule = !recipeFor(cid)?.part;
+      const mixed = [...new Set([...mixedColumns(all, names), ...(misRule ? resultQuarters(all) : [])])].sort();
       if (mixed.length) {
-        const rs = await db.misReading.findMany({ where: { period: { in: [...mixed, ...mixed.flatMap(quarterMonths)] }, line: { companyId: cid, entity: "", section: "P&L" } }, select: { lineId: true, period: true, fileId: true, value: true, source: true, file: { select: { originalName: true } } } });
+        const years = [...new Set(mixed.filter((p) => /-Q[1-4]$/.test(p)).map((p) => p.slice(0, 4)))];
+        const rs = await db.misReading.findMany({ where: { period: { in: [...new Set([...mixed, ...years, ...mixed.flatMap(quarterMonths)])] }, line: { companyId: cid, entity: "", section: "P&L" } }, select: { lineId: true, period: true, fileId: true, value: true, source: true, file: { select: { originalName: true } } } });
         const readings: Record<string, Record<string, Record<string, Reading>>> = {};
         for (const r of rs) {
           ((readings[r.lineId] ??= {})[r.period] ??= {})[r.fileId] = { v: Number(r.value), s: r.source };
           names[r.fileId] = r.file.originalName;
         }
-        oneSource = planOneSource(all, names, withMonths(all, readings, mixed), { misRule: !recipeFor(cid)?.part });
+        oneSource = planOneSource(all, names, withMonths(all, readings, mixed), { misRule });
         // A company whose months and quarters are built from its first entity's part (a recipe's part) keeps those
         // quarters as they are: the group's files don't give them (the gate lists them as mixed).
         const until = recipeFor(cid)?.part?.until;

@@ -245,6 +245,31 @@ describe("where an MIS covers a quarter, never a results snapshot (2026-12-14)",
     expect(planOneSource(ls, N, rd2)["FY26-Q3"]?.file).toBe(N.india);
     expect(planOneSource(ls, N, rd2, { misRule: false })["FY26-Q3"]?.file).toBe(N.snap);
   });
+  it("plans a quarter shown from a results working alone, and reads its MIS when the working's year is off the audited year", () => {
+    const W: Record<string, string> = { work: "Results Working_Q4FY26.xlsx", dash: "Investor Dashboard_Q3FY26.pdf", ar: "Annual report FY26.pdf" };
+    const ls = [L("rev", "REV_OPS", { "FY26-Q1": [52, "RESULT", "work"] }), L("ebitda", "EBITDA", { "FY26-Q1": [6, "RESULT", "work"] }), L("pbt", "PBT", { "FY26-Q1": [4, "RESULT", "work"] }), L("tax", "TAX", { "FY26-Q1": [1, "RESULT", "work"] })];
+    expect(mixedColumns(ls, W)).toEqual([]);
+    const rd = {
+      rev: { "FY26-Q1": { work: R(52), dash: M(50) }, FY26: { work: R(230), ar: { v: 200, s: "STATEMENT" } } },
+      ebitda: { "FY26-Q1": { work: R(6), dash: M(7) } }, pbt: { "FY26-Q1": { work: R(4), dash: M(5) } }, tax: { "FY26-Q1": { work: R(1) } },
+    };
+    const col = planOneSource(ls, W, rd)["FY26-Q1"];
+    expect(col?.file).toBe(W.dash);
+    expect(col?.rows.tax).toBeNull();
+    // A working whose year agrees with the audited one stays a scope reference: the MIS 4% off is another scope, and
+    // the quarter is left as it is (from the working)
+    const agree = { ...rd, rev: { ...rd.rev, FY26: { work: R(201), ar: { v: 200, s: "STATEMENT" } } } };
+    expect(planOneSource(ls, W, agree)["FY26-Q1"]).toBeUndefined();
+  });
+  it("reads a quarter from its own MIS (named for it) over a later file's restated quarter", () => {
+    const W: Record<string, string> = { work: "Results Working_Q4FY26.xlsx", own: "Financial Highlights_Q4FY26.xlsx", later: "Quarterly Numbers_FY27.xlsx" };
+    const ls = [L("rev", "REV_OPS", { "FY26-Q4": [60, "MIS", "own"] }), L("ebitda", "EBITDA", { "FY26-Q4": [6, "MIS", "own"] }), L("pbt", "PBT", { "FY26-Q4": [4, "MIS", "own"] }), L("tax", "TAX", { "FY26-Q4": [1, "MIS", "later"] })];
+    const rd = {
+      rev: { "FY26-Q4": { work: R(61), own: M(60), later: M(60.5) } }, ebitda: { "FY26-Q4": { work: R(6), own: M(6), later: M(6.2) } },
+      pbt: { "FY26-Q4": { work: R(4), own: M(4), later: M(4.1) } }, tax: { "FY26-Q4": { work: R(1), later: M(1) } },
+    };
+    expect(planOneSource(ls, W, rd)["FY26-Q4"]?.file).toBe(W.own);
+  });
   it("works the one cost row the MIS lacks out from its own revenue and EBITDA, where its other cost lines are that piece", () => {
     const ls = [
       L("rev", "REV_OPS", { "FY26-Q3": [100, "RESULT", "snap"] }),
