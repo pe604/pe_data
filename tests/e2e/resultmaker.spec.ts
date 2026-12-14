@@ -122,3 +122,28 @@ test("result maker: every control changes the preview, and undoing them all leav
   await expect(save).toBeDisabled();
   await expect(page.getByLabel("Format status")).toHaveCount(0);
 });
+
+test("result maker: a word edited in place on the preview is replaced whole, not mixed with the old text", async ({ page }) => {
+  await page.goto("/");
+  await openTab(page, "Invested");
+  await page.getByRole("tablist", { name: "Invested views" }).getByRole("tab", { name: "Results" }).click();
+  await page.getByLabel("Company", { exact: true }).selectOption({ label: NAME });
+  const image1 = page.getByLabel(`Result preview: ${NAME}`).locator('.rs2[data-image="1"]');
+  // Focus selects the whole label: typing replaces it; Enter saves.
+  const label = image1.locator('[data-edit^="row:"]', { hasText: /^Marketing$/ });
+  await label.click();
+  await page.keyboard.type("Brand spend");
+  await page.keyboard.press("Enter");
+  const renamed = image1.locator('[data-edit^="row:"]', { hasText: "Brand spend" });
+  await expect(renamed).toHaveText("Brand spend");
+  // Its margin row follows the shown label.
+  await expect(image1.locator('[data-edit^="margin:"]', { hasText: /^Brand spend as % of revenue$/ })).toHaveCount(1);
+  // Cmd/Ctrl+A selects only the label, and the new name saves on blur.
+  await renamed.click();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Ad spend");
+  await page.getByLabel("Result maker").getByRole("heading").first().click();
+  await expect(image1.locator('[data-edit^="row:"]', { hasText: /^Ad spend$/ })).toHaveText("Ad spend");
+  await expect(image1).not.toContainText("Brand spend");
+});

@@ -216,7 +216,7 @@ describe("buildSheet", () => {
     expect(row("CM2 margin")?.compares.map((c) => c.change.text)).toEqual(["−217 bps", "+393 bps"]);
     expect(row("EBITDA")?.compares.map((c) => c.change.text)).toEqual(["−2.00 Cr", "+2.00 Cr"]);
     expect(row("Performance marketing")?.compares[0]?.change.tone).toBe("bad");
-    expect(row("as % of revenue")?.look).toBe("sub");
+    expect(row("Performance marketing as % of revenue")?.look).toBe("sub");
     expect(s.periodLine).toBe("Innerwear · Q2 FY27 · Jul–Sep 2026 · ₹ Cr");
   });
   it("the automatic headline: revenue vs last year, the mix's movers, EBITDA's direction", () => {

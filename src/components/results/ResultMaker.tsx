@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { groupLinks, type LinkGroup, type LinkItem } from "@/lib/domain/lineLinks";
 import { cleanUpFormat } from "@/lib/domain/resultCleanup";
+import { shortLabel } from "@/lib/domain/resultLabels";
 import { COMPARE_NAMES, type CompareKind, type ImageMode, type MetricDef, type MixDef, type ResultFormatV2, type RowV2 } from "@/lib/domain/resultFormat";
 import type { Sheet } from "@/lib/domain/resultSheet";
 import type { StatementLine } from "@/lib/domain/statements";
@@ -141,7 +142,7 @@ export function ResultMaker({ format: f, sheet, lines, links, map, mixOptions: o
     const existing = f.rows.find((r) => r.kind === "line" && r.lineId === lineId);
     if (existing) return setRow(existing.id, { hidden: false });
     const id = `l-${slug(lineId)}`;
-    set({ rows: [...f.rows, { id, kind: "line", lineId, label: l.label, style: "normal", showMargin: false, open: null, hidden: false }] });
+    set({ rows: [...f.rows, { id, kind: "line", lineId, label: shortLabel(l.label, { std: l.std }), style: "normal", showMargin: false, open: null, hidden: false }] });
     setAdding(null);
   };
   const [ratio, setRatio] = useState({ num: "", den: "" });
@@ -218,7 +219,7 @@ export function ResultMaker({ format: f, sheet, lines, links, map, mixOptions: o
     const id = `m-${slug(lineId)}`.slice(0, 60);
     if (f.metrics.some((m) => m.id === id)) return setAdding(null);
     const group = l.section === "Balance sheet" ? "Balance sheet" : "Business metrics";
-    set({ metrics: [...f.metrics, { id, label: l.label, group, as: "VALUE", line: l.id, num: null, den: null }] });
+    set({ metrics: [...f.metrics, { id, label: shortLabel(l.label, { std: l.std }).slice(0, 80), group, as: "VALUE", line: l.id, num: null, den: null }] });
     setAdding(null);
   };
 
