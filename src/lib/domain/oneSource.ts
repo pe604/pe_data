@@ -63,6 +63,16 @@ export function mixedColumns(lines: readonly StatementLine[], names: Readonly<Re
   return [...out].sort();
 }
 
+/**
+ * Quarters shown from a results file (working, note or snapshot), also where all their lines come from that one file
+ * (2026-12-14): planned too, so an MIS that covers the quarter is read instead (the plan leaves them as they are where
+ * none does).
+ */
+export function resultQuarters(lines: readonly StatementLine[]): string[] {
+  const qs = new Set(lines.filter((l) => plMoney(l) && l.kind !== "RATIO").flatMap((l) => Object.keys(l.values).filter((p) => QUARTER.test(p) && stored(l, p) && l.sources?.[p] === "RESULT")));
+  return [...qs].sort();
+}
+
 /** A quarter's three months ("FY25-Q1" → 2024-04, 2024-05, 2024-06); [] for any other period. */
 export function quarterMonths(p: string): string[] {
   const m = /^FY(\d{2})-Q([1-4])$/.exec(p);
@@ -145,7 +155,7 @@ export function planOneSource(
   const plan: OneSourcePlan = {};
   const pl = lines.filter(plMoney);
   const all = lines.filter((l) => l.entity === "" && l.section === "P&L");
-  for (const p of mixedColumns(lines, names)) {
+  for (const p of [...new Set([...mixedColumns(lines, names), ...(misRule ? resultQuarters(lines) : [])])].sort()) {
     const q = QUARTER.test(p);
     // A quarter another quarter of its year is worked out from (the year less the other quarters, G16) stays as it is,
     // so the worked-out quarter stays on one basis (the gate lists it as mixed).
@@ -190,18 +200,33 @@ export function planOneSource(
       // lacks stay blank, the other file's figure as a note under them).
       // Same scope only: the MIS's revenue within 2% of the quarter's Sales shown now (an India MIS is not a group's).
       // Same scope only: the MIS's revenue within 2% of every results file's (an India MIS is not a group's quarter).
-      const resultRevs = [...score.entries()].filter(([, s]) => s.src === "RESULT").map(([f]) => by(f, "REV_OPS")).filter((v): v is number => v !== undefined);
+      // A results file whose year disagrees with the audited year by more than 2% is no scope reference (2026-12-14: a
+      // results working with an assumed tax rate, its year 12% off the audited one, kept the MIS out).
+      const yr = p.slice(0, 4);
+      const revLine = pl.find((x) => x.std === "REV_OPS");
+      const auditedYear = revLine ? Object.entries(readings[revLine.id]?.[yr] ?? {}).find(([f, r]) => fileClass(names[f] ?? "", r.s, yr).audit === "audited")?.[1].v : undefined;
+      const agrees = (f: string) => {
+        const fy = revLine ? readings[revLine.id]?.[yr]?.[f]?.v : undefined;
+        return auditedYear === undefined || fy === undefined || Math.abs(fy - auditedYear) <= Math.max(0.05, Math.abs(auditedYear) * 0.02);
+      };
+      const resultRevs = [...score.entries()].filter(([f, s]) => s.src === "RESULT" && agrees(f)).map(([f]) => by(f, "REV_OPS")).filter((v): v is number => v !== undefined);
       const sameScope = (fid: string) => {
         const v = by(fid, "REV_OPS");
         return v !== undefined && resultRevs.every((r) => Math.abs(v - r) <= Math.max(0.05, Math.abs(r) * 0.02));
       };
       // Only where a results file is shown in the quarter now.
-      const resultShown = pl.some((l) => stored(l, p) && l.sources?.[p] === "RESULT");
+      // Or where a results file could be the pick (2026-12-14: a working named for the quarter, with every row, won
+      // over the quarter's MIS when no results figure was shown in the column).
+      const resultShown = pl.some((l) => stored(l, p) && l.sources?.[p] === "RESULT") || [...score.values()].some((s) => s.src === "RESULT");
       const misCovers = misRule && resultShown ? [...score.entries()].filter(([fid, s]) => s.src === "MIS" && operating(fid) && sameScope(fid)).map(([fid]) => fid) : [];
       // A whole one (shown now, or named for the quarter) first.
       const wholeMis = misCovers.filter((f) => whole(f) && (shown.has(f) || namedFor(names[f] ?? "", p)));
+      // Before that, where no MIS gives the quarter by its three months, the quarter's own MIS (named for it), so a later
+      // file's restated quarter doesn't break the year's basis (2026-12-14).
+      const byMonths = (f: string) => !!revLine && quarterMonths(p).every((m) => readings[revLine.id]?.[m]?.[f] !== undefined);
+      const ownMis = misCovers.some(byMonths) ? [] : misCovers.filter((f) => namedFor(names[f] ?? "", p));
       if (misCovers.length) {
-        const keep = wholeMis.length ? wholeMis : misCovers;
+        const keep = ownMis.length ? ownMis : wholeMis.length ? wholeMis : misCovers;
         for (const fid of [...score.keys()]) if (!keep.includes(fid)) score.delete(fid);
       } else if (shown.size <= 1) continue; // planned only for the MIS rule, and no MIS gives it: left as it is
       else for (const fid of [...score.keys()]) if (!whole(fid) || !(shown.has(fid) || namedFor(names[fid] ?? "", p))) score.delete(fid);
