@@ -675,3 +675,71 @@ describe("netted lines that are the part's own breakdown", () => {
     expect(parts0(at(mk(10)))[0]?.value).toBeCloseTo(67.5);
   });
 });
+
+describe("EBITDA on to PAT", () => {
+  const base = (extra: StatementLine[]) => {
+    const lines = [
+      pl("Revenue from operations", { "FY27-Q1": 100 }, { std: "REV_OPS" }),
+      pl("Cost of materials consumed", { "FY27-Q1": 60 }, { std: "COGS" }),
+      pl("Employee benefit expense", { "FY27-Q1": 10 }, { std: "EMPLOYEE" }),
+      pl("Other expenses", { "FY27-Q1": 10 }, { std: "OTHER_EXP" }),
+      pl("EBITDA", { "FY27-Q1": 20 }, { std: "EBITDA" }),
+      ...extra,
+    ];
+    const rev = lines[0];
+    const ebitda = lines[4];
+    return buildFlow(STANDARD_MAP, makeResolver(lines, null, rev && ebitda ? { revenue: rev, ebitda } : null), "FY27-Q1")!;
+  };
+
+  it("other income in; depreciation, finance cost and tax out; PAT what is left; the EBITDA tie unchanged", () => {
+    const f = base([
+      pl("Other income", { "FY27-Q1": 2 }, { std: "OTHER_INC" }),
+      pl("Depreciation and amortisation", { "FY27-Q1": 4 }, { std: "DEP" }),
+      pl("Finance cost", { "FY27-Q1": 3 }, { std: "FIN_COST" }),
+      pl("Tax expense", { "FY27-Q1": 5 }, { std: "TAX" }),
+      pl("Profit after tax", { "FY27-Q1": 10 }, { std: "PAT" }),
+    ]);
+    expect(f.tie.status).toBe("ok");
+    expect(f.below?.income).toEqual([{ name: "Other income", value: 2, worked: false }]);
+    expect(f.below?.costs.map((c) => [c.name, c.value])).toEqual([["Depreciation", 4], ["Finance cost", 3], ["Tax", 5]]);
+    expect(f.below?.pat).toBe(10);
+    expect(flowHeadline(f, "Q1 FY27")).toBe("Q1 FY27: ₹100.0 Cr in, ₹20.0 Cr EBITDA, PAT ₹10.0 Cr");
+    // Closed: one box for the costs below EBITDA, and PAT; open: each cost.
+    const g = flowGraph(f, new Set());
+    expect(g.nodes.filter((x) => x.kind === "below").map((x) => [x.name, x.value])).toEqual([["Depreciation, interest and tax", 12]]);
+    expect(g.nodes.find((x) => x.kind === "pat")?.value).toBeCloseTo(10);
+    expect(g.nodes.find((x) => x.kind === "income")?.name).toBe("Other income");
+    const into = (n: string) => g.links.filter((l) => l.target === n).reduce((a, l) => a + l.value, 0);
+    expect(into("PAT") + into("Depreciation, interest and tax")).toBeCloseTo(22);
+    expect(flowGraph(f, new Set(["pat"])).nodes.filter((x) => x.kind === "below").map((x) => x.name)).toEqual(["Depreciation", "Finance cost", "Tax"]);
+  });
+
+  it("what the lines leave before the PAT line is one worked-out item, with a note; a loss after tax comes from the loss node", () => {
+    const f = base([
+      pl("Depreciation and amortisation", { "FY27-Q1": 6 }, { std: "DEP" }),
+      pl("Finance cost", { "FY27-Q1": 9 }, { std: "FIN_COST" }),
+      pl("Exceptional items", { "FY27-Q1": 10 }, { std: "EXCEPTIONAL" }),
+      pl("Tax expense", { "FY27-Q1": -1 }, { std: "TAX" }),
+      pl("Profit after tax", { "FY27-Q1": -4 }, { std: "PAT" }),
+    ]);
+    expect(f.below?.costs.map((c) => [c.name, c.value, c.worked])).toEqual([["Depreciation", 6, false], ["Finance cost", 9, false], ["Exceptional and other items", 10, true]]);
+    expect(f.below?.income).toEqual([{ name: "Tax credit", value: 1, worked: false }]);
+    expect(f.notes.some((x) => x.includes("Exceptional and other items"))).toBe(true);
+    const g = flowGraph(f, new Set());
+    expect(g.nodes.find((x) => x.kind === "pat")).toBeUndefined();
+    expect(g.nodes.find((x) => x.kind === "loss")?.value).toBeCloseTo(4);
+  });
+
+  it("an EBITDA line that holds other income leaves it out; no PAT line, or nothing between, no PAT part", () => {
+    const f = base([
+      pl("Other income", { "FY27-Q1": 3 }, { std: "OTHER_INC" }),
+      pl("Depreciation and amortisation", { "FY27-Q1": 5 }, { std: "DEP" }),
+      pl("Profit after tax", { "FY27-Q1": 15 }, { std: "PAT" }),
+    ]);
+    expect(f.below?.income).toEqual([]);
+    expect(f.below?.costs.map((c) => c.name)).toEqual(["Depreciation"]);
+    expect(f.notes).toEqual([]);
+    expect(base([pl("Depreciation and amortisation", { "FY27-Q1": 5 }, { std: "DEP" })]).below).toBeNull();
+    expect(base([pl("Profit after tax", { "FY27-Q1": 15 }, { std: "PAT" })]).below).toBeNull();
+  });
+});
