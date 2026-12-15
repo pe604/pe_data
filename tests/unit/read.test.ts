@@ -130,9 +130,9 @@ describe("checkRead: one passing and one failing case per rule (SPEC §17.6, §1
     expect(codes(good())).not.toContain("FACTOR_KEYS");
     expect(codes(edit((r) => r.factors.reverse()))).toContain("FACTOR_KEYS");
   });
-  it("Very high needs a thesis match or a spike, and a clock or an outside trigger", () => {
+  it("Very high needs a thesis match or a spike; no clock is needed", () => {
     expect(codes(edit((r) => (r.view.stage = "VERY_HIGH")))).toEqual([]); // THESIS + CLOCK
-    expect(codes(edit((r) => ((r.view.stage = "VERY_HIGH"), (r.view.reasons = [reason("THESIS")]))))).toContain("STAGE_VERY_HIGH");
+    expect(codes(edit((r) => ((r.view.stage = "VERY_HIGH"), (r.view.reasons = [reason("THESIS")]))))).not.toContain("STAGE_VERY_HIGH");
     expect(codes(edit((r) => ((r.view.stage = "VERY_HIGH"), (r.view.reasons = [reason("CLOCK"), reason("TRIGGER")]))))).toContain("STAGE_VERY_HIGH");
   });
   it("High needs a clock, a thesis match, a spike or an outside trigger", () => {
