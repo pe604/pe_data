@@ -17,7 +17,7 @@ import type {
 
 /**
  * Company file tabs. Pipeline/Rejected: summary · read · materials · comments · history (read: SPEC §17.10).
- * Invested (SPEC §15.5): overview · numbers · updates · files (MIS files sit in Numbers, meetings in Updates, the deck
+ * Invested (SPEC §15.5): overview (where it opens) · numbers · updates · files (MIS files sit in Numbers, meetings in Updates, the deck
  * summary, comments and history in Files). "mis" and "meetings" are kept as aliases for links into those sections.
  * `normaliseTab` maps a tab to the equivalent one for the company's status.
  */
@@ -27,7 +27,9 @@ export type DrawerTab = (typeof DRAWER_TABS)[number];
 export function normaliseTab(tab: DrawerTab, invested: boolean): DrawerTab {
   if (invested) {
     if (tab === "activity") return "files";
-    if (tab === "summary" || tab === "materials" || tab === "comments" || tab === "history") return "files";
+    // The default tab ("summary") opens an Invested company on its Overview (2026-12-15).
+    if (tab === "summary") return "overview";
+    if (tab === "materials" || tab === "comments" || tab === "history") return "files";
     if (tab === "read") return "overview";
     if (tab === "mis") return "numbers";
     if (tab === "meetings") return "updates";
@@ -46,7 +48,8 @@ export function normaliseTab(tab: DrawerTab, invested: boolean): DrawerTab {
  */
 export function phoneTab(tab: DrawerTab, invested: boolean): DrawerTab {
   if (invested) {
-    if (tab === "activity" || tab === "comments" || tab === "history" || tab === "materials" || tab === "summary") return "files";
+    if (tab === "summary") return "overview";
+    if (tab === "activity" || tab === "comments" || tab === "history" || tab === "materials") return "files";
     if (tab === "analyse" || tab === "mis") return "numbers";
     if (tab === "meetings") return "updates";
     if (tab === "read") return "overview";

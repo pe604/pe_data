@@ -12,7 +12,9 @@ describe("phoneTab", () => {
     for (const t of ["overview", "numbers", "analyse", "mis", "updates", "meetings"] as const) expect(phoneTab(t, false)).toBe("summary");
   });
   it("invested: Overview, Numbers, Updates, Files", () => {
-    for (const t of ["comments", "history", "activity", "materials", "summary"] as const) expect(phoneTab(t, true)).toBe("files");
+    for (const t of ["comments", "history", "activity", "materials"] as const) expect(phoneTab(t, true)).toBe("files");
+    expect(phoneTab("summary", true)).toBe("overview");
+    expect(normaliseTab("summary", true)).toBe("overview");
     expect(phoneTab("analyse", true)).toBe("numbers");
     expect(phoneTab("mis", true)).toBe("numbers");
     expect(phoneTab("meetings", true)).toBe("updates");
