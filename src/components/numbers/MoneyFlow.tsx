@@ -19,6 +19,7 @@ import {
   fCr,
   flowGraph,
   flowHeadline,
+  BELOW_NAME,
   insights,
   splitChoiceName,
   splitChoices,
@@ -41,6 +42,8 @@ const SHORT: Record<string, string> = {
   "Cost of materials consumed": "Materials",
   "People and overheads": "People, overheads",
   "Materials and direct costs": "Materials, direct",
+  "Depreciation, interest and tax": "Dep., interest, tax",
+  "Exceptional and other items": "Exceptional, other",
 };
 
 /** A share of revenue, one decimal. */
@@ -147,6 +150,7 @@ export function MoneyFlow({
   const expandable = (n: FlowNode | undefined): string | null => {
     if (!n || !flow) return null;
     if (n.kind === "revenue") return flow.split ? "rev" : null;
+    if (n.kind === "below") return (flow.below?.costs.length ?? 0) > 1 ? "pat" : null;
     if (
       (n.kind === "cost" || n.kind === "part") &&
       n.index !== undefined &&
@@ -202,9 +206,13 @@ export function MoneyFlow({
                 ? mixOver(c.grey, c.surface, 0.55)
                 : n.kind === "sub"
                   ? c.s4
-                  : n.kind === "ebitda"
+                  : n.kind === "ebitda" || n.kind === "pat"
                     ? c.green
-                    : c.coral;
+                    : n.kind === "income"
+                      ? c.gold
+                      : n.kind === "below"
+                        ? mixOver(c.grey, c.surface, open.has("pat") ? 0.55 : 0.7)
+                        : c.coral;
       const byName = new Map(graph.nodes.map((n) => [n.name, n]));
       const flowNames = names.many(graph.nodes.map((n) => ({ key: n.name, label: n.name.replace(/​/g, "") })));
       const name = (s: string) => flowNames.get(s)?.shown ?? s.replace(/​/g, "");
@@ -358,7 +366,7 @@ export function MoneyFlow({
           </label>
         )}
       </div>
-      {(flow.split || flow.steps.some((s) => s.parts.length > 1)) && (
+      {(flow.split || flow.steps.some((s) => s.parts.length > 1) || (flow.below?.costs.length ?? 0) > 1) && (
         <div className="mf-chips" role="group" aria-label="Break down">
           <span>Break down:</span>
           {flow.split && choices.length < 2 && (
@@ -415,13 +423,23 @@ export function MoneyFlow({
               </button>
             ) : null,
           )}
+          {(flow.below?.costs.length ?? 0) > 1 && (
+            <button
+              type="button"
+              aria-pressed={open.has("pat")}
+              onClick={() => toggle("pat")}
+            >
+              <i aria-hidden="true">{open.has("pat") ? "−" : "+"}</i>
+              {BELOW_NAME}
+            </button>
+          )}
         </div>
       )}
       <div
         ref={el}
         className="mf-chart"
         role="img"
-        aria-label={`Money flow for ${label}: revenue ${fCr(flow.revenue)} through ${flow.steps.map((s) => `${s.block} ${fCr(s.total)}`).join(", ")} to ${flow.ebitda < 0 ? `a loss of ${fCr(-flow.ebitda)}` : `EBITDA of ${fCr(flow.ebitda)}`}`}
+        aria-label={`Money flow for ${label}: revenue ${fCr(flow.revenue)} through ${flow.steps.map((s) => `${s.block} ${fCr(s.total)}`).join(", ")} to ${flow.ebitda < 0 ? `a loss of ${fCr(-flow.ebitda)}` : `EBITDA of ${fCr(flow.ebitda)}`}${flow.below ? `, then PAT of ${fCr(flow.below.pat)}` : ""}`}
       />
       {negatives.length > 0 && (
         <p className="mf-note">

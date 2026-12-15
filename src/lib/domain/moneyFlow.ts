@@ -252,6 +252,69 @@ export interface Flow {
   issues: string[];
   /** Context, not a problem ("FY24 isn't four quarters in PE Desk, …") */
   notes: string[];
+  /** EBITDA on to PAT, where the period has a PAT line and its depreciation, interest or tax (2026-12-15) */
+  below?: BelowFlow | null;
+}
+
+/** A figure between EBITDA and PAT: other income in, or a cost out */
+export interface BelowItem {
+  name: string;
+  value: number;
+  /** Worked out (what is left between the lines and the PAT line), not a line's own figure */
+  worked: boolean;
+}
+export interface BelowFlow {
+  /** Other income (and a worked-out gain), coming in after EBITDA */
+  income: BelowItem[];
+  /** Depreciation, finance cost, exceptional and other items, tax: going out */
+  costs: BelowItem[];
+  /** The PAT line's own figure */
+  pat: number;
+}
+/** The closed box of the costs between EBITDA and PAT */
+export const BELOW_NAME = "Depreciation, interest and tax";
+
+/**
+ * EBITDA on to PAT (2026-12-15): other income in; depreciation, finance cost and tax out, from the standard lines; what
+ * the lines leave between the flow's EBITDA and the PAT line (exceptional items, a share of associates, a different
+ * EBITDA basis) as one worked-out item, so the flow ends at the PAT line's own figure. An EBITDA line that already holds
+ * other income (the lines miss PAT by just that) leaves other income out. Null without a PAT figure, or without any of
+ * depreciation, finance cost and tax (no breakup to show).
+ */
+function belowEbitda(get: Resolver, at: (g: Getter) => number | null, ebitda: number, tol: number): { below: BelowFlow; note: string | null } | null {
+  const q = (n: string) => {
+    const g = get(n);
+    return g ? at(g) : null;
+  };
+  const pat = q("std:PAT");
+  if (pat === null) return null;
+  const dep = q("std:DEP");
+  const fin = q("std:FIN_COST");
+  const tax = q("std:TAX");
+  if (dep === null && fin === null && tax === null) return null;
+  let oi = q("std:OTHER_INC");
+  const exc = q("std:EXCEPTIONAL");
+  // What the lines leave unexplained: above zero, more went out than the lines say.
+  let rest = ebitda + (oi ?? 0) - (dep ?? 0) - (fin ?? 0) - (tax ?? 0) - pat;
+  if (oi !== null && Math.abs(oi) > tol && Math.abs(rest - oi) <= tol) {
+    rest -= oi;
+    oi = null;
+  }
+  const income: BelowItem[] = [];
+  const costs: BelowItem[] = [];
+  // A cost below zero (a tax credit) comes in; income below zero goes out.
+  const add = (name: string, cost: number | null, worked = false, flipped = name) => {
+    if (cost === null || Math.abs(cost) <= SPECK) return;
+    (cost > 0 ? costs : income).push({ name: (cost > 0) === (name !== "Other income") ? name : flipped, value: Math.abs(cost), worked });
+  };
+  add("Other income", oi === null ? null : -oi, false, "Other income, negative");
+  add("Depreciation", dep);
+  add("Finance cost", fin);
+  const worked = Math.abs(rest) > tol;
+  const wName = exc !== null && Math.abs(exc) > SPECK ? "Exceptional and other items" : "Other items, worked out";
+  if (worked) add(wName, rest, true);
+  add("Tax", tax, false, "Tax credit");
+  return { below: { income, costs, pat }, note: worked ? `${signedCr(rest)} between EBITDA and PAT is worked out from the PAT line ("${wName}")` : null };
 }
 
 /** The tie tolerance: ₹0.06 Cr, or 0.2% of revenue where that is more. */
@@ -500,6 +563,8 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string, check?: {
     const lastMap = map.steps[map.steps.length - 1];
     if (last && lastMap) last.after = lastMap.after;
   }
+  const low = belowEbitda(get, at, run, tol);
+  if (low?.note) notes.push(low.note);
   const rounded = seen.length > 0 && seen.every((v) => Math.abs(v - Math.round(v)) < 1e-6);
   // No reported EBITDA for the period (the line exists, or the MIS has none) is not a data issue: the flow draws,
   // with a grey "not checked" note. A map naming an EBITDA line PE Desk doesn't hold is one.
@@ -519,7 +584,7 @@ export function buildFlow(map: FlowMap, get: Resolver, period: string, check?: {
       ? `The lines miss ${label} by ${signedCr(miss)}, carried as "${gap?.name ?? ""}". That is more than the ${signedCr(workedTolerance(revenue))} a worked-out line may close (the larger of ₹0.50 Cr or 1% of revenue), so it stays a data issue`
       : `The flow misses ${label} by ${signedCr(miss)}${told.line ? `, the size of "${told.line}", which the flow doesn't use` : ""}`) + why);
   }
-  return { period, basis, revenue, split, splits, steps: kept, ebitda: run, tie: { status, reported, miss, tolerance: tol, worked, workedName: gap?.name ?? null, rounded, byDesign: reported === null && !check && !!map.noEbitdaLine, note: status === "unchecked" ? (check ? `Not checked: ${check.label} has no figure for this period` : ["Not checked: no reported EBITDA for this period", map.noEbitdaLine].filter(Boolean).join(". ")) : null, against: label }, issues, notes };
+  return { period, basis, revenue, split, splits, steps: kept, ebitda: run, tie: { status, reported, miss, tolerance: tol, worked, workedName: gap?.name ?? null, rounded, byDesign: reported === null && !check && !!map.noEbitdaLine, note: status === "unchecked" ? (check ? `Not checked: ${check.label} has no figure for this period` : ["Not checked: no reported EBITDA for this period", map.noEbitdaLine].filter(Boolean).join(". ")) : null, against: label }, issues, notes, below: low?.below ?? null };
 }
 
 /** The tie line's text after its mark: "Ties to EBITDA (MIS), −₹1.23 Cr, within ₹0.00 Cr." and the amber form. */
@@ -620,7 +685,7 @@ export function insights(a: Flow, b: Flow, labels: { a: string; b: string }, com
 
 // ─── The Sankey's nodes and links (prototype flowData), colours left to the component ──────────────────────────
 
-export type NodeKind = "revenue" | "split" | "cost" | "part" | "sub" | "ebitda" | "loss";
+export type NodeKind = "revenue" | "split" | "cost" | "part" | "sub" | "ebitda" | "loss" | "income" | "below" | "pat";
 export interface FlowNode {
   name: string;
   depth: number;
@@ -699,6 +764,42 @@ export function flowGraph(f: Flow, open: ReadonlySet<string>): { nodes: FlowNode
     }
     avail = sub;
   });
+  // EBITDA on to PAT: EBITDA and other income in, the costs below EBITDA out (one box, or each where "pat" is open), PAT
+  // what is left; a shortfall comes from the loss node, as above.
+  const b = f.below;
+  if (b) {
+    const depth = d0 + f.steps.length + 1;
+    const ins: { name: string; v: number }[] = [];
+    if (avail > SPECK) ins.push({ name: src, v: avail });
+    for (const i of b.income) {
+      const n = uniq(i.name);
+      nodes.push({ name: n, depth: depth - 1, kind: "income", value: i.value });
+      ins.push({ name: n, v: i.value });
+    }
+    const A = ins.reduce((a, x) => a + x.v, 0);
+    const C = b.costs.reduce((a, x) => a + x.value, 0);
+    const fromAvail = Math.min(A, C);
+    const deficit = C - fromAvail;
+    const exp = open.has("pat") && b.costs.length > 1;
+    const targets = exp ? b.costs.map((x) => ({ name: x.name, v: x.value })) : C > SPECK ? [{ name: b.costs.length === 1 ? (b.costs[0]?.name ?? BELOW_NAME) : BELOW_NAME, v: C }] : [];
+    for (const t of targets) {
+      const n = uniq(t.name);
+      nodes.push({ name: n, depth, kind: "below", value: t.v });
+      const fromT = C > 0 ? (t.v / C) * fromAvail : 0;
+      for (const s of ins) link(s.name, n, A > 0 ? (s.v / A) * fromT : 0);
+      if (deficit > SPECK) link(lossName, n, (t.v / C) * deficit);
+    }
+    if (deficit > SPECK) {
+      loss += deficit;
+      if (lossDepth === null) lossDepth = depth - 1;
+    }
+    const profit = A - C;
+    if (profit > SPECK) {
+      const n = uniq("PAT");
+      nodes.push({ name: n, depth, kind: "pat", value: profit });
+      for (const s of ins) link(s.name, n, (s.v / A) * profit);
+    }
+  }
   if (loss > SPECK) nodes.push({ name: lossName, depth: lossDepth ?? d0, kind: "loss", value: loss });
   return { nodes, links };
 }
@@ -709,7 +810,8 @@ export function flowHeadline(f: Flow, label: string): string {
   // EBITDA only from the EBITDA line, or where the map says it is worked out by design; else nothing to claim.
   if (f.tie.reported === null && !f.tie.byDesign) return `${label}: ${fCr(f.revenue)} in`;
   const e = f.tie.reported ?? f.ebitda;
-  return `${label}: ${fCr(f.revenue)} in, ${e < 0 ? `${fCr(-e)} of it lost` : `${fCr(e)} EBITDA`}`;
+  const pat = f.below ? `, PAT ${fCr(f.below.pat)}` : "";
+  return `${label}: ${fCr(f.revenue)} in, ${e < 0 ? `${fCr(-e)} of it lost` : `${fCr(e)} EBITDA`}${pat}`;
 }
 
 /** "−₹1.23 Cr": two decimals with a sign, for the tie line. */

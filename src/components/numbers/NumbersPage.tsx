@@ -553,7 +553,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             <section id="np-flow" className="np-sec" aria-labelledby="np-flow-h">
               <h3 id="np-flow-h" className="np-h">
                 {TAB_LABELS.flow}
-                <span className="np-h-sub">revenue to EBITDA, checked against the EBITDA line</span>
+                <span className="np-h-sub">revenue to EBITDA, checked against the EBITDA line, then on to PAT where the files give it</span>
               </h3>
               <MoneyFlow company={d.company} ownMap={entity === "" ? d.flowMap : null} lines={lines} spec={entity === "" ? d.pnlSpec : null} headline={shownHeadlines} grain={grain} shown={shown} oneFile={flowOneFile} />
             </section>
