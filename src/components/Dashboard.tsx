@@ -304,6 +304,8 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     }
     setOpenId(id);
     if (tab) setDrawerTab(tab);
+    // An Invested company opens on its Overview unless a link names a tab (2026-12-15).
+    else if (rowsRef.current.find((c) => c.id === id)?.status === "INVESTED") setDrawerTab("overview");
   }, []);
 
   /** Reloads everything; `detail` also makes an open company file refetch. */
