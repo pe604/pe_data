@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { madeUpRead, madeUpReadV1 } from "./madeUpRead";
+import { madeUpRead, madeUpReadV1, madeUpReadV3 } from "./madeUpRead";
 
 // Analyst read and the AI view (SPEC §17.7–17.11), on the made-up reads from auth.setup.ts. No AI runs here.
 const VOLTARIS = "Voltaris Grid Systems";
@@ -156,7 +156,7 @@ test("read: POST /api/reads refuses a read for each code check, and checks where
 
   // Schema 1 and any score field are refused
   const v1 = await result(madeUpReadV1(VOLTARIS));
-  expect(v1?.reasons).toEqual([{ code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 2." }]);
+  expect(v1?.reasons).toEqual([{ code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 3." }]);
   expect(await refused({ ...base(), scores: [] })).toContain("SHAPE");
   expect(await refused({ ...base(), overall: { score: 7 } })).toContain("SHAPE");
   // Every code check
@@ -334,4 +334,52 @@ test("read: Very high sets P1 on an unprioritised deal, and a later lower read d
   await page.reload();
   await expect(priority).toHaveValue("1");
   await expect(garnet.locator(".av-chip")).toHaveText("Medium");
+});
+
+test("read: a schema 3 read loads and shows in the spec's order; the schema 2 read comes back unchanged", async ({ page, baseURL }) => {
+  const origin = new URL(baseURL ?? "http://localhost:3100").origin;
+  const post = async (data: unknown) => {
+    const res = await page.request.post("/api/reads", { data: JSON.stringify(data), headers: { Origin: origin, "Content-Type": "application/json" } });
+    return ((await res.json()) as { results: { ok: boolean; reasons?: { code: string }[] }[] }).results[0];
+  };
+  await page.goto("/");
+  expect(await post(madeUpReadV3(VOLTARIS))).toMatchObject({ ok: true });
+  // A schema 3 read with one question is refused with a reason that names where
+  const one = { ...madeUpReadV3(VOLTARIS), questions: madeUpReadV3(VOLTARIS).questions.slice(0, 1) };
+  expect(await post(one)).toMatchObject({ ok: false, reasons: [{ code: "SHAPE", at: "questions" }] });
+
+  await page.reload();
+  await rowOf(page, VOLTARIS).locator(".av-cell").click();
+  const tab = page.locator(".dbody");
+  const block = tab.getByRole("region", { name: "AI view" });
+  await expect(block.locator(".av-chip")).toHaveText("High");
+  await expect(block).toContainText("One of three approved makers for the state utilities");
+  await expect(block).toContainText("The catch: Filings lag the plan by a year");
+  await expect(tab.getByText("Kind of business: Pre-IPO")).toBeVisible();
+  const order = await tab.locator("h3.sec-title").allTextContents();
+  expect(order.slice(0, 5)).toEqual(["The questions", "Also worth knowing", "What would change our view", "What we couldn't check", "The research behind this"]);
+  expect(order.indexOf("Sources")).toBeGreaterThan(order.indexOf("Things to know"));
+  expect(order.indexOf("Things to know")).toBeGreaterThan(order.indexOf("The research behind this"));
+  const qs = tab.locator(".rd-q");
+  await expect(qs).toHaveCount(2);
+  await expect(qs.first().getByRole("table")).toContainText("Example Meters Ltd");
+  await expect(qs.first().locator(".rd-effect")).toHaveText("Helps");
+  await expect(qs.nth(1).locator(".rd-effect")).toHaveText("Hurts");
+  await expect(qs.first()).toContainText("So: Hard: the list is short and slow to join.");
+  const groups = tab.locator(".rd-group summary");
+  await expect(groups).toHaveText([/^Company filings/, /^Concalls/, /^Deck vs public record/]);
+  await groups.nth(1).click();
+  await expect(tab.getByText("No listed peer discusses enclosures.").last()).toBeVisible();
+  const copy = (await tab.innerText()).replace(FIXED, "");
+  expect(copy).not.toMatch(SCORE);
+  expect(copy).not.toMatch(VERDICT);
+  await groups.nth(0).click();
+  await groups.nth(2).click();
+  await page.setViewportSize({ width: 1440, height: 2400 });
+  await tab.locator(".rd").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("read-schema-3.png") });
+  await page.keyboard.press("Escape");
+
+  // Back to the schema 2 read, as it was
+  expect(await post(madeUpRead(VOLTARIS, { stage: "HIGH" }))).toMatchObject({ ok: true });
 });

@@ -6,6 +6,11 @@ import { checkSweetSpot, getEarlierRead, getReadDetail, type ReadDetail, type Re
 import { fmtDate } from "@/lib/domain/dates";
 import {
   BUSINESS_TYPE_LABELS,
+  EFFECT_LABELS,
+  RESEARCH_GROUP_LABELS,
+  type ReadTable,
+  type ShownReadV3,
+  type StaleReason,
   CHECK_STATUS_LABELS,
   CONFIDENCE_LABELS,
   FACTOR_NAMES,
@@ -219,6 +224,10 @@ export function ReadTab({ c }: { c: CompanyRow }) {
         </div>
       )}
 
+      {r.schema === 3 ? (
+        <ReadV3Body r={r} c={c} hidden={hidden} stale={stale ?? null} highlights={highlights} themeLine={themeLine} phone={phone} principles={d.principles} refs={refs} />
+      ) : (
+      <>
       {/* 1. The AI view, the team's priority beside it, why, and the reasons */}
       <section className="av-block" aria-label="AI view">
         {r.schema === 1 || !r.view ? (
@@ -433,6 +442,8 @@ export function ReadTab({ c }: { c: CompanyRow }) {
           ))}
         </ol>
       </section>
+      </>
+      )}
 
       {/* 12. Footer: who read it, Load a read, Earlier reads */}
       <footer className="fit-foot">
@@ -566,5 +577,244 @@ function Part({ label, phone, children }: { label: string; phone: boolean; child
       </h3>
       {open && children}
     </section>
+  );
+}
+
+const NUMERIC_CELL = /^[-+−~≈(]?\s?[₹$€£]?\s?\d/;
+
+/** A small table from a schema 3 read: every cell rendered as text. */
+function ReadTableView({ t, label }: { t: ReadTable; label: string }) {
+  // A column whose filled cells all start with a figure (₹120 Cr, 4.5%, -2.0%) lines up on the right.
+  const numeric = t.columns.map((_, j) => j > 0 && t.rows.every((row) => !row[j] || NUMERIC_CELL.test(row[j] ?? "")));
+  return (
+    <div className="rd-scroll">
+      <table className="th-table rd-table" aria-label={label}>
+        <thead>
+          <tr>
+            {t.columns.map((col, i) => (
+              <th key={i} scope="col" className={numeric[i] ? "num" : undefined}>
+                {col}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {t.rows.map((row, i) => (
+            <tr key={i}>
+              {row.map((cellText, j) => (j === 0 ? <th key={j} scope="row">{cellText}</th> : <td key={j} className={numeric[j] ? "num" : undefined}>{cellText}</td>))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Found bullets with their source links, as every schema 3 list shows them. */
+function Points({ list, refs }: { list: { text: string; sources: string[]; deck: boolean }[]; refs: (ids: string[]) => React.ReactNode }) {
+  return (
+    <ul className="rd-points">
+      {list.map((p, i) => (
+        <li key={i}>
+          {p.text} {p.deck ? <span className="rd-deck">From the deck</span> : null} {refs(p.sources)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * A schema 3 read (2026-12-15), in the spec's order: the stage and the verdict, the deal's own questions, also worth
+ * knowing, what would change the view, what could not be checked, the research by where it came from, then the thesis,
+ * the things to know and the sources. Every string from a read is rendered as text.
+ */
+function ReadV3Body({
+  r,
+  c,
+  hidden,
+  stale,
+  highlights,
+  themeLine,
+  phone,
+  principles,
+  refs,
+}: {
+  r: ShownReadV3;
+  c: CompanyRow;
+  hidden: boolean;
+  stale: StaleReason | null;
+  highlights: HighlightRow[];
+  themeLine: React.ReactNode;
+  phone: boolean;
+  principles: Record<string, string>;
+  refs: (ids: string[]) => React.ReactNode;
+}) {
+  return (
+    <>
+      {/* 1. The stage, then the verdict */}
+      <section className="av-block" aria-label="AI view">
+        {hidden ? (
+          <p className="av-hidden">{SET_PRIORITY_TO_SEE}</p>
+        ) : (
+          <>
+            <div className="av-head">
+              <StageChip stage={r.view.stage} />
+              <span className="av-line">{r.view.reason}</span>
+            </div>
+            <div className="av-team">
+              {c.priority ? `Team P${c.priority}` : "Team priority not set"} · AI view {VIEW_STAGE_LABELS[r.view.stage]}
+              {stale && <span className="rd-stale">Out of date: {STALE_LABELS[stale].toLowerCase()}</span>}
+            </div>
+          </>
+        )}
+        <p className="rd-verdict">{r.verdict.headline}</p>
+        <p className="rd-catch">
+          <span className="rd-catch-label">The catch:</span> {r.verdict.catch}
+        </p>
+        {!hidden && (r.view.why || r.view.reasons.length > 0) && (
+          <details className="rd-stage-why">
+            <summary>Why this stage</summary>
+            <p className="rd-why">{r.view.why}</p>
+            {r.view.reasons.length > 0 && (
+              <ul className="av-reasons" aria-label="Reasons">
+                {r.view.reasons.map((x, i) => (
+                  <li key={i}>
+                    <span className={`av-kind av-k-${x.kind.toLowerCase()}`}>{REASON_KIND_LABELS[x.kind]}</span>
+                    <span>
+                      {x.text} {x.deck ? <span className="rd-deck">From the deck</span> : null} {refs(x.sources)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
+        )}
+      </section>
+
+      <p className="fit-fixed">{FIXED_LINE}</p>
+      <p className="rd-one">{r.oneLine}</p>
+      <p className="hint">Kind of business: {BUSINESS_TYPE_LABELS[r.type]}</p>
+      <div className="fit-means">
+        <HighlightChips list={highlights} />
+      </div>
+      {themeLine}
+      <div className="rd-top">
+        <ConfidenceChip confidence={r.confidence.level} why={r.confidence.why} />
+      </div>
+      <p className="hint rd-conf-why">{r.confidence.why}</p>
+
+      {/* 2. The deal's own questions */}
+      <section aria-label="The questions">
+        <h3 className="sec-title">The questions</h3>
+        <ol className="rd-qs">
+          {r.questions.map((q, i) => (
+            <li key={i} className="rd-q">
+              <h4 className="rd-q-h">{q.q}</h4>
+              <Points list={q.found} refs={refs} />
+              {q.table && <ReadTableView t={q.table} label={q.q} />}
+              <p className="rd-so">
+                <span className={`rd-effect rd-effect-${q.effect.toLowerCase()}`}>{EFFECT_LABELS[q.effect]}</span>
+                <span>
+                  <b>So:</b> {q.so}
+                </span>
+              </p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      {/* 3. Also worth knowing */}
+      {r.alsoWorth.length > 0 && (
+        <Part phone={phone} label="Also worth knowing">
+          <Points list={r.alsoWorth} refs={refs} />
+        </Part>
+      )}
+
+      {/* 4. What would change our view */}
+      <Part phone={phone} label="What would change our view">
+        <dl className="fit-flags rd-flips">
+          <div>
+            <dt>Up</dt>
+            <dd>{r.flips.up}</dd>
+          </div>
+          <div>
+            <dt>Down</dt>
+            <dd>{r.flips.down}</dd>
+          </div>
+        </dl>
+      </Part>
+
+      {/* 5. What we couldn't check */}
+      <Part phone={phone} label="What we couldn't check">
+        <ul className="rd-points">
+          {r.notChecked.map((q, i) => (
+            <li key={i}>{q}</li>
+          ))}
+        </ul>
+      </Part>
+
+      {/* 6. The research behind this, one fold per group */}
+      <section aria-label="The research behind this">
+        <h3 className="sec-title">The research behind this</h3>
+        <div className="rd-groups">
+          {r.researchGroups.map((g, i) => (
+            <details key={i} className={`rd-group${g.status === "FAILED" ? " rd-group-failed" : ""}`}>
+              <summary>
+                {RESEARCH_GROUP_LABELS[g.group]}
+                <span className="hint"> · {g.status === "FAILED" ? "Could not get" : g.items.length ? `${g.items.length} ${g.items.length === 1 ? "item" : "items"}` : "Table"}</span>
+              </summary>
+              {g.note && <p className={g.status === "FAILED" ? "rd-group-note bad" : "rd-group-note"}>{g.note}</p>}
+              {g.items.length > 0 && <Points list={g.items} refs={refs} />}
+              {g.table && <ReadTableView t={g.table} label={RESEARCH_GROUP_LABELS[g.group]} />}
+            </details>
+          ))}
+        </div>
+      </section>
+
+      {/* The thesis and the things to know, where the Read tab shows them */}
+      {r.thesis.length > 0 && (
+        <Part phone={phone} label="Against the thesis">
+          <ul className="rd-points rd-checks">
+            {r.thesis.map((t, i) => (
+              <li key={i}>
+                <span className={`rd-side rd-${t.side.toLowerCase()}`}>{SIDE_LABELS[t.side]}</span>
+                <div>
+                  <div className="rd-claim">
+                    <span className="muted">{t.code}</span> {principles[t.code] ?? ""}
+                  </div>
+                  <div className="rd-text">{t.note}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Part>
+      )}
+      {r.flags.length > 0 && (
+        <Part phone={phone} label="Things to know">
+          <dl className="fit-flags">
+            {r.flags.map((f, i) => (
+              <div key={i}>
+                <dt>{f.label}</dt>
+                <dd>
+                  {f.value} {refs(f.sources)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Part>
+      )}
+
+      {/* 7. Sources */}
+      <section aria-label="Sources">
+        <h3 className="sec-title">Sources</h3>
+        <ol className="rd-sources">
+          {r.sources.map((s) => (
+            <li key={s.id} id={`rd-src-${s.id}`}>
+              <SourceLine s={s} />
+            </li>
+          ))}
+        </ol>
+      </section>
+    </>
   );
 }
