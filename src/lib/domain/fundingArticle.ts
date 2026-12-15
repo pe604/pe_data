@@ -12,7 +12,7 @@ const strip = (h: string) =>
     .trim();
 
 /** The first articleBody of 300+ characters anywhere in a JSON-LD value. */
-function bodyIn(x: unknown, depth = 0): string | null {
+export function bodyIn(x: unknown, depth = 0): string | null {
   if (!x || typeof x !== "object" || depth > 6) return null;
   if (Array.isArray(x)) {
     for (const y of x) {
@@ -34,6 +34,19 @@ function bodyIn(x: unknown, depth = 0): string | null {
  * An article's text: the page's JSON-LD articleBody when it has one (most Indian news sites do), else its paragraphs
  * of 60+ characters. At most `max` characters.
  */
+/** A news page's JSON-LD articleBody as plain text, or null when it has none (an event page, most often). */
+export function articleBody(html: string, max = 8000): string | null {
+  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const body = bodyIn(JSON.parse(m[1] ?? ""));
+      if (body) return strip(body).slice(0, max);
+    } catch {
+      // not valid JSON: try the next block
+    }
+  }
+  return null;
+}
+
 export function articleText(html: string, max = 8000): string {
   for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
     try {

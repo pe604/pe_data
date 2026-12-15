@@ -3,7 +3,8 @@ import { fmtDate } from "./dates";
 import { STARTER_SECTORS, type FundingSnapshot } from "./eventSectors";
 import { isDuplicateName } from "./names";
 
-export const EVENT_KINDS = ["NETWORKING", "BANKER", "FAMILY_OFFICE", "SECTOR_EXPO", "OWN"] as const;
+// CAPITAL_MARKETS and POLICY added 2026-12-15 (SPEC §15.14.1).
+export const EVENT_KINDS = ["NETWORKING", "BANKER", "FAMILY_OFFICE", "SECTOR_EXPO", "OWN", "CAPITAL_MARKETS", "POLICY"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 export const EVENT_KIND_LABELS: Record<EventKind, string> = {
   NETWORKING: "Investor and founder networking",
@@ -11,6 +12,8 @@ export const EVENT_KIND_LABELS: Record<EventKind, string> = {
   FAMILY_OFFICE: "Family office",
   SECTOR_EXPO: "Sector expo",
   OWN: "Our event",
+  CAPITAL_MARKETS: "Capital markets",
+  POLICY: "Policy and ecosystem",
 };
 
 export const EVENT_TIERS = ["TOP", "WORTH_A_LOOK"] as const;
@@ -52,6 +55,45 @@ export interface EventItem {
   source: string;
   /** The PE team member who owns it; reminded on WhatsApp 7 and 2 days before */
   assignee: string | null;
+  /** Watchlist funds found at it (SPEC §15.14.1), starred first */
+  funds?: { id: string; name: string; star: boolean; how: string; sourceUrl: string | null }[];
+  /** Where it was found, latest first (at most 5) */
+  sources?: { url: string; site: string | null; foundAt: string }[];
+  /** The image step was skipped because the month's cap was reached */
+  logosNotRead?: boolean;
+  /** Added by the events radar (from 2026-12-15) */
+  radarAt?: string | null;
+  createdAt?: string;
+}
+
+/** A fund on the watchlist (SPEC §15.14.1). */
+export interface WatchFundItem {
+  id: string;
+  name: string;
+  aliases: string[];
+  group: string | null;
+  star: boolean;
+  size: string | null;
+  sizeDate: string | null;
+  source: string | null;
+  stage: string | null;
+  sectors: string | null;
+  whyGood: string | null;
+  flag: string | null;
+  /** Upcoming events it was found at */
+  events: number;
+}
+
+/** This month's image step against its cap (SPEC §15.14.1). */
+export interface RadarStats {
+  month: string;
+  checked: number;
+  viewed: number;
+  imagesSent: number;
+  cacheHits: number;
+  notRead: number;
+  spendUsd: number;
+  capUsd: number;
 }
 
 export interface EventsView {
@@ -63,6 +105,8 @@ export interface EventsView {
   sectors: { name: string; enabled: boolean; priority: boolean; source: string; why: string | null }[];
   /** The latest monthly funding check */
   funding: FundingSnapshot | null;
+  watchlist?: WatchFundItem[];
+  radar?: RadarStats;
 }
 
 /** Only http(s) links are stored or rendered. */
@@ -118,6 +162,16 @@ const bareName = (name: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/**
+ * New top events in the next `days` days (SPEC §15.14.1): Top, still New, under way or starting by then. Soonest first.
+ */
+export function newTopSoon(list: EventItem[], today: string, days = 30): EventItem[] {
+  const until = new Date(Date.parse(today + "T00:00:00Z") + days * 86_400_000).toISOString().slice(0, 10);
+  return list
+    .filter((e) => e.tier === "TOP" && e.status === "NEW" && !!e.startDate && e.startDate <= until && (e.endDate ?? e.startDate) >= today)
+    .sort((a, b) => (a.startDate as string).localeCompare(b.startDate as string));
+}
+
 /** Same event: the name matches once years and editions are dropped, and the years don't differ. */
 export function sameEvent(a: Pick<EventItem, "name" | "startDate">, b: Pick<EventItem, "name" | "startDate">): boolean {
   const ya = a.startDate?.slice(0, 4) ?? year(a.name);
@@ -140,7 +194,17 @@ const soonHead = (days: number) => (days === 0 ? "⏳ *HAPPENING TODAY*" : days 
 type TextEvent = Pick<EventItem, "name" | "kind" | "sector" | "tier" | "city" | "venue" | "description" | "startDate" | "endDate" | "why" | "url"> & {
   datesConfirmed?: boolean;
   assignee?: string | null;
+  /** Watchlist funds found at it (SPEC §15.14.1), starred first */
+  funds?: { name: string; star: boolean }[];
 };
+
+/** "🏦 Watchlist funds: ★ A, B, C and 2 more" (at most 6 named). */
+export function fundsLine(funds: { name: string; star: boolean }[] | undefined): string {
+  if (!funds?.length) return "";
+  const sorted = [...funds].sort((a, b) => Number(b.star) - Number(a.star) || a.name.localeCompare(b.name));
+  const named = sorted.slice(0, 6).map((f) => `${f.star ? "★ " : ""}${f.name}`);
+  return `🏦 Watchlist funds: ${named.join(", ")}${sorted.length > 6 ? ` and ${sorted.length - 6} more` : ""}`;
+}
 
 /**
  * The PE Events group message. `today` given and the event within 10 days: it leads with the countdown, and a new
@@ -162,6 +226,7 @@ export function eventText(e: TextEvent, isNew: boolean, today?: string): string 
     `🏷️ ${[EVENT_KIND_LABELS[e.kind], e.sector].filter(Boolean).join(" · ")}`,
     e.description ?? "",
     e.why ? `💡 ${e.why}` : "",
+    fundsLine(e.funds),
     e.url ? `🔗 ${e.url}` : "",
   ];
   return blocks.filter(Boolean).join("\n\n");
@@ -254,6 +319,11 @@ export function eventNewsUrl(query: string, days: number): string {
   return `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:${days}d`)}&hl=en-IN&gl=IN&ceid=IN:en`;
 }
 
+/** The same search between two dates (YYYY-MM-DD), for the backtest (SPEC §15.14.1). */
+export function eventNewsUrlBetween(query: string, after: string, before: string): string {
+  return `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} after:${after} before:${before}`)}&hl=en-IN&gl=IN&ceid=IN:en`;
+}
+
 const EVENT_WORDS = /\b(expo|exhibition|summit|conclave|conference|convention|congress|forum|show|colloquium|meet|meetup|showcase|demo day|investor day|trade fair|tiecon|roadshow|cdc)\b/i;
 const FORWARD_WORDS = /\b(upcoming|to be held|will be held|will host|to host|scheduled|register|registration|save the date|join us|see you|invite|invited|from \d|on \d|jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|20\d{2})\b/i;
 
@@ -274,8 +344,8 @@ export function roundRobin<T>(lists: T[][]): T[] {
   return out;
 }
 
-/** The scan is due on Mondays and Thursdays from 09:00 IST. */
-export const isScanDue = (weekday: string, hour: number) => (weekday === "Mon" || weekday === "Thu") && hour >= 9;
+/** The scan is due every day from 09:00 IST (SPEC §15.14.1; was Mondays and Thursdays). */
+export const isScanDue = (_weekday: string, hour: number) => hour >= 9;
 
 // ─── 2026-12-11: events under way, organiser sites, alerts on finding (SPEC §15.14) ─────────────────────────────
 

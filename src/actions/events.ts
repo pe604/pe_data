@@ -5,8 +5,11 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth/session";
 import { requireViewer } from "@/lib/server/access";
 import { db } from "@/lib/db";
-import { dateToISO, isISODate } from "@/lib/domain/dates";
-import { EVENT_KINDS, EVENT_STATUSES, EVENT_TIERS, safeEventUrl, type EventItem, type EventsView } from "@/lib/domain/events";
+import { dateToISO, isISODate, todayISO } from "@/lib/domain/dates";
+import { EVENT_KINDS, EVENT_STATUSES, EVENT_TIERS, safeEventUrl, type EventItem, type EventsView, type WatchFundItem } from "@/lib/domain/events";
+import { cleanAliases } from "@/lib/domain/eventRadar";
+import { eventsVisionCapUsd } from "@/lib/env";
+import { visionMonth, visionSpend } from "@/lib/events/radarStats";
 import { FUNDING_LAST, PRIORITY_SECTORS, STARTER_SECTORS } from "@/lib/domain/eventSectors";
 import { run, runRead, UserError } from "@/lib/server/action";
 
@@ -41,13 +44,23 @@ const input = z
   .refine((e) => !e.url || !!safeEventUrl(e.url), "Invalid link");
 
 async function view(): Promise<EventsView> {
-  const [rows, scan, sectors, funding, pe] = await Promise.all([
-    db.event.findMany({ orderBy: { startDate: "asc" } }),
+  const [rows, scan, sectors, funding, pe, watch, month, spend] = await Promise.all([
+    db.event.findMany({
+      orderBy: { startDate: "asc" },
+      include: {
+        funds: { select: { how: true, sourceUrl: true, fund: { select: { id: true, name: true, star: true } } } },
+        sources: { orderBy: { foundAt: "desc" }, take: 5, select: { url: true, site: true, foundAt: true } },
+      },
+    }),
     db.appSetting.findUnique({ where: { key: LAST_SCAN } }),
     db.eventSector.findMany({ orderBy: { createdAt: "asc" } }),
     db.appSetting.findUnique({ where: { key: FUNDING_LAST } }),
     db.teamMember.findMany({ where: { inPe: true }, orderBy: [{ peRank: { sort: "asc", nulls: "last" } }, { name: "asc" }], select: { name: true, whatsappNumber: true } }),
+    db.watchFund.findMany({ orderBy: [{ group: "asc" }, { name: "asc" }], include: { events: { select: { event: { select: { startDate: true, endDate: true } } } } } }),
+    visionMonth(),
+    visionSpend(),
   ]);
+  const today = todayISO();
   return {
     pe: pe.map((m) => ({ name: m.name, hasNumber: !!m.whatsappNumber })),
     // Before the first tick has stored the list, show the starting sectors.
@@ -77,8 +90,36 @@ async function view(): Promise<EventsView> {
         notes: e.notes,
         source: e.source,
         assignee: e.assignee,
+        funds: e.funds
+          .map((f) => ({ id: f.fund.id, name: f.fund.name, star: f.fund.star, how: f.how, sourceUrl: safeEventUrl(f.sourceUrl) }))
+          .sort((a, b) => Number(b.star) - Number(a.star) || a.name.localeCompare(b.name)),
+        sources: e.sources.flatMap((x) => {
+          const url = safeEventUrl(x.url);
+          return url ? [{ url, site: x.site, foundAt: x.foundAt.toISOString() }] : [];
+        }),
+        logosNotRead: e.logosNotRead,
+        radarAt: e.radarAt?.toISOString() ?? null,
+        createdAt: e.createdAt.toISOString(),
       }),
     ),
+    watchlist: watch.map(
+      (f): WatchFundItem => ({
+        id: f.id,
+        name: f.name,
+        aliases: f.aliases,
+        group: f.group,
+        star: f.star,
+        size: f.size,
+        sizeDate: f.sizeDate,
+        source: f.source,
+        stage: f.stage,
+        sectors: f.sectors,
+        whyGood: f.whyGood,
+        flag: f.flag,
+        events: f.events.filter((x) => (dateToISO(x.event.endDate) ?? dateToISO(x.event.startDate) ?? today) >= today).length,
+      }),
+    ),
+    radar: { ...month, spendUsd: spend, capUsd: eventsVisionCapUsd },
     lastScan: scan ? (JSON.parse(scan.value) as EventsView["lastScan"]) : null,
   };
 }
@@ -167,6 +208,57 @@ export async function deleteEvent(eventId: string) {
   return run<EventsView>(async () => {
     await requireRole();
     await db.event.deleteMany({ where: { id: id.parse(eventId) } });
+    return view();
+  });
+}
+
+// ─── Fund watchlist (SPEC §15.14.1) ──────────────────────────────────────────
+
+const fundInput = z.object({
+  name: z.string().trim().min(1).max(120),
+  aliases: z.array(z.string().max(80)).max(30),
+  group: text(80),
+  star: z.boolean(),
+  size: text(120),
+  sizeDate: text(40),
+  source: text(200),
+  stage: text(120),
+  sectors: text(300),
+  whyGood: text(400),
+  flag: text(200),
+});
+
+/** Adds a fund (id null) or edits one. Names are unique, ignoring case. */
+export async function saveWatchFund(fundId: string | null, data: z.input<typeof fundInput>) {
+  return run<EventsView>(async () => {
+    await requireRole();
+    const fid = fundId === null ? null : id.parse(fundId);
+    const p = fundInput.parse(data);
+    const row = { ...p, aliases: cleanAliases(p.aliases, p.name) };
+    const clash = await db.watchFund.findFirst({ where: { name: { equals: p.name, mode: "insensitive" }, ...(fid ? { NOT: { id: fid } } : {}) }, select: { id: true } });
+    if (clash) throw new UserError("That fund is already on the watchlist.");
+    if (fid) {
+      const r = await db.watchFund.updateMany({ where: { id: fid }, data: row });
+      if (!r.count) throw new UserError("That fund is no longer on the watchlist. Reload the page.");
+    } else await db.watchFund.create({ data: row });
+    return view();
+  });
+}
+
+export async function setWatchFundStar(fundId: string, star: boolean) {
+  return run<EventsView>(async () => {
+    await requireRole();
+    const r = await db.watchFund.updateMany({ where: { id: id.parse(fundId) }, data: { star: z.boolean().parse(star) } });
+    if (!r.count) throw new UserError("That fund is no longer on the watchlist. Reload the page.");
+    return view();
+  });
+}
+
+/** Removes a fund; the events it was found at keep everything else. */
+export async function deleteWatchFund(fundId: string) {
+  return run<EventsView>(async () => {
+    await requireRole();
+    await db.watchFund.deleteMany({ where: { id: id.parse(fundId) } });
     return view();
   });
 }

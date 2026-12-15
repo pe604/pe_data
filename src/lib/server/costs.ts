@@ -4,6 +4,7 @@ import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { MODEL as eventsModel } from "@/lib/ai/events";
+import { VISION_MODEL as eventsVisionModel } from "@/lib/ai/eventLogos";
 import { MODEL as fundingCheckModel } from "@/lib/ai/funding";
 import { FUNDING_DEALS_MODEL } from "@/lib/ai/fundingDeals";
 import { MODEL as fundingFillModel } from "@/lib/ai/fundingFill";
@@ -249,6 +250,7 @@ function configuredModels(): { purpose: AiPurpose; models: string[] }[] {
     funding_check: [fundingCheckModel],
     news: [newsModel],
     events: [eventsModel],
+    events_vision: [eventsVisionModel],
     themes: [newsModel],
     ask: [askModel],
   };

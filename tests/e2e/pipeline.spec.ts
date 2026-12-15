@@ -596,6 +596,45 @@ test("events: add one with a date, mark going, filter, delete", async ({ page })
   await expect(page.getByRole("button", { name: "Add event" })).toHaveCount(0);
 });
 
+test("events radar: fund watchlist add, star, edit aliases, remove; radar figures shown", async ({ page }) => {
+  const name = uniq("Qorvanta Test Ventures");
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Events" }).click();
+  await page.getByRole("button", { name: /^Fund watchlist/ }).click();
+  await page.getByRole("button", { name: "Add a fund" }).click();
+  const form = page.getByRole("form", { name: "Add a fund" });
+  await form.getByLabel("Fund name").fill(name);
+  await form.getByLabel("Aliases (separate with ;)").fill("QTV; Qorvanta");
+  await form.getByLabel("Group").fill("Test group");
+  await form.getByRole("button", { name: "Add fund" }).click();
+  await expect(page.getByRole("status")).toContainText("Fund added to the watchlist.");
+  const row = page.locator(".wl-row", { hasText: name });
+  await expect(row).toContainText("Also: QTV, Qorvanta");
+
+  await row.getByRole("button", { name: `Star ${name}` }).click();
+  await expect(row.getByRole("button", { name: `Unstar ${name}` })).toHaveAttribute("aria-pressed", "true");
+
+  await row.getByRole("button", { name: "Edit" }).click();
+  const edit = page.getByRole("form", { name: `Edit ${name}` });
+  await edit.getByLabel("Aliases (separate with ;)").fill("QTV");
+  await edit.getByRole("button", { name: "Save fund" }).click();
+  await expect(page.getByRole("status")).toContainText("Fund updated.");
+  await expect(row).toContainText("Also: QTV");
+
+  await page.reload();
+  await page.getByRole("tab", { name: "Events" }).click();
+  await page.getByRole("button", { name: /^Fund watchlist/ }).click();
+  await expect(row.getByRole("button", { name: `Unstar ${name}` })).toBeVisible();
+  page.once("dialog", (d) => d.accept());
+  await row.getByRole("button", { name: `Remove ${name}` }).click();
+  await expect(page.getByRole("status")).toContainText("Fund removed.");
+  await expect(row).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Radar this month" }).click();
+  await expect(page.getByText(/Image spend, /)).toBeVisible();
+  await expect(page.getByText("Events checked for funds")).toBeVisible();
+});
+
 test("funding: figures, column, sector tile with its rounds, leave a round out", async ({ page }) => {
   // Last month, where the seed's rounds and column are (the tab opens on the last 3 months, SPEC §15.16.2).
   const last = new Date();

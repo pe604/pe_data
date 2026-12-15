@@ -13,6 +13,7 @@ export const AI_PURPOSES = [
   "funding_check",
   "news",
   "events",
+  "events_vision",
   "themes",
   "ask",
 ] as const;
@@ -30,6 +31,7 @@ export const PURPOSE_LABELS: Record<AiPurpose, string> = {
   funding_check: "Funding: monthly sector check",
   news: "Portfolio news",
   events: "Events tracker",
+  events_vision: "Events: reading logos",
   themes: "Thesis theme check",
   ask: "Ask",
 };

@@ -4,7 +4,7 @@ import { addDays } from "./dates";
 
 export interface ListingItem {
   url: string;
-  site: "EventsEye" | "TradeIndia" | "Eventbrite";
+  site: "EventsEye" | "TradeIndia" | "Eventbrite" | "Luma" | "AllEvents";
   name: string;
   description: string;
   city: string | null;
