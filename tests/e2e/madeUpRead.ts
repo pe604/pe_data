@@ -101,3 +101,54 @@ export function madeUpReadV1(company: string) {
     sources: r.sources,
   };
 }
+
+/** A made-up read in schema 3 (2026-12-15): verdict, the deal's own questions, research by group. */
+export function madeUpReadV3(company: string) {
+  const r = madeUpRead(company);
+  return {
+    schema: 3,
+    company,
+    readAt: r.readAt,
+    thesisLabel: r.thesisLabel,
+    author: r.author,
+    deckFile: r.deckFile,
+    oneLine: "One of three approved enclosure makers; the next tender decides the year.",
+    type: "PRE_IPO",
+    verdict: {
+      headline: "One of three approved makers for the state utilities, with approvals that take two years to copy.",
+      catch: "Filings lag the plan by a year, so the growth rests on the deck.",
+    },
+    view: { stage: "HIGH", reason: "Approved vendor with a tender coming up.", why: "Named approvals; thin public numbers hold it back.", reasons: [{ kind: "SPIKE", text: "Named on the utility's vendor list.", sources: ["s3"], deck: false }] },
+    confidence: { level: "MEDIUM", why: "Approvals are public; volumes rest on the deck." },
+    questions: [
+      {
+        q: "How hard is it for a rival to get approved?",
+        found: [
+          { text: "Approvals take about two years per utility.", sources: ["s3"], deck: false },
+          { text: "Only three makers are on the vendor list.", sources: ["s3"], deck: false },
+        ],
+        table: { columns: ["", "Approved utilities", "Years to approve"], rows: [["The company", "2", "2"], ["Example Meters Ltd", "3", "2"]] },
+        so: "Hard: the list is short and slow to join.",
+        effect: "HELPS",
+      },
+      {
+        q: "Do the filed numbers back the plan?",
+        found: [{ text: "Filings lag the plan by a year.", sources: [] as string[], deck: true }],
+        so: "Not yet: the plan runs ahead of what is filed.",
+        effect: "HURTS",
+      },
+    ],
+    alsoWorth: [{ text: "A rival reports higher volumes than the deck says.", sources: ["s2"], deck: false }],
+    flips: { up: "A second utility lists it as approved.", down: "The next tender goes to the other two makers." },
+    notChecked: ["Concalls: no listed peer discusses enclosures."],
+    researchGroups: [
+      { group: "FILINGS", status: "DONE", items: [{ text: "Latest filed year shows steady revenue.", sources: ["s4"], deck: false }] },
+      { group: "CONCALLS", status: "FAILED", note: "No listed peer discusses enclosures.", items: [] as { text: string; sources: string[]; deck: boolean }[] },
+      { group: "DECK_VS_PUBLIC", status: "DONE", items: [] as { text: string; sources: string[]; deck: boolean }[], table: { columns: ["Claim", "Found", "Verdict"], rows: [["Two utilities", "One listed", "Partly"]] } },
+    ],
+    thesis: r.thesis,
+    theme: r.theme,
+    flags: [{ label: "Tag", value: "Pre-IPO", sources: [] as string[] }],
+    sources: r.sources,
+  };
+}

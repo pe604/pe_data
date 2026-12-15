@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { db } from "@/lib/db";
-import { AUTO_PRIORITY_NOTE, autoPriority, canonicalRead, parseRead, readCompany, sameCompanyName, storedAnyZ, VIEW_STAGE_LABELS, type Read, type ReadContext, type Reason, type StoredAny, type StoredRead } from "@/lib/domain/read";
+import { AUTO_PRIORITY_NOTE, autoPriority, canonicalRead, parseRead, readCompany, sameCompanyName, storedAnyZ, VIEW_STAGE_LABELS, type AnyRead, type ReadContext, type Reason, type StoredAny } from "@/lib/domain/read";
 import { companyThemes, themeOptions } from "@/lib/domain/thesis";
 import type { Prisma } from "@/generated/prisma/client";
 import { UserError } from "./action";
@@ -38,11 +38,11 @@ export async function readContext(): Promise<ReadContext & { version: number | n
   };
 }
 
-export const readHash = (read: Read) => createHash("sha256").update(canonicalRead(read)).digest("hex");
+export const readHash = (read: AnyRead) => createHash("sha256").update(canonicalRead(read)).digest("hex");
 
 /**
  * Checks and stores one read (SPEC §17.11):
- * 1. readZ and the code checks of §17.6 and §17.7; any failure refuses the whole read (ReadRefused).
+ * 1. readZ (schema 2) or readV3Z (schema 3) and the code checks of §17.6 and §17.7; any failure refuses the whole read (ReadRefused).
  * 2. `company` must match exactly one Pipeline or Rejected company, ignoring case and outer spaces.
  * 3. Principle and theme codes must be in the current thesis (part of the checks in 1).
  * 4. One transaction: the AnalystRead (stored once per company and content), activeReadId, the theme when no person has
@@ -85,7 +85,7 @@ export async function loadRead(input: unknown, actorId: string, ctxIn?: Awaited<
         await tx.analystRead.update({ where: { id }, data: { body: { ...old, sweetCheck } as unknown as Prisma.InputJsonValue } });
       }
     } else {
-      const body: StoredRead = { ...read, sweetCheck };
+      const body: StoredAny = { ...read, sweetCheck };
       const created = await tx.analystRead.create({
         data: {
           companyId,

@@ -72,13 +72,16 @@ export const REASON_KIND_MEANINGS: Record<ReasonKind, string> = {
 };
 
 export const BUSINESS_TYPES = ["CONSUMER", "INDUSTRIAL", "DEEPTECH", "PLATFORM", "SERVICES", "OTHER"] as const;
-export type BusinessType = (typeof BUSINESS_TYPES)[number];
+/** Schema 3 (2026-12-15): OTHER gone, PRE_IPO added. */
+export const BUSINESS_TYPES_V3 = ["DEEPTECH", "INDUSTRIAL", "CONSUMER", "PLATFORM", "SERVICES", "PRE_IPO"] as const;
+export type BusinessType = (typeof BUSINESS_TYPES)[number] | (typeof BUSINESS_TYPES_V3)[number];
 export const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
   CONSUMER: "Consumer brand",
   INDUSTRIAL: "Industrial maker",
   DEEPTECH: "Deep tech, before revenue",
   PLATFORM: "Platform or internet",
   SERVICES: "Services and projects",
+  PRE_IPO: "Pre-IPO",
   OTHER: "Other",
 };
 
@@ -175,6 +178,25 @@ export const SOURCE_KIND_LABELS: Record<SourceKind, string> = {
   TRADE: "Trade press",
 };
 
+/** What a schema 3 question's answer does to the case (§17.5, schema 3). */
+export const EFFECTS = ["HELPS", "HURTS", "MIXED"] as const;
+export type Effect = (typeof EFFECTS)[number];
+export const EFFECT_LABELS: Record<Effect, string> = { HELPS: "Helps", HURTS: "Hurts", MIXED: "Mixed" };
+
+/** Schema 3's research groups, in the order a read lists them and the page shows them. */
+export const RESEARCH_GROUPS = ["FILINGS", "RIVALS_PRIVATE", "LISTED_PEERS", "CONCALLS", "REGISTRY", "DECK_VS_PUBLIC", "WEB", "SELLER_DOCS"] as const;
+export type ResearchGroup = (typeof RESEARCH_GROUPS)[number];
+export const RESEARCH_GROUP_LABELS: Record<ResearchGroup, string> = {
+  FILINGS: "Company filings",
+  RIVALS_PRIVATE: "Direct rivals (Private Circle)",
+  LISTED_PEERS: "Listed peers (Screener)",
+  CONCALLS: "Concalls",
+  REGISTRY: "Registry and listing",
+  DECK_VS_PUBLIC: "Deck vs public record",
+  WEB: "Web and press",
+  SELLER_DOCS: "Seller documents",
+};
+
 export const RESEARCH_LISTS = ["howHard", "rank", "market", "record"] as const;
 export type ResearchList = (typeof RESEARCH_LISTS)[number];
 export const RESEARCH_TITLES: Record<ResearchList, string> = { howHard: "How hard is it", rank: "Where it ranks", market: "Market", record: "Public record" };
@@ -262,6 +284,56 @@ export const readV1Z = z.strictObject({
 });
 export type ReadV1 = z.infer<typeof readV1Z>;
 
+/** A small table in a schema 3 read: up to 6 columns and 12 rows, cells up to 60 characters (an empty cell is fine). */
+const cell = z.string().trim().max(60);
+export const readTableZ = z.strictObject({ columns: z.array(cell).min(1).max(6), rows: z.array(z.array(cell).min(1).max(6)).min(1).max(12) });
+export type ReadTable = z.infer<typeof readTableZ>;
+
+/**
+ * A read, schema 3 (2026-12-15): the verdict, the deal's own crux questions, what else is worth knowing, what would
+ * change the view, and the research grouped by where it came from. No factors, research lists, deckVsPublic,
+ * highlights or openQuestions. Still no score.
+ */
+export const readV3Z = z.strictObject({
+  schema: z.literal(3),
+  company: researchFields.company,
+  readAt: researchFields.readAt,
+  thesisLabel: researchFields.thesisLabel,
+  author: researchFields.author,
+  deckFile: researchFields.deckFile,
+  oneLine: researchFields.oneLine,
+  type: z.enum(BUSINESS_TYPES_V3),
+  verdict: z.strictObject({ headline: str(240), catch: str(240) }),
+  view: readZ.shape.view,
+  confidence: readZ.shape.confidence,
+  questions: z
+    .array(z.strictObject({ q: str(160), found: z.array(pointZ).min(1).max(8), table: readTableZ.optional(), so: str(300), effect: z.enum(EFFECTS) }))
+    .min(2)
+    .max(5),
+  alsoWorth: z.array(pointZ).max(6),
+  flips: z.strictObject({ up: str(400), down: str(400) }),
+  notChecked: researchFields.notChecked,
+  researchGroups: z
+    .array(
+      z.strictObject({
+        group: z.enum(RESEARCH_GROUPS),
+        status: z.enum(["DONE", "FAILED"]),
+        note: str(200).optional(),
+        items: z.array(pointZ).max(12),
+        table: readTableZ.optional(),
+      }),
+    )
+    .min(1)
+    .max(8),
+  thesis: researchFields.thesis,
+  theme: researchFields.theme,
+  flags: researchFields.flags,
+  sources: z.array(sourceZ).max(40),
+});
+export type ReadV3 = z.infer<typeof readV3Z>;
+/** A read that can be loaded: schema 2 or 3. */
+export type AnyRead = Read | ReadV3;
+
 // ─── Highlights as shown (§17.8) ────────────────────────────────────────────
 
 /** A highlight on a stored read: the reader's CLAIMED or SUPPORTED, a person's CHECKED, or H02 ON (by code). */
@@ -277,18 +349,20 @@ export const storedReadZ = readZ.extend({ sweetCheck: sweetCheckZ.nullable().opt
 export type StoredRead = z.infer<typeof storedReadZ>;
 const storedV1Z = readV1Z.extend({ sweetCheck: sweetCheckZ.nullable().optional() });
 export type StoredReadV1 = z.infer<typeof storedV1Z>;
-/** Either schema as stored: schema 1 reads stay in AnalystRead as history (SPEC §17.13). */
-export const storedAnyZ = z.discriminatedUnion("schema", [storedReadZ, storedV1Z]);
+export const storedV3Z = readV3Z.extend({ sweetCheck: sweetCheckZ.nullable().optional() });
+export type StoredReadV3 = z.infer<typeof storedV3Z>;
+/** Any schema as stored: schema 1 reads stay in AnalystRead as history (SPEC §17.13). */
+export const storedAnyZ = z.discriminatedUnion("schema", [storedReadZ, storedV1Z, storedV3Z]);
 export type StoredAny = z.infer<typeof storedAnyZ>;
 
 /** The two parts of a stored read the table rows use (highlights and the check), without loading the whole body. */
-export const rowReadBodyZ = z.object({ highlights: researchFields.highlights, sweetCheck: sweetCheckZ.nullable().optional() });
+export const rowReadBodyZ = z.object({ highlights: researchFields.highlights.nullish().transform((h) => h ?? []), sweetCheck: sweetCheckZ.nullable().optional() });
 
 /**
  * A stored read as the Read tab shows it, whichever schema: the research and the five findings, with the AI view and
  * the kind of business only for schema 2. A schema 1 read's scores are dropped here and never reach the page.
  */
-export interface ShownRead {
+export interface ShownReadOld {
   schema: 1 | 2;
   company: string;
   readAt: string;
@@ -310,8 +384,15 @@ export interface ShownRead {
   sources: Source[];
   sweetCheck: SweetCheck | null;
 }
+/** A schema 3 read as shown: the read as loaded, with the check (no score to drop). */
+export type ShownReadV3 = ReadV3 & { sweetCheck: SweetCheck | null };
+export type ShownRead = ShownReadOld | ShownReadV3;
 
 export function shownRead(r: StoredAny): ShownRead {
+  if (r.schema === 3) {
+    const { sweetCheck, ...rest } = r;
+    return plainDeep({ ...rest, sweetCheck: sweetCheck ?? null });
+  }
   return plainDeep(shownReadRaw(r));
 }
 
@@ -326,7 +407,7 @@ export function plainDeep<T>(v: T): T {
   return v;
 }
 
-function shownReadRaw(r: StoredAny): ShownRead {
+function shownReadRaw(r: StoredReadV1 | StoredRead): ShownReadOld {
   const common = {
     company: r.company,
     readAt: r.readAt,
@@ -367,9 +448,9 @@ export const highlightLabel = (h: HighlightRow) => HIGHLIGHT_LABELS[h.code]?.(h)
  * The highlights shown for a company (SPEC §17.8): H01 from the read, CHECKED once a person has checked it (the check
  * survives a later read even when that read leaves H01 out); H02 by code when the company's theme is a priority one.
  */
-export function highlightsOf(read: { highlights: { code: string; state: "CLAIMED" | "SUPPORTED"; note: string }[]; sweetCheck?: SweetCheck | null } | null, priorityTheme: boolean): HighlightRow[] {
+export function highlightsOf(read: { highlights?: { code: string; state: "CLAIMED" | "SUPPORTED"; note: string }[]; sweetCheck?: SweetCheck | null } | null, priorityTheme: boolean): HighlightRow[] {
   const out: HighlightRow[] = [];
-  const h01 = read?.highlights.find((h) => h.code === "H01");
+  const h01 = read?.highlights?.find((h) => h.code === "H01");
   if (read?.sweetCheck) out.push({ code: "H01", state: "CHECKED", note: read.sweetCheck.note });
   else if (h01) out.push({ code: "H01", state: h01.state, note: h01.note });
   if (priorityTheme) out.push({ code: "H02", state: "ON", note: null });
@@ -403,6 +484,10 @@ export type ReasonCode =
   | "NO_COMPANY"
   | "SEVERAL_COMPANIES"
   | "NO_THESIS"
+  | "GROUP_ORDER"
+  | "GROUP_NOTE"
+  | "GROUP_EMPTY"
+  | "TABLE_SHAPE"
   | "FAILED";
 
 /** One reason a read is refused: a code for scripts and logs, a message for people. Never carries the read's text. */
@@ -443,7 +528,7 @@ export const shapeReasons = (e: z.ZodError): Reason[] =>
   e.issues.slice(0, 20).map((i) => ({ code: "SHAPE", at: i.path.join(".") || "(read)", message: `${i.path.join(".") || "The read"}: ${i.message}` }));
 
 /** A schema 1 read is refused with this (SPEC §17.11). */
-export const EARLIER_FORMAT: Reason = { code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 2." };
+export const EARLIER_FORMAT: Reason = { code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 3." };
 
 /**
  * Every reason a valid-shaped read is refused (SPEC §17.6 and §17.7, the checks marked "code"): the five factor keys
@@ -528,11 +613,121 @@ export function checkRead(read: Read, ctx: ReadContext): Reason[] {
   return out;
 }
 
-/** Parse and check in one go: the read, or every reason it is refused. A schema 1 read is refused as earlier format. */
-export function parseRead(input: unknown, ctx: ReadContext): { ok: true; read: Read } | { ok: false; reasons: Reason[] } {
+type Add = (code: ReasonCode, at: string, message: string) => void;
+type Cited = [string, string[]];
+const citedBy = (prefix: string, list: { sources: string[] }[]): Cited[] => list.map((x, i) => [`${prefix}.${i}.sources`, x.sources]);
+
+/** Source ids used once, http(s) links, and every cited id in the list. Returns the sources by id. */
+function checkSources(sources: Source[], cited: Cited[], add: Add): Map<string, Source> {
+  const byId = new Map<string, Source>();
+  sources.forEach((s, i) => {
+    if (byId.has(s.id)) add("DUPLICATE_SOURCE", `sources.${i}.id`, `Source id ${s.id} is used twice.`);
+    byId.set(s.id, s);
+    if (!safeUrl(s.url)) add("BAD_URL", `sources.${i}.url`, `Source ${s.id}: the link must start with http: or https:.`);
+  });
+  for (const [at, ids] of cited) for (const id of ids) if (!byId.has(id)) add("UNKNOWN_SOURCE", at, `${at} cites ${id}, which is not in the sources list.`);
+  return byId;
+}
+
+/** On hold needs a blocker; a blocker only with On hold, always sourced or from the deck; a spike cites an outside source. */
+function checkHoldAndSpike(view: Read["view"], byId: Map<string, Source>, add: Add) {
+  if (view.stage === "ON_HOLD" && !view.reasons.some((r) => r.kind === "BLOCKER")) add("STAGE_ON_HOLD", "view.reasons", `${VIEW_STAGE_LABELS.ON_HOLD} needs a blocker.`);
+  view.reasons.forEach((r, i) => {
+    if (r.kind === "BLOCKER" && view.stage !== "ON_HOLD") add("BLOCKER_STAGE", `view.reasons.${i}.kind`, "A blocker is allowed only with On hold.");
+    if (r.kind === "BLOCKER" && !r.sources.length && !r.deck) add("BLOCKER_SOURCE", `view.reasons.${i}.sources`, "A blocker cites a source or is marked as from the deck.");
+    if (r.kind === "SPIKE" && !r.sources.some((id) => { const s = byId.get(id); return s !== undefined && s.kind !== "SUBJECT"; }))
+      add("SPIKE_SOURCE", `view.reasons.${i}.sources`, "A spike must cite at least one source from outside the company.");
+  });
+}
+
+/** Banned words in judgement text; em dashes and the shorthand anywhere; principle and theme codes the thesis knows. */
+function checkWordsAndCodes(read: AnyRead, judgement: [string, string][], ctx: ReadContext, add: Add) {
+  if (!read.notChecked.length) add("NOT_CHECKED_EMPTY", "notChecked", "Say what was not checked: notChecked cannot be empty.");
+  for (const [at, text] of judgement) {
+    if (hasBannedWord(text)) add("BANNED_WORD", at, `${at} uses a word a read may not use (invest, pass, reject, recommend, buy or avoid).`);
+  }
+  for (const [at, text] of strings(read, "", [])) {
+    if (text.includes(EM_DASH)) add("EM_DASH", at, `${at} has an em dash. Use a comma, colon or en dash.`);
+    if (SHORTHAND.test(text)) add("SHORTHAND", at, `${at} uses "sweet spot". Say what it is: a small company that is already a qualified vendor.`);
+  }
+  const principles = new Set(ctx.principleCodes);
+  read.thesis.forEach((t, i) => {
+    if (!principles.has(t.code)) add("UNKNOWN_PRINCIPLE", `thesis.${i}.code`, `${t.code} is not a principle in the current thesis.`);
+  });
+  if (read.theme.code !== null && !ctx.themeCodes.includes(read.theme.code)) add("UNKNOWN_THEME", "theme.code", `${read.theme.code} is not a company theme in the current thesis.`);
+}
+
+/** Every row of a table has as many cells as it has columns. */
+function checkTable(t: ReadTable | undefined, at: string, add: Add) {
+  t?.rows.forEach((row, i) => {
+    if (row.length !== t.columns.length) add("TABLE_SHAPE", `${at}.rows.${i}`, `${at}: row ${i + 1} has ${row.length} cells for ${t.columns.length} columns.`);
+  });
+}
+
+/**
+ * Every reason a valid-shaped schema 3 read is refused (2026-12-15). Stage: On hold needs a blocker and a blocker is
+ * allowed only with On hold; a spike cites a source from outside the company; Very high and High need no particular
+ * reason kind (stages are relative to the live pipeline). Sources resolve, links are http(s), notChecked is not empty,
+ * no verdict word in judgement text (oneLine, the AI view, the verdict, the questions and their answers, also worth
+ * knowing, thesis notes), no em dash anywhere, known codes, research groups in order, each at most once, a failed group
+ * says why, a done group has items, and tables are square.
+ */
+export function checkReadV3(read: ReadV3, ctx: ReadContext): Reason[] {
+  const out: Reason[] = [];
+  const add: Add = (code, at, message) => out.push({ code, at, message });
+
+  const byId = checkSources(read.sources, [
+    ...citedBy("view.reasons", read.view.reasons),
+    ...read.questions.flatMap((q, i) => citedBy(`questions.${i}.found`, q.found)),
+    ...citedBy("alsoWorth", read.alsoWorth),
+    ...read.researchGroups.flatMap((g, i) => citedBy(`researchGroups.${i}.items`, g.items)),
+    ...citedBy("flags", read.flags),
+  ], add);
+  checkHoldAndSpike(read.view, byId, add);
+
+  let last = -1;
+  const seen = new Set<ResearchGroup>();
+  read.researchGroups.forEach((g, i) => {
+    const at = `researchGroups.${i}`;
+    const pos = RESEARCH_GROUPS.indexOf(g.group);
+    if (seen.has(g.group)) add("GROUP_ORDER", `${at}.group`, `${at}: ${g.group} is listed twice.`);
+    else if (pos < last) add("GROUP_ORDER", `${at}.group`, `${at}: research groups go in the order ${RESEARCH_GROUPS.join(", ")}.`);
+    seen.add(g.group);
+    last = Math.max(last, pos);
+    if (g.status === "FAILED" && !g.note) add("GROUP_NOTE", `${at}.note`, `${at}: a failed group says why in its note.`);
+    if (g.status === "DONE" && !g.items.length && !g.table) add("GROUP_EMPTY", `${at}.items`, `${at}: a done group lists what was found.`);
+    checkTable(g.table, `${at}.table`, add);
+  });
+  read.questions.forEach((q, i) => checkTable(q.table, `questions.${i}.table`, add));
+
+  checkWordsAndCodes(read, [
+    ["oneLine", read.oneLine],
+    ["verdict.headline", read.verdict.headline],
+    ["verdict.catch", read.verdict.catch],
+    ["view.reason", read.view.reason],
+    ["view.why", read.view.why],
+    ...read.questions.flatMap((q, i): [string, string][] => [[`questions.${i}.q`, q.q], [`questions.${i}.so`, q.so]]),
+    ...read.alsoWorth.map((a, i): [string, string] => [`alsoWorth.${i}.text`, a.text]),
+    ...read.thesis.map((t, i): [string, string] => [`thesis.${i}.note`, t.note]),
+  ], ctx, add);
+  return out;
+}
+
+/**
+ * Parse and check in one go: the read, or every reason it is refused. `schema: 3` is checked as schema 3; anything
+ * else as schema 2, as before. A schema 1 read is refused as earlier format.
+ */
+export function parseRead(input: unknown, ctx: ReadContext): { ok: true; read: AnyRead } | { ok: false; reasons: Reason[] } {
   const size = new TextEncoder().encode(JSON.stringify(input ?? null)).length;
   if (size > MAX_READ_BYTES) return { ok: false, reasons: [{ code: "TOO_LARGE", at: "(read)", message: "A read is at most 64 KB." }] };
-  if ((input as { schema?: unknown } | null)?.schema === 1) return { ok: false, reasons: [EARLIER_FORMAT] };
+  const schema = (input as { schema?: unknown } | null)?.schema;
+  if (schema === 1) return { ok: false, reasons: [EARLIER_FORMAT] };
+  if (schema === 3) {
+    const p = readV3Z.safeParse(input);
+    if (!p.success) return { ok: false, reasons: shapeReasons(p.error) };
+    const reasons = checkReadV3(p.data, ctx);
+    return reasons.length ? { ok: false, reasons } : { ok: true, read: p.data };
+  }
   const p = readZ.safeParse(input);
   if (!p.success) return { ok: false, reasons: shapeReasons(p.error) };
   const reasons = checkRead(p.data, ctx);
@@ -549,7 +744,7 @@ export const readCompany = (input: unknown): string | null => {
 export const sameCompanyName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** The JSON the hash is taken over: sorted keys, so field order does not make a second copy. */
-export const canonicalRead = (read: Read): string => canonicalJson(read);
+export const canonicalRead = (read: AnyRead): string => canonicalJson(read);
 
 // ─── Out of date (§17.7) ────────────────────────────────────────────────────
 
