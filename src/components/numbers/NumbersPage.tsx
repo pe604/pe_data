@@ -12,7 +12,7 @@ import { balanceSheetNote, buildBalanceSheet, withBalanceMemo } from "@/lib/doma
 import { isContribution, unitRows } from "@/lib/domain/lineLinks";
 import { buildScreenerPnl, partSpec, plFigures, type ScreenerPnl } from "@/lib/domain/screenerPnl";
 import { applyOneSource } from "@/lib/domain/oneSource";
-import { alignHeadline, companyLevels, pickSegments, pnlViewModel, type GrowthBox } from "@/lib/domain/numbersView";
+import { alignHeadline, companyLevels, foldLevels, pickSegments, pnlViewModel, type GrowthBox } from "@/lib/domain/numbersView";
 import type { OneSourceColumns } from "@/lib/domain/moneyFlow";
 import { recipeFor } from "@/lib/domain/plRecipes";
 import { headlineLines } from "@/lib/domain/headline";
@@ -677,7 +677,9 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
             ) : t === "cf" ? null : tables[t].length ? (
               <section key={t} id={`np-${t}`} className="np-sec" aria-labelledby={`np-${t}-h`}>
                 {(() => {
-                  const t1 = trimColumns(tables[t], t === "ratios" ? shown : cols);
+                  // The Company view opens on its levels; costs and gap rows open with a level's + (SPEC §15.20).
+                  const t0 = trimColumns(tables[t], t === "ratios" ? shown : cols);
+                  const t1 = t === "pnl" && pview === "company" ? { ...t0, rows: foldLevels(t0.rows) } : t0;
                   const fit = dropEmptyColumns(t1.rows, t1.periods);
                   const pnl = t === "pnl" && pnlView;
                   return (
