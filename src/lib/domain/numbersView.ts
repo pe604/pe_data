@@ -1087,3 +1087,78 @@ export function alignHeadline<T extends StatementLine>(h: { revenue?: T; ebitda?
   const opOnly = !h.ebitda && h.revenue && Object.values(cols).some((c) => c.op !== null) ? ({ ...h.revenue, id: `${h.revenue.id}:op`, label: "EBITDA", std: "EBITDA", values: {}, none: {}, sources: {}, note: "Operating profit as the P&L works it out: the files give no EBITDA line" } as T) : undefined;
   return { revenue: set(h.revenue, "sales"), ebitda: set(h.ebitda ?? opOnly, "op") };
 }
+
+const isGapRow = (r: TableRow) => /^unreconciled\b/i.test(r.label) || r.id.endsWith(":unrec");
+
+/**
+ * The Company view as it opens (SPEC §15.20, 2026-12-15): only the levels (revenue, gross margin, CM1 … EBITDA) and their
+ * % rows show; each block of costs between two levels, and each gap row ("Unreconciled …"), folds under the level it
+ * leads to and opens with that level's +. Below EBITDA only gap rows fold. A gap row with no figure in any column is
+ * dropped. Display only: the rows' figures and the gates' view are unchanged.
+ */
+export function foldLevels(rows: readonly TableRow[]): TableRow[] {
+  // A row with no figure anywhere under it (in the columns given) is left out, a level excepted; a gap row needs a
+  // figure that isn't nil.
+  const kids = new Map<string, TableRow[]>();
+  for (const r of rows) if (r.parent) kids.set(r.parent, [...(kids.get(r.parent) ?? []), r]);
+  const has = new Map<string, boolean>();
+  const hasFig = (r: TableRow): boolean => {
+    const k = has.get(r.id);
+    if (k !== undefined) return k;
+    has.set(r.id, false);
+    const own = r.cells.some((c) => c.value !== null && (!isGapRow(r) || Math.abs(c.value) >= 0.005));
+    const v = own || (kids.get(r.id) ?? []).some(hasFig);
+    has.set(r.id, v);
+    return v;
+  };
+  const src = rows.filter((r) => (r.key && !isGapRow(r)) || hasFig(r));
+  const ebitdaAt = src.findIndex((r) => r.depth === 0 && r.key && /\bebitda\b/i.test(r.label));
+  // Groups: a depth-0 row with the rows under it that follow
+  const groups: TableRow[][] = [];
+  for (const r of src) {
+    if (r.depth === 0 || !groups.length) groups.push([r]);
+    else groups[groups.length - 1]?.push(r);
+  }
+  const out: TableRow[] = [];
+  let pending: TableRow[][] = [];
+  // The folded rows wait for the level's own % rows, so the % stays beside its level
+  let carry: TableRow[] = [];
+  const flush = () => {
+    out.push(...carry);
+    carry = [];
+  };
+  let at = 0;
+  for (const g of groups) {
+    const head = g[0] as TableRow; // a group is never empty
+    const idx = at;
+    at += g.length;
+    if (head.kind === "MARGIN" && !head.parent && carry.length) {
+      // The % row, then the costs that make the level, then the level's own split
+      out.push(head);
+      flush();
+      out.push(...g.slice(1));
+      continue;
+    }
+    flush();
+    if (head.key && head.kind !== "MARGIN") {
+      const moved = pending.map((p) => p.map((r, i) => ({ ...r, depth: r.depth + 1, parent: i === 0 ? head.id : r.parent })));
+      pending = [];
+      out.push({ ...head, children: [...moved.map((p) => (p[0] as TableRow).id), ...head.children] }, ...g.slice(1));
+      carry = moved.flat();
+      continue;
+    }
+    const foldable = head.kind !== "MARGIN" && !head.pinned && (isGapRow(head) || (ebitdaAt >= 0 && idx < ebitdaAt));
+    if (foldable) pending.push(g);
+    else {
+      // Gap rows wait for the next level; a cost block that reached no level stays where it was
+      if (pending.some((p) => !isGapRow(p[0] as TableRow))) {
+        for (const p of pending) out.push(...p);
+        pending = [];
+      }
+      out.push(...g);
+    }
+  }
+  flush();
+  for (const p of pending) out.push(...p);
+  return out;
+}
