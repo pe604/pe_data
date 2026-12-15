@@ -2693,45 +2693,27 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .np-pill[aria-pressed="true"]{background:var(--green-soft);border-color:var(--green);color:var(--green)}
 .np-pill:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 @media (prefers-reduced-motion:no-preference){.np-table tbody tr>*{transition:background-color .12s}}
-/* Numbers, dark cards (2026-12-15, the team: "darker, like the dashboard's top"): the tables and key figures sit on the
-   header band's dark teal, as Robinhood and Maybe set out figures: light figures, thin rules, one accent for gains and a
-   soft red for losses, key rows bold on a lighter band with an accent bar. Same tokens in light and dark. */
-.np{--x-acc:var(--s3)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .np{--x-acc:var(--s5)}}
-:root[data-theme="dark"] .np{--x-acc:var(--s5)}
-.np .np-scroll{background:var(--band);border:1px solid var(--band-2);border-radius:var(--r-lg,12px);box-shadow:var(--shadow-pop)}
-.np .np-table th,.np .np-table td{color:var(--band-ink);border-bottom:1px solid var(--band-rule);background:var(--band)}
-.np .np-table .np-label{background:var(--band);color:var(--band-ink)}
-.np .np-table thead th,.np .np-table thead .np-label{background:var(--band-2);color:var(--band-muted);font-weight:600;font-size:12px;letter-spacing:.02em;border-bottom:2px solid var(--x-acc)}
+/* Numbers, dark headings on a light table (2026-12-15, the team: "only the headings dark"): the column headings sit on
+   the dashboard header band's dark teal; the figures stay on white with thin rules; key rows bold with a band-coloured bar;
+   losses in red. */
+.np-table{--neg:var(--brick)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .np-table{--neg:var(--coral)}}
+:root[data-theme="dark"] .np-table{--neg:var(--coral)}
+.np .np-scroll{border:1px solid var(--rule);border-radius:var(--r-lg,12px);box-shadow:var(--shadow-sm)}
+.np .np-table th,.np .np-table td{color:var(--ink)}
+.np .np-table thead th,.np .np-table thead .np-label{background:var(--band);color:var(--band-ink);font-weight:600;font-size:12.5px;border-bottom:0}
 .np .np-table thead .np-colbtn{color:var(--band-ink);text-decoration-color:var(--band-muted)}
-.np .np-basis{color:var(--band-muted)}
-.np .np-table tbody tr:hover>*{background:var(--band-2)}
-.np .np-table tbody tr.np-key>*{background:var(--band-2);color:var(--t4,#fff);font-weight:700;border-top:1px solid var(--band-rule)}
-.np .np-table tbody tr.np-key>.np-label{box-shadow:inset 3px 0 0 var(--x-acc)}
-.np .np-table tbody tr.np-key:hover>*{background:var(--band-2)}
-.np .np-margin th,.np .np-margin td{color:var(--band-muted)}
-.np .np-derived{color:var(--band-ink)}
-.np .np-dv-cell .np-v{text-decoration-color:var(--band-muted)}
-.np .np-share{color:var(--band-muted)}
-.np .np-table td.np-neg,.np .np-table td.np-neg .np-v{color:var(--band-alert)}
-.np .np-toggle span,.np .np-more{color:var(--x-acc)}
-.np .np-unit,.np .np-tag{color:var(--band-muted);border-color:var(--band-rule)}
-.np .np-dot{color:var(--gold-fill)}
-.np .np-group th,.np .np-segblock .np-group th{background:var(--band-2);color:var(--band-ink)}
-.np .np-unrec th,.np .np-unrec td{color:var(--band-muted)}
-.np .np-segtotal th,.np .np-segtotal td{border-top:1px solid var(--band-muted)}
-.np .np-srcrow th,.np .np-srcrow td,.np .np-srcrow a{color:var(--band-muted);border-top-color:var(--band-rule)}
-.np .np-srcrow a:hover,.np .np-srcrow a:focus-visible{color:var(--band-ink)}
-.np .np-table .np-toggle:focus-visible,.np .np-table .np-dot:focus-visible,.np .np-table .np-colbtn:focus-visible,.np .np-table a:focus-visible{outline-color:var(--x-acc)}
-.np .kf-tile{background:var(--band);border:1px solid var(--band-2);border-radius:var(--r-lg,12px);box-shadow:var(--shadow-sm);padding:14px 16px 12px}
-.np .kf-lab{color:var(--band-muted);font-size:12.5px;font-weight:600}
-.np .kf-v{color:var(--band-ink);font-size:26px;font-weight:600}
-.np .kf-unit,.np .kf-p{color:var(--band-muted)}
-.np .nb-chg{color:var(--band-ink)}
-.np .nb-chg.up{color:var(--x-acc)}
-.np .nb-chg.down{color:var(--band-alert)}
-.np .nb-chg.nm,.np .nb-chg .muted{color:var(--band-muted)}
-.np .kf-tile .spark polyline{stroke:var(--x-acc)}
-.np .kf-tile .spark.down polyline{stroke:var(--band-alert)}
-.np .kf-tile.stale{border-color:var(--gold-fill)}
-.np .kf-tile.stale .kf-p,.np .kf-old{color:var(--gold-fill)}
+.np .np-table thead .np-basis{color:var(--band-muted)}
+.np .np-table tbody tr:hover>*{background:var(--hover)}
+.np .np-table tbody tr.np-key>*{background:var(--surface-2);color:var(--ink);font-weight:700;border-top:1px solid var(--rule)}
+.np .np-table tbody tr.np-key>.np-label{box-shadow:inset 3px 0 0 var(--band)}
+.np .np-table tbody tr.np-key:hover>*{background:var(--hover)}
+.np .np-margin th,.np .np-margin td{color:var(--muted)}
+.np .np-table td.np-neg,.np .np-table td.np-neg .np-v{color:var(--neg)}
+.np .np-group th{background:var(--band-2);color:var(--band-ink)}
+.np .np-h{color:var(--band);font-weight:600}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .np .np-h{color:var(--ink)}}
+:root[data-theme="dark"] .np .np-h{color:var(--ink)}
+.np .kf-tile{border-color:var(--rule);box-shadow:var(--shadow-sm);overflow:hidden;padding-top:0}
+.np .kf-lab{margin:0 -14px 6px;padding:6px 14px;background:var(--band);color:var(--band-ink);font-size:12.5px;font-weight:600}
+.np .kf-v{font-weight:600}
