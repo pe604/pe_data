@@ -285,11 +285,12 @@ describe("events (SPEC §15.14)", () => {
     );
   });
 
-  it("scans twice a week, Monday and Thursday from 9 am", () => {
+  it("scans every day from 9 am (SPEC §15.14.1, was Monday and Thursday)", () => {
     expect(isScanDue("Mon", 8)).toBe(false);
     expect(isScanDue("Mon", 9)).toBe(true);
     expect(isScanDue("Thu", 9)).toBe(true);
-    expect(isScanDue("Tue", 12)).toBe(false);
+    expect(isScanDue("Tue", 12)).toBe(true);
+    expect(isScanDue("Sun", 23)).toBe(true);
   });
 
   it("builds the search with its time window", () => {

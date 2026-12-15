@@ -1,5 +1,6 @@
 import "server-only";
 import { EVENTBRITE_PAGES, EVENTSEYE_PAGES, parseEventbrite, parseEventsEye, parseTradeIndia, TRADEINDIA_PAGES, type ListingItem } from "@/lib/domain/eventListings";
+import { ALLEVENTS_PAGES, EVENTBRITE_RADAR_PAGES, LUMA_PAGES, parseJsonLdEvents } from "@/lib/domain/eventRadar";
 
 // Reads event listing sites (SPEC §15.14): free, a page at a time with a pause. Logs counts and error codes only.
 
@@ -30,10 +31,14 @@ async function read(site: string, urls: readonly string[], parse: (html: string)
 }
 
 export async function fetchListings(): Promise<ListingItem[]> {
-  const [eye, trade, brite] = await Promise.all([
+  const [eye, trade, brite, luma, all, brite2] = await Promise.all([
     read("EventsEye", EVENTSEYE_PAGES, parseEventsEye, true),
     read("TradeIndia", TRADEINDIA_PAGES, parseTradeIndia, false),
     read("Eventbrite", EVENTBRITE_PAGES, parseEventbrite, false),
+    // 2026-12-15 (SPEC §15.14.1): city pages and wider searches, from their schema.org event data.
+    read("Luma", LUMA_PAGES, (h) => parseJsonLdEvents(h, "Luma"), false),
+    read("AllEvents", ALLEVENTS_PAGES, (h) => parseJsonLdEvents(h, "AllEvents"), false),
+    read("Eventbrite radar", EVENTBRITE_RADAR_PAGES, (h) => parseJsonLdEvents(h, "Eventbrite"), false),
   ]);
-  return [...eye, ...trade, ...brite];
+  return [...eye, ...trade, ...brite, ...luma, ...all, ...brite2];
 }

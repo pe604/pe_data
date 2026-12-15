@@ -8,7 +8,7 @@ const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 const MAX_BYTES = 3_000_000;
 
 /** GET with every redirect checked by openableUrl (at most 4 hops) and the body capped. Null on any failure. */
-async function getPage(raw: string): Promise<string | null> {
+export async function getPage(raw: string): Promise<string | null> {
   let url = raw;
   for (let hop = 0; hop < 5; hop++) {
     const u = openableUrl(url);

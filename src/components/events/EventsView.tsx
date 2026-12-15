@@ -14,6 +14,7 @@ import {
   EVENT_TIERS,
   eventDateLabel,
   groupEvents,
+  newTopSoon,
   safeEventUrl,
   type EventItem,
   type EventsView as Data,
@@ -22,6 +23,7 @@ import { useStore } from "../store";
 import { ChipPicker } from "../ui/ChipPicker";
 import { usePhone } from "../phone/useLayout";
 import { Sheet, SheetOnPhone } from "../ui/sheet";
+import { FundTags, NewTopSoon, RadarStatsPanel, SourceLine, Watchlist } from "./RadarPanels";
 
 type Input = Parameters<typeof saveEvent>[1];
 
@@ -285,12 +287,15 @@ function EventRow({ e, pe, onStatus, onAssign, onConfirm, onEdit, onDelete }: { 
         </div>
         <div className="ev-meta">{[EVENT_KIND_LABELS[e.kind], e.sector, e.city, e.venue, e.organiser].filter(Boolean).join(" · ")}</div>
         {e.dateNote && !e.startDate && <div className="ev-meta">{e.dateNote}</div>}
+        <FundTags funds={e.funds ?? []} />
+        {e.logosNotRead && <div className="ev-meta">Logos not read: this month&apos;s image cap was reached.</div>}
         {e.description && <div className="ev-why">{e.description}</div>}
         {e.why && <div className="ev-why">{e.why}</div>}
         {e.attendees.length > 0 && <div className="ev-meta">Going: {e.attendees.join(", ")}</div>}
         {e.assignee && <div className="ev-meta">Owner: {e.assignee}</div>}
         {e.notes && <div className="ev-why">{e.notes}</div>}
         {e.assignee && owner && !owner.hasNumber && <div className="ev-meta ev-warn">No WhatsApp number for {e.assignee}, so no reminders. Add it in Manage team.</div>}
+        <SourceLine sources={e.sources ?? []} />
       </div>
       {phone ? phoneActs : (
       <div className="ev-acts">
@@ -334,6 +339,8 @@ export function EventsView() {
   const phone = usePhone();
   const [showPast, setShowPast] = useState(false);
   const [showSectors, setShowSectors] = useState(false);
+  const [showWatch, setShowWatch] = useState(false);
+  const [showRadar, setShowRadar] = useState(false);
 
   // One silent retry, then the failure where the list would be (Retry, or Reload after a deploy): never a page stuck
   // on "Loading…" (a phone keeps its tab open across deploys).
@@ -360,10 +367,11 @@ export function EventsView() {
         (!sector || e.sector === sector) &&
         (status ? e.status === status : e.status !== "SKIPPED") &&
         (!topOnly || e.tier === "TOP") &&
-        (!s || [e.name, e.organiser, e.city, e.venue, e.sector].some((v) => v?.toLowerCase().includes(s))),
+        (!s || [e.name, e.organiser, e.city, e.venue, e.sector, ...(e.funds ?? []).map((f) => f.name)].some((v) => v?.toLowerCase().includes(s))),
     );
   }, [list, q, kind, sector, status, topOnly]);
   const g = groupEvents(shown, todayISO());
+  const soonTop = useMemo(() => newTopSoon(list ?? [], todayISO()), [list]);
   const sectorNames = (data?.sectors ?? []).map((s) => s.name);
 
   const changeStatus = async (e: EventItem, next: EventItem["status"]) => {
@@ -504,6 +512,11 @@ export function EventsView() {
         />
         </SheetOnPhone>
       )}
+      {data && editing === null && soonTop.length > 0 && (
+        <div className="ev-body">
+          <NewTopSoon items={soonTop} />
+        </div>
+      )}
       {!data && fail ? (
         <LoadFailed
           text="The events couldn't load."
@@ -515,12 +528,14 @@ export function EventsView() {
         />
       ) : !data ? (
         <p className="muted">Loading…</p>
-      ) : !shown.length ? (
-        <div className="empty">
-          <h3>No events here</h3>
-          <p>Change the filters, or add an event.</p>
-        </div>
       ) : (
+        <>
+          {!shown.length ? (
+            <div className="empty">
+              <h3>No events here</h3>
+              <p>Change the filters, or add an event.</p>
+            </div>
+          ) : (
         <div className="ev-body">
           {g.months.map((m) => (
             <section key={m.label} className="ev-group">
@@ -542,8 +557,12 @@ export function EventsView() {
               {showPast && rows(g.past)}
             </section>
           )}
+        </div>
+          )}
+        {/* Settings stay below the list even when the filters leave it empty. */}
+        <div className="ev-body">
           <p className="hint ev-foot">
-            New events are looked for every Monday and Thursday.
+            New events are looked for every day.
             {data.lastScan ? ` Last checked ${fmtDate(data.lastScan.at.slice(0, 10))}: ${data.lastScan.added} added.` : ""}
           </p>
           <section className="ev-group">
@@ -581,7 +600,22 @@ export function EventsView() {
               </div>
             )}
           </section>
+          <section className="ev-group">
+            <button className="linkbtn" type="button" aria-expanded={showWatch} onClick={() => setShowWatch((v) => !v)}>
+              {showWatch ? "Hide fund watchlist" : `Fund watchlist (${data.watchlist?.length ?? 0})`}
+            </button>
+            {showWatch && <Watchlist data={data} setData={setData} />}
+          </section>
+          {data.radar && (
+            <section className="ev-group">
+              <button className="linkbtn" type="button" aria-expanded={showRadar} onClick={() => setShowRadar((v) => !v)}>
+                {showRadar ? "Hide radar" : "Radar this month"}
+              </button>
+              {showRadar && <RadarStatsPanel radar={data.radar} lastScan={data.lastScan} />}
+            </section>
+          )}
         </div>
+        </>
       )}
     </div>
   );

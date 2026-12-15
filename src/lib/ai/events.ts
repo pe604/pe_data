@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { MODELS } from "./models";
 import type { ListingItem } from "@/lib/domain/eventListings";
-import { keepFound, SECTOR_FOCUS } from "@/lib/domain/eventSectors";
+import { SECTOR_FOCUS } from "@/lib/domain/eventSectors";
 import { EVENT_KINDS, EVENT_TIERS } from "@/lib/domain/events";
 import type { RawItem } from "@/lib/domain/news";
 import { aiProvider } from "./provider";
@@ -12,7 +12,8 @@ import { aiProvider } from "./provider";
 
 export const MODEL = MODELS.basic; // SPEC §15.22 (was Gemini 3.5 Flash)
 
-export type EventCandidate = RawItem & { key: string; source: "NEWS" | "LINKEDIN" | "LISTING"; listing?: ListingItem };
+/** `radar`: from the radar's own searches (SPEC §15.14.1), so a looser free check and the article read before judging. */
+export type EventCandidate = RawItem & { key: string; source: "NEWS" | "LINKEDIN" | "LISTING"; listing?: ListingItem; radar?: boolean };
 
 const found = z.object({
   key: z.string(),
@@ -81,13 +82,16 @@ const system = (all: JudgeSector[]) => {
     "- a national flagship investor and founder event run by a recognised organiser: an industry body such as IVCA or TiE (its global summit or a major chapter's flagship TiEcon), a leading media house such as VCCircle, or a leading fund or bank (kind NETWORKING). Drop open ticketed mixers, happy hours, founder meetups and clubs, regional startup fairs and pay-to-pitch events;",
     "- a conference run by a recognised investment bank or broker for its clients, such as Avendus, Equirus, JM Financial, Motilal Oswal or Kotak (kind BANKER);",
     "- a family office forum by a recognised organiser (kind FAMILY_OFFICE);",
+    "- a capital markets event (kind CAPITAL_MARKETS): held by or with NSE, BSE, NSE Emerge or BSE SME; an SME or mainboard IPO summit or conclave; a pre-IPO investor meet or IPO roadshow; a merchant banker's conference (e.g. Pantomath, Motilal Oswal, Axis Capital, ICICI Securities, JM Financial, IIFL, Systematix, Choice). Keep these even from a new organiser or a first edition when funds, family offices or exchanges take part;",
+    "- a summit where funds meet founders (VC and PE summits, LP and GP meets, demo days, fund portfolio days, Venture Intelligence, VCCircle, IVCA, TiE): kind NETWORKING. A first edition by a new organiser counts when it names the funds or family offices taking part, or is held at or with an exchange;",
+    "- a policy and ecosystem event (kind POLICY): national SEBI, DPIIT or Startup India events, and state global investor summits, only when investors or funds take part;",
     "- a sector event (kind SECTOR_EXPO), only in these sectors, and only within each sector's focus. Only the events that are truly the top of their category in India count:",
     `  TOP PRIORITY sectors: every major national show, expo, convention or conclave of the sector, not only the flagship. This includes a new or first-edition show and a show run by a central or state government (even one held alongside a state investment summit) when national players take part: government agencies, PSUs, or the sector's leading companies (e.g. Raksha Expo in Hyderabad, with DRDO, HAL, BEL and Tata Advanced Systems; W.Media's Cloud and Datacenter Convention for data centres). Missing one of these is worse than keeping one too many.`,
     ...top.map(sectorLine),
     `  OTHER sectors: only the one flagship national event of the sector.`,
     ...rest.map(sectorLine),
     "  Drop everything else: regional and city shows with only local exhibitors (Pune, Kolhapur, Vadodara, Ludhiana and so on), dealer and distributor shows, standalone award ceremonies, and shows in any other field such as agriculture, food, textiles, homeware or real estate. In OTHER sectors also drop second-tier or new trade fairs.",
-    "Drop reports on events that have ended, webinars, college fests, generic business summits, job fairs, state investor meets with no investor angle, and small local meetups. A TOP PRIORITY sector expo held inside a state summit is a sector expo, not a state investor meet: keep it.",
+    "Drop reports on events that have ended, webinars, college fests, generic business summits with no investors named, job fairs, state investor meets with no investor angle, and small local meetups. A summit where named funds, family offices or an exchange meet founders is not generic: keep it. A TOP PRIORITY sector expo held inside a state summit is a sector expo, not a state investor meet: keep it.",
     "tier: TOP only for the events above that are the flagship of their category: what the leading investors and the whole industry attend, such as Aero India, CPHI India, SEMICON India, IMTEX, The smarter E India, The Battery Show India, Global Fintech Fest, the IVCA Conclave or the TiE Global Summit. At most two or three events a year in any one sector are TOP. Investment bank and family office events may be WORTH_A_LOOK. Everything else you keep is WORTH_A_LOOK. The code keeps WORTH_A_LOOK sector expos only in TOP PRIORITY sectors, so set sector correctly.",
   "start_date and end_date: YYYY-MM-DD, only if the item states them. Never guess or work out a date; use null.",
   "city, organiser: as stated, else null. name: the event's proper name with its year if stated.",
@@ -111,7 +115,7 @@ export interface TrackedEvent {
 const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /**
- * The AI's verdicts, then the code's own check: only the top expos and networking events are kept. Now and
+ * The AI's verdicts (the code then keeps or drops them with keepRadar, once the funds are looked for). Now and
  * then the model runs away on one item and its answer is cut off; that batch is split in half and judged again, so
  * one bad item can't hold up the rest. A single item that still gets a broken answer is dropped.
  */
@@ -147,8 +151,8 @@ async function judgeOnce(today: string, items: EventCandidate[], tracked: Tracke
   ].join("\n");
   const raw = await aiProvider().generateJson({ purpose: "events", system: system(sectors), prompt, jsonSchema: schema(sectors.map((s) => s.name)), model: MODEL, signal: opts.signal, maxTokens: 8000 });
   const parsed = z.object({ items: z.array(found) }).parse(JSON.parse(raw));
-  const priority = new Set(sectors.filter((s) => s.priority).map((s) => s.name));
-  return parsed.items.filter((v) => v.keep && items.some((i) => i.key === v.key) && keepFound(v, priority));
+  // Since 2026-12-15 the code decides what stays after the funds are looked for (keepRadar in the agent).
+  return parsed.items.filter((v) => v.keep && items.some((i) => i.key === v.key));
 }
 
 // ─── Dates from an organiser's own site (2026-12-11) ───────────────────────────────────────────────────────────

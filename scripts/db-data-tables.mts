@@ -12,8 +12,8 @@ export const ORDER = [
   "ReminderLog", "NewsWatch", "NewsItem", "MisLine", "MisValue", "MisReading", "MisIssue", "DashPlan", "MisFigure", "MisReadJob", "ResultFormat",
   // Business map (SPEC §15.18)
   "LineLink", "BusinessUnitMap",
-  // Events and funding (SPEC §15.14–15.16.1). Rows are copied with `select *`, so new FundingDeal columns travel too.
-  "EventSector", "Event", "EventSeen", "FundingDeal", "FundingSeen", "FundingNote", "FundingSector", "FundingSubSector", "FundingTaxonomyChange",
+  // Events and funding (SPEC §15.14–15.16.1; the radar's watchlist, funds, sources and logos §15.14.1). Rows are copied with `select *`, so new FundingDeal columns travel too.
+  "EventSector", "Event", "EventSeen", "WatchFund", "EventFund", "EventSource", "EventLogo", "FundingDeal", "FundingSeen", "FundingNote", "FundingSector", "FundingSubSector", "FundingTaxonomyChange",
   // Thesis and fit rating (SPEC §17)
   "ThesisVersion", "ThesisRow", "FitRating", "FitInput", "FitJob", "AnalystRead",
   // Claude connector and Ask (SPEC §18.7)

@@ -519,10 +519,81 @@ model Event {
   remind2At      DateTime?
   /// When the PE Events group got the "coming up" message (10 days before; cleared when the start date changes)
   soonAlertedAt  DateTime?
+  /// Added by the events radar (SPEC §15.14.1): only these are scored again when more funds are found. Null for events
+  /// from before 2026-12-15, which keep their tier
+  radarAt        DateTime?
+  /// The image step was skipped because the month's cap was reached (shown as "Logos not read")
+  logosNotRead   Boolean   @default(false)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
+  funds          EventFund[]
+  sources        EventSource[]
 
   @@index([startDate])
+}
+
+/// A fund on the team's watchlist (SPEC §15.14.1), loaded from its CSV and edited in the Events tab. Matched in event
+/// pages by its name and aliases. Size is shown, never used as a cutoff
+model WatchFund {
+  id        String      @id @default(cuid())
+  name      String      @unique
+  aliases   String[]
+  group     String?
+  /// Starred in the CSV's tier column: any starred fund makes an event Top
+  star      Boolean     @default(false)
+  size      String?
+  sizeDate  String?
+  /// The fund's website (a link to it on an event page counts)
+  source    String?
+  stage     String?
+  sectors   String?
+  whyGood   String?
+  flag      String?
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  events    EventFund[]
+}
+
+/// A watchlist fund found at an event, how it was found and where. Never more of the page than the words matched
+model EventFund {
+  eventId   String
+  fundId    String
+  /// TEXT, SPEAKER, IMAGE_TEXT, LINK or IMAGE
+  how       String
+  /// The words matched, as written (at most 80 characters)
+  evidence  String
+  sourceUrl String?
+  foundAt   DateTime  @default(now())
+  event     Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  fund      WatchFund @relation(fields: [fundId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, fundId])
+  @@index([fundId])
+}
+
+/// Every source that pointed at an event (news article, listing, feed post), with the date it was found
+model EventSource {
+  id      String   @id @default(cuid())
+  eventId String
+  url     String
+  /// The outlet or listing site
+  site    String?
+  foundAt DateTime @default(now())
+  event   Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, url])
+}
+
+/// A logo the image step has read, by link and by image hash, so it is never paid for twice
+model EventLogo {
+  url       String   @id
+  /// SHA-256 of the image bytes
+  hash      String
+  /// Organisation names the model read (empty when none)
+  names     String[]
+  createdAt DateTime @default(now())
+
+  @@index([hash])
 }
 
 /// Every link the weekly scan has judged, so none is paid for twice.

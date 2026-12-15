@@ -66,6 +66,9 @@ const schema = z.object({
   NEWS_WHATSAPP_GROUP: z.string().optional().default(""),
   // The WhatsApp group for new events (SPEC §15.14). Unset = no event messages
   EVENTS_WHATSAPP_GROUP: z.string().optional().default(""),
+  // Events radar (SPEC §15.14.1): the monthly cap for reading logos from images, in US$, and the model that reads them
+  EVENTS_VISION_CAP_USD: z.coerce.number().min(0).optional().default(3),
+  EVENTS_VISION_MODEL: z.string().optional().default(""),
   // The WhatsApp group for the weekly and monthly funding notes (SPEC §15.16). Unset = no funding messages
   FUNDING_WHATSAPP_GROUP: z.string().optional().default(""),
   // SEC EDGAR asks every automated client to name itself (SPEC §15.16.1): "Firm name contact@example.com".
@@ -133,6 +136,10 @@ export const apifyConfigured = Boolean(env.APIFY_TOKEN);
 export const newsWhatsappTo = env.NEWS_WHATSAPP_GROUP;
 /** The WhatsApp group for new events. Unset = no event messages: they wait until it is set. */
 export const eventsWhatsappTo = env.EVENTS_WHATSAPP_GROUP;
+/** The events radar's monthly cap for the image step, US$ (SPEC §15.14.1). 0 turns the image step off. */
+export const eventsVisionCapUsd = env.EVENTS_VISION_CAP_USD;
+/** The model that reads logos; empty = the basic tier (which reads images). */
+export const eventsVisionModel = env.EVENTS_VISION_MODEL.trim();
 /** The WhatsApp group for funding notes: the portfolio updates group unless FUNDING_WHATSAPP_GROUP names another. */
 export const fundingWhatsappTo = env.FUNDING_WHATSAPP_GROUP || env.NEWS_WHATSAPP_GROUP;
 /** The User-Agent for sec.gov requests; empty = no Form D reading. */
