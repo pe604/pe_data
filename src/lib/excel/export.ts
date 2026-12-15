@@ -69,6 +69,7 @@ function columns(status: Status, today: string): Col[] {
       ...people,
       { h: "Rejection reason", w: 52, wrap: true, v: (c) => c.rejectReason ?? "" },
       { h: "Rejected on", w: 15, t: "date", v: (c) => xDate(c.exitAt) },
+      { h: "Rejected by", w: 20, v: (c) => c.rejectedBy ?? "" },
       via,
       received,
       { h: "Days in pipeline", w: 11, t: "num", v: (c) => days(c) ?? "" },

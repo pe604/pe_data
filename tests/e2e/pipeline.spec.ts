@@ -124,10 +124,12 @@ test("reject with a reason, days freeze, then restore", async ({ page }) => {
   await dlg.getByLabel("Reason for rejecting").fill("Too early for us");
   await dlg.getByRole("button", { name: "Reject company" }).click();
   await expect(page.locator(".reject-note")).toContainText("Too early for us");
+  await expect(page.locator(".reject-note")).toContainText("by Asha Testwala"); // the signed-in person
   await page.keyboard.press("Escape");
   await openTab(page, "Rejected");
   const r = row(page, name);
   await expect(r).toContainText("Too early for us");
+  await expect(r).toContainText("by Asha Testwala");
   await expect(r.locator(".days")).toHaveClass(/frozen/);
   await openCompany(page, name);
   await page.getByRole("button", { name: "Restore to pipeline" }).click();

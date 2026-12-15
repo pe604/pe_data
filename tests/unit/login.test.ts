@@ -10,6 +10,8 @@ import {
   formatCode,
   isFirmEmail,
   MAX_ATTEMPTS,
+  rejectedByOf,
+  TEAM_EMAIL,
   SESSION_MS,
   SESSION_TOUCH_MS,
   touchedEnd,
@@ -80,5 +82,22 @@ describe("safeNext (SPEC §15.10)", () => {
     for (const bad of [undefined, null, 7, ["/n/Ab3x9Kq"], "", "/", "/n/short", "/n/Ab3x9Kq/x", "//evil.example/n/Ab3x9Kq", "https://evil.example", "/\\evil.example", "/n/Ab3x9Kq?x=1", " /n/Ab3x9Kq", "/n/Ab3x9K%"]) {
       expect(safeNext(bad)).toBe("/");
     }
+  });
+});
+
+describe("who rejected a company", () => {
+  const asha = { by: { name: "Asha Testwala", email: "asha.test@niveshaay.com" } };
+  const ravi = { by: { name: "Ravi Testkar", email: "ravi.test@niveshaay.com" } };
+  const team = { by: { name: "Team", email: TEAM_EMAIL } };
+
+  it("is the latest rejection's person, only while the company is rejected", () => {
+    expect(rejectedByOf("REJECTED", [asha, ravi])).toBe("Asha Testwala");
+    expect(rejectedByOf("PIPELINE", [asha])).toBeNull();
+    expect(rejectedByOf("INVESTED", [asha])).toBeNull();
+    expect(rejectedByOf("REJECTED", [])).toBeNull();
+  });
+
+  it("names nobody for the shared Team user, and never falls back to an older rejection", () => {
+    expect(rejectedByOf("REJECTED", [team, asha])).toBeNull();
   });
 });

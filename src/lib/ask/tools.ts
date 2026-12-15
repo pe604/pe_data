@@ -452,7 +452,7 @@ const listRejectionsInput = z.object({
 const listRejections = tool({
   name: "list_rejections",
   title: "List rejections",
-  description: "Rejected companies, newest first, with the date, the stage they left at and the reason. Filters: theme, sector, from, to, text. 50 a page.",
+  description: "Rejected companies, newest first, with the date, who rejected it (rejectedBy; null when it was done under the shared Team login, so no name is on record), the stage they left at and the reason. Filters: theme, sector, from, to, text. 50 a page.",
   input: listRejectionsInput,
   readOnly: true,
   async run(input: z.output<typeof listRejectionsInput>) {

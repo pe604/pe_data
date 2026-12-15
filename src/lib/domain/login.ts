@@ -99,3 +99,12 @@ export const safeNext = (s: unknown): string => {
   const r = nextZ.safeParse(s);
   return r.success ? r.data : "/";
 };
+
+/** The shared "Team" user's address: background jobs and scripts act as it, and so did everyone before logins by name. */
+export const TEAM_EMAIL = "team@portal.invalid";
+
+/** Who rejected a company, from its rejections newest first. The shared Team user is nobody in particular (before logins by name), so it reads as null. */
+export function rejectedByOf(status: string, rejections: readonly { by: { name: string; email: string } }[]): string | null {
+  const by = status === "REJECTED" ? rejections[0]?.by : undefined;
+  return by && by.email !== TEAM_EMAIL ? by.name : null;
+}
