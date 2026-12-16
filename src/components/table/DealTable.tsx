@@ -444,7 +444,7 @@ function DealCards({
                 </div>
               ) : (
                 <span className="dr-exit">
-                  Rejected {fmtDate(c.exitAt)}
+                  Rejected {fmtDate(c.exitAt)}{c.rejectedBy && ` by ${c.rejectedBy}`}
                   {!c.directInvested && <span className="muted"> · at {STAGE_LABELS[c.exitStage ?? c.stage]}</span>}
                 </span>
               )}
@@ -689,7 +689,7 @@ function CommentCell({ c }: { c: CompanyRow }) {
     return (
       <>
         <div className="cm-text">{c.rejectReason}</div>
-        <div className="cm-meta">Rejected {fmtDate(c.exitAt)}</div>
+        <div className="cm-meta">Rejected {fmtDate(c.exitAt)}{c.rejectedBy && ` by ${c.rejectedBy}`}</div>
       </>
     );
   // Invested: the Comment column shows the latest company update instead (SPEC §15.4).

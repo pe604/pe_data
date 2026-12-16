@@ -19,6 +19,7 @@ const f = vi.hoisted(() => {
     directInvested: false,
     holding: null,
     rejectReason: null,
+    rejectedBy: null,
     // §18.3: a OneDrive link never leaves
     oneDriveUrl: "https://example-my.sharepoint.com/personal/deck",
     pe: ["Keyur"],
@@ -54,7 +55,7 @@ const f = vi.hoisted(() => {
     row({ id: "c-fjord", name: "Fjord Foods", sector: "Agri & Food", priority: 4, read: read("UNSURE", "A made-up unsure line."), pe: ["Arjun"] }),
     row({ id: "c-kestrel", name: "Kestrel Foods", sector: "Agri & Food", priority: 2, hasDeck: true, subSector: "Snacks" }),
     row({ id: "c-ember", name: "Ember Robotics", sector: "Defence, Aerospace & Drones", priority: null, read: read("HIGH", "A made-up high line.") }),
-    row({ id: "c-rej1", name: "Ridge Batteries", sector: "Energy Transition", status: "REJECTED", exitAt: "2026-03-10", exitStage: "INTERNAL_DISCUSSION", rejectReason: "Battery materials, too early.", themeCode: "T01" }),
+    row({ id: "c-rej1", name: "Ridge Batteries", sector: "Energy Transition", status: "REJECTED", exitAt: "2026-03-10", exitStage: "INTERNAL_DISCUSSION", rejectReason: "Battery materials, too early.", rejectedBy: "Test Person", themeCode: "T01" }),
     row({ id: "c-rej2", name: "Slate Cells", sector: "Energy Transition", status: "REJECTED", exitAt: "2025-11-02", exitStage: "CALL_PENDING", rejectReason: "Valuation." }),
     row({ id: "c-inv1", name: "Orrin Looms", sector: "Consumer", status: "INVESTED", holding: holding(3, "Hedgehogs"), directInvested: true, themeCode: "T01" }),
     row({ id: "c-inv2", name: "Talon Drones", sector: "Defence, Aerospace & Drones", status: "INVESTED", holding: holding(7.5, "Sambhav") }),
@@ -381,6 +382,8 @@ describe("every tool on made-up data", () => {
     expect(await names({ theme: "T01" })).toEqual(["Ridge Batteries"]);
     const first = ((await dataOf("list_rejections", {})).items as Data[])[0];
     expect(first.stageAtExit).toBe("Internal Discussion");
+    const by = ((await dataOf("list_rejections", {})).items as Data[]).map((r) => r.rejectedBy);
+    expect(by).toEqual(["Test Person", null]);
   });
 
   it("portfolio totals by fund in INR crore", async () => {

@@ -158,7 +158,7 @@ Stages enum, in order:
 | AI view | Pipeline and Rejected tabs only (§17.10): the AI's stage in words (Very high, High, Medium, Low, On hold, Unsure) with its one-line reason beneath, an "Out of date" mark when it applies, "–" when there is no read (and "Set priority to see" only if §17.9's switch hides views without a priority; off since 2026-12-02). Clicking opens the company file on the Read tab. Not editable in the cell. |
 | Assigned PE | People chips. Click to edit with the chip picker. |
 | Assigned Research | Same as Assigned PE, with its own name list (6.3). |
-| Comment | The latest comment (2-line clamp) with author and date, plus "· N comments". Click opens the drawer on Comments. In the Rejected tab this column shows the rejection reason and date instead. |
+| Comment | The latest comment (2-line clamp) with author and date, plus "· N comments". Click opens the drawer on Comments. In the Rejected tab this column shows the rejection reason, the date and who rejected it instead. |
 | Via | People chips (internal person who brought the deal). |
 | Date | Date received. Click to edit. |
 | Days | Today minus Date received, right-aligned, colour-coded: ≤30 normal, 31–60 amber, >60 brick. **Freezes at exitAt** for Rejected and Invested companies. Shows "–" when there's no date. |
@@ -353,7 +353,7 @@ A summary is generated:
   - OneDrive folder link, or "Add OneDrive link"
   - "Received <date>" and "<N> days"
   - current stage.
-- A Rejected company shows a note with the date and reason. An Invested company shows the invest date, or "Portfolio company, added directly to Invested."
+- A Rejected company shows a note with the date, who rejected it and the reason. The name comes from the latest Rejection row; one made under the shared Team user (before logins by name) shows no name. An Invested company shows the invest date, or "Portfolio company, added directly to Invested."
 
 ### 10.2 Tabs
 
@@ -434,7 +434,7 @@ The full set (surface-2, hover, faint, soft fills, band tints, shadows, radii) l
 - **File:** `Niveshaay PE Desk YYYY-MM-DD.xlsx`.
 - **Sheets:**
   - **Pipeline:** Sr. No., Company, Sector, Sub-sector, Stage, Priority, Assigned PE, Assigned Research, Latest comment, Comments (count), Via, Date received, Days, OneDrive, Files (count)
-  - **Rejected:** Sr. No., Company, Sector, Sub-sector, Stage at exit, Priority, Assigned PE, Assigned Research, Rejection reason, Rejected on, Via, Date received, Days in pipeline, OneDrive
+  - **Rejected:** Sr. No., Company, Sector, Sub-sector, Stage at exit, Priority, Assigned PE, Assigned Research, Rejection reason, Rejected on, Rejected by, Via, Date received, Days in pipeline, OneDrive
   - **Invested:** Sr. No., Company, Sector, Sub-sector, Stage at exit (or "Added directly"), Priority, Assigned PE, Assigned Research, Latest comment, Via, Date received, Invested on, Days in pipeline, OneDrive
 - **Each sheet:**
   - row 1: title "Niveshaay PE Desk: <Sheet>" in Times New Roman 14 bold, dark green #004800
@@ -1577,11 +1577,11 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 |---|---|---|
 | `overview` | none | Counts by tab and by stage, AI view counts by stage for Pipeline, the Second look count, the number waiting for a read, the thesis version, and the date of the latest funding note |
 | `list_companies` | `tab` (Pipeline, Rejected, Invested; default Pipeline), and optional `stage`, `sector`, `theme`, `priority` (1 to 5, or "none"), `person`, `hasRead`, `aiView` (a stage), `text`, `cursor` | Compact rows: id, name, sector and sub-sector, stage, team priority and `prioritySetBy`, AI view stage and its reason line, why it is on Second look if it is, highlights, theme, people assigned, date received and days. 50 a page |
-| `get_company` | `id`, or `name` (exact, ignoring case; several matches are listed, none is guessed) | The company file: its fields, stage, priority and `prioritySetBy`, people assigned, the active summary as markdown, the active read as the Read tab shows it (the AI view and the research; no score), comments, files (id, name, kind and date), the last 30 history lines, the rejection reason and date if rejected. For an Invested company also its rounds (date, round, type, instrument, fund, amount, pre-money, post-money, round size, valuation for secondaries, stake), the holding by fund, quarterly tracker rows, meetings, company updates, and contacts by name and designation only |
+| `get_company` | `id`, or `name` (exact, ignoring case; several matches are listed, none is guessed) | The company file: its fields, stage, priority and `prioritySetBy`, people assigned, the active summary as markdown, the active read as the Read tab shows it (the AI view and the research; no score), comments, files (id, name, kind and date), the last 30 history lines, the rejection reason, date and `rejectedBy` if rejected. For an Invested company also its rounds (date, round, type, instrument, fund, amount, pre-money, post-money, round size, valuation for secondaries, stake), the holding by fund, quarterly tracker rows, meetings, company updates, and contacts by name and designation only |
 | `search` | `text` (2 to 100 characters) | Up to 30 matches across company names, sub-sectors, active summaries, comments, rejection reasons and active reads: the company id and name, where it matched, and at most 200 characters around the match |
 | `get_thesis` | optional `kind` | The current thesis rows by kind (principles, themes, flags, highlights) with their evidence |
 | `get_theme` | `code` | The theme page of §17.4 as data: the theme, its holdings, pipeline deals and rejected companies, equity rounds in the last 90 days, and events in the next six months |
-| `list_rejections` | optional `theme`, `sector`, `from`, `to`, `text`, `cursor` | Rejected companies with the date, the stage they left at and the reason. 50 a page |
+| `list_rejections` | optional `theme`, `sector`, `from`, `to`, `text`, `cursor` | Rejected companies with the date, who rejected each (`rejectedBy`; null when rejected under the shared Team user), the stage they left at and the reason. 50 a page |
 | `portfolio` | none | Invested companies with the amount by fund, the number of rounds and the first invested date, and totals by fund |
 | `numbers` | `companyId`, and optional `text` (line name), `section`, `entity`, `from`, `to`, `cursor` | For one Invested company: its lines (name, section, entity, unit, kind) with their business-map links, and the figure shown for each period, as stored, with its source kind; and the number of open data issues. Consolidated figures unless `entity` is given. 200 figures a page |
 | `compare_metrics` | `companyId`, up to 5 line ids or ratios of two lines, optional `from`/`to` | The same series the Compare view shows, from the same code |

@@ -248,7 +248,7 @@ export function PhoneDrawer({
           <>
             {st === "REJECTED" && c.rejectReason && (
               <div className="reject-note">
-                <strong>Rejected on {fmtDate(c.exitAt)}.</strong> {c.rejectReason}
+                <strong>Rejected on {fmtDate(c.exitAt)}{c.rejectedBy && ` by ${c.rejectedBy}`}.</strong> {c.rejectReason}
               </div>
             )}
             <dl className="pd-fields">
