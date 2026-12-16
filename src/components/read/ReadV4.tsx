@@ -44,13 +44,17 @@ const LOOKS: Record<BusinessPart["part"], { Icon: LucideIcon; group: keyof typeo
   PEOPLE: { Icon: Users, group: "ppl" },
   MARKET: { Icon: TrendingUp, group: "mkt" },
   POSITION: { Icon: ChartColumnIncreasing, group: "mkt" },
-  MOAT: { Icon: ShieldCheck, group: "biz" },
+  MOAT: { Icon: ShieldCheck, group: "mkt" },
   QUALITY: { Icon: BadgeIndianRupee, group: "eco" },
   INDUSTRY_CALLS: { Icon: Mic, group: "mkt" },
   DEAL_EXIT: { Icon: Handshake, group: "eco" },
   DECK_VS_PUBLIC: { Icon: FileSearch, group: "chk" },
 };
-const GROUPS = { biz: "Business model", ppl: "People", mkt: "Market", eco: "Economics", chk: "Check" } as const;
+const GROUPS = { biz: "Business model", ppl: "People", mkt: "Market and rivals", eco: "Economics", chk: "Check" } as const;
+
+/** The order a reader meets the parts in: the business, its market and rivals, the team, the numbers, the deck check. A
+ *  read is stored in its own fixed order (BUSINESS_PARTS); only the page sorts. */
+const ORDER: BusinessPart["part"][] = ["WHAT_IT_DOES", "MARKET", "INDUSTRY_CALLS", "POSITION", "MOAT", "PEOPLE", "QUALITY", "DEAL_EXIT", "DECK_VS_PUBLIC"];
 
 const MARK_SIGNS: Record<DeckMark, string> = { OK: "✓", MISMATCH: "✗", MISSING: "?" };
 const EFFECT_WORDS: Record<ShownReadV4["questions"][number]["effect"], string> = { HELPS: "Helps", HURTS: "Hurts", MIXED: "Cuts both ways" };
@@ -94,6 +98,7 @@ export function ReadV4Body({
   principles: Record<string, string>;
   refs: Refs;
 }) {
+  const parts = [...r.business].sort((a, b) => ORDER.indexOf(a.part) - ORDER.indexOf(b.part));
   return (
     <div className="ck-body">
       <section aria-label="AI view">
@@ -141,7 +146,7 @@ export function ReadV4Body({
       </section>
 
       <ul className="ck-strip" aria-label="Parts of the business">
-        {r.business.map((b) => {
+        {parts.map((b) => {
           const { Icon, group } = LOOKS[b.part];
           const s = statusOf(b);
           return (
@@ -157,7 +162,7 @@ export function ReadV4Body({
       </ul>
 
       <nav className="ck-bar" aria-label="Jump to a part">
-        {r.business.map((b) => {
+        {parts.map((b) => {
           const { Icon, group } = LOOKS[b.part];
           const s = statusOf(b);
           return (
@@ -174,7 +179,7 @@ export function ReadV4Body({
 
       <section aria-label="The business">
         <h3 className="ck-h">The business</h3>
-        {r.business.map((b) => (
+        {parts.map((b) => (
           <BusinessBlock key={b.part} b={b} visuals={r.visuals?.filter((v) => v.part === b.part) ?? []} refs={refs} />
         ))}
       </section>

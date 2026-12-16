@@ -2847,7 +2847,7 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .ck-body .rd-table th,.ck-body .rd-table td{padding:8px 12px;border:0;border-bottom:1px solid var(--ck-rule);background:none;color:var(--ck-ink);vertical-align:top}
 .ck-body .rd-table thead th{border-color:var(--ck-g1);color:var(--ck-ink2);font-size:13px;font-weight:600;vertical-align:bottom}
 .ck-body .rd-table tbody th{font-weight:400}
-.ck-body .rd-table tbody tr:first-child>*{font-weight:600;color:var(--ck-accent)}
+.ck-part:has(#read-position) .rd-table tbody tr:first-child>*{font-weight:600;color:var(--ck-accent)}
 .ck-body .rd-table tbody tr:last-child>*{border-bottom:0}
 .ck-checks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
 .ck-checks li{display:grid;grid-template-columns:20px 1fr;gap:12px;max-width:80ch;overflow-wrap:anywhere}

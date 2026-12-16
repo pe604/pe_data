@@ -338,7 +338,7 @@ test("read: Very high sets P1 on an unprioritised deal, and a later lower read d
 
   // A later, lower read leaves the P1: it is now the team's
   await load("MEDIUM", "A made-up Medium line.");
-  await page.reload();
+  await page.goto("/"); // the read is a page of its own, so a reload would stay on it
   await expect(priority).toHaveValue("1");
   await expect(garnet.locator(".av-chip")).toHaveText("Medium");
 });
@@ -405,32 +405,55 @@ test("read: a schema 4 read shows the business before what decides the deal", as
   await page.reload();
   await rowOf(page, VOLTARIS).locator(".av-cell").click();
   const tab = page.locator(READ);
-  await expect(tab.getByRole("region", { name: "AI view" })).toContainText("The catch: Filings lag the plan by a year");
-  const order = await tab.locator("h3.sec-title").allTextContents();
+  await expect(tab.getByRole("region", { name: "AI view" })).toContainText("The catch Filings lag the plan by a year");
+  const order = (await tab.locator("h3").allTextContents()).map((t) => t.trim());
   expect(order.slice(0, 6)).toEqual(["The business", "What decides this deal", "Also worth knowing", "What would change our view", "What we couldn't check", "The research behind this"]);
 
-  const parts = tab.locator(".rd-biz-part");
+  const parts = tab.locator(".ck-part");
   await expect(parts.locator("h4")).toHaveText([
     "What it does and how it makes money",
-    "The people",
     "The market",
-    "Where it stands",
-    "The moat: proven vs claimed",
-    "Is it a good business",
     "What the industry's calls say",
+    "Where it stands",
+    "The moat",
+    "The people",
+    "Is it a good business",
     "The deal, the price and the exit",
     "Where the deck and the record differ",
   ]);
-  // Every part is open
-  expect(await parts.evaluateAll((els) => els.every((e) => (e as HTMLDetailsElement).open))).toBe(true);
-  await expect(parts.nth(0)).toContainText("From the deck");
-  await expect(parts.nth(1).locator("a").first()).toBeVisible();
-  await expect(parts.nth(2)).toContainText("So: Demand follows tenders.");
-  await expect(parts.nth(2).locator(".rd-gap")).toHaveText("Gap: No independent market size was found.");
+  // Every part is open: nothing to click, and each part's status is written out
+  await expect(parts.locator("details")).toHaveCount(0);
+  await expect(parts.nth(0).locator(".ck-status")).toContainText("Covered");
+  await expect(parts.nth(1).locator(".ck-status")).toContainText("Gap in research");
+  await expect(parts.nth(8).locator(".ck-status")).toContainText("Deck disagrees");
+  await expect(parts.nth(0).locator(".rd-deck")).toHaveText(["deck"]);
+  await expect(parts.nth(5).locator("a").first()).toBeVisible();
+  await expect(parts.nth(1)).toContainText("Demand follows tenders.");
+  await expect(parts.nth(1).locator(".ck-gap")).toHaveText("Not found: No independent market size was found.");
   await expect(parts.nth(3).getByRole("table")).toContainText("Example Meters Ltd");
-  await expect(parts.nth(6).locator(".rd-gap")).toHaveText("Gap: No listed rival discusses enclosures.");
-  await expect(parts.nth(8).locator(".rd-mark")).toHaveText(["✓", "✗", "not in deck"]);
-  await expect(tab.locator(".rd-q")).toHaveCount(2);
+  await expect(parts.nth(2).locator(".ck-gap")).toHaveText("Not found: No listed rival discusses enclosures.");
+  await expect(parts.nth(8).locator(".ck-mark")).toHaveText(["✓", "✗", "?"]);
+  await expect(parts.nth(8).getByRole("img", { name: "not in deck" })).toBeVisible();
+  await expect(tab.locator(".ck-q")).toHaveCount(2);
+
+  // A tile and the bar that stays on screen both jump to a part
+  await expect(tab.locator(".ck-tile")).toHaveCount(9);
+  await tab.locator(".ck-tile", { hasText: "The moat" }).click();
+  await expect(parts.nth(4).locator("h4")).toBeInViewport();
+  await expect(page).toHaveURL(/view=read/);
+  const bar = tab.getByRole("navigation", { name: "Jump to a part" });
+  await expect(bar).toBeInViewport();
+  await bar.getByRole("link", { name: "What decides this deal" }).click();
+  await expect(tab.getByRole("heading", { name: "What decides this deal" })).toBeInViewport();
+  await expect(bar).toBeInViewport();
+
+  // Its own colours follow the dashboard's light and dark
+  const paper = () => page.locator(".rp").evaluate((e) => getComputedStyle(e).backgroundColor);
+  await page.emulateMedia({ colorScheme: "light" });
+  const light = await paper();
+  await page.emulateMedia({ colorScheme: "dark" });
+  expect(await paper()).not.toBe(light);
+  await page.emulateMedia({ colorScheme: "light" });
   const copy = (await tab.innerText()).replace(FIXED, "");
   expect(copy).not.toMatch(SCORE);
   expect(copy).not.toMatch(VERDICT);
@@ -455,11 +478,11 @@ test("read: a schema 4 read's visuals sit under their part, with labels, colours
   expect(await post({ ...madeUpReadV4(VOLTARIS), visuals: madeUpVisuals() })).toMatchObject({ ok: true });
   await page.reload();
   await rowOf(page, VOLTARIS).locator(".av-cell").click();
-  const parts = page.locator(".rp-body .rd-biz-part");
+  const parts = page.locator(".rp-body .ck-part");
   await expect(page.locator(".rp-body .viz")).toHaveCount(4);
 
-  // Right after the part's title, in the order given
-  expect(await parts.nth(0).evaluate((e) => [...e.children].slice(0, 3).map((x) => x.className || x.tagName))).toEqual(["SUMMARY", "viz", "viz"]);
+  // Last in their part, after what it says and rests on, in the order given
+  expect(await parts.nth(0).evaluate((e) => [...e.children].map((x) => x.className).slice(-2))).toEqual(["viz", "viz"]);
   const flow = parts.nth(0).locator(".viz").nth(0);
   await expect(flow.locator(".viz-title")).toHaveText("It makes the box; the utility's contractor fits it");
   await expect(flow.locator(".viz-source")).toHaveText("Source: Deck page 4.");
@@ -484,7 +507,7 @@ test("read: a schema 4 read's visuals sit under their part, with labels, colours
   for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b).toBe(false);
 
   // Bars: the negative one is red and below the baseline; a keyboard reaches it
-  const bars = parts.nth(5).locator(".viz");
+  const bars = parts.nth(6).locator(".viz");
   await expect(bars.locator(".viz-val")).toHaveText(["3", "−1"]);
   await expect(bars.locator(".viz-bar.viz-neg")).toHaveCount(1);
   const baseline = (await bars.locator(".viz-base").boundingBox())?.y ?? 0;
