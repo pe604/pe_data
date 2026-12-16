@@ -47,9 +47,10 @@ WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 TZ=Asia/Kolkata \
     NPM_CONFIG_UPDATE_NOTIFIER=false
 # LibreOffice (headless) converts PPTX decks to PDF so the model can read charts and images (SPEC §9.1).
+# poppler-utils (pdftoppm) draws deck pages for the connector's get_page_images (SPEC §18.2).
 # No curl or other network tools: the health check below uses Node's own fetch.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libreoffice-impress fonts-dejavu-core ca-certificates openssl \
+ && apt-get install -y --no-install-recommends libreoffice-impress poppler-utils fonts-dejavu-core ca-certificates openssl \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd -r app && useradd -r -g app -m -d /home/app app \
  && chown -R app:app /app

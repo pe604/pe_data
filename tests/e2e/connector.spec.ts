@@ -84,7 +84,7 @@ test("connector: token, initialize, tools, the made-up data, load_read and one C
   const list = await rpc(request, "tools/list", {});
   const tools = list.body?.result?.tools ?? [];
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["compare_metrics", "events", "funding", "get_company", "get_file", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read"].sort(),
+    ["compare_metrics", "events", "funding", "get_company", "get_file", "get_page_images", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read"].sort(),
   );
   for (const t of tools) {
     expect(t.title).toBeTruthy();

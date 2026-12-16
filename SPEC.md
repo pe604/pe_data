@@ -1601,6 +1601,7 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 | `second_look` | none | The Second look list of §17.9: company, team priority and `prioritySetBy`, AI view, its reason line, and why it is listed |
 | `recent_activity` | `days` (1 to 30; default 7), optional `cursor` | History lines: what changed, on which company, by whom and when. 200 a page |
 | `get_file` | `companyId`, `file` (the file's id from `get_company`, or its exact name ignoring case; several matches are listed, none is guessed), optional `from` (the part to start at; default 1) | Connector only. One file on that company as text, in numbered parts: a page of a PDF, a slide of a PPTX, a block of rows of an Excel sheet (`R<row>: <column>=<value> (=<formula>)`, visible sheets), a part of a Word or text file. As many parts as fit in 40 KB from `from`, with `totalParts` and `nextFrom`. Old Office files (.ppt, .doc, .xls) are read through LibreOffice where it is installed. Images and zips have no text: the result says so. Never the file itself |
+| `get_page_images` | `companyId`, `file` (as `get_file`), `pages` (1 to 4 page numbers), optional `dpi` (50 to 150; default 100) | Connector only. Those pages of one PDF, PowerPoint or Word file as JPEG images, for charts, scans and slides saved as pictures. A text part comes first (`company`, `file`, `totalPages`, `pages`), then one image per page in page order. An image is at most 2,000 pixels on its longest side. The 40 KB cap covers the text part only. A page that does not exist, another kind of file, or a server without the renderer gives an error that says so |
 | `load_read` | `read` (one read, as §17.5) | Connector only. Runs `loadReads` of §17.11 for that one read as the "Claude (connector)" user and returns ok with the company id, or the reasons. It never echoes the read back. It can set P1 through auto-P1 (never overwriting a person's priority) |
 
 - Every result carries company ids, so one tool's answer can feed the next.
@@ -1611,6 +1612,7 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 ### 18.3 What never leaves
 
 - File bytes, storage keys, bucket paths and OneDrive links. A file's text leaves only through the connector's `get_file` (the owner's decision, 2026-12-11); Ask never gets it, so deck text is never sent to OpenRouter.
+- Page images are the one exception to "no file bytes" (2026-12-16): pages of a file, drawn on request, leave through the connector's `get_page_images` only, never through Ask, and are never stored or logged. **Contact details drawn on a page cannot be hidden** the way they are in text, so a deck's contact slide shows them.
 - Contact details of people: phone numbers and email addresses in contacts, users, the team list and WhatsApp records. Names, roles and designations are included.
 - Anything from the environment, bucket paths, WhatsApp, Apify, mail or OpenRouter credentials, and the connector token itself.
 - Sign-in records: sessions and codes.
@@ -1624,6 +1626,7 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 - **Identity:** an OAuth call acts as the signed-in person, with their role, so `ConnectorCall` and History show their name. Both roles see the same tools (there is no Viewer role, and no tool needs Admin), except the write tools of §18.4.2, which only the owners on `MCP_WRITE_OWNERS` see. Someone taken off the sign-in list stops working at once.
 - **Tool annotations:** every tool has a title. Every read tool sets `readOnlyHint: true`. `load_read` and the write tools of §18.4.2 set `readOnlyHint: false, destructiveHint: false, idempotentHint: true`, and their descriptions start by saying they change data, so Claude asks before using them unless the person has allowed it.
 - **`get_file`:** reads the file through `StorageDriver` and decrypts it in memory; a file staged in someone's Add company flow (no company yet) is never found. The parts of the last 6 files read are kept in memory for 10 minutes, so paging through a deck reads it from the bucket once; nothing is written to disk except LibreOffice's temp folder, deleted afterwards. Contact details inside the text are replaced as everywhere else in §18.3. A file that cannot be parsed (damaged, password-protected, scanned) gives a note, never a crash. Its text is never logged.
+- **`get_page_images`:** finds and decrypts the file as `get_file` does, turns an Office file into a PDF with LibreOffice, and draws only the pages asked for with poppler's `pdftoppm` in a temp folder that is deleted afterwards. The last 2 PDFs are kept in memory for 10 minutes, so a deck read four pages at a time is fetched once. The `ConnectorCall` row counts the images in the result size.
 - **Rate limit:** 120 tool calls a minute across the connector, counted from `ConnectorCall`. Over the limit the tool returns an error result ("Too many calls. Wait a minute."), writes no row and does not crash.
 - **Record:** one `ConnectorCall` row per tool call: the tool, the company id if any, the person (`userId`), the result size, the duration, and ok or an error code. No inputs and no outputs.
 - **Funding-only deployment:** the route answers 404.
@@ -1739,5 +1742,5 @@ model ConnectorCall {
 - A sign-in for each person on the connector: it is one shared token, and every connector change is recorded under "Claude (connector)".
 - Write tools beyond `load_read`: no comments, stage changes, priorities or edits through Claude.
 - Web search in Ask, and a keyboard shortcut for the panel.
-- Deck text through Ask, and files themselves (bytes, page images) through either door. `get_file` gives text only, so charts and scanned pages are not read.
+- Deck text or page images through Ask, and whole files through either door. `get_file` gives text; charts and scanned pages are read with `get_page_images` (connector only).
 - Limiting the connector to Anthropic's network addresses.

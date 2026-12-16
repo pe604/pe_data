@@ -33,7 +33,7 @@ vi.mock("@/lib/ask/tools", async () => {
       if (input?.fail === "input") throw new ToolInputError("Invalid input: x");
       if (t.input instanceof z.ZodType && !t.input.safeParse(input).success) throw new ToolInputError("Invalid input: priority");
       if (input?.fail === "boom") throw new Error("db down");
-      return { result: { note: "n", data: { tool: t.name } }, companies: input?.companyId ? [{ id: input.companyId, name: "Aster Ceramics" }] : [] };
+      return { result: { note: "n", data: { tool: t.name } }, companies: input?.companyId ? [{ id: input.companyId, name: "Aster Ceramics" }] : [], ...(t.name === "get_page_images" ? { images: [{ data: Buffer.from("jpeg!").toString("base64"), mimeType: "image/jpeg" }] } : {}) };
     },
   };
 });
@@ -54,6 +54,7 @@ beforeEach(() => {
 
 const HEADERS = { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" };
 const rpcReq = (body: object) => new Request("http://x/api/mcp", { method: "POST", headers: HEADERS, body: JSON.stringify(body) });
+const textOf = (r: Awaited<ReturnType<typeof connectorCall>>) => (r.content[0]?.type === "text" ? r.content[0].text : "");
 const lastRow = () => (db.connectorCall.create.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }])[0].data;
 
 describe("tokenOk", () => {
@@ -78,7 +79,15 @@ describe("connectorCall", () => {
     const data = (db.connectorCall.create.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
     expect(Object.keys(data).sort()).toEqual(["bytes", "companyId", "errorCode", "ms", "ok", "tool", "userId"]);
     expect(data).toMatchObject({ tool: "overview", companyId: "c1", ok: true, errorCode: null, userId: "u-connector" });
-    expect(data.bytes).toBe(Buffer.byteLength(r.content[0]?.text ?? ""));
+    expect(data.bytes).toBe(Buffer.byteLength(textOf(r)));
+    expect(r.content).toHaveLength(1);
+  });
+
+  it("sends page images after the text and counts them in the size", async () => {
+    const r = await withCaller("shared", () => connectorCall({ ...tool, name: "get_page_images" }, { companyId: "c1" }));
+    expect(r.content).toEqual([{ type: "text", text: textOf(r) }, { type: "image", data: "anBlZyE=", mimeType: "image/jpeg" }]);
+    expect(JSON.parse(textOf(r))).toEqual({ note: "n", data: { tool: "get_page_images" } });
+    expect(lastRow().bytes).toBe(Buffer.byteLength(textOf(r)) + 5);
   });
 
   it("refuses to run with no caller, never falling back to the shared user", async () => {
@@ -99,7 +108,7 @@ describe("connectorCall", () => {
     expect(bad).toMatchObject({ isError: true, content: [{ text: "Invalid input: x" }] });
     const boom = await withCaller("shared", () => connectorCall(tool, { fail: "boom" }));
     expect(boom.isError).toBe(true);
-    expect(boom.content[0]?.text).not.toMatch(/db down/);
+    expect(textOf(boom)).not.toMatch(/db down/);
     const codes = db.connectorCall.create.mock.calls.map((c) => (c as unknown as [{ data: { errorCode: string } }])[0].data.errorCode);
     expect(codes).toEqual(["bad_input", "failed"]);
   });
