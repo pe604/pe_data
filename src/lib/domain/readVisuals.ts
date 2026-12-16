@@ -1,0 +1,127 @@
+// The geometry behind a read's visuals (SPEC §17.5, schema 4): tick marks, figures as text, wrapped labels and label
+// positions that do not overlap. Pure and client-safe; unit-tested in tests/unit/readVisuals.test.ts.
+
+/** 1163 → "1,163", -9 → "−9", 26.3 → "26.3" (Indian grouping, at most two decimals). */
+export const fmtNum = (v: number) => v.toLocaleString("en-IN", { maximumFractionDigits: 2 }).replace("-", "−");
+
+/** A figure with its unit the way it is said: "₹45 Cr", "26.3%", "12 months". */
+export function withUnit(v: number, unit?: string): string {
+  const u = unit?.trim() ?? "";
+  if (!u) return fmtNum(v);
+  const currency = /^[₹$€£]/.exec(u)?.[0];
+  if (currency) {
+    const rest = u.slice(1).trim();
+    return `${v < 0 ? "−" : ""}${currency}${fmtNum(Math.abs(v))}${rest ? ` ${rest}` : ""}`;
+  }
+  return /^[%x×]/.test(u) ? `${fmtNum(v)}${u}` : `${fmtNum(v)} ${u}`;
+}
+
+/** Round tick marks that cover lo to hi: steps of 1, 2, 2.5 or 5 times a power of ten. */
+export function ticks(lo: number, hi: number, about = 4): number[] {
+  if (hi === lo) {
+    const room = Math.abs(hi) || 1;
+    lo -= lo === 0 ? 0 : room / 2;
+    hi += room / 2;
+  }
+  const raw = (hi - lo) / about;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * pow >= raw * 0.999) ?? 10) * pow;
+  const first = Math.floor(lo / step + 1e-9);
+  const last = Math.ceil(hi / step - 1e-9);
+  return Array.from({ length: last - first + 1 }, (_, i) => Number(((first + i) * step).toPrecision(12)));
+}
+
+/** The range a scatter axis covers: from 0 when the figures start near it, else just around them. */
+export function axisRange(values: number[]): [number, number] {
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const pad = (hi - lo) * 0.06;
+  if (lo >= 0 && lo <= hi * 0.35) return [0, hi + pad];
+  return [lo - pad, hi + pad];
+}
+
+/** About how wide text is at a font size (an average letter is a little over half its height). */
+export const textWidth = (s: string, size: number) => [...s].length * size * 0.56;
+
+/** Words wrapped to lines of at most `max` px; a word longer than a line is broken. */
+export function wrapText(s: string, max: number, size: number): string[] {
+  const fit = Math.max(1, Math.floor(max / (size * 0.56)));
+  const out: string[] = [];
+  let line = "";
+  for (let word of s.split(/\s+/).filter(Boolean)) {
+    while ([...word].length > fit) {
+      if (line) out.push(line);
+      line = "";
+      out.push([...word].slice(0, fit).join(""));
+      word = [...word].slice(fit).join("");
+    }
+    if (!word) continue;
+    const next = line ? `${line} ${word}` : word;
+    if ([...next].length <= fit) line = next;
+    else {
+      out.push(line);
+      line = word;
+    }
+  }
+  if (line) out.push(line);
+  return out;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+export interface PlacedLabel extends Box {
+  /** Far enough from its point to need a thin line back to it */
+  leader: boolean;
+}
+export const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+/** Directions to try around a point, the easiest to read first. */
+const DIRECTIONS: [number, number][] = [[1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [1, 1], [-1, -1], [-1, 1]];
+/** Further out, more angles: flat ones and steep ones. */
+const MORE: [number, number][] = [[3, -1], [3, 1], [-3, -1], [-3, 1], [0.3, -1], [0.3, 1], [-0.3, -1], [-0.3, 1], [6, -1], [6, 1], [-6, -1], [-6, 1]];
+
+/**
+ * A spot for each point's label, inside `area`, that covers no other label and no point. Highlighted points choose
+ * first. The spots nearest the point are tried first, then further out (with a leader line); if every spot is taken,
+ * the one that overlaps least.
+ */
+export function placeLabels(points: { x: number; y: number; w: number; highlight: boolean }[], area: Box, opts: { r: number; h: number }): PlacedLabel[] {
+  const { r, h } = opts;
+  const dots: Box[] = points.map((p) => ({ x: p.x - r, y: p.y - r, w: r * 2, h: r * 2 }));
+  const out: PlacedLabel[] = [];
+  const placed: Box[] = [];
+  const order = points.map((_, i) => i).sort((a, b) => Number(points[b]?.highlight) - Number(points[a]?.highlight));
+  for (const i of order) {
+    const p = points[i];
+    if (!p) continue;
+    let best: PlacedLabel | null = null;
+    let bestCost = Infinity;
+    for (let ring = 0; ring < 18 && bestCost > 0; ring++) {
+      const gap = r + 3 + ring * (h * 0.75);
+      for (const [dx, dy] of ring > 1 ? [...DIRECTIONS, ...MORE] : DIRECTIONS) {
+        const box = {
+          x: dx === 0 ? p.x - p.w / 2 : dx > 0 ? p.x + gap * dx : p.x + gap * dx - p.w,
+          y: dy === 0 ? p.y - h / 2 : dy > 0 ? p.y + gap : p.y - gap - h,
+          w: p.w,
+          h,
+        };
+        const outside = p.w * h - overlap(box, area);
+        const cost = outside * 4 + [...placed, ...dots].reduce((s, b) => s + overlap(box, b), 0);
+        if (cost < bestCost - 0.01) {
+          best = { ...box, leader: ring > 0 };
+          bestCost = cost < 0.01 ? 0 : cost;
+        }
+        if (bestCost === 0) break;
+      }
+    }
+    if (best) {
+      out[i] = best;
+      placed.push(best);
+    }
+  }
+  return out;
+}

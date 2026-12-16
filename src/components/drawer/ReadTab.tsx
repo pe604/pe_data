@@ -12,6 +12,7 @@ import {
   RESEARCH_GROUP_LABELS,
   type ReadTable,
   type DeckMark,
+  type ReadVisual,
   type ShownReadV3,
   type ShownReadV4,
   type StaleReason,
@@ -38,6 +39,7 @@ import {
 } from "@/lib/domain/read";
 import type { CompanyRow } from "@/lib/domain/types";
 import { SET_PRIORITY_TO_SEE, StageChip } from "../read/AiView";
+import { ReadVisualCard } from "../read/Visuals";
 import { StatusBadge } from "../thesis/ThesisView";
 import { ThemePopover } from "../thesis/ThemePicker";
 import { useStore } from "../store";
@@ -629,8 +631,8 @@ function Points({ list, refs }: { list: { text: string; sources: string[]; deck:
 
 const MARK_SIGNS: Record<DeckMark, string> = { OK: "✓", MISMATCH: "✗", MISSING: "not in deck" };
 
-/** "The business" of a schema 4 read (2026-12-16): nine parts, all open, each with its items, table, "So:" and "Gap:". */
-function Business({ parts, refs }: { parts: ShownReadV4["business"]; refs: (ids: string[]) => React.ReactNode }) {
+/** "The business" of a schema 4 read (2026-12-16): nine parts, all open, each with its visuals, items, table, "So:" and "Gap:". */
+function Business({ parts, visuals, refs }: { parts: ShownReadV4["business"]; visuals: ReadVisual[]; refs: (ids: string[]) => React.ReactNode }) {
   return (
     <section aria-label="The business">
       <h3 className="sec-title">The business</h3>
@@ -642,6 +644,7 @@ function Business({ parts, refs }: { parts: ShownReadV4["business"]; refs: (ids:
               <summary>
                 <h4>{title}</h4>
               </summary>
+              {visuals.map((v, i) => (v.part === b.part ? <ReadVisualCard key={i} v={v} /> : null))}
               {b.items.length > 0 && (
                 <ul className={`rd-points${b.part === "DECK_VS_PUBLIC" ? " rd-marks" : ""}`}>
                   {b.items.map((p, i) => (
@@ -758,7 +761,7 @@ function ReadV3Body({
       <p className="hint rd-conf-why">{r.confidence.why}</p>
 
       {/* Schema 4: the business, before the questions */}
-      {r.schema === 4 && <Business parts={r.business} refs={refs} />}
+      {r.schema === 4 && <Business parts={r.business} visuals={r.visuals ?? []} refs={refs} />}
 
       {/* 2. The deal's own questions */}
       <section aria-label={r.schema === 4 ? "What decides this deal" : "The questions"}>

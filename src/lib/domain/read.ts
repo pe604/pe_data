@@ -351,6 +351,33 @@ export const readV3Z = z.strictObject({
 });
 export type ReadV3 = z.infer<typeof readV3Z>;
 
+// Schema 4's optional visuals (2026-12-16): at most four, each under one part of the business. A title says the
+// takeaway and a source says where the figures come from; both are required.
+const num = z.number();
+const highlight = z.boolean().optional();
+const visualBase = { part: z.enum(BUSINESS_PARTS), title: str(120), source: str(200) };
+const flowNodeZ = z.strictObject({ label: str(30), sub: z.array(str(30)).max(3).optional(), highlight });
+const barFields = {
+  ...visualBase,
+  unit: str(20),
+  categories: z.array(str(60)).min(1).max(10),
+  series: z.array(z.strictObject({ name: str(30), values: z.array(num).min(1).max(10), highlight })).min(1).max(3),
+};
+const axisZ = z.strictObject({ label: str(60), unit: str(20).optional() });
+export const visualZ = z.discriminatedUnion("kind", [
+  z.strictObject({ ...visualBase, kind: z.literal("FLOW"), rows: z.array(z.array(flowNodeZ).min(2).max(6)).min(1).max(2), note: str(160).optional() }),
+  z.strictObject({ ...barFields, kind: z.literal("BARS") }),
+  z.strictObject({ ...barFields, kind: z.literal("STACKED_BARS") }),
+  z.strictObject({
+    ...visualBase,
+    kind: z.literal("SCATTER"),
+    x: axisZ,
+    y: axisZ,
+    points: z.array(z.strictObject({ label: str(25), x: num, y: num, highlight })).min(3).max(15),
+  }),
+]);
+export type ReadVisual = z.infer<typeof visualZ>;
+
 /**
  * A read, schema 4 (2026-12-16): schema 3 plus "The business", nine parts in a fixed order, every one present. The
  * business carries the facts, so the questions drop to 2 to 4 and also worth knowing to at most 4. Still no score.
@@ -368,6 +395,7 @@ export const readV4Z = readV3Z.extend({
       }),
     )
     .length(BUSINESS_PARTS.length),
+  visuals: z.array(visualZ).max(4).optional(),
   questions: readV3Z.shape.questions.max(4),
   alsoWorth: readV3Z.shape.alsoWorth.max(4),
 });
@@ -539,6 +567,7 @@ export type ReasonCode =
   | "PART_READ"
   | "PART_MARK"
   | "CODE_IN_TEXT"
+  | "VISUAL_VALUES"
   | "FAILED";
 
 /** One reason a read is refused: a code for scripts and logs, a message for people. Never carries the read's text. */
@@ -776,7 +805,8 @@ const CODE_IN_TEXT = /\b(?:PR|T|H)\d\d\b/;
  * Every reason a valid-shaped schema 4 read is refused (2026-12-16): all of schema 3's checks, plus the business. The
  * nine parts are all there, in order; a part with no items says why in its gap; "Where it stands" and "Is it a good
  * business" have a table or a gap; every part has a read or a gap; a mark sits on every deck check and nowhere else;
- * tables are square. Business text is judgement text (no verdict word), and no thesis code appears in what is read.
+ * tables are square; a chart has one value per category, and a stacked bar no negative. Business text and the titles of
+ * visuals are judgement text (no verdict word), and no thesis code appears in what is read.
  */
 export function checkReadV4(read: ReadV4, ctx: ReadContext): Reason[] {
   const out: Reason[] = [];
@@ -795,11 +825,24 @@ export function checkReadV4(read: ReadV4, ctx: ReadContext): Reason[] {
     checkTable(b.table, `${at}.table`, add);
   });
 
-  const text = read.business.flatMap((b, i): [string, string][] => [
+  const visuals = read.visuals ?? [];
+  visuals.forEach((v, i) => {
+    if (v.kind !== "BARS" && v.kind !== "STACKED_BARS") return;
+    v.series.forEach((s, j) => {
+      const at = `visuals.${i}.series.${j}.values`;
+      if (s.values.length !== v.categories.length) add("VISUAL_VALUES", at, `${at}: ${s.values.length} values for ${v.categories.length} categories.`);
+      if (v.kind === "STACKED_BARS" && s.values.some((x) => x < 0)) add("VISUAL_VALUES", at, `${at}: a stacked bar cannot hold a negative value. Use BARS.`);
+    });
+  });
+
+  const text = [
+    ...visuals.map((v, i): [string, string] => [`visuals.${i}.title`, v.title]),
+    ...read.business.flatMap((b, i): [string, string][] => [
     ...b.items.map((x, j): [string, string] => [`business.${i}.items.${j}.text`, x.text]),
     ...(b.read ? [[`business.${i}.read`, b.read] as [string, string]] : []),
     ...(b.gap ? [[`business.${i}.gap`, b.gap] as [string, string]] : []),
-  ]);
+    ]),
+  ];
   const plain: [string, string][] = [
     ["oneLine", read.oneLine],
     ["verdict.headline", read.verdict.headline],

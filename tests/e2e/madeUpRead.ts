@@ -181,3 +181,57 @@ export function madeUpReadV4(company: string) {
   ];
   return { ...madeUpReadV3(company), schema: 4, business };
 }
+
+/** Made-up visuals for a schema 4 read: one of each kind. The made-up company is highlighted. */
+export const madeUpVisuals = () => [
+  {
+    part: "WHAT_IT_DOES",
+    kind: "FLOW",
+    title: "It makes the box; the utility's contractor fits it",
+    source: "Deck page 4.",
+    rows: [
+      [
+        { label: "Sheet steel", sub: ["bought in"], highlight: false },
+        { label: "The company", sub: ["cuts and seals", "margin 30%"], highlight: true },
+        { label: "Contractor", sub: ["fits the meter"], highlight: false },
+        { label: "Utility", highlight: false },
+      ],
+      [{ label: "Spares", highlight: false }, { label: "Repair shops", sub: ["small orders"], highlight: false }],
+    ],
+    note: "Most of the value sits in the approval, not the steel.",
+  },
+  {
+    part: "WHAT_IT_DOES",
+    kind: "STACKED_BARS",
+    title: "Enclosures grew while spares stood still",
+    source: "Deck page 6.",
+    unit: "₹ Cr",
+    categories: ["FY24", "FY25", "FY26"],
+    series: [
+      { name: "Enclosures", values: [4, 6, 8], highlight: true },
+      { name: "Spares", values: [2, 2, 2], highlight: false },
+    ],
+  },
+  {
+    part: "POSITION",
+    kind: "SCATTER",
+    title: "Smaller than its rivals, with a level margin",
+    source: "Filings, latest year.",
+    x: { label: "Revenue", unit: "₹ Cr" },
+    y: { label: "Margin", unit: "%" },
+    points: [
+      { label: "The company", x: 10, y: 8, highlight: true },
+      { label: "Example Meters", x: 20, y: 9, highlight: false },
+      { label: "Sample Boxes", x: 20.5, y: 9.1, highlight: false },
+    ],
+  },
+  {
+    part: "QUALITY",
+    kind: "BARS",
+    title: "Profit has not turned into cash",
+    source: "Filings, latest two years.",
+    unit: "₹ Cr",
+    categories: ["EBITDA, two years", "Operating cash flow, two years"],
+    series: [{ name: "The company", values: [3, -1], highlight: true }],
+  },
+];

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { madeUpRead, madeUpReadV1, madeUpReadV3, madeUpReadV4 } from "./madeUpRead";
+import { madeUpRead, madeUpReadV1, madeUpReadV3, madeUpReadV4, madeUpVisuals } from "./madeUpRead";
 
 // Analyst read and the AI view (SPEC §17.7–17.11), on the made-up reads from auth.setup.ts. No AI runs here.
 const VOLTARIS = "Voltaris Grid Systems";
@@ -435,5 +435,61 @@ test("read: a schema 4 read shows the business before what decides the deal", as
   await page.keyboard.press("Escape");
 
   // Back to the schema 2 read, as it was
+  expect(await post(madeUpRead(VOLTARIS, { stage: "HIGH" }))).toMatchObject({ ok: true });
+});
+
+test("read: a schema 4 read's visuals sit under their part, with labels, colours and a tooltip", async ({ page, baseURL }) => {
+  const origin = new URL(baseURL ?? "http://localhost:3100").origin;
+  const post = async (data: unknown) => {
+    const res = await page.request.post("/api/reads", { data: JSON.stringify(data), headers: { Origin: origin, "Content-Type": "application/json" } });
+    return ((await res.json()) as { results: { ok: boolean; reasons?: { code: string }[] }[] }).results[0];
+  };
+  await page.goto("/");
+  expect(await post({ ...madeUpReadV4(VOLTARIS), visuals: madeUpVisuals() })).toMatchObject({ ok: true });
+  await page.reload();
+  await rowOf(page, VOLTARIS).locator(".av-cell").click();
+  const parts = page.locator(".dbody .rd-biz-part");
+  await expect(page.locator(".dbody .viz")).toHaveCount(4);
+
+  // Right after the part's title, in the order given
+  expect(await parts.nth(0).evaluate((e) => [...e.children].slice(0, 3).map((x) => x.className || x.tagName))).toEqual(["SUMMARY", "viz", "viz"]);
+  const flow = parts.nth(0).locator(".viz").nth(0);
+  await expect(flow.locator(".viz-title")).toHaveText("It makes the box; the utility's contractor fits it");
+  await expect(flow.locator(".viz-source")).toHaveText("Source: Deck page 4.");
+  await expect(flow.locator(".viz-node")).toHaveCount(6);
+  await expect(flow.locator(".viz-arrow")).toHaveCount(4);
+  await expect(flow.locator(".viz-node.on")).toContainText("The company");
+  await expect(flow.locator(".viz-note")).toContainText("Most of the value sits in the approval");
+
+  // Stacked bars: a legend, totals on top, and a tooltip on each part
+  const stack = parts.nth(0).locator(".viz").nth(1);
+  await expect(stack.locator(".viz-legend li")).toHaveText(["Enclosures", "Spares"]);
+  await expect(stack.locator(".viz-val")).toHaveText(["6", "8", "10"]);
+  await stack.locator(".viz-mark").nth(4).hover();
+  await expect(stack.locator(".viz-tip")).toContainText("₹8 Cr");
+  await expect(stack.locator(".viz-tip")).toContainText("Enclosures, FY26");
+  await expect(stack.locator(".viz-tip")).toContainText("Total ₹10 Cr");
+
+  // Scatter: every point labelled, no label over another
+  const dots = parts.nth(3).locator(".viz");
+  await expect(dots.locator(".viz-pt")).toHaveText(["Example Meters", "Sample Boxes", "The company"]);
+  const boxes = await dots.locator(".viz-pt").evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top + 2, b: b.bottom - 2 }; }));
+  for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b).toBe(false);
+
+  // Bars: the negative one is red and below the baseline; a keyboard reaches it
+  const bars = parts.nth(5).locator(".viz");
+  await expect(bars.locator(".viz-val")).toHaveText(["3", "−1"]);
+  await expect(bars.locator(".viz-bar.viz-neg")).toHaveCount(1);
+  const baseline = (await bars.locator(".viz-base").boundingBox())?.y ?? 0;
+  expect((await bars.locator(".viz-neg").boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(baseline - 1);
+  await bars.locator(".viz-mark").nth(1).focus();
+  await expect(bars.locator(".viz-tip")).toContainText("−₹1 Cr");
+
+  // On a phone nothing runs past its card
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".dbody .viz")).toHaveCount(4);
+  expect(await page.locator(".dbody .viz").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)).toBe(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.press("Escape");
   expect(await post(madeUpRead(VOLTARIS, { stage: "HIGH" }))).toMatchObject({ ok: true });
 });
