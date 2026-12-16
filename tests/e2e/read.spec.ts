@@ -488,7 +488,8 @@ test("read: a schema 4 read's visuals sit under their part, with labels, colours
   // On a phone nothing runs past its card
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(".dbody .viz")).toHaveCount(4);
-  expect(await page.locator(".dbody .viz").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)).toBe(0);
+  // (the charts redraw at the new width a moment after the resize)
+  await expect.poll(() => page.locator(".dbody .viz").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)).toBe(0);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press("Escape");
   expect(await post(madeUpRead(VOLTARIS, { stage: "HIGH" }))).toMatchObject({ ok: true });
