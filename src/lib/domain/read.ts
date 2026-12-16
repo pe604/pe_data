@@ -197,6 +197,25 @@ export const RESEARCH_GROUP_LABELS: Record<ResearchGroup, string> = {
   SELLER_DOCS: "Seller documents",
 };
 
+/** Schema 4's nine parts of "The business", in the order a read lists them and the page shows them (2026-12-16). */
+export const BUSINESS_PARTS = ["WHAT_IT_DOES", "PEOPLE", "MARKET", "POSITION", "MOAT", "QUALITY", "INDUSTRY_CALLS", "DEAL_EXIT", "DECK_VS_PUBLIC"] as const;
+export type BusinessPart = (typeof BUSINESS_PARTS)[number];
+export const BUSINESS_PART_TITLES: Record<BusinessPart, string> = {
+  WHAT_IT_DOES: "What it does and how it makes money",
+  PEOPLE: "The people",
+  MARKET: "The market",
+  POSITION: "Where it stands",
+  MOAT: "The moat: proven vs claimed",
+  QUALITY: "Is it a good business",
+  INDUSTRY_CALLS: "What the industry's calls say",
+  DEAL_EXIT: "The deal, the price and the exit",
+  DECK_VS_PUBLIC: "Where the deck and the record differ",
+};
+/** A deck check in DECK_VS_PUBLIC: it matches the record, it does not, or the deck leaves it out. */
+export const DECK_MARKS = ["OK", "MISMATCH", "MISSING"] as const;
+export type DeckMark = (typeof DECK_MARKS)[number];
+export const DECK_MARK_LABELS: Record<DeckMark, string> = { OK: "Matches", MISMATCH: "Does not match", MISSING: "Not in deck" };
+
 export const RESEARCH_LISTS = ["howHard", "rank", "market", "record"] as const;
 export type ResearchList = (typeof RESEARCH_LISTS)[number];
 export const RESEARCH_TITLES: Record<ResearchList, string> = { howHard: "How hard is it", rank: "Where it ranks", market: "Market", record: "Public record" };
@@ -331,8 +350,30 @@ export const readV3Z = z.strictObject({
   sources: z.array(sourceZ).max(40),
 });
 export type ReadV3 = z.infer<typeof readV3Z>;
-/** A read that can be loaded: schema 2 or 3. */
-export type AnyRead = Read | ReadV3;
+
+/**
+ * A read, schema 4 (2026-12-16): schema 3 plus "The business", nine parts in a fixed order, every one present. The
+ * business carries the facts, so the questions drop to 2 to 4 and also worth knowing to at most 4. Still no score.
+ */
+export const readV4Z = readV3Z.extend({
+  schema: z.literal(4),
+  business: z
+    .array(
+      z.strictObject({
+        part: z.enum(BUSINESS_PARTS),
+        items: z.array(pointZ.extend({ mark: z.enum(DECK_MARKS).optional() })).max(8).default([]),
+        table: readTableZ.optional(),
+        read: str(300).optional(),
+        gap: str(200).optional(),
+      }),
+    )
+    .length(BUSINESS_PARTS.length),
+  questions: readV3Z.shape.questions.max(4),
+  alsoWorth: readV3Z.shape.alsoWorth.max(4),
+});
+export type ReadV4 = z.infer<typeof readV4Z>;
+/** A read that can be loaded: schema 2, 3 or 4. */
+export type AnyRead = Read | ReadV3 | ReadV4;
 
 // ─── Highlights as shown (§17.8) ────────────────────────────────────────────
 
@@ -351,8 +392,10 @@ const storedV1Z = readV1Z.extend({ sweetCheck: sweetCheckZ.nullable().optional()
 export type StoredReadV1 = z.infer<typeof storedV1Z>;
 export const storedV3Z = readV3Z.extend({ sweetCheck: sweetCheckZ.nullable().optional() });
 export type StoredReadV3 = z.infer<typeof storedV3Z>;
+export const storedV4Z = readV4Z.extend({ sweetCheck: sweetCheckZ.nullable().optional() });
+export type StoredReadV4 = z.infer<typeof storedV4Z>;
 /** Any schema as stored: schema 1 reads stay in AnalystRead as history (SPEC §17.13). */
-export const storedAnyZ = z.discriminatedUnion("schema", [storedReadZ, storedV1Z, storedV3Z]);
+export const storedAnyZ = z.discriminatedUnion("schema", [storedReadZ, storedV1Z, storedV3Z, storedV4Z]);
 export type StoredAny = z.infer<typeof storedAnyZ>;
 
 /** The two parts of a stored read the table rows use (highlights and the check), without loading the whole body. */
@@ -386,10 +429,12 @@ export interface ShownReadOld {
 }
 /** A schema 3 read as shown: the read as loaded, with the check (no score to drop). */
 export type ShownReadV3 = ReadV3 & { sweetCheck: SweetCheck | null };
-export type ShownRead = ShownReadOld | ShownReadV3;
+/** A schema 4 read as shown: as loaded, with the check. */
+export type ShownReadV4 = ReadV4 & { sweetCheck: SweetCheck | null };
+export type ShownRead = ShownReadOld | ShownReadV3 | ShownReadV4;
 
 export function shownRead(r: StoredAny): ShownRead {
-  if (r.schema === 3) {
+  if (r.schema === 3 || r.schema === 4) {
     const { sweetCheck, ...rest } = r;
     return plainDeep({ ...rest, sweetCheck: sweetCheck ?? null });
   }
@@ -488,6 +533,12 @@ export type ReasonCode =
   | "GROUP_NOTE"
   | "GROUP_EMPTY"
   | "TABLE_SHAPE"
+  | "PART_ORDER"
+  | "PART_EMPTY"
+  | "PART_TABLE"
+  | "PART_READ"
+  | "PART_MARK"
+  | "CODE_IN_TEXT"
   | "FAILED";
 
 /** One reason a read is refused: a code for scripts and logs, a message for people. Never carries the read's text. */
@@ -528,7 +579,7 @@ export const shapeReasons = (e: z.ZodError): Reason[] =>
   e.issues.slice(0, 20).map((i) => ({ code: "SHAPE", at: i.path.join(".") || "(read)", message: `${i.path.join(".") || "The read"}: ${i.message}` }));
 
 /** A schema 1 read is refused with this (SPEC §17.11). */
-export const EARLIER_FORMAT: Reason = { code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 3." };
+export const EARLIER_FORMAT: Reason = { code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 4." };
 
 /**
  * Every reason a valid-shaped read is refused (SPEC §17.6 and §17.7, the checks marked "code"): the five factor keys
@@ -674,14 +725,19 @@ function checkTable(t: ReadTable | undefined, at: string, add: Add) {
  */
 export function checkReadV3(read: ReadV3, ctx: ReadContext): Reason[] {
   const out: Reason[] = [];
-  const add: Add = (code, at, message) => out.push({ code, at, message });
+  checkShared(read, [], [], ctx, (code, at, message) => out.push({ code, at, message }));
+  return out;
+}
 
+/** The checks schemas 3 and 4 share. `cited` and `judgement` are what schema 4's business adds to them. */
+function checkShared(read: ReadV3 | ReadV4, cited: Cited[], judgement: [string, string][], ctx: ReadContext, add: Add) {
   const byId = checkSources(read.sources, [
     ...citedBy("view.reasons", read.view.reasons),
     ...read.questions.flatMap((q, i) => citedBy(`questions.${i}.found`, q.found)),
     ...citedBy("alsoWorth", read.alsoWorth),
     ...read.researchGroups.flatMap((g, i) => citedBy(`researchGroups.${i}.items`, g.items)),
     ...citedBy("flags", read.flags),
+    ...cited,
   ], add);
   checkHoldAndSpike(read.view, byId, add);
 
@@ -709,13 +765,58 @@ export function checkReadV3(read: ReadV3, ctx: ReadContext): Reason[] {
     ...read.questions.flatMap((q, i): [string, string][] => [[`questions.${i}.q`, q.q], [`questions.${i}.so`, q.so]]),
     ...read.alsoWorth.map((a, i): [string, string] => [`alsoWorth.${i}.text`, a.text]),
     ...read.thesis.map((t, i): [string, string] => [`thesis.${i}.note`, t.note]),
+    ...judgement,
   ], ctx, add);
+}
+
+/** A thesis code (PR01, T06, H01) written into a sentence: readers see plain words, never codes. */
+const CODE_IN_TEXT = /\b(?:PR|T|H)\d\d\b/;
+
+/**
+ * Every reason a valid-shaped schema 4 read is refused (2026-12-16): all of schema 3's checks, plus the business. The
+ * nine parts are all there, in order; a part with no items says why in its gap; "Where it stands" and "Is it a good
+ * business" have a table or a gap; every part has a read or a gap; a mark sits on every deck check and nowhere else;
+ * tables are square. Business text is judgement text (no verdict word), and no thesis code appears in what is read.
+ */
+export function checkReadV4(read: ReadV4, ctx: ReadContext): Reason[] {
+  const out: Reason[] = [];
+  const add: Add = (code, at, message) => out.push({ code, at, message });
+
+  if (read.business.map((b) => b.part).join() !== BUSINESS_PARTS.join()) add("PART_ORDER", "business", `The business has nine parts, in this order: ${BUSINESS_PARTS.join(", ")}.`);
+  read.business.forEach((b, i) => {
+    const at = `business.${i}`;
+    if (!b.items.length && !b.gap) add("PART_EMPTY", `${at}.items`, `${at}: ${b.part} has no items, so its gap must say what could not be filled.`);
+    if ((b.part === "POSITION" || b.part === "QUALITY") && !b.table && !b.gap) add("PART_TABLE", `${at}.table`, `${at}: ${b.part} needs a table, or a gap that says why there is none.`);
+    if (!b.read && !b.gap) add("PART_READ", `${at}.read`, `${at}: ${b.part} needs a read or a gap.`);
+    b.items.forEach((x, j) => {
+      if (b.part === "DECK_VS_PUBLIC" && !x.mark) add("PART_MARK", `${at}.items.${j}.mark`, `${at}: every deck check has a mark: ${DECK_MARKS.join(", ")}.`);
+      if (b.part !== "DECK_VS_PUBLIC" && x.mark) add("PART_MARK", `${at}.items.${j}.mark`, `${at}: a mark is allowed only in DECK_VS_PUBLIC.`);
+    });
+    checkTable(b.table, `${at}.table`, add);
+  });
+
+  const text = read.business.flatMap((b, i): [string, string][] => [
+    ...b.items.map((x, j): [string, string] => [`business.${i}.items.${j}.text`, x.text]),
+    ...(b.read ? [[`business.${i}.read`, b.read] as [string, string]] : []),
+    ...(b.gap ? [[`business.${i}.gap`, b.gap] as [string, string]] : []),
+  ]);
+  const plain: [string, string][] = [
+    ["oneLine", read.oneLine],
+    ["verdict.headline", read.verdict.headline],
+    ["verdict.catch", read.verdict.catch],
+    ...read.questions.map((q, i): [string, string] => [`questions.${i}.so`, q.so]),
+    ...read.alsoWorth.map((a, i): [string, string] => [`alsoWorth.${i}.text`, a.text]),
+    ...text,
+  ];
+  for (const [at, t] of plain) if (CODE_IN_TEXT.test(t)) add("CODE_IN_TEXT", at, `${at} has a thesis code in it. Say it in plain words.`);
+
+  checkShared(read, read.business.flatMap((b, i) => citedBy(`business.${i}.items`, b.items)), text, ctx, add);
   return out;
 }
 
 /**
- * Parse and check in one go: the read, or every reason it is refused. `schema: 3` is checked as schema 3; anything
- * else as schema 2, as before. A schema 1 read is refused as earlier format.
+ * Parse and check in one go: the read, or every reason it is refused. `schema: 4` is checked as schema 4 and
+ * `schema: 3` as schema 3; anything else as schema 2, as before. A schema 1 read is refused as earlier format.
  */
 export function parseRead(input: unknown, ctx: ReadContext): { ok: true; read: AnyRead } | { ok: false; reasons: Reason[] } {
   const size = new TextEncoder().encode(JSON.stringify(input ?? null)).length;
@@ -726,6 +827,12 @@ export function parseRead(input: unknown, ctx: ReadContext): { ok: true; read: A
     const p = readV3Z.safeParse(input);
     if (!p.success) return { ok: false, reasons: shapeReasons(p.error) };
     const reasons = checkReadV3(p.data, ctx);
+    return reasons.length ? { ok: false, reasons } : { ok: true, read: p.data };
+  }
+  if (schema === 4) {
+    const p = readV4Z.safeParse(input);
+    if (!p.success) return { ok: false, reasons: shapeReasons(p.error) };
+    const reasons = checkReadV4(p.data, ctx);
     return reasons.length ? { ok: false, reasons } : { ok: true, read: p.data };
   }
   const p = readZ.safeParse(input);

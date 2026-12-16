@@ -6,10 +6,14 @@ import { checkSweetSpot, getEarlierRead, getReadDetail, type ReadDetail, type Re
 import { fmtDate } from "@/lib/domain/dates";
 import {
   BUSINESS_TYPE_LABELS,
+  BUSINESS_PART_TITLES,
+  DECK_MARK_LABELS,
   EFFECT_LABELS,
   RESEARCH_GROUP_LABELS,
   type ReadTable,
+  type DeckMark,
   type ShownReadV3,
+  type ShownReadV4,
   type StaleReason,
   CHECK_STATUS_LABELS,
   CONFIDENCE_LABELS,
@@ -224,7 +228,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
         </div>
       )}
 
-      {r.schema === 3 ? (
+      {r.schema === 3 || r.schema === 4 ? (
         <ReadV3Body r={r} c={c} hidden={hidden} stale={stale ?? null} highlights={highlights} themeLine={themeLine} phone={phone} principles={d.principles} refs={refs} />
       ) : (
       <>
@@ -623,8 +627,58 @@ function Points({ list, refs }: { list: { text: string; sources: string[]; deck:
   );
 }
 
+const MARK_SIGNS: Record<DeckMark, string> = { OK: "✓", MISMATCH: "✗", MISSING: "not in deck" };
+
+/** "The business" of a schema 4 read (2026-12-16): nine parts, all open, each with its items, table, "So:" and "Gap:". */
+function Business({ parts, refs }: { parts: ShownReadV4["business"]; refs: (ids: string[]) => React.ReactNode }) {
+  return (
+    <section aria-label="The business">
+      <h3 className="sec-title">The business</h3>
+      <div className="rd-biz">
+        {parts.map((b) => {
+          const title = BUSINESS_PART_TITLES[b.part];
+          return (
+            <details key={b.part} className="rd-biz-part" open>
+              <summary>
+                <h4>{title}</h4>
+              </summary>
+              {b.items.length > 0 && (
+                <ul className={`rd-points${b.part === "DECK_VS_PUBLIC" ? " rd-marks" : ""}`}>
+                  {b.items.map((p, i) => (
+                    <li key={i}>
+                      {p.mark && (
+                        <span className={`rd-mark rd-mark-${p.mark.toLowerCase()}`} role="img" aria-label={DECK_MARK_LABELS[p.mark]} title={DECK_MARK_LABELS[p.mark]}>
+                          {MARK_SIGNS[p.mark]}
+                        </span>
+                      )}
+                      <span>
+                        {p.text} {p.deck ? <span className="rd-deck">From the deck</span> : null} {refs(p.sources)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {b.table && <ReadTableView t={b.table} label={title} />}
+              {b.read && (
+                <p className="rd-biz-so">
+                  <b>So:</b> {b.read}
+                </p>
+              )}
+              {b.gap && (
+                <p className="rd-gap">
+                  <b>Gap:</b> {b.gap}
+                </p>
+              )}
+            </details>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 /**
- * A schema 3 read (2026-12-15), in the spec's order: the stage and the verdict, the deal's own questions, also worth
+ * A schema 3 or 4 read (2026-12-15, 2026-12-16; schema 4 adds "The business" before the questions), in the spec's order: the stage and the verdict, the deal's own questions, also worth
  * knowing, what would change the view, what could not be checked, the research by where it came from, then the thesis,
  * the things to know and the sources. Every string from a read is rendered as text.
  */
@@ -639,7 +693,7 @@ function ReadV3Body({
   principles,
   refs,
 }: {
-  r: ShownReadV3;
+  r: ShownReadV3 | ShownReadV4;
   c: CompanyRow;
   hidden: boolean;
   stale: StaleReason | null;
@@ -703,9 +757,12 @@ function ReadV3Body({
       </div>
       <p className="hint rd-conf-why">{r.confidence.why}</p>
 
+      {/* Schema 4: the business, before the questions */}
+      {r.schema === 4 && <Business parts={r.business} refs={refs} />}
+
       {/* 2. The deal's own questions */}
-      <section aria-label="The questions">
-        <h3 className="sec-title">The questions</h3>
+      <section aria-label={r.schema === 4 ? "What decides this deal" : "The questions"}>
+        <h3 className="sec-title">{r.schema === 4 ? "What decides this deal" : "The questions"}</h3>
         <ol className="rd-qs">
           {r.questions.map((q, i) => (
             <li key={i} className="rd-q">

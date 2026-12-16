@@ -2770,3 +2770,20 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .rd-group-note{margin:2px 0 4px;font-size:13px;color:var(--ink-2)}
 .rd-group-note.bad{color:var(--brick)}
 .rd-q .rd-deck,.rd-group .rd-deck{font-family:var(--sans)}
+/* Read schema 4 (2026-12-16): the business, nine open parts */
+.rd-biz{display:flex;flex-direction:column;border-top:1px solid var(--rule-2)}
+.rd-biz-part{border-bottom:1px solid var(--rule-2);padding:8px 0}
+.rd-biz-part[open]{padding-bottom:14px}
+.rd-biz-part>summary{cursor:pointer;color:var(--muted);padding:2px 0}
+.rd-biz-part>summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.rd-biz-part>summary h4{display:inline;margin:0;font-size:14.5px;font-weight:600;color:var(--ink)}
+.rd-biz-part>.rd-points{margin-top:6px;font-family:var(--serif)}
+.rd-biz-part>.rd-scroll{margin-top:8px}
+.rd-biz-part .rd-deck,.rd-mark{font-family:var(--sans)}
+.rd-points.rd-marks{list-style:none;padding-left:0}
+.rd-points.rd-marks>li{display:flex;gap:8px;align-items:baseline}
+.rd-mark{flex:none;font-size:11px;font-weight:600;padding:2px 6px;border-radius:5px;white-space:nowrap;background:var(--rule-2);color:var(--muted)}
+.rd-mark-ok{background:var(--green-soft);color:var(--green)}
+.rd-mark-mismatch{background:var(--brick-soft);color:var(--brick)}
+.rd-biz-so,.rd-gap{margin:8px 0 0;font-size:13.5px;color:var(--ink);overflow-wrap:anywhere}
+.rd-gap{color:var(--muted)}

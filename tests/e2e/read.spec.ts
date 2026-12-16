@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { madeUpRead, madeUpReadV1, madeUpReadV3 } from "./madeUpRead";
+import { madeUpRead, madeUpReadV1, madeUpReadV3, madeUpReadV4 } from "./madeUpRead";
 
 // Analyst read and the AI view (SPEC §17.7–17.11), on the made-up reads from auth.setup.ts. No AI runs here.
 const VOLTARIS = "Voltaris Grid Systems";
@@ -156,7 +156,7 @@ test("read: POST /api/reads refuses a read for each code check, and checks where
 
   // Schema 1 and any score field are refused
   const v1 = await result(madeUpReadV1(VOLTARIS));
-  expect(v1?.reasons).toEqual([{ code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 3." }]);
+  expect(v1?.reasons).toEqual([{ code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 4." }]);
   expect(await refused({ ...base(), scores: [] })).toContain("SHAPE");
   expect(await refused({ ...base(), overall: { score: 7 } })).toContain("SHAPE");
   // Every code check
@@ -378,6 +378,60 @@ test("read: a schema 3 read loads and shows in the spec's order; the schema 2 re
   await page.setViewportSize({ width: 1440, height: 2400 });
   await tab.locator(".rd").scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath("read-schema-3.png") });
+  await page.keyboard.press("Escape");
+
+  // Back to the schema 2 read, as it was
+  expect(await post(madeUpRead(VOLTARIS, { stage: "HIGH" }))).toMatchObject({ ok: true });
+});
+
+test("read: a schema 4 read shows the business before what decides the deal", async ({ page, baseURL }) => {
+  const origin = new URL(baseURL ?? "http://localhost:3100").origin;
+  const post = async (data: unknown) => {
+    const res = await page.request.post("/api/reads", { data: JSON.stringify(data), headers: { Origin: origin, "Content-Type": "application/json" } });
+    return ((await res.json()) as { results: { ok: boolean; reasons?: { code: string }[] }[] }).results[0];
+  };
+  await page.goto("/");
+  const read = madeUpReadV4(VOLTARIS);
+  expect(await post({ ...read, business: read.business.slice(0, 8) })).toMatchObject({ ok: false, reasons: [{ code: "SHAPE", at: "business" }] });
+  expect(await post(read)).toMatchObject({ ok: true });
+
+  await page.reload();
+  await rowOf(page, VOLTARIS).locator(".av-cell").click();
+  const tab = page.locator(".dbody");
+  await expect(tab.getByRole("region", { name: "AI view" })).toContainText("The catch: Filings lag the plan by a year");
+  const order = await tab.locator("h3.sec-title").allTextContents();
+  expect(order.slice(0, 6)).toEqual(["The business", "What decides this deal", "Also worth knowing", "What would change our view", "What we couldn't check", "The research behind this"]);
+
+  const parts = tab.locator(".rd-biz-part");
+  await expect(parts.locator("h4")).toHaveText([
+    "What it does and how it makes money",
+    "The people",
+    "The market",
+    "Where it stands",
+    "The moat: proven vs claimed",
+    "Is it a good business",
+    "What the industry's calls say",
+    "The deal, the price and the exit",
+    "Where the deck and the record differ",
+  ]);
+  // Every part is open
+  expect(await parts.evaluateAll((els) => els.every((e) => (e as HTMLDetailsElement).open))).toBe(true);
+  await expect(parts.nth(0)).toContainText("From the deck");
+  await expect(parts.nth(1).locator("a").first()).toBeVisible();
+  await expect(parts.nth(2)).toContainText("So: Demand follows tenders.");
+  await expect(parts.nth(2).locator(".rd-gap")).toHaveText("Gap: No independent market size was found.");
+  await expect(parts.nth(3).getByRole("table")).toContainText("Example Meters Ltd");
+  await expect(parts.nth(6).locator(".rd-gap")).toHaveText("Gap: No listed rival discusses enclosures.");
+  await expect(parts.nth(8).locator(".rd-mark")).toHaveText(["✓", "✗", "not in deck"]);
+  await expect(tab.locator(".rd-q")).toHaveCount(2);
+  const copy = (await tab.innerText()).replace(FIXED, "");
+  expect(copy).not.toMatch(SCORE);
+  expect(copy).not.toMatch(VERDICT);
+  await page.setViewportSize({ width: 1440, height: 3000 });
+  await page.screenshot({ path: test.info().outputPath("read-schema-4.png") });
+  await page.setViewportSize({ width: 390, height: 2400 });
+  await page.screenshot({ path: test.info().outputPath("read-schema-4-phone.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press("Escape");
 
   // Back to the schema 2 read, as it was

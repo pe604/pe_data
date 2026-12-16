@@ -152,3 +152,32 @@ export function madeUpReadV3(company: string) {
     sources: r.sources,
   };
 }
+
+type MadeUpItem = { text: string; sources: string[]; deck: boolean; mark?: string };
+type MadeUpPart = { part: string; items: MadeUpItem[]; table?: { columns: string[]; rows: string[][] }; read?: string; gap?: string };
+
+/** A made-up read in schema 4 (2026-12-16): schema 3 plus the nine parts of the business. */
+export function madeUpReadV4(company: string) {
+  const out = (text: string, ...sources: string[]): MadeUpItem => ({ text, sources, deck: false });
+  const deck = (text: string): MadeUpItem => ({ text, sources: [], deck: true });
+  const business: MadeUpPart[] = [
+    { part: "WHAT_IT_DOES", items: [deck("Makes meter enclosures, paid per unit.")], read: "One product line sold to two utilities." },
+    { part: "PEOPLE", items: [out("The founder ran a utility's purchasing team.", "s3")], read: "Knows how the customer orders." },
+    { part: "MARKET", items: [out("Utilities are replacing old meters.", "s3")], read: "Demand follows tenders.", gap: "No independent market size was found." },
+    { part: "POSITION", items: [out("Third of three on the vendor list.", "s3")], table: { columns: ["Company", "Revenue", "Margin"], rows: [["The company", "₹10 Cr", "8%"], ["Example Meters Ltd", "₹20 Cr", "9%"]] }, read: "Smaller than its nearest rival." },
+    { part: "MOAT", items: [out("Proven: named on the vendor list.", "s3"), deck("Claimed: the lowest failure rate.")], read: "The approval is the moat." },
+    { part: "QUALITY", items: [deck("Margins held for three years.")], table: { columns: ["Test", "Company", "Peers", "Verdict"], rows: [["Gross margin", "30%", "28%", "Level"]] }, read: "Level with peers on margin." },
+    { part: "INDUSTRY_CALLS", items: [], gap: "No listed rival discusses enclosures." },
+    { part: "DEAL_EXIT", items: [deck("Raising to add a second line.")], read: "The entry price is not given." },
+    {
+      part: "DECK_VS_PUBLIC",
+      items: [
+        { ...out("Revenue matches the filing.", "s4"), mark: "OK" },
+        { ...out("The deck counts two utilities, the list shows one.", "s3"), mark: "MISMATCH" },
+        { ...out("A new bank charge.", "s4"), mark: "MISSING" },
+      ],
+      read: "Close to the record, with one gap.",
+    },
+  ];
+  return { ...madeUpReadV3(company), schema: 4, business };
+}
