@@ -20,12 +20,16 @@ export function PhoneMenu({
   onClose,
   rejectedCount,
   onRejected,
+  ipoCount,
+  onIpo,
   onThesis,
 }: {
   open: boolean;
   onClose: () => void;
   rejectedCount: number;
   onRejected: () => void;
+  ipoCount: number;
+  onIpo: () => void;
   onThesis: () => void;
 }) {
   const { access, team, openAdd, toast, me } = useStore();
@@ -59,6 +63,14 @@ export function PhoneMenu({
                 <button type="button" onClick={pick(onRejected)}>
                   <span>Rejected</span>
                   <span className="menu-n">{rejectedCount}</span>
+                </button>
+              </li>
+            )}
+            {access.invested && (
+              <li>
+                <button type="button" onClick={pick(onIpo)}>
+                  <span>IPO</span>
+                  <span className="menu-n">{ipoCount}</span>
                 </button>
               </li>
             )}

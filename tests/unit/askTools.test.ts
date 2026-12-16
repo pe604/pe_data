@@ -297,7 +297,7 @@ describe("prioritySetBy", () => {
 describe("every tool on made-up data", () => {
   it("overview counts tabs, stages, AI views, Second look and the waiting list", async () => {
     const d = await dataOf("overview");
-    expect(d.byTab).toEqual({ Pipeline: 5, Rejected: 2, Invested: 2 });
+    expect(d.byTab).toEqual({ Pipeline: 5, Rejected: 2, Invested: 2, IPO: 0 });
     expect((d.pipelineAiView as Data)["Very high"]).toBe(2);
     expect((d.pipelineAiView as Data)["No read"]).toBe(1);
     expect(d.secondLook).toBe(3); // Aster (higher than P5), Fjord (unsure), Ember (high, no priority)

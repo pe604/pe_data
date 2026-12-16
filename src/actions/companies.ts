@@ -349,6 +349,51 @@ export async function investCompany(companyId: string) {
   });
 }
 
+/**
+ * Move to IPO (SPEC §10.3), on listing. A pipeline deal closes as LISTED (not held); a company we hold stays INVESTED,
+ * so its rounds, numbers and news keep running. Called again on a listed company, it corrects the listing date.
+ */
+export async function listCompany(companyId: string, listedOn: string) {
+  return run<CompanyRow>(async () => {
+    const me = await requireRole();
+    const cid = id.parse(companyId);
+    const on = isoDate.parse(listedOn);
+    if (on > todayISO()) throw new UserError("The listing date can't be in the future. Move it on the day it lists.");
+    return db.$transaction(async (tx) => {
+      const c = await tx.company.findUniqueOrThrow({ where: { id: cid } });
+      if (c.status === "REJECTED") throw new UserError("Restore the company to the pipeline first.");
+      const before = dateToISO(c.listedAt);
+      if (before === on) return getRow(cid, tx);
+      const fromPipeline = c.status === "PIPELINE";
+      await tx.company.update({
+        where: { id: cid },
+        data: { listedAt: isoToDate(on), ...(fromPipeline ? { status: "LISTED", exitAt: isoToDate(todayISO()), exitStage: c.stage } : {}) },
+      });
+      await audit(tx, cid, me.id, [
+        ...(fromPipeline ? [{ field: "status", from: fmtStatus("PIPELINE"), to: fmtStatus("LISTED") }] : before ? [] : [{ note: "Moved to IPO, still held" }]),
+        { field: "listedAt", from: fmtDay(before), to: fmtDay(on) },
+      ]);
+      return getRow(cid, tx);
+    });
+  });
+}
+
+/** A listed company we hold goes back to the Invested tab (a mistake, or Undo). */
+export async function unlistCompany(companyId: string) {
+  return run<CompanyRow>(async () => {
+    const me = await requireRole();
+    const cid = id.parse(companyId);
+    return db.$transaction(async (tx) => {
+      const c = await tx.company.findUniqueOrThrow({ where: { id: cid } });
+      if (c.status !== "INVESTED") throw new UserError("Only companies we hold can move back to Invested.");
+      if (!c.listedAt) return getRow(cid, tx);
+      await tx.company.update({ where: { id: cid }, data: { listedAt: null } });
+      await audit(tx, cid, me.id, [{ note: "Moved back to Invested from IPO" }, { field: "listedAt", from: fmtDay(dateToISO(c.listedAt)), to: null }]);
+      return getRow(cid, tx);
+    });
+  });
+}
+
 export async function restoreCompany(companyId: string, undo = false) {
   return run<CompanyRow>(async () => {
     const me = await requireRole();
@@ -363,6 +408,7 @@ export async function restoreCompany(companyId: string, undo = false) {
           status: "PIPELINE",
           exitAt: null,
           exitStage: null,
+          listedAt: null,
           rejectReason: null,
           directInvested: false,
           ...(blankDate ? { dateReceived: isoToDate(todayISO()) } : {}),
@@ -370,7 +416,8 @@ export async function restoreCompany(companyId: string, undo = false) {
       });
       await audit(tx, cid, me.id, [
         { field: "status", from: fmtStatus(c.status), to: fmtStatus("PIPELINE") },
-        ...(undo ? [{ note: "Undid the move to Invested" }] : []),
+        ...(undo ? [{ note: `Undid the move to ${fmtStatus(c.status)}` }] : []),
+        ...(c.listedAt ? [{ field: "listedAt", from: fmtDay(dateToISO(c.listedAt)), to: null }] : []),
         ...(blankDate ? [{ field: "dateReceived", from: null, to: fmtDay(todayISO()) }] : []),
       ]);
       return getRow(cid, tx);

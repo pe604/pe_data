@@ -14,6 +14,7 @@ import {
   type Filters,
   type SetKey,
   type SortKey,
+  type Tab,
   type ViewState,
 } from "@/lib/domain/view";
 import { IconCaret, IconSearch } from "../ui/icons";
@@ -28,6 +29,8 @@ import { VIEW_STAGE_LABELS, VIEW_STAGES } from "@/lib/domain/read";
 type Props = { rows: CompanyRow[]; view: ViewState; setView: React.Dispatch<React.SetStateAction<ViewState>> };
 
 type FKey = "date" | SetKey;
+/** What the date filter means on a tab, where it isn't the date received. */
+const DATE_LABEL: Partial<Record<Tab, string>> = { invested: "First invested", ipo: "Listed on" };
 const TITLES: Record<FKey, string> = {
   date: "Date received",
   priority: "Priority",
@@ -120,7 +123,7 @@ export function Toolbar({ rows, view, setView }: Props) {
     <div className="toolbar">
       <div className="search">
         <IconSearch />
-        <input type="search" placeholder={view.tab === "invested" ? "Search companies and updates" : "Search companies and comments"} aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" placeholder={view.tab === "invested" || view.tab === "ipo" ? "Search companies and updates" : "Search companies and comments"} aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {BUTTONS.filter(([k]) => k === "date" || filtersForTab(view.tab).includes(k)).map(([k, label]) => {
         const n = count(k);
@@ -173,7 +176,7 @@ export function Toolbar({ rows, view, setView }: Props) {
 
       {open && (
         <Popover anchor={open.el} onClose={() => setOpen(null)} width={open.k === "date" ? 300 : 260} label={TITLES[open.k]}>
-          <h4>{open.k === "date" && view.tab === "invested" ? "First invested" : TITLES[open.k]}</h4>
+          <h4>{(open.k === "date" && DATE_LABEL[view.tab]) || TITLES[open.k]}</h4>
           {open.k === "date" ? (
             <>
               <div className="grid2">
@@ -277,10 +280,10 @@ function PhoneToolbar({
   const n = activeFilterCount(f) - (f.q ? 1 : 0);
   const sorts = sortsForTab(view.tab);
   const sortLabel = sorts.find(([k]) => k === view.sort)?.[1] ?? "Sort";
-  const matching = useMemo(() => applyFilters(rows, f).length, [rows, f]);
+  const matching = useMemo(() => applyFilters(rows, f, null, view.tab).length, [rows, f, view.tab]);
   const noun = view.tab === "pipeline" ? (matching === 1 ? "deal" : "deals") : matching === 1 ? "company" : "companies";
   const label = (k: SetKey, v: string) => options[k].find(([x]) => x === v)?.[1] ?? v;
-  const dateLabel = view.tab === "invested" ? "First invested" : "Date";
+  const dateLabel = DATE_LABEL[view.tab] ?? "Date";
 
   // Active filters as removable chips under the search.
   const chips: { key: string; text: string; remove: () => void }[] = [];
@@ -292,7 +295,7 @@ function PhoneToolbar({
     <div className="toolbar ptool">
       <div className="search">
         <IconSearch />
-        <input type="search" placeholder={view.tab === "invested" ? "Search companies and updates" : "Search companies and comments"} aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" placeholder={view.tab === "invested" || view.tab === "ipo" ? "Search companies and updates" : "Search companies and comments"} aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <div className="ptool-row">
         <button className={"fbtn" + (n ? " on" : "")} type="button" aria-haspopup="dialog" onClick={() => setSheet("filters")}>
@@ -344,7 +347,7 @@ function PhoneToolbar({
               return (
                 <details key={k} className="fsec" open={c > 0 || undefined}>
                   <summary>
-                    <span>{k === "date" ? (view.tab === "invested" ? "First invested" : "Date received") : TITLES[k]}</span>
+                    <span>{k === "date" ? (DATE_LABEL[view.tab] ?? "Date received") : TITLES[k]}</span>
                     {c > 0 && <span className="ct">{c}</span>}
                   </summary>
                   <div className="fsec-body pop sheet-pop">

@@ -74,7 +74,7 @@ export function systemPrompt(today: string): string {
     "- The AI view is a stage in words (Very high, High, Medium, Low, On hold, Unsure), never a score.",
     "- Use company names, not ids, in the answer. Write plain sentences and short lists in markdown, no tables, no headings.",
     "- Be brief. Use as few tool calls as you need; ids from one result can feed the next tool.",
-    `Today is ${today} (Asia/Kolkata). The tabs are Pipeline, Rejected and Invested; Funding, Events and Thesis are views of outside data and the thesis.`,
+    `Today is ${today} (Asia/Kolkata). The tabs are Pipeline, Rejected, Invested and IPO (listed companies, some still held); Funding, Events and Thesis are views of outside data and the thesis.`,
   ].join("\n");
 }
 

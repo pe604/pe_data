@@ -39,7 +39,7 @@ const MAX_PAGES = 10;
 const AI_WAIT_MS = 5 * 60_000;
 const BOT_EMAIL = "whatsapp@bot.invalid"; // not on the allowed domain, so it can never sign in
 
-const TAB_NAMES = { PIPELINE: "the pipeline", REJECTED: "Rejected", INVESTED: "Invested" } as const;
+const TAB_NAMES = { PIPELINE: "the pipeline", REJECTED: "Rejected", INVESTED: "Invested", LISTED: "IPO" } as const;
 
 async function botUserId(): Promise<string> {
   const u = await db.user.upsert({
@@ -332,7 +332,7 @@ async function claimModel(name: string, sender: { name: string; number: string |
   return "";
 }
 
-const TAB_LABEL = { PIPELINE: "Pipeline", REJECTED: "Rejected", INVESTED: "Invested" } as const;
+const TAB_LABEL = { PIPELINE: "Pipeline", REJECTED: "Rejected", INVESTED: "Invested", LISTED: "IPO" } as const;
 
 /** "add <name> [via <person>]" lines add Pipeline companies with no deck; "model for <name>" names a model's company. */
 async function handleText(rec: EvoRecord, botId: string, phase: "add" | "modelFor") {

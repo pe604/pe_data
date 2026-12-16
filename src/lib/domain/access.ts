@@ -49,7 +49,7 @@ export function accessOf(v: Viewer): Access {
   };
 }
 
-export type CompanyStatus = "PIPELINE" | "REJECTED" | "INVESTED";
+export type CompanyStatus = "PIPELINE" | "REJECTED" | "INVESTED" | "LISTED";
 
 /** Whether `v` may see a company with this status and these Assigned Research people (TeamMember ids). */
 export function seesCompany(v: Viewer, c: { status: CompanyStatus; researchIds: readonly string[] }): boolean {
@@ -61,6 +61,7 @@ export function seesCompany(v: Viewer, c: { status: CompanyStatus; researchIds: 
       // The head of a team also sees the deals his members are on.
       return own || (v.teamHead && c.researchIds.some((id) => v.teamMemberIds.includes(id)));
     case "INVESTED":
+    case "LISTED":
       // Only portfolio companies the person is on themselves; none for a team member who is not the head.
       return own && !membersOnlyPipeline(v);
     case "REJECTED":

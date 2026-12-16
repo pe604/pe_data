@@ -7,7 +7,7 @@ import { loadTaxonomy } from "./taxonomy";
 
 // Loading deals for the Funding tab and the writer (SPEC §15.16, §15.16.1).
 
-const STATUS_LABEL = { PIPELINE: "In our pipeline", REJECTED: "Rejected by us", INVESTED: "In our portfolio" } as const;
+const STATUS_LABEL = { PIPELINE: "In our pipeline", REJECTED: "Rejected by us", INVESTED: "In our portfolio", LISTED: "Was in our pipeline, now listed" } as const;
 const day = (iso: string) => new Date(iso + "T00:00:00Z");
 
 /** Our own companies by name key, for the "deck seen" mark. */

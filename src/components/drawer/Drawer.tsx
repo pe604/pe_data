@@ -5,8 +5,10 @@ import {
   deleteCompany,
   getCompanyDetail,
   investCompany,
+  listCompany,
   rejectCompany,
   restoreCompany,
+  unlistCompany,
   updateCompany,
 } from "@/actions/companies";
 import { getJob } from "@/actions/files";
@@ -34,6 +36,8 @@ import { useLayout } from "../phone/useLayout";
 import { twoPanes } from "../phone/panes";
 import { useBackClose } from "../ui/sheet";
 import { PhoneDrawer, type PhonePop } from "./PhoneDrawer";
+import { ListModal } from "./ListModal";
+import { TAB_LABELS, tabOf } from "@/lib/domain/view";
 
 type Props = { openId: string | null; tab: DrawerTab; setTab: (t: DrawerTab) => void; onClose: () => void };
 
@@ -168,7 +172,7 @@ function DrawerBody({
   // A Research login (SPEC §3.2) reads the whole file and can comment and upload, but changes nothing else.
   const ro = !store.access.edit;
   const [editName, setEditName] = useState(false);
-  const [modal, setModal] = useState<"reject" | "delete" | null>(null);
+  const [modal, setModal] = useState<"reject" | "delete" | "list" | null>(null);
   const [pop, setPop] = useState<{ kind: PhonePop | "more"; el: HTMLElement } | null>(null);
   const openId = detail?.row.id;
   const c = store.companies.find((x) => x.id === openId) ?? detail?.row;
@@ -202,10 +206,14 @@ function DrawerBody({
           void mutate(c.id, { status: "PIPELINE", exitAt: null, exitStage: null }, () => restoreCompany(c.id, true)),
       });
   };
+  const unlist = async () => {
+    const r = await mutate(c.id, { listedAt: null }, () => unlistCompany(c.id));
+    if (r) toast(`${c.name} is back in Invested.`);
+  };
   const restore = async () => {
     const r = await mutate(
       c.id,
-      { status: "PIPELINE", exitAt: null, exitStage: null, rejectReason: null, rejectedBy: null, directInvested: false, dateReceived: c.dateReceived ?? todayISO() },
+      { status: "PIPELINE", exitAt: null, exitStage: null, listedAt: null, rejectReason: null, rejectedBy: null, directInvested: false, dateReceived: c.dateReceived ?? todayISO() },
       () => restoreCompany(c.id),
     );
     if (r) toast(`${c.name} is back in the pipeline.`);
@@ -266,6 +274,32 @@ function DrawerBody({
           }}
         />
       )}
+      {modal === "list" && (
+        <ListModal
+          c={c}
+          onCancel={() => setModal(null)}
+          onSubmit={async (on) => {
+            const before = c.listedAt;
+            const r = await listCompany(c.id, on);
+            if (!r.ok) {
+              toast(r.error);
+              return false;
+            }
+            putRow(r.data);
+            setModal(null);
+            if (before) toast("Listing date changed.");
+            else
+              toast(`${c.name} moved to IPO.`, {
+                label: "Undo",
+                run: () =>
+                  void (r.data.status === "INVESTED"
+                    ? mutate(c.id, { listedAt: null }, () => unlistCompany(c.id))
+                    : mutate(c.id, { status: "PIPELINE", exitAt: null, exitStage: null, listedAt: null }, () => restoreCompany(c.id, true))),
+              });
+            return true;
+          }}
+        />
+      )}
       {modal === "delete" && (
         <ReasonModal
           title={`Delete ${c.name} permanently?`}
@@ -305,6 +339,8 @@ function DrawerBody({
           closeBtn={closeBtn}
           act={{
             invest: () => void invest(),
+            list: () => setModal("list"),
+            unlist: () => void unlist(),
             restore: () => void restore(),
             reject: () => setModal("reject"),
             remove: () => setModal("delete"),
@@ -330,16 +366,25 @@ function DrawerBody({
                 <button className="btn" type="button" onClick={invest}>
                   Invest
                 </button>
+                <button className="btn" type="button" onClick={() => setModal("list")}>
+                  Move to IPO
+                </button>
                 <button className="btn danger" type="button" onClick={() => setModal("reject")}>
                   Reject
                 </button>
               </>
-            ) : invested ? null : (
+            ) : invested ? (
+              !c.listedAt && (
+                <button className="btn" type="button" onClick={() => setModal("list")}>
+                  Move to IPO
+                </button>
+              )
+            ) : (
               <button className="btn" type="button" onClick={restore}>
                 Restore to pipeline
               </button>
             )}
-            {invested && (
+            {(invested || st === "LISTED") && (
               <button className="btn-ghost" type="button" aria-haspopup="menu" onClick={(e) => setPop({ kind: "more", el: e.currentTarget })}>
                 More
               </button>
@@ -376,7 +421,7 @@ function DrawerBody({
           </h2>
         )}
         <div className="dh-meta">
-          <span className={"badge " + st.toLowerCase()}>{st === "PIPELINE" ? "Pipeline" : st === "REJECTED" ? "Rejected" : "Invested"}</span>
+          <span className={"badge " + tabOf(c)}>{TAB_LABELS[tabOf(c)]}</span>
           {ro ? (
             (c.sector || c.subSector) && <span>{[c.sector, c.subSector].filter(Boolean).join(", ")}</span>
           ) : (
@@ -429,6 +474,11 @@ function DrawerBody({
             <strong>Rejected on {fmtDate(c.exitAt)}{c.rejectedBy && ` by ${c.rejectedBy}`}.</strong> {c.rejectReason}
           </div>
         )}
+        {st === "LISTED" && (
+          <div className="reject-note note-ipo">
+            <strong>Listed on {fmtDate(c.listedAt)}.</strong> We don&apos;t hold it. It left the pipeline at {STAGE_LABELS[c.exitStage ?? c.stage]}.
+          </div>
+        )}
         {st === "INVESTED" && (
           <div className="reject-note" style={{ background: "var(--gold-soft)" }}>
             <strong style={{ color: "var(--gold)" }}>
@@ -436,6 +486,7 @@ function DrawerBody({
                 ? `First invested ${fmtDate(h.firstDate)} · ${fmtCr(h.invested)} in ${h.rounds} round${h.rounds === 1 ? "" : "s"}`
                 : "Portfolio company. Add the first round on Overview."}
             </strong>
+            {c.listedAt && ` Listed on ${fmtDate(c.listedAt)}, still held.`}
           </div>
         )}
         <nav className="dtabs" role="tablist" aria-label="Company file sections">
@@ -513,16 +564,30 @@ function DrawerBody({
             >
               {c.dateReceived ? `Change date received (${fmtDate(c.dateReceived)})` : "Set date received"}
             </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setPop(null);
-                void restore();
-              }}
-            >
-              Restore to pipeline
-            </button>
+            {c.listedAt && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setPop(null);
+                  setModal("list");
+                }}
+              >
+                Change listing date ({fmtDate(c.listedAt)})
+              </button>
+            )}
+            {invested && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setPop(null);
+                  void (c.listedAt ? unlist() : restore());
+                }}
+              >
+                {c.listedAt ? "Move back to Invested" : "Restore to pipeline"}
+              </button>
+            )}
           </div>
         </Popover>
       )}

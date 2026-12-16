@@ -79,7 +79,8 @@ const PASSED_AT: Stage[] = ["NOT_ASSIGNED", "CALL_PENDING"];
 
 /**
  * In pipeline; passed (rejected before Internal Discussion); rejected (at Internal Discussion or later); invested.
- * A rejected deal with no stage at exit counts as passed.
+ * A rejected deal with no stage at exit counts as passed. A deal that listed without us counts the same way, by its
+ * stage when it left.
  */
 export function outcomeOf(d: Pick<BankerDeal, "status" | "exitStage">): Outcome {
   if (d.status === "INVESTED") return "invested";
@@ -98,6 +99,7 @@ export function reachedId(d: Pick<BankerDeal, "status" | "stage" | "exitStage">)
 export function stageToday(d: Pick<BankerDeal, "status" | "stage" | "exitStage">): string {
   if (d.status === "INVESTED") return "Invested";
   if (d.status === "PIPELINE") return STAGE_LABELS[d.stage];
+  if (d.status === "LISTED") return "Listed, not invested";
   return d.exitStage ? `Rejected at ${STAGE_LABELS[d.exitStage]}` : "Rejected";
 }
 

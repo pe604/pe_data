@@ -320,8 +320,11 @@ table.grid{min-width:1240px}
 .badge.pipeline{background:var(--green-soft);color:var(--green)}
 .badge.rejected{background:var(--brick-soft);color:var(--brick)}
 .badge.invested{background:var(--gold-soft);color:var(--gold)}
+.badge.ipo{background:var(--green-soft);color:var(--green)}
 .reject-note{background:var(--brick-soft);border-radius:8px;padding:10px 12px;font-size:13.5px;margin:0 0 14px;color:var(--ink-2)}
 .reject-note strong{color:var(--brick);font-weight:600}
+.reject-note.note-ipo{background:var(--green-soft)}
+.reject-note.note-ipo strong{color:var(--green)}
 .dtabs{display:flex;gap:22px}
 .dtab{background:none;border:0;padding:0 0 11px;font-size:13.5px;font-weight:500;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
 .dtab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--green)}
@@ -1356,6 +1359,7 @@ table.grid{min-width:1240px}
 .dh .badge.pipeline{background:var(--band-rule);color:var(--band-ink)}
 .dh .badge.rejected{background:color-mix(in srgb,var(--band-alert) 20%,transparent);color:var(--band-alert)}
 .dh .badge.invested{background:var(--gold-fill);color:var(--on-gold)}
+.dh .badge.ipo{background:var(--gold-fill);color:var(--on-gold)}
 .dtabs{gap:4px;margin-left:-10px}
 .dtab{color:var(--band-muted);border-bottom:0;margin-bottom:0;padding:8px 10px 14px;position:relative;transition:color .15s}
 .dtab:hover{color:var(--band-ink)}

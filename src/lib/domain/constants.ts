@@ -22,12 +22,13 @@ export const STAGE_LABELS: Record<Stage, string> = {
 
 export const stageIndex = (s: Stage | null | undefined) => (s ? STAGES.indexOf(s) : 0);
 
-export const STATUSES = ["PIPELINE", "REJECTED", "INVESTED"] as const;
+export const STATUSES = ["PIPELINE", "REJECTED", "INVESTED", "LISTED"] as const;
 export type Status = (typeof STATUSES)[number];
 export const STATUS_LABELS: Record<Status, string> = {
   PIPELINE: "Pipeline",
   REJECTED: "Rejected",
   INVESTED: "Invested",
+  LISTED: "IPO",
 };
 
 export const PERSON_ROLES = ["PE", "RESEARCH", "VIA"] as const;
@@ -99,6 +100,7 @@ export const FIELD_LABELS: Record<string, string> = {
   amountInvested: "Amount invested",
   oneDriveUrl: "OneDrive link",
   status: "Status",
+  listedAt: "Listing date",
   peTeam: "PE team order",
   theme: "Theme",
 };

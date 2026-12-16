@@ -5,12 +5,14 @@ import { emptyTypeByFund, FUNDS, type Fund } from "./portfolio";
 import { viewHidden } from "./read";
 import type { CompanyRow } from "./types";
 
-export type Tab = "pipeline" | "rejected" | "invested";
-export const TAB_STATUS: Record<Tab, Status> = {
-  pipeline: "PIPELINE",
-  rejected: "REJECTED",
-  invested: "INVESTED",
-};
+export const TABS = ["pipeline", "rejected", "invested", "ipo"] as const;
+export type Tab = (typeof TABS)[number];
+export const TAB_LABELS: Record<Tab, string> = { pipeline: "Pipeline", rejected: "Rejected", invested: "Invested", ipo: "IPO" };
+const STATUS_TAB: Record<Status, Tab> = { PIPELINE: "pipeline", REJECTED: "rejected", INVESTED: "invested", LISTED: "ipo" };
+
+/** The tab a company sits on (SPEC §10.3): a listed company we hold is still INVESTED, and shows on IPO. */
+export const tabOf = (c: { status: Status; listedAt: string | null }): Tab =>
+  c.status === "INVESTED" && c.listedAt ? "ipo" : STATUS_TAB[c.status];
 
 export type SetKey = "priority" | "stage" | "sector" | "view" | "theme" | "highlight" | "pe" | "research" | "via" | "onedrive";
 export const SET_KEYS: SetKey[] = ["priority", "stage", "sector", "view", "theme", "highlight", "pe", "research", "via", "onedrive"];
@@ -92,31 +94,33 @@ export const SORTS = [
   ["first-old", "First invested, oldest first"],
   ["rejected-old", "Date rejected, oldest first"],
   ["rejected-new", "Date rejected, newest first"],
+  ["listed-new", "Listed, newest first"],
+  ["listed-old", "Listed, oldest first"],
 ] as const;
 export type SortKey = (typeof SORTS)[number][0];
 export const DEFAULT_SORT: SortKey = "priority";
 
-const ONLY: Record<string, Tab> = { amount: "invested", first: "invested", rejected: "rejected" };
+const ONLY: Record<string, readonly Tab[]> = { amount: ["invested", "ipo"], first: ["invested"], rejected: ["rejected"], listed: ["ipo"] };
 
 /**
  * Sorts offered per tab. Invested has no priority/stage/date-received/days (it sorts by amount and first investment);
- * "Date rejected" is Rejected-only.
+ * "Date rejected" is Rejected-only, the listing date IPO-only.
  */
 export function sortsForTab(tab: Tab): (typeof SORTS)[number][] {
   return SORTS.filter(([k]) => {
     const group = k.split("-")[0];
-    if (ONLY[group]) return ONLY[group] === tab;
-    if (tab === "invested") return !["priority", "stage", "date", "days"].includes(group);
+    if (ONLY[group]) return ONLY[group].includes(tab);
+    if (tab === "invested" || tab === "ipo") return !["priority", "stage", "date", "days"].includes(group);
     return true;
   });
 }
 
-/** Default sort per tab: Pipeline by priority, Rejected by date rejected (oldest first), Invested by amount. */
-export const defaultSortFor = (tab: Tab): SortKey => (tab === "rejected" ? "rejected-old" : tab === "invested" ? "amount-high" : DEFAULT_SORT);
+/** Default sort per tab: Pipeline by priority, Rejected by date rejected (oldest first), Invested by amount, IPO by listing date. */
+export const defaultSortFor = (tab: Tab): SortKey => (tab === "rejected" ? "rejected-old" : tab === "invested" ? "amount-high" : tab === "ipo" ? "listed-new" : DEFAULT_SORT);
 /** Filter buttons shown per tab. */
 export function filtersForTab(tab: Tab): SetKey[] {
   // Highlights are a Pipeline filter only; the AI view is on Pipeline and Rejected (SPEC §17.10).
-  if (tab === "invested") return SET_KEYS.filter((k) => k !== "priority" && k !== "stage" && k !== "via" && k !== "highlight" && k !== "view");
+  if (tab === "invested" || tab === "ipo") return SET_KEYS.filter((k) => k !== "priority" && k !== "stage" && k !== "via" && k !== "highlight" && k !== "view");
   return tab === "pipeline" ? [...SET_KEYS] : SET_KEYS.filter((k) => k !== "highlight");
 }
 
@@ -130,6 +134,7 @@ export const HEADER_SORTS: Record<string, [SortKey, SortKey]> = {
   days: ["days-most", "days-least"],
   amount: ["amount-high", "amount-low"],
   first: ["first-new", "first-old"],
+  listed: ["listed-new", "listed-old"],
 };
 
 export function activeFilterCount(f: Filters): number {
@@ -140,8 +145,8 @@ export function activeFilterCount(f: Filters): number {
   );
 }
 
-/** Apply every filter except `skip` (for cross-filtered bar counts). */
-export function applyFilters(list: CompanyRow[], f: Filters, skip?: "stage" | "pe"): CompanyRow[] {
+/** Apply every filter except `skip` (for cross-filtered bar counts). On the IPO tab the dates are listing dates. */
+export function applyFilters(list: CompanyRow[], f: Filters, skip?: "stage" | "pe" | null, tab?: Tab): CompanyRow[] {
   let out = f.fund ? list.map((c) => inFund(c, f.fund)).filter((c): c is CompanyRow => c !== null) : list;
   if (f.toConfirm) out = out.filter((c) => c.status !== "INVESTED" || (c.holding?.unconfirmed ?? 0) > 0);
   if (f.q) {
@@ -155,8 +160,8 @@ export function applyFilters(list: CompanyRow[], f: Filters, skip?: "stage" | "p
         (c.rejectReason ?? "").toLowerCase().includes(q),
     );
   }
-  // Date filter: date received, or the first investment date for Invested companies.
-  const when = (c: CompanyRow) => (c.status === "INVESTED" ? (c.holding?.firstDate ?? null) : c.dateReceived);
+  // Date filter: date received, the first investment date for Invested companies, or the listing date on the IPO tab.
+  const when = (c: CompanyRow) => (tab === "ipo" ? c.listedAt : c.status === "INVESTED" ? (c.holding?.firstDate ?? null) : c.dateReceived);
   if (f.from) out = out.filter((c) => (when(c) ?? "") >= f.from && !!when(c));
   if (f.to) out = out.filter((c) => !!when(c) && (when(c) ?? "") <= f.to);
   if (f.priority.length) out = out.filter((c) => f.priority.includes(c.priority ? String(c.priority) : "unset"));
@@ -235,6 +240,10 @@ export function sortRows(list: CompanyRow[], s: SortKey, today = todayISO()): Co
       return out.sort(blanksLast((c) => c.exitAt, (x, y) => x.localeCompare(y)));
     case "rejected-new":
       return out.sort(blanksLast((c) => c.exitAt, (x, y) => y.localeCompare(x)));
+    case "listed-new":
+      return out.sort(blanksLast((c) => c.listedAt, (x, y) => y.localeCompare(x)));
+    case "listed-old":
+      return out.sort(blanksLast((c) => c.listedAt, (x, y) => x.localeCompare(y)));
   }
   return out;
 }
@@ -285,7 +294,7 @@ export function viewToQuery(v: ViewState): string {
 
 export function queryToView(search: string | URLSearchParams): ViewState {
   const p = typeof search === "string" ? new URLSearchParams(search) : search;
-  const tab = (["pipeline", "rejected", "invested"] as const).find((t) => t === p.get("tab")) ?? "pipeline";
+  const tab = TABS.find((t) => t === p.get("tab")) ?? "pipeline";
   const allowed = sortsForTab(tab).map(([k]) => k);
   const sort = allowed.find((k) => k === p.get("sort")) ?? defaultSortFor(tab);
   const f = emptyFilters();

@@ -9,7 +9,9 @@ import {
   activeFilterCount,
   applyFilters,
   defaultSortFor,
-  TAB_STATUS,
+  TAB_LABELS,
+  tabOf,
+  TABS,
   filtersForTab,
   queryToView,
   sortsForTab,
@@ -74,7 +76,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // What this login is shown (SPEC §3.2): a Research login has no Rejected, Thesis or Bankers, and a Scuttlebutt member
   // no Invested. A link to one of those opens Pipeline instead.
   const access = initial.access;
-  const tabShown = (t: Tab) => (t === "rejected" ? access.rejected : t === "invested" ? access.invested : true);
+  const tabShown = (t: Tab) => (t === "rejected" ? access.rejected : t === "invested" || t === "ipo" ? access.invested : true);
   const [pipeView, setPipeView] = useState<"deals" | "bankers">(() => (access.bankers && bankersFromQuery(query) ? "bankers" : "deals"));
   const [bankerPage, setBankerPage] = useState<BankerTarget | null>(() => bankersFromQuery(query)?.page ?? null);
   const [bankerSort, setBankerSort] = useState<FirmSort>(() => bankersFromQuery(query)?.sort ?? "sent");
@@ -304,6 +306,8 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
       // Filters and sorts a tab doesn't show must not keep applying there (Invested hides Priority, Stage, Via).
       const shown = filtersForTab(tab);
       const f = { ...v.f, stage: [] as string[] };
+      // The fund and "to confirm" choices are made on the Invested summary line, which IPO doesn't have.
+      if (tab === "ipo") Object.assign(f, { fund: "", toConfirm: false });
       for (const k of SET_KEYS) if (!shown.includes(k)) f[k] = [];
       const sorts = sortsForTab(tab).map(([k]) => k);
       // Each tab opens on its own default sort (Rejected: date rejected, oldest first).
@@ -441,19 +445,21 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     [initial, companies, sectors, themes, team, peMeta, bankerLinks, detailVersion, putRow, syncRow, removeRow, mutate, addTeamNames, refresh, toast, openDrawer, openRead, setTab],
   );
 
-  const inTab = useMemo(() => companies.filter((c) => c.status === TAB_STATUS[view.tab]), [companies, view.tab]);
+  const inTab = useMemo(() => companies.filter((c) => tabOf(c) === view.tab), [companies, view.tab]);
+  // Everything we hold, listed or not: the Invested total, meetings and results cover both (SPEC §10.3).
+  const held = useMemo(() => companies.filter((c) => c.status === "INVESTED"), [companies]);
   const counts = useMemo(
-    () => ({
-      pipeline: companies.filter((c) => c.status === "PIPELINE").length,
-      rejected: companies.filter((c) => c.status === "REJECTED").length,
-      invested: companies.filter((c) => c.status === "INVESTED").length,
-    }),
+    () => {
+      const n: Record<Tab, number> = { pipeline: 0, rejected: 0, invested: 0, ipo: 0 };
+      for (const c of companies) n[tabOf(c)]++;
+      return n;
+    },
     [companies],
   );
   const shownList = useMemo(() => (phone && view.tab === "pipeline" ? applyFilters(inTab, view.f) : []), [phone, inTab, view.f, view.tab]);
   // The list a company's read belongs to stays marked while the read is open.
   const readRow = side === "read" ? companies.find((c) => c.id === readCo) : undefined;
-  const readTab = readRow ? (readRow.status === "REJECTED" ? "rejected" : "pipeline") : null;
+  const readTab = readRow ? tabOf(readRow) : null;
   const bankersOn = view.tab === "pipeline" && pipeView === "bankers" && access.bankers;
   const showBars = view.tab === "pipeline" && counts.pipeline > 0 && !bankersOn;
 
@@ -466,7 +472,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
               ? {
                   onSearch: () => {
                     // The search lives in the list toolbar: go to a list that has one, then focus it.
-                    const subView = view.tab === "invested" && counts.invested > 0 && invView !== "portfolio";
+                    const subView = view.tab === "invested" && held.length > 0 && invView !== "portfolio";
                     const hasToolbar = !side && !bankersOn && !subView;
                     if (side) setTab("pipeline");
                     else if (bankersOn) setPipeView("deals");
@@ -513,15 +519,9 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           />
         )}
         <nav className="tabs" role="tablist" aria-label="Lists">
-          {(
-            [
-              ["pipeline", "Pipeline"],
-              ["rejected", "Rejected"],
-              ["invested", "Invested"],
-            ] as const
-          ).filter(([k]) => tabShown(k)).map(([k, l]) => (
+          {TABS.filter(tabShown).map((k) => (
             <button key={k} className="tab" role="tab" type="button" aria-selected={side === "read" ? readTab === k : !side && view.tab === k} onClick={() => setTab(k)}>
-              {l}
+              {TAB_LABELS[k]}
               <span className="n">{counts[k]}</span>
             </button>
           ))}
@@ -552,11 +552,11 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         ) : side === "thesis" && access.thesis ? (
           <ThesisView theme={themePage} setTheme={setThemePage} />
         ) : side === "numbers" && numbers ? (
-          <NumbersPage state={numbers} setState={setNumbers} onBack={() => setTab("invested")} />
+          <NumbersPage state={numbers} setState={setNumbers} onBack={() => setTab(companies.some((c) => c.id === numbers.companyId && tabOf(c) === "ipo") ? "ipo" : "invested")} />
         ) : side === "read" ? (
           <ReadPage
             c={readRow}
-            back={readFrom === "thesis" ? "Back to Thesis" : readTab === "rejected" ? "Back to Rejected" : "Back to Pipeline"}
+            back={readFrom === "thesis" ? "Back to Thesis" : `Back to ${TAB_LABELS[readTab ?? "pipeline"]}`}
             onBack={() => (readFrom === "thesis" ? setSide("thesis") : setTab(readTab ?? "pipeline"))}
           />
         ) : (
@@ -591,7 +591,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
             {phone && <FoldBar live={shownList.length} dd={shownList.filter((c) => c.stage === "DUE_DILIGENCE").length} filters={activeFilterCount(view.f)} />}
           </>
         )}
-        {view.tab === "invested" && counts.invested > 0 && (
+        {view.tab === "invested" && held.length > 0 && (
           <div className={"seg-switch" + (phone ? " inv-seg" : "")} role="tablist" aria-label="Invested views">
             {(
               [
@@ -609,15 +609,15 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         )}
         {bankersOn ? (
           <BankersView page={bankerPage} setPage={setBankerPage} sort={bankerSort} setSort={setBankerSort} />
-        ) : view.tab === "invested" && counts.invested > 0 && invView === "quarterly" ? (
+        ) : view.tab === "invested" && held.length > 0 && invView === "quarterly" ? (
           <QuarterlyTracker />
-        ) : view.tab === "invested" && counts.invested > 0 && invView === "meetings" ? (
-          <MeetingsView companies={inTab} />
-        ) : view.tab === "invested" && counts.invested > 0 && invView === "results" ? (
-          <ResultsView key={resultsFor ?? ""} companies={inTab} initialId={resultsFor} />
+        ) : view.tab === "invested" && held.length > 0 && invView === "meetings" ? (
+          <MeetingsView companies={held} />
+        ) : view.tab === "invested" && held.length > 0 && invView === "results" ? (
+          <ResultsView key={resultsFor ?? ""} companies={held} initialId={resultsFor} />
         ) : (
           <>
-            {view.tab === "invested" && counts.invested > 0 && <PortfolioBar rows={inTab} view={view} setView={setView} />}
+            {view.tab === "invested" && held.length > 0 && <PortfolioBar rows={held} view={view} setView={setView} />}
             <Toolbar rows={inTab} view={view} setView={setView} />
             <DealTable rows={inTab} view={view} setView={setView} openId={openId} />
           </>
@@ -651,6 +651,8 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         onClose={() => setMenuOpen(false)}
         rejectedCount={counts.rejected}
         onRejected={() => setTab("rejected")}
+        ipoCount={counts.ipo}
+        onIpo={() => setTab("ipo")}
         onThesis={() => setSide("thesis")}
       />
       {addOpen && (

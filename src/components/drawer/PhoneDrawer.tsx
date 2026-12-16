@@ -27,11 +27,15 @@ import { CompanyMeetings } from "../portfolio/MeetingsView";
 import { MaterialsTab } from "./MaterialsTab";
 import { SummaryTab } from "./SummaryTab";
 import { ReadTab } from "./ReadTab";
+import { TAB_LABELS, tabOf } from "@/lib/domain/view";
 
 export type PhonePop = "sector" | "theme" | "od" | "date" | "PE" | "RESEARCH";
 
 export type PhoneDrawerActions = {
   invest: () => void;
+  /** Opens the Move to IPO form (listing date). */
+  list: () => void;
+  unlist: () => void;
   restore: () => void;
   reject: () => void;
   remove: () => void;
@@ -108,7 +112,7 @@ export function PhoneDrawer({
 
   const meta = [
     !invested && (c.priority ? `P${c.priority}` : "No priority"),
-    pipeline ? STAGE_LABELS[c.stage] : st === "REJECTED" ? `Rejected ${fmtDate(c.exitAt)}` : null,
+    pipeline ? STAGE_LABELS[c.stage] : st === "REJECTED" ? `Rejected ${fmtDate(c.exitAt)}` : c.listedAt ? `Listed ${fmtDate(c.listedAt)}${invested ? ", still held" : ", not held"}` : null,
     !invested && c.dateReceived ? `${days} days ${pipeline ? "waiting" : "in pipeline"}` : null,
     owners.length ? owners.map(initials).join(", ") : null,
   ].filter(Boolean);
@@ -174,7 +178,7 @@ export function PhoneDrawer({
           <button ref={closeBtn} className="icon-btn icon-40" type="button" onClick={onClose} aria-label="Close company file">
             <IconX />
           </button>
-          <span className={"badge " + st.toLowerCase()}>{pipeline ? "Pipeline" : st === "REJECTED" ? "Rejected" : "Invested"}</span>
+          <span className={"badge " + tabOf(c)}>{TAB_LABELS[tabOf(c)]}</span>
         </div>
         <h2 className="dh-name pd-name">{c.name || "Untitled"}</h2>
         <p className="pd-meta">{meta.join(" · ")}</p>
@@ -291,7 +295,7 @@ export function PhoneDrawer({
             </button>
           </>
         )}
-        {st === "REJECTED" && !ro && (
+        {(st === "REJECTED" || st === "LISTED") && !ro && (
           <button className="btn pd-act" type="button" onClick={act.restore}>
             Restore
           </button>
@@ -406,7 +410,9 @@ export function PhoneDrawer({
           <ul className="menu-list" role="list">
             {pipeline && !ro && menu("Move to invested", act.invest)}
             {pipeline && !ro && menu("Reject", act.reject, true)}
-            {invested && !ro && menu("Restore to pipeline", act.restore)}
+            {(pipeline || invested) && !ro && !c.listedAt && menu("Move to IPO", act.list)}
+            {c.listedAt && !ro && menu(`Change listing date (${fmtDate(c.listedAt)})`, act.list)}
+            {invested && !ro && (c.listedAt ? menu("Move back to Invested", act.unlist) : menu("Restore to pipeline", act.restore))}
             {c.oneDriveUrl &&
               menu("Open OneDrive", () => {
                 // Validated on write; only http(s) links are stored (CLAUDE.md).
