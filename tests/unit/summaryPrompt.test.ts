@@ -92,3 +92,26 @@ describe("deck summary schema (SPEC §9.2)", () => {
     expect(summarySchema.safeParse({ company: "Old answer", financials: null }).success).toBe(true);
   });
 });
+
+describe("say what it actually is (SPEC §9.3, 2026-12-16)", () => {
+  it("asks for plain words in place of marketing words, for every summary", () => {
+    for (const p of [prompt, systemPrompt(["Made-up sector", "Other"], true)]) {
+      expect(p).toMatch(/Say what it actually is/);
+      expect(p).toMatch(/never use them as your own words/);
+      expect(p).toMatch(/first business bullet starts with that plain answer/);
+      expect(p).toMatch(/line that earns the most today/);
+    }
+  });
+
+  it("allows the one plain 'the deck does not show' line, and keeps every other no-filler rule", () => {
+    expect(prompt).toMatch(/one exception, under "Say what it actually is"/);
+    expect(prompt).toMatch(/This is the one place you may say the deck does not show something/);
+    expect(prompt).toMatch(/Never write phrases like "not in deck"/);
+  });
+
+  it("keeps plain words deck-only, and counts per category as printed", () => {
+    expect(prompt).toMatch(/never add a product, customer or use from outside knowledge/);
+    expect(prompt).toMatch(/never from a picture/);
+    expect(prompt).toMatch(/Never add categories up/);
+  });
+});
