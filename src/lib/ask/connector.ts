@@ -6,7 +6,7 @@ import { connectorUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { isOwner, isWriteTool, READ_ONLY_MESSAGE } from "@/lib/domain/mcpWrite";
 import { mcpToken, mcpWriteOwners } from "@/lib/env";
-import { inputJsonSchema, runTool, ToolInputError, TOOLS, type ToolDef, type ToolResult } from "./tools";
+import { inputJsonSchema, runTool, ToolInputError, TOOLS, type ToolDef, type ToolImage, type ToolResult } from "./tools";
 import { WRITE_TOOLS } from "./writeTools";
 
 // The Claude connector (SPEC §18.4): every tool of the registry served over MCP (Streamable HTTP, stateless). The route
@@ -99,8 +99,11 @@ async function callerId(): Promise<string> {
   return c.kind === "person" ? c.userId : (await connectorUser()).id;
 }
 
+/** What a call sends back: the JSON text, then any page images (get_page_images). */
+type Content = { type: "text"; text: string } | ({ type: "image" } & ToolImage);
+
 /** Runs one tool for the connector: rate limit, run, record. Returns the MCP result; never throws. */
-export async function connectorCall(t: ToolDef, input: unknown): Promise<{ content: { type: "text"; text: string }[]; isError?: boolean }> {
+export async function connectorCall(t: ToolDef, input: unknown): Promise<{ content: Content[]; isError?: boolean }> {
   const recent = await db.connectorCall.count({ where: { createdAt: { gte: new Date(Date.now() - 60_000) } } });
   // Over the limit: an error result, no row, no crash.
   if (recent >= CONNECTOR_PER_MINUTE) return { ...text("Too many calls. Wait a minute."), isError: true };
@@ -129,16 +132,19 @@ export async function connectorCall(t: ToolDef, input: unknown): Promise<{ conte
     }
   }
   const body = out ? JSON.stringify(out.result) : message;
+  const images = out?.images ?? [];
+  const bytes = images.reduce((n, i) => n + Buffer.byteLength(i.data, "base64"), Buffer.byteLength(body, "utf8"));
   const given = input && typeof input === "object" ? (input as { companyId?: unknown; id?: unknown }) : {};
   const companyId = out?.companies.length === 1 ? (out.companies[0]?.id ?? null) : typeof given.companyId === "string" ? given.companyId : typeof given.id === "string" ? given.id : null;
   try {
     await db.connectorCall.create({
-      data: { tool: t.name, companyId: companyId ? companyId.slice(0, 40) : null, bytes: Buffer.byteLength(body, "utf8"), ms: Date.now() - started, ok: !errorCode, errorCode, userId },
+      data: { tool: t.name, companyId: companyId ? companyId.slice(0, 40) : null, bytes, ms: Date.now() - started, ok: !errorCode, errorCode, userId },
     });
   } catch (e) {
     console.error("[mcp] record failed", (e as { code?: string })?.code ?? (e as Error)?.name);
   }
-  return errorCode ? { ...text(message), isError: true } : text(body);
+  if (errorCode) return { ...text(message), isError: true };
+  return { content: [...text(body).content, ...images.map((i) => ({ type: "image" as const, ...i }))] };
 }
 
 /**

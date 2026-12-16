@@ -183,6 +183,9 @@ vi.mock("@/lib/storage", () => ({
     throw new Error("no temp dir in unit tests");
   },
 }));
+// The drawing itself is tested in pageImages.test.ts.
+const pages = vi.hoisted(() => ({ draw: vi.fn(async (): Promise<unknown> => ({ totalPages: 1, images: [] })) }));
+vi.mock("@/lib/ask/pageImages", () => ({ MAX_PAGES_PER_CALL: 4, DEFAULT_DPI: 100, MAX_DPI: 150, pageImages: pages.draw }));
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -247,7 +250,7 @@ describe("the registry", () => {
     expect(names).toEqual([
       "overview", "list_companies", "get_company", "search", "get_thesis", "get_theme", "list_rejections", "portfolio",
       "numbers", "compare_metrics", "funding", "events", "waiting_for_read", "second_look", "recent_activity", "get_file",
-      "load_read",
+      "get_page_images", "load_read",
     ]);
     expect(new Set(names).size).toBe(names.length);
     for (const t of TOOLS) {
@@ -259,6 +262,7 @@ describe("the registry", () => {
     expect(askTools().map((t) => t.name)).not.toContain("load_read");
     // §18.3: file text goes to Claude through the connector, never to Ask's model
     expect(askTools().map((t) => t.name)).not.toContain("get_file");
+    expect(askTools().map((t) => t.name)).not.toContain("get_page_images");
     expect(toolByName("load_read")?.description).toMatch(/sets P1/);
   });
 
@@ -558,6 +562,21 @@ describe("every tool on made-up data", () => {
     await expect(call("get_file", { companyId: "c-nobody", file: "file1" })).rejects.toThrow(/No company/);
   });
 
+  it("get_page_images takes 1 to 4 real page numbers and a dpi up to 150, for a file on that company", async () => {
+    const ask = (o: object) => call("get_page_images", { companyId: "c-aster", file: "file1", pages: [1], ...o });
+    for (const bad of [{ pages: [] }, { pages: [1, 2, 3, 4, 5] }, { pages: [0] }, { pages: [1.5] }, { dpi: 200 }]) await expect(ask(bad)).rejects.toThrow(/Invalid input/);
+    db.company.findUnique.mockResolvedValue({ id: "c-aster", name: "Aster Ceramics" } as never);
+    db.file.findMany.mockResolvedValue([]);
+    await expect(ask({})).rejects.toThrow(/no file with that id or name/);
+    pages.draw.mockResolvedValueOnce({ totalPages: 9, images: [{ page: 2, data: Buffer.from("jpeg!") }] });
+    db.file.findMany.mockResolvedValue([{ id: "file1", originalName: "made-up-deck.pdf", kind: "DECK", sizeBytes: 2048, storageKey: "secret-key", uploadedAt: new Date("2026-10-01T00:00:00Z"), quarter: null }]);
+    const r = await ask({ pages: [2] });
+    expect(pages.draw).toHaveBeenCalledWith(expect.objectContaining({ id: "file1" }), [2], 100);
+    expect(r.result.data).toMatchObject({ company: { id: "c-aster" }, file: { id: "file1", name: "made-up-deck.pdf" }, totalPages: 9, pages: [2] });
+    expect(r.images).toEqual([{ data: "anBlZyE=", mimeType: "image/jpeg" }]);
+    expect(JSON.stringify(r)).not.toContain("secret-key");
+  });
+
   it("load_read is connector-only, runs loadReads as the caller and never echoes the read", async () => {
     const ok = await call("load_read", { read: madeUpRead("Ember Robotics") });
     expect(ok.result.data).toEqual({ ok: true, company: "Ember Robotics", companyId: "c-ember", readId: "read-new" });
@@ -576,6 +595,7 @@ describe("every tool on made-up data", () => {
       compare_metrics: { companyId: "c-inv1", metrics: [{ line: "l-rev" }] },
       load_read: { read: madeUpRead("Ember Robotics") },
       get_file: { companyId: "c-inv1", file: "file1" },
+      get_page_images: { companyId: "c-inv1", file: "file1", pages: [1] },
     };
     db.file.findMany.mockResolvedValue([{ id: "file1", originalName: "made-up-deck.pdf", kind: "DECK", sizeBytes: 2048, storageKey: "00000000-0000-4000-8000-000000000001", uploadedAt: new Date("2026-10-01T00:00:00Z"), quarter: null }]);
     for (const t of TOOLS) {

@@ -11,7 +11,7 @@ const HEADERS = { Accept: "application/json, text/event-stream", "Content-Type":
 const SHARED = "e2e-made-up-connector-token-0000000000";
 const READ_ONLY = "Read only: only the dashboard owner can make changes from Claude.";
 const WRITES = ["set_priority", "assign", "set_stage", "set_sector_theme", "add_update"];
-const READS = ["compare_metrics", "events", "funding", "get_company", "get_file", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read"];
+const READS = ["compare_metrics", "events", "funding", "get_company", "get_file", "get_page_images", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read"];
 
 const token = () => "pea_" + randomBytes(32).toString("base64url").slice(0, 43);
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
