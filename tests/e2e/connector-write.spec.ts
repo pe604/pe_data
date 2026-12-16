@@ -223,11 +223,12 @@ test("write tools: the owner makes each change, its history line appears, and th
   expect(p2.data).toMatchObject({ changed: false, changes: [], message: "No change: Priority is already P3." });
   expect(await lines()).toBe(n);
 
-  // assign: adds, never removes; the first assignee moves Not Assigned to Call Pending
-  const a = await call(request, "assign", { deal: PIPE, pe: "arjun", research: "Riya" });
+  // assign: adds, never removes; Research alone leaves Not Assigned, the first PE assignee moves it to Call Pending
+  const ar = await call(request, "assign", { deal: PIPE, research: "Riya" });
+  expect(ar.data.changes).toEqual([{ field: "Assigned Research", from: null, to: "Riya" }]);
+  const a = await call(request, "assign", { deal: PIPE, pe: "arjun" });
   expect(a.data.changes).toEqual([
     { field: "Assigned PE", from: null, to: "Arjun" },
-    { field: "Assigned Research", from: null, to: "Riya" },
     { field: "Stage", from: "Not Assigned", to: "Call Pending" },
   ]);
   const a2 = await call(request, "assign", { deal: PIPE, pe: "Keyur" });
@@ -282,7 +283,7 @@ test("write tools: the owner makes each change, its history line appears, and th
   const h = await history(PIPE);
   expect(h.every((x) => x.actor === "Owen Testowner")).toBe(true);
   expect(h.filter((x) => x.field).every((x) => x.note === "via Claude")).toBe(true);
-  expect(h.map((x) => x.field ?? x.note)).toEqual(["priority", "pe", "research", "stage", "pe", "stage", "sector", "subSector", "theme", "theme", "Added a comment via Claude: Made-up update: call moved to next week."]);
+  expect(h.map((x) => x.field ?? x.note)).toEqual(["priority", "research", "pe", "stage", "pe", "stage", "sector", "subSector", "theme", "theme", "Added a comment via Claude: Made-up update: call moved to next week."]);
 
   // The same lines through recent_activity, for any reader
   const recent = (await call(request, "recent_activity", { days: 1 }, TOK.reader)).data as unknown as { items: { company: { id: string } | null; by: string; field?: string; from?: string | null; to?: string | null; note?: string }[] };

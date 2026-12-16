@@ -10,6 +10,7 @@ import { audit, listText, peopleOf, replacePeople } from "@/lib/server/company";
 import { fmtPriority, fmtStage } from "@/lib/server/format";
 import { currentThesis } from "@/lib/server/thesis";
 import { newlyAdded } from "@/lib/domain/reminders";
+import { movesToCallPending } from "@/lib/domain/stageRule";
 import { notifyResearchAssigned } from "@/lib/whatsapp/assign";
 import type { Caller, ToolDef, Touched } from "./tools";
 
@@ -107,7 +108,7 @@ const POOL_LABEL = { PE: "PE", RESEARCH: "Research" } as const;
 const assign = write({
   name: "assign",
   title: "Assign a PE or Research person",
-  description: `${CHANGES} Adds one existing team member to a deal's Assigned PE and/or Assigned Research; nobody is removed. A deal still at Not Assigned moves to Call Pending, as on the dashboard. ${SAME}`,
+  description: `${CHANGES} Adds one existing team member to a deal's Assigned PE and/or Assigned Research; nobody is removed. A deal still at Not Assigned moves to Call Pending when someone is added to PE (Research alone leaves it), as on the dashboard. ${SAME}`,
   input: assignInput,
   readOnly: false,
   async run({ deal: d, pe, research }: z.output<typeof assignInput>, caller: Caller) {
@@ -119,6 +120,7 @@ const assign = write({
       const before = await peopleOf(tx, c.id);
       const changes: Changed[] = [];
       const unchanged: string[] = [];
+      let peAfter: string[] = [];
       const asked: [Exclude<PersonRole, "VIA">, string][] = [];
       if (pe) asked.push(["PE", pe]);
       if (research) asked.push(["RESEARCH", research]);
@@ -139,10 +141,11 @@ const assign = write({
         }
         const after = await replacePeople(tx, c.id, role, [...list, name]);
         if (role === "RESEARCH") added = newlyAdded(before.RESEARCH, after);
+        else peAfter = after;
         changes.push({ field, from: listText(list), to: listText(after) });
       }
-      // SPEC §7.5: the first PE or Research assignee moves Not Assigned → Call Pending. Never back.
-      if (changes.length && c.status === "PIPELINE" && c.stage === "NOT_ASSIGNED") {
+      // SPEC §7.5: the first PE assignee moves Not Assigned → Call Pending (Research alone doesn't). Never back.
+      if (peAfter.length && movesToCallPending(c, peAfter)) {
         await tx.company.update({ where: { id: c.id }, data: { stage: "CALL_PENDING" } });
         changes.push({ field: "stage", from: fmtStage("NOT_ASSIGNED"), to: fmtStage("CALL_PENDING") });
       }

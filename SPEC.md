@@ -228,7 +228,7 @@ Progress list: Uploading the deck → Reading the deck → Writing the summary. 
   - Priority, Assigned PE, Assigned Research, Via, Comment
 - **Collapsible "Preview the AI summary"**.
 - **Save rules:**
-  - For **Pipeline**, the stage is `Not Assigned`, or `Call Pending` if anyone is in PE or Research.
+  - For **Pipeline**, the stage is `Not Assigned`, or `Call Pending` if anyone is in PE (Research alone leaves it Not Assigned, 2026-12-16).
   - For **Invested**: status `INVESTED`, `directInvested = true`, no exit stage.
   - Each of name, sector and sub-sector is flagged as edited if the user changed it from the AI value.
 
@@ -243,7 +243,7 @@ Progress list: Uploading the deck → Reading the deck → Writing the summary. 
 
 ### 7.5 Automatic stage rule
 
-When a pipeline company in `Not Assigned` gets its first PE or Research assignee, it moves to `Call Pending`. Nothing ever moves it back automatically.
+When a pipeline company in `Not Assigned` gets its first PE assignee, it moves to `Call Pending`. Research people alone never move it: a deal nobody in PE has picked up stays Not Assigned, however many Research people are on it (2026-12-16; until then a Research assignee moved it too, and the deals moved that way were put back with the owner's approval). Nothing ever moves it back automatically.
 
 ## 8. Sector master list (seed)
 
@@ -1645,7 +1645,7 @@ Small changes to the dashboard from Claude, for the dashboard's owner only. Ever
 - **Listing:** the write tools are listed only for an owner. For anyone else they are not listed at all; a call to one anyway is answered before the MCP server sees it with a tool error, "Read only: only the dashboard owner can make changes from Claude.", recorded as a `ConnectorCall` row with error code `read_only`, and changes nothing. When a write tool runs, the owner check is made again against the database. A signed-out, expired or revoked sign-in gets the 401 of §18.4.1 before any tool runs.
 - **Tools** (one small change each; no delete, merge, rename, file-move or bulk tools). A deal is given by its id or exact name (case ignored); several deals with that name are refused with their ids.
   - `set_priority`: deal, priority 1 to 5.
-  - `assign`: deal, `pe` and/or `research`: one existing team member each (in that name list), added to the deal's list; nobody is removed. A Pipeline deal at Not Assigned moves to Call Pending (§7.5); a newly assigned Research person gets the usual WhatsApp (§15.8).
+  - `assign`: deal, `pe` and/or `research`: one existing team member each (in that name list), added to the deal's list; nobody is removed. A Pipeline deal at Not Assigned moves to Call Pending when someone is added to PE (§7.5); a newly assigned Research person gets the usual WhatsApp (§15.8).
   - `set_stage`: deal, one of the six stages; Pipeline deals only.
   - `set_sector_theme`: deal, any of `sector` (an existing sector), `sub_sector` (one already used on a deal in that sector) and `theme` (a code or name of a non-cross-sector theme of the current thesis). Sets the edited flags, as the dashboard does.
   - `add_update`: deal, text up to 1,000 characters: a comment on a Pipeline or Rejected deal, a company update dated today on an Invested one, so it shows like any other.

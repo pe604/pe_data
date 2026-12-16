@@ -387,7 +387,7 @@ export function AddCompanyModal({
         </div>
         <div className="m-foot">
           <span className="left">
-            {invested ? "Goes straight to the Invested tab." : "Stage starts at Not Assigned, or Call Pending once someone is assigned."}
+            {invested ? "Goes straight to the Invested tab." : "Stage starts at Not Assigned, or Call Pending once someone from PE is assigned."}
           </span>
           <button className="btn" type="button" onClick={onClose} disabled={saving}>
             Cancel
