@@ -42,7 +42,7 @@ export const readHash = (read: AnyRead) => createHash("sha256").update(canonical
 
 /**
  * Checks and stores one read (SPEC §17.11):
- * 1. readZ (schema 2) or readV3Z (schema 3) and the code checks of §17.6 and §17.7; any failure refuses the whole read (ReadRefused).
+ * 1. readZ (schema 2), readV3Z (schema 3) or readV4Z (schema 4) and the code checks of §17.6 and §17.7; any failure refuses the whole read (ReadRefused).
  * 2. `company` must match exactly one Pipeline or Rejected company, ignoring case and outer spaces.
  * 3. Principle and theme codes must be in the current thesis (part of the checks in 1).
  * 4. One transaction: the AnalystRead (stored once per company and content), activeReadId, the theme when no person has

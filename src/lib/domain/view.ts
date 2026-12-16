@@ -254,6 +254,15 @@ export function thesisFromQuery(search: string | URLSearchParams): string | null
   return t && /^[A-Za-z0-9:_-]{1,20}$/.test(t) ? t : null;
 }
 
+/** A company's read as a full page (SPEC §17.10): "?view=read&co=<id>". */
+export const readQuery = (companyId: string) => `?view=read&co=${encodeURIComponent(companyId)}`;
+
+export function readFromQuery(search: string): string | null {
+  const p = new URLSearchParams(search);
+  const co = p.get("co");
+  return p.get("view") === "read" && co && /^[A-Za-z0-9_-]{1,40}$/.test(co) ? co : null;
+}
+
 export interface ViewState {
   tab: Tab;
   sort: SortKey;

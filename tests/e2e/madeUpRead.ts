@@ -152,3 +152,86 @@ export function madeUpReadV3(company: string) {
     sources: r.sources,
   };
 }
+
+type MadeUpItem = { text: string; sources: string[]; deck: boolean; mark?: string };
+type MadeUpPart = { part: string; items: MadeUpItem[]; table?: { columns: string[]; rows: string[][] }; read?: string; gap?: string };
+
+/** A made-up read in schema 4 (2026-12-16): schema 3 plus the nine parts of the business. */
+export function madeUpReadV4(company: string) {
+  const out = (text: string, ...sources: string[]): MadeUpItem => ({ text, sources, deck: false });
+  const deck = (text: string): MadeUpItem => ({ text, sources: [], deck: true });
+  const business: MadeUpPart[] = [
+    { part: "WHAT_IT_DOES", items: [deck("Makes meter enclosures, paid per unit.")], read: "One product line sold to two utilities." },
+    { part: "PEOPLE", items: [out("The founder ran a utility's purchasing team.", "s3")], read: "Knows how the customer orders." },
+    { part: "MARKET", items: [out("Utilities are replacing old meters.", "s3")], read: "Demand follows tenders.", gap: "No independent market size was found." },
+    { part: "POSITION", items: [out("Third of three on the vendor list.", "s3")], table: { columns: ["Company", "Revenue", "Margin"], rows: [["The company", "₹10 Cr", "8%"], ["Example Meters Ltd", "₹20 Cr", "9%"]] }, read: "Smaller than its nearest rival." },
+    { part: "MOAT", items: [out("Proven: named on the vendor list.", "s3"), deck("Claimed: the lowest failure rate.")], read: "The approval is the moat." },
+    { part: "QUALITY", items: [deck("Margins held for three years.")], table: { columns: ["Test", "Company", "Peers", "Verdict"], rows: [["Gross margin", "30%", "28%", "Level"]] }, read: "Level with peers on margin." },
+    { part: "INDUSTRY_CALLS", items: [], gap: "No listed rival discusses enclosures." },
+    { part: "DEAL_EXIT", items: [deck("Raising to add a second line.")], read: "The entry price is not given." },
+    {
+      part: "DECK_VS_PUBLIC",
+      items: [
+        { ...out("Revenue matches the filing.", "s4"), mark: "OK" },
+        { ...out("The deck counts two utilities, the list shows one.", "s3"), mark: "MISMATCH" },
+        { ...out("A new bank charge.", "s4"), mark: "MISSING" },
+      ],
+      read: "Close to the record, with one gap.",
+    },
+  ];
+  return { ...madeUpReadV3(company), schema: 4, business };
+}
+
+/** Made-up visuals for a schema 4 read: one of each kind. The made-up company is highlighted. */
+export const madeUpVisuals = () => [
+  {
+    part: "WHAT_IT_DOES",
+    kind: "FLOW",
+    title: "It makes the box; the utility's contractor fits it",
+    source: "Deck page 4.",
+    rows: [
+      [
+        { label: "Sheet steel", sub: ["bought in"], highlight: false },
+        { label: "The company", sub: ["cuts and seals", "margin 30%"], highlight: true },
+        { label: "Contractor", sub: ["fits the meter"], highlight: false },
+        { label: "Utility", highlight: false },
+      ],
+      [{ label: "Spares", highlight: false }, { label: "Repair shops", sub: ["small orders"], highlight: false }],
+    ],
+    note: "Most of the value sits in the approval, not the steel.",
+  },
+  {
+    part: "WHAT_IT_DOES",
+    kind: "STACKED_BARS",
+    title: "Enclosures grew while spares stood still",
+    source: "Deck page 6.",
+    unit: "₹ Cr",
+    categories: ["FY24", "FY25", "FY26"],
+    series: [
+      { name: "Enclosures", values: [4, 6, 8], highlight: true },
+      { name: "Spares", values: [2, 2, 2], highlight: false },
+    ],
+  },
+  {
+    part: "POSITION",
+    kind: "SCATTER",
+    title: "Smaller than its rivals, with a level margin",
+    source: "Filings, latest year.",
+    x: { label: "Revenue", unit: "₹ Cr" },
+    y: { label: "Margin", unit: "%" },
+    points: [
+      { label: "The company", x: 10, y: 8, highlight: true },
+      { label: "Example Meters", x: 20, y: 9, highlight: false },
+      { label: "Sample Boxes", x: 20.5, y: 9.1, highlight: false },
+    ],
+  },
+  {
+    part: "QUALITY",
+    kind: "BARS",
+    title: "Profit has not turned into cash",
+    source: "Filings, latest two years.",
+    unit: "₹ Cr",
+    categories: ["EBITDA, two years", "Operating cash flow, two years"],
+    series: [{ name: "The company", values: [3, -1], highlight: true }],
+  },
+];

@@ -114,7 +114,7 @@ describe("readZ, schema 2 (SPEC §17.5)", () => {
   it("refuses a schema 1 read as earlier format, and a read over 64 KB, before anything else", () => {
     const v1 = parseRead({ schema: 1, company: "Voltaris Grid Systems", overall: { score: 7 } }, ctx);
     expect(v1.ok).toBe(false);
-    if (!v1.ok) expect(v1.reasons).toEqual([{ code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 3." }]);
+    if (!v1.ok) expect(v1.reasons).toEqual([{ code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 4." }]);
     const big = parseRead({ ...good(), padding: "x".repeat(70_000) }, ctx);
     if (!big.ok) expect(big.reasons.map((r) => r.code)).toEqual(["TOO_LARGE"]);
   });
@@ -259,7 +259,7 @@ describe("schema 1 reads are shown without their scores (SPEC §17.5, §17.10)",
     expect(readV1Z.safeParse(v1).success).toBe(true);
     const shown = shownRead(storedAnyZ.parse(v1));
     expect(shown.schema).toBe(1);
-    if (shown.schema === 3) throw new Error("should be schema 1");
+    if (shown.schema === 3 || shown.schema === 4) throw new Error("should be schema 1");
     expect(shown.view).toBeNull();
     expect(shown.factors.map((f) => f.finding)).toEqual(good().factors.map((f) => f.finding));
     expect(JSON.stringify(shown)).not.toMatch(/6\.5|"score"|"overall"/);
