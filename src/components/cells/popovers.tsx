@@ -7,6 +7,7 @@ import type { PersonRole } from "@/lib/domain/constants";
 import { todayISO } from "@/lib/domain/dates";
 import { checkLink } from "@/lib/domain/onedrive";
 import type { CompanyRow } from "@/lib/domain/types";
+import { movesToCallPending } from "@/lib/domain/stageRule";
 import { useStore } from "../store";
 import { ChipPicker } from "../ui/ChipPicker";
 import { Popover } from "../ui/overlay";
@@ -33,8 +34,8 @@ export function PeoplePopover({ c, anchor, onClose, role }: Base & { role: Perso
           addTeamNames(v, role, value);
           setValue(v);
           const patch: Partial<CompanyRow> = { [ROLE_KEY[role]]: v };
-          // SPEC §7.5, applied optimistically too; the server is the source of truth.
-          if (role !== "VIA" && v.length && c.status === "PIPELINE" && c.stage === "NOT_ASSIGNED") patch.stage = "CALL_PENDING";
+          // SPEC §7.5 (PE only), applied optimistically too; the server is the source of truth.
+          if (role === "PE" && movesToCallPending(c, v)) patch.stage = "CALL_PENDING";
           void mutate(c.id, patch, () => setPeople(c.id, role, v));
         }}
       />

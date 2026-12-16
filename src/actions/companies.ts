@@ -27,6 +27,7 @@ import { attachJobToCompany } from "@/lib/ai/jobs";
 import { isDeckFile } from "@/lib/ai/deck";
 import { readDeckBankersQuietly } from "@/lib/server/bankerIntake";
 import { newlyAdded } from "@/lib/domain/reminders";
+import { movesToCallPending, startingStage } from "@/lib/domain/stageRule";
 import { notifyResearchAssigned } from "@/lib/whatsapp/assign";
 
 const id = z.string().min(1).max(40);
@@ -137,8 +138,8 @@ export async function setPeople(companyId: string, role: PersonRole, names: stri
       if (r === "RESEARCH") added = newlyAdded(before.RESEARCH, after);
       const field = r === "PE" ? "pe" : r === "RESEARCH" ? "research" : "via";
       const changes: Change[] = [{ field, from: listText(before[r]), to: listText(after) }];
-      // SPEC §7.5: first PE or Research assignee moves Not Assigned → Call Pending. Never back.
-      if (r !== "VIA" && after.length && c.status === "PIPELINE" && c.stage === "NOT_ASSIGNED") {
+      // SPEC §7.5: the first PE assignee moves Not Assigned → Call Pending (Research alone doesn't). Never back.
+      if (r === "PE" && movesToCallPending(c, after)) {
         await tx.company.update({ where: { id: cid }, data: { stage: "CALL_PENDING" } });
         changes.push({ field: "stage", from: fmtStage("NOT_ASSIGNED"), to: fmtStage("CALL_PENDING") });
       }
@@ -179,14 +180,13 @@ export async function createCompany(input: z.input<typeof createSchema>) {
     const invested = p.target === "invested";
     let deckId: string | null = null;
     const cid = await db.$transaction(async (tx) => {
-      const assigned = p.pe.length > 0 || p.research.length > 0;
       const c = await tx.company.create({
         data: {
           name: p.name,
           sectorId: p.sectorId,
           subSector: p.subSector || null,
           priority: p.priority,
-          stage: !invested && assigned ? "CALL_PENDING" : "NOT_ASSIGNED",
+          stage: invested ? "NOT_ASSIGNED" : startingStage(p.pe),
           status: invested ? "INVESTED" : "PIPELINE",
           directInvested: invested,
           dateReceived: isoToDate(p.dateReceived ?? (invested ? null : todayISO())),
