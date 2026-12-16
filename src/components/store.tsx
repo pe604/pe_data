@@ -112,6 +112,8 @@ export interface Store {
   openResults: (companyId: string) => void;
   /** The full-page numbers view of a company (SPEC §15.17; closes the company file). */
   openNumbers: (companyId: string) => void;
+  /** The full-page read of a company (SPEC §17.10; closes the company file). Phones show it in the company sheet. */
+  openRead: (companyId: string) => void;
   openAdd: () => void;
 }
 

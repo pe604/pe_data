@@ -2787,6 +2787,11 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .rd-mark-mismatch{background:var(--brick-soft);color:var(--brick)}
 .rd-biz-so,.rd-gap{margin:8px 0 0;font-size:13.5px;color:var(--ink);overflow-wrap:anywhere}
 .rd-gap{color:var(--muted)}
+/* A read as a full page (2026-12-16) */
+.rp-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 28px 14px}
+.rp-head .seg-switch{margin:0 0 0 auto}
+.rp-body{max-width:1000px;margin:0 auto;padding:0 28px 40px}
+@media (max-width:760px){.rp-head{margin:0 16px 12px}.rp-head .seg-switch{margin:0;max-width:100%;overflow-x:auto}.rp-body{padding:0 16px 32px}}
 /* Read visuals (schema 4, 2026-12-16): the company in the accent, everything else grey */
 :root{--viz-on:var(--pie-1);--viz-on-soft:#E8F1FB;--viz-g0:#8C9A98;--viz-g1:#BAC6C3;--viz-g2:#62736F;--viz-in-g0:#0D2121}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--viz-on-soft:#12263D;--viz-g0:#758D89;--viz-g1:#4F6662;--viz-g2:#9DB0AC}}

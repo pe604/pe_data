@@ -77,7 +77,10 @@ function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" }> }) {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e?.contentRect.width ?? 0)));
+    const ro = new ResizeObserver(([e]) => {
+      setWidth(Math.floor(e?.contentRect.width ?? 0));
+      setTip(null); // it was placed for the old width
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);

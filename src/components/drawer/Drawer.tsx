@@ -164,7 +164,7 @@ function DrawerBody({
 }) {
   const store = useStore();
   const phone = useLayout().layout !== "desk";
-  const { mutate, putRow, removeRow, toast, openNumbers } = store;
+  const { mutate, putRow, removeRow, toast, openNumbers, openDrawer } = store;
   // A Research login (SPEC §3.2) reads the whole file and can comment and upload, but changes nothing else.
   const ro = !store.access.edit;
   const [editName, setEditName] = useState(false);
@@ -440,7 +440,7 @@ function DrawerBody({
         )}
         <nav className="dtabs" role="tablist" aria-label="Company file sections">
           {tabs.map(([k, l, n]) => (
-            <button key={k} className="dtab" role="tab" type="button" aria-selected={current === k} onClick={() => (k === "numbers" ? openNumbers(c.id) : setTab(k))}>
+            <button key={k} className="dtab" role="tab" type="button" aria-selected={current === k} onClick={() => (k === "numbers" ? openNumbers(c.id) : k === "read" ? openDrawer(c.id, "read") : setTab(k))}>
               {l}
               {n ? <span className="n">{n}</span> : null}
             </button>

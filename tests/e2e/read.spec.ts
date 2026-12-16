@@ -3,6 +3,8 @@ import { madeUpRead, madeUpReadV1, madeUpReadV3, madeUpReadV4, madeUpVisuals } f
 
 // Analyst read and the AI view (SPEC §17.7–17.11), on the made-up reads from auth.setup.ts. No AI runs here.
 const VOLTARIS = "Voltaris Grid Systems";
+/** A read opens as a full page (SPEC §17.10); the company file's other sections open in the drawer. */
+const READ = ".rp-body";
 const FIXED = "Suggests what to look at first, after outside research. It is not a recommendation.";
 /** The words a read's copy may never use (SPEC §17). Only the fixed line may carry one ("recommendation"). */
 const VERDICT = /\b(invest(?!ors?\b)\w*|pass(?:es|ed|ing)?|reject\w*|recommend\w*|buy(?:s|ing)?|bought|avoid\w*)\b/i;
@@ -73,7 +75,7 @@ test("read: the Read tab, in order, as text, with the team's priority beside the
   const row = rowOf(page, VOLTARIS);
   await row.locator(".av-cell").click();
   await expect(page.getByRole("tab", { name: "Read" })).toHaveAttribute("aria-selected", "true");
-  const tab = page.locator(".dbody");
+  const tab = page.locator(READ);
   const block = tab.getByRole("region", { name: "AI view" });
   await expect(block.locator(".av-chip")).toHaveText("High");
   await expect(block).toContainText("One of three approved vendors, with a tender coming up.");
@@ -119,15 +121,20 @@ test("read: the Read tab, in order, as text, with the team's priority beside the
   await tab.getByRole("button", { name: "Mark as checked" }).click();
   await expect(tab.getByText("Small qualified vendor (checked)")).toBeVisible();
   await page.getByRole("tab", { name: "History" }).click();
-  await expect(tab).toContainText(/small qualified vendor marked as checked/i);
+  await expect(page.locator(".dbody")).toContainText(/small qualified vendor marked as checked/i);
+  // Escape closes the file, then the read
   await page.keyboard.press("Escape");
+  await expect(page.locator(".drawer.open")).toHaveCount(0);
+  await expect(tab).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tab).toHaveCount(0);
 
   // A company whose priority is unset: the AI view shows, with the team's priority marked as not set
   await rowOf(page, "Garnet Labs").locator(".av-cell").click();
-  const garnetView = page.locator(".dbody").getByRole("region", { name: "AI view" });
+  const garnetView = page.locator(READ).getByRole("region", { name: "AI view" });
   await expect(garnetView.locator(".av-chip")).toHaveText("High");
   await expect(garnetView).toContainText("Team priority not set · AI view High");
-  await expect(page.locator(".dbody").getByRole("heading", { name: "What was found" })).toBeVisible();
+  await expect(page.locator(READ).getByRole("heading", { name: "What was found" })).toBeVisible();
 });
 
 test("read: POST /api/reads refuses a read for each code check, and checks where it came from", async ({ page, baseURL }) => {
@@ -253,7 +260,7 @@ test("read: the waiting list, Load a read from a file; the priority and the defa
   await expect(row.getByRole("combobox", { name: "Priority for Kestrel Foods" })).toHaveValue("2");
   await expect(row.locator(".av-chip")).toHaveText("Very high");
   await row.locator(".av-cell").click();
-  await expect(page.locator(".dbody").getByRole("button", { name: "Snacks test" })).toBeVisible();
+  await expect(page.locator(READ).getByRole("button", { name: "Snacks test" })).toBeVisible();
   await page.getByRole("tab", { name: "History" }).click();
   await expect(page.locator(".dbody")).toContainText(/read loaded: ai view very high/i);
   await expect(page.locator(".dbody")).not.toContainText(/out of 10/i);
@@ -350,7 +357,7 @@ test("read: a schema 3 read loads and shows in the spec's order; the schema 2 re
 
   await page.reload();
   await rowOf(page, VOLTARIS).locator(".av-cell").click();
-  const tab = page.locator(".dbody");
+  const tab = page.locator(READ);
   const block = tab.getByRole("region", { name: "AI view" });
   await expect(block.locator(".av-chip")).toHaveText("High");
   await expect(block).toContainText("One of three approved makers for the state utilities");
@@ -397,7 +404,7 @@ test("read: a schema 4 read shows the business before what decides the deal", as
 
   await page.reload();
   await rowOf(page, VOLTARIS).locator(".av-cell").click();
-  const tab = page.locator(".dbody");
+  const tab = page.locator(READ);
   await expect(tab.getByRole("region", { name: "AI view" })).toContainText("The catch: Filings lag the plan by a year");
   const order = await tab.locator("h3.sec-title").allTextContents();
   expect(order.slice(0, 6)).toEqual(["The business", "What decides this deal", "Also worth knowing", "What would change our view", "What we couldn't check", "The research behind this"]);
@@ -448,8 +455,8 @@ test("read: a schema 4 read's visuals sit under their part, with labels, colours
   expect(await post({ ...madeUpReadV4(VOLTARIS), visuals: madeUpVisuals() })).toMatchObject({ ok: true });
   await page.reload();
   await rowOf(page, VOLTARIS).locator(".av-cell").click();
-  const parts = page.locator(".dbody .rd-biz-part");
-  await expect(page.locator(".dbody .viz")).toHaveCount(4);
+  const parts = page.locator(".rp-body .rd-biz-part");
+  await expect(page.locator(".rp-body .viz")).toHaveCount(4);
 
   // Right after the part's title, in the order given
   expect(await parts.nth(0).evaluate((e) => [...e.children].slice(0, 3).map((x) => x.className || x.tagName))).toEqual(["SUMMARY", "viz", "viz"]);
@@ -487,10 +494,41 @@ test("read: a schema 4 read's visuals sit under their part, with labels, colours
 
   // On a phone nothing runs past its card
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator(".dbody .viz")).toHaveCount(4);
+  await expect(page.locator(".rp-body .viz")).toHaveCount(4);
   // (the charts redraw at the new width a moment after the resize)
-  await expect.poll(() => page.locator(".dbody .viz").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)).toBe(0);
+  await expect.poll(() => page.locator(".rp-body .viz").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)).toBe(0);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press("Escape");
   expect(await post(madeUpRead(VOLTARIS, { stage: "HIGH" }))).toMatchObject({ ok: true });
+});
+
+test("read: opens full page with its own address; Back returns to the list, and a link opens it", async ({ page }) => {
+  await page.goto("/");
+  await rowOf(page, VOLTARIS).locator(".av-cell").click();
+  await expect(page.locator(READ).getByRole("region", { name: "AI view" })).toBeVisible();
+  await expect(page).toHaveURL(/\?view=read&co=/);
+  await expect(page.getByRole("heading", { name: VOLTARIS, level: 2 })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Pipeline/ })).toHaveAttribute("aria-selected", "true");
+  const link = page.url();
+
+  await page.goBack();
+  await expect(page.locator("table.grid")).toBeVisible();
+  await expect(page).not.toHaveURL(/view=read/);
+  await page.goForward();
+  await expect(page.locator(READ)).toBeVisible();
+  await page.getByRole("button", { name: "Back to Pipeline" }).click();
+  await expect(page.locator("table.grid")).toBeVisible();
+
+  await page.goto(link);
+  await expect(page.locator(READ).getByRole("region", { name: "AI view" })).toBeVisible();
+  // The company file opens beside the read, and its Read tab comes back to the page
+  await page.getByRole("tab", { name: "Materials" }).click();
+  await expect(page.locator(".drawer.open")).toBeVisible();
+  await page.locator(".drawer.open").getByRole("tab", { name: "Read" }).click();
+  await expect(page.locator(".drawer.open")).toHaveCount(0);
+  await expect(page.locator(READ)).toBeVisible();
+
+  // A deal with no read keeps the company file, where one can be loaded
+  await page.goto("/?view=read&co=nobody");
+  await expect(page.getByText("This company is not in your lists.")).toBeVisible();
 });

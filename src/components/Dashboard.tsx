@@ -16,6 +16,8 @@ import {
   viewToQuery,
   thesisFromQuery,
   thesisQuery,
+  readFromQuery,
+  readQuery,
   type Tab,
   type ViewState,
 } from "@/lib/domain/view";
@@ -40,6 +42,7 @@ import { FundingView } from "./funding/FundingView";
 import { periodFromQuery } from "@/lib/domain/fundingRange";
 import { fundingQuery, regionFromQuery, type Region } from "@/lib/domain/fundingTaxonomy";
 import { ThesisView } from "./thesis/ThesisView";
+import { ReadPage } from "./read/ReadPage";
 import { NumbersPage, numbersFromQuery, numbersQuery, type NumbersState } from "./numbers/NumbersPage";
 import { Toolbar } from "./toolbar/Toolbar";
 import { ToastProvider, useToast } from "./ui/toast";
@@ -78,7 +81,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // "?view=bankers" is the Bankers view (SPEC §15.23), not the AI view filter that shares the key.
   const [view, setView] = useState<ViewState>(() => {
     // Nor is "?view=thesis": for a login without the Thesis it must not become an AI view filter that hides every row.
-    const thesisLink = new URLSearchParams(query).get("view") === "thesis";
+    const thesisLink = new URLSearchParams(query).get("view") === "thesis" || !!readFromQuery(query);
     const v = queryToView(bankersFromQuery(query) || thesisLink ? "" : query);
     return tabShown(v.tab) ? v : { ...v, tab: "pipeline" };
   });
@@ -99,13 +102,16 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   const [resultsFor, setResultsFor] = useState<string | null>(null);
   // The Events, Funding and Thesis tabs sit beside the company lists (SPEC §15.14, §15.16, §17.3). "?view=funding"
   // (the link in the WhatsApp funding notes) opens Funding; "?view=thesis&theme=T06" opens a theme page.
-  const [side, setSide] = useState<"events" | "funding" | "thesis" | "numbers" | null>(() => {
+  const [side, setSide] = useState<"events" | "funding" | "thesis" | "numbers" | "read" | null>(() => {
     const v = new URLSearchParams(query).get("view");
-    return v === "funding" ? "funding" : v === "thesis" && access.thesis ? "thesis" : (v === "numbers" || v === "analyse") && numbersFromQuery(query) ? "numbers" : null;
+    return readFromQuery(query) ? "read" : v === "funding" ? "funding" : v === "thesis" && access.thesis ? "thesis" : (v === "numbers" || v === "analyse") && numbersFromQuery(query) ? "numbers" : null;
   });
   const [themePage, setThemePage] = useState<string | null>(() => thesisFromQuery(query) ?? null);
   // A company's full-page numbers (SPEC §15.17): "?view=numbers&co=<id>&g=Q&from=…&to=…&t=pnl".
   const [numbers, setNumbers] = useState<NumbersState | null>(() => numbersFromQuery(query));
+  // A company's full-page read (SPEC §17.10) and the tab it was opened from, where Back returns to.
+  const [readCo, setReadCo] = useState<string | null>(() => readFromQuery(query));
+  const [readFrom, setReadFrom] = useState<"thesis" | null>(null);
   // The Funding tab's region (SPEC §15.16.1): "?view=funding&region=us" keeps the US view on reload.
   const [fundingRegion, setFundingRegion] = useState<Region>(() => regionFromQuery(query));
   // And its period (SPEC §15.16.2): "&period=L90"; none = Last 3 months.
@@ -193,11 +199,13 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         ? thesisQuery(themePage)
         : side === "numbers" && numbers
           ? numbersQuery(numbers)
-          : side === "funding"
-            ? fundingQuery(fundingRegion, fundingPeriod)
-            : !side && view.tab === "pipeline" && pipeView === "bankers"
-              ? bankersQuery(bankerPage, bankerSort)
-              : viewToQuery(view);
+          : side === "read" && readCo
+            ? readQuery(readCo)
+            : side === "funding"
+              ? fundingQuery(fundingRegion, fundingPeriod)
+              : !side && view.tab === "pipeline" && pipeView === "bankers"
+                ? bankersQuery(bankerPage, bankerSort)
+                : viewToQuery(view);
     // Leaving a sheet's history entry (back, or closing it) lands on the entry below, which may hold an older query.
     writeUrl.current = () => {
       if (q !== window.location.search) window.history.replaceState(null, "", window.location.pathname + q);
@@ -206,9 +214,11 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     const step = mode !== null && shownMode.current !== null && mode !== shownMode.current && mode.split(":")[0] === shownMode.current.split(":")[0];
     shownMode.current = mode;
     if (q === window.location.search) return;
-    if (step) window.history.pushState(null, "", window.location.pathname + q);
+    // Opening a read is a step too, so the browser's Back returns to the list.
+    const opened = side === "read" && !readFromQuery(window.location.search);
+    if (step || opened) window.history.pushState(null, "", window.location.pathname + q);
     else window.history.replaceState(null, "", window.location.pathname + q);
-  }, [view, side, themePage, numbers, fundingRegion, fundingPeriod, pipeView, bankerPage, bankerSort]);
+  }, [view, side, themePage, numbers, fundingRegion, fundingPeriod, pipeView, bankerPage, bankerSort, readCo]);
   useEffect(() => {
     const onSheet = () => writeUrl.current();
     window.addEventListener(SHEET_POP, onSheet);
@@ -216,6 +226,14 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   }, []);
   useEffect(() => {
     const onPop = () => {
+      // Back and Forward between a read and the list it was opened from
+      const read = readFromQuery(window.location.search);
+      if (read) {
+        setReadCo(read);
+        setSide("read");
+        return;
+      }
+      setSide((s) => (s === "read" ? (thesisFromQuery(window.location.search) !== undefined ? "thesis" : null) : s));
       const n = numbersFromQuery(window.location.search);
       if (!n) return;
       // Back from a sheet on the same page (mobile Phase 0) is not a step between Numbers and Analyse.
@@ -294,7 +312,22 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     });
   }, []);
 
+  const compact = layout === "compact";
+  const openRead = useCallback((id: string) => {
+    setOpenId(null);
+    setReadCo(id);
+    setSide((s) => {
+      if (s !== "read") setReadFrom(s === "thesis" ? s : null);
+      return "read";
+    });
+    window.scrollTo({ top: 0 });
+  }, []);
+
   const openDrawer = useCallback((id: string, tab?: DrawerTab) => {
+    // A read opens full page (SPEC §17.10). A phone's company sheet already fills the screen, so it stays there, and so
+    // does a company with no read yet.
+    const to = rowsRef.current.find((c) => c.id === id);
+    if (tab === "read" && !compact && to?.read && to.status !== "INVESTED") return openRead(id);
     // An Invested company's numbers open full page (SPEC §15.17), wherever the link comes from.
     if ((tab === "numbers" || tab === "mis") && rowsRef.current.find((c) => c.id === id)?.status === "INVESTED") {
       setOpenId(null);
@@ -306,7 +339,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     if (tab) setDrawerTab(tab);
     // An Invested company opens on its Overview unless a link names a tab (2026-12-15).
     else if (rowsRef.current.find((c) => c.id === id)?.status === "INVESTED") setDrawerTab("overview");
-  }, []);
+  }, [compact, openRead]);
 
   /** Reloads everything; `detail` also makes an open company file refetch. */
   // An old tab after a deploy (a phone keeps its tab for days): the server no longer has this page's actions.
@@ -402,9 +435,10 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         setNumbers({ companyId, entity: "", grain: "Q", from: null, to: null, tab: "summary" });
         setSide("numbers");
       },
+      openRead,
       openAdd: () => setAddOpen(true),
     }),
-    [initial, companies, sectors, themes, team, peMeta, bankerLinks, detailVersion, putRow, syncRow, removeRow, mutate, addTeamNames, refresh, toast, openDrawer, setTab],
+    [initial, companies, sectors, themes, team, peMeta, bankerLinks, detailVersion, putRow, syncRow, removeRow, mutate, addTeamNames, refresh, toast, openDrawer, openRead, setTab],
   );
 
   const inTab = useMemo(() => companies.filter((c) => c.status === TAB_STATUS[view.tab]), [companies, view.tab]);
@@ -417,6 +451,9 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     [companies],
   );
   const shownList = useMemo(() => (phone && view.tab === "pipeline" ? applyFilters(inTab, view.f) : []), [phone, inTab, view.f, view.tab]);
+  // The list a company's read belongs to stays marked while the read is open.
+  const readRow = side === "read" ? companies.find((c) => c.id === readCo) : undefined;
+  const readTab = readRow ? (readRow.status === "REJECTED" ? "rejected" : "pipeline") : null;
   const bankersOn = view.tab === "pipeline" && pipeView === "bankers" && access.bankers;
   const showBars = view.tab === "pipeline" && counts.pipeline > 0 && !bankersOn;
 
@@ -483,7 +520,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
               ["invested", "Invested"],
             ] as const
           ).filter(([k]) => tabShown(k)).map(([k, l]) => (
-            <button key={k} className="tab" role="tab" type="button" aria-selected={!side && view.tab === k} onClick={() => setTab(k)}>
+            <button key={k} className="tab" role="tab" type="button" aria-selected={side === "read" ? readTab === k : !side && view.tab === k} onClick={() => setTab(k)}>
               {l}
               <span className="n">{counts[k]}</span>
             </button>
@@ -516,6 +553,12 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           <ThesisView theme={themePage} setTheme={setThemePage} />
         ) : side === "numbers" && numbers ? (
           <NumbersPage state={numbers} setState={setNumbers} onBack={() => setTab("invested")} />
+        ) : side === "read" ? (
+          <ReadPage
+            c={readRow}
+            back={readFrom === "thesis" ? "Back to Thesis" : readTab === "rejected" ? "Back to Rejected" : "Back to Pipeline"}
+            onBack={() => (readFrom === "thesis" ? setSide("thesis") : setTab(readTab ?? "pipeline"))}
+          />
         ) : (
           <>
         {view.tab === "pipeline" && access.bankers && (
