@@ -420,7 +420,7 @@ function DealCards({
             </div>
             <div className="dr-2">
               {/* The AI view sits under the priority (SPEC §17.10). */}
-              {!invested && (
+              {!invested && c.status !== "LISTED" && (
                 <div className="dc-view">
                   <AiViewCell c={c} open={() => openDrawer(c.id, "read")} />
                 </div>
@@ -450,7 +450,7 @@ function DealCards({
                   {c.listedAt && <div className="sub">Held</div>}
                 </div>
               ) : c.status === "LISTED" ? (
-                <span className="dr-exit">Not held</span>
+                <span className="muted">Not held</span>
               ) : (
                 <span className="dr-exit">
                   Rejected {fmtDate(c.exitAt)}{c.rejectedBy && ` by ${c.rejectedBy}`}

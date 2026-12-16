@@ -123,9 +123,8 @@ export function PortfolioBar({
           <strong>{fmtCr(s.invested)}</strong> invested{fund ? ` by ${fund}` : ""}
         </span>
         <span className="pf-sep" aria-hidden="true" />
-        <span>
-          {s.companies} compan{s.companies === 1 ? "y" : "ies"}
-          {listed > 0 && <span title="Listed companies we still hold are on the IPO tab">, {listed} of them listed</span>}
+        <span title={listed > 0 ? "Listed companies we still hold are on the IPO tab" : undefined}>
+          {`${s.companies} compan${s.companies === 1 ? "y" : "ies"}${listed > 0 ? `, ${listed} of them listed` : ""}`}
         </span>
         {FUNDS.filter((f) => f !== "Other" || allFunds.byFund.Other > 0).map((f) => (
           <span key={f} className="pf-fund">
