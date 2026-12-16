@@ -34,6 +34,8 @@ export function PortfolioBar({
   const flipConfirm = () => setView((v) => ({ ...v, f: { ...v.f, toConfirm: !v.f.toConfirm } }));
   const pick = (f: string) => setView((v) => ({ ...v, f: { ...v.f, fund: v.f.fund === f ? "" : f } }));
   const phone = usePhone();
+  // Listed companies we still hold sit on the IPO tab but count here (SPEC §10.3).
+  const listed = shown.filter((c) => c.listedAt).length;
   if (phone) {
     // Phones and tablets (mobile Phase 4): figures in a strip, the fund split as one bar (tap a fund to show it
     // alone), and the sector allocation in a disclosure; the full chart stays one tap away.
@@ -48,7 +50,10 @@ export function PortfolioBar({
           </div>
           <div className="pf-kpi">
             <strong>{s.companies}</strong>
-            <span>compan{s.companies === 1 ? "y" : "ies"}</span>
+            <span>
+              compan{s.companies === 1 ? "y" : "ies"}
+              {listed > 0 && `, ${listed} listed`}
+            </span>
           </div>
           {s.byType.SECONDARY > 0 && (
             <div className="pf-kpi">
@@ -120,6 +125,7 @@ export function PortfolioBar({
         <span className="pf-sep" aria-hidden="true" />
         <span>
           {s.companies} compan{s.companies === 1 ? "y" : "ies"}
+          {listed > 0 && <span title="Listed companies we still hold are on the IPO tab">, {listed} of them listed</span>}
         </span>
         {FUNDS.filter((f) => f !== "Other" || allFunds.byFund.Other > 0).map((f) => (
           <span key={f} className="pf-fund">

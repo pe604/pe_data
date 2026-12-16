@@ -117,6 +117,7 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
     status: c.status,
     dateReceived: dateToISO(c.dateReceived),
     exitAt: dateToISO(c.exitAt),
+    listedAt: dateToISO(c.listedAt),
     exitStage: c.exitStage,
     directInvested: c.directInvested,
     holding:

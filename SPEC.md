@@ -91,7 +91,7 @@ A third role for the research team: they sign in the same way (§3.1) and see on
 - **TeamMember**: id, name (unique, case-insensitive), peRank (int, nullable; non-null = shown in the PE team bar, ordered ascending)
 - **Company**:
   - Core: id, name, sector, subSector, stage (enum), priority (1–5, nullable)
-  - Status and dates: status (enum `PIPELINE | REJECTED | INVESTED`), dateReceived (date, nullable), exitAt (date, nullable), exitStage (nullable), directInvested (bool)
+  - Status and dates: status (enum `PIPELINE | REJECTED | INVESTED | LISTED`), dateReceived (date, nullable), exitAt (date, nullable), exitStage (nullable), directInvested (bool), listedAt (date, nullable: the listing date, §10.3.1)
   - Other fields: rejectReason (nullable), oneDriveUrl (nullable), activeSummaryId (nullable)
   - Edit flags: nameEdited, sectorEdited, subSectorEdited (bool)
   - Audit: createdAt, createdById
@@ -120,7 +120,7 @@ Stages enum, in order:
 1. **Header.**
    - Left: the wordmark "Niveshaay" and the product label "PE Desk" (see §11).
    - Right: **Export to Excel** (secondary) and **Add company** (primary).
-2. **Tabs**: Pipeline · Rejected · Invested, each with a count, then the side views Events · Funding · **Thesis** (§17.3; Thesis after Funding).
+2. **Tabs**: Pipeline · Rejected · Invested · **IPO** (§10.3.1), each with a count, then the side views Events · Funding · **Thesis** (§17.3; Thesis after Funding).
 3. **Stages bar** (Pipeline tab only).
    - Six segments in stage order, each showing its name and count.
    - Colour intensity rises with stage (grey → light green → deep green).
@@ -385,8 +385,23 @@ A summary is generated:
 |---|---|
 | Reject | Modal with a **required** free-text reason. The Reject button stays disabled while the reason is empty. Sets status REJECTED, rejectReason, exitAt = today, exitStage, and adds a Rejection row. The day counter freezes. |
 | Invest | One click, no fields. Sets status INVESTED, exitAt = today, exitStage. Toast "Moved to Invested" with **Undo**. |
-| Restore | Back to PIPELINE. Clears exitAt, exitStage, rejectReason and directInvested. The day counter resumes from the original dateReceived (or today if it was blank). The Rejection history is kept. |
+| Move to IPO | From Pipeline or Invested, on listing (§10.3.1). Asks for the listing date (today or earlier). Toast "Moved to IPO" with **Undo**. |
+| Restore | Back to PIPELINE. Clears exitAt, exitStage, listedAt, rejectReason and directInvested. The day counter resumes from the original dateReceived (or today if it was blank). The Rejection history is kept. |
 | Delete (admin) | Modal with a **required** reason, written to DeletionLog. Removes the company, its rows and its stored files. |
+
+#### 10.3.1 IPO (2026-12-16, the team)
+
+A company moves to the **IPO** tab once, when it lists. Until then (filed, draft papers, book building) it stays where it is.
+
+- **A company we hold** (from Invested): leaves the Invested list for the IPO tab, marked **Held**. Its status stays INVESTED and `listedAt` is set, so its rounds, numbers, MIS, results, updates, news, quarterly tracker and meetings carry on unchanged. Its amount still counts in the total invested, and the Invested summary line says how many of the companies are listed.
+- **A pipeline deal** that lists without us: status LISTED, exitAt = today, exitStage = its stage, `listedAt` = the listing date. Marked **Not held**. The day counter freezes. If we did invest, choose Invest first, then Move to IPO.
+- **A rejected company** is restored to the pipeline first.
+- **Which tab:** `tabOf` in `src/lib/domain/view.ts`, used everywhere a tab is named (lists, Excel, the connector).
+- **The tab:** the Invested columns, with **Listed on** in place of First invested; newest listing first. The same filters as Invested; the date filter is the listing date.
+- **Back:** a held company has **Move back to Invested**; one we don't hold has **Restore to pipeline**. **Change listing date** corrects the date. Every step is in History.
+- **Phones:** IPO is in the menu, under Rejected. Move to IPO is in the company's More actions.
+- **Research login (§3.2):** the IPO tab follows the Invested rule.
+- **Bankers (§15.23):** a deal that listed without us counts by the stage it left at, as a rejected one does, and reads "Listed, not invested".
 
 ## 11. Design system
 
@@ -442,6 +457,7 @@ The full set (surface-2, hover, faint, soft fills, band tints, shadows, radii) l
   - **Pipeline:** Sr. No., Company, Sector, Sub-sector, Stage, Priority, Assigned PE, Assigned Research, Latest comment, Comments (count), Via, Date received, Days, OneDrive, Files (count)
   - **Rejected:** Sr. No., Company, Sector, Sub-sector, Stage at exit, Priority, Assigned PE, Assigned Research, Rejection reason, Rejected on, Rejected by, Via, Date received, Days in pipeline, OneDrive
   - **Invested:** Sr. No., Company, Sector, Sub-sector, Stage at exit (or "Added directly"), Priority, Assigned PE, Assigned Research, Latest comment, Via, Date received, Invested on, Days in pipeline, OneDrive
+  - **IPO** (2026-12-16): the Invested columns with **Listed on** and **Held** (Yes or No) first. A listed company is on this sheet only; its rounds stay on Rounds
 - **Each sheet:**
   - row 1: title "Niveshaay PE Desk: <Sheet>" in Times New Roman 14 bold, dark green #004800
   - row 2: "N companies. Exported on <datetime>." in italic grey
@@ -1586,7 +1602,7 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 | Tool | Input | Returns |
 |---|---|---|
 | `overview` | none | Counts by tab and by stage, AI view counts by stage for Pipeline, the Second look count, the number waiting for a read, the thesis version, and the date of the latest funding note |
-| `list_companies` | `tab` (Pipeline, Rejected, Invested; default Pipeline), and optional `stage`, `sector`, `theme`, `priority` (1 to 5, or "none"), `person`, `hasRead`, `aiView` (a stage), `text`, `cursor` | Compact rows: id, name, sector and sub-sector, stage, team priority and `prioritySetBy`, AI view stage and its reason line, why it is on Second look if it is, highlights, theme, people assigned, date received and days. 50 a page |
+| `list_companies` | `tab` (Pipeline, Rejected, Invested, IPO; default Pipeline), and optional `stage`, `sector`, `theme`, `priority` (1 to 5, or "none"), `person`, `hasRead`, `aiView` (a stage), `text`, `cursor` | Compact rows: id, name, sector and sub-sector, stage, team priority and `prioritySetBy`, AI view stage and its reason line, why it is on Second look if it is, highlights, theme, people assigned, date received and days. 50 a page |
 | `get_company` | `id`, or `name` (exact, ignoring case; several matches are listed, none is guessed) | The company file: its fields, stage, priority and `prioritySetBy`, people assigned, the active summary as markdown, the active read as the Read tab shows it (the AI view and the research; no score), comments, files (id, name, kind and date), the last 30 history lines, the rejection reason, date and `rejectedBy` if rejected. For an Invested company also its rounds (date, round, type, instrument, fund, amount, pre-money, post-money, round size, valuation for secondaries, stake), the holding by fund, quarterly tracker rows, meetings, company updates, and contacts by name and designation only |
 | `search` | `text` (2 to 100 characters) | Up to 30 matches across company names, sub-sectors, active summaries, comments, rejection reasons and active reads: the company id and name, where it matched, and at most 200 characters around the match |
 | `get_thesis` | optional `kind` | The current thesis rows by kind (principles, themes, flags, highlights) with their evidence |

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CompanyRow } from "@/lib/domain/types";
-import { applyFilters, defaultSortFor, emptyFilters, filtersForTab, NO_READ, NO_THEME, queryToView, sortRows, sortsForTab, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
+import { applyFilters, defaultSortFor, emptyFilters, filtersForTab, NO_READ, NO_THEME, queryToView, sortRows, sortsForTab, tabOf, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
 import type { ViewStage } from "@/lib/domain/read";
 
 describe("per-tab filters and sorts", () => {
@@ -31,6 +31,7 @@ const row = (p: Partial<CompanyRow>): CompanyRow => ({
   status: "PIPELINE",
   dateReceived: null,
   exitAt: null,
+  listedAt: null,
   exitStage: null,
   directInvested: false,
   holding: null,
@@ -220,5 +221,28 @@ describe("one fund's view of the Invested tab (SPEC §15.1, 2026-12-02)", () => 
     expect(viewToQuery(v)).toBe("?tab=invested&fund=Sambhav");
     expect(queryToView(viewToQuery(v))).toEqual(v);
     expect(queryToView("?tab=invested&fund=Nope").f.fund).toBe("");
+  });
+});
+
+describe("IPO tab (SPEC §10.3.1)", () => {
+  const held = row({ name: "H", status: "INVESTED", listedAt: "2026-05-04", exitAt: "2024-01-01" });
+  const gone = row({ name: "G", status: "LISTED", listedAt: "2026-06-10", exitAt: "2026-06-12", dateReceived: "2026-01-01" });
+  it("puts every listed company there, held or not", () => {
+    expect([held, gone, row({ status: "INVESTED" }), row({}), row({ status: "REJECTED" })].map(tabOf)).toEqual(["ipo", "ipo", "invested", "pipeline", "rejected"]);
+  });
+  it("sorts by listing date, newest first by default", () => {
+    expect(defaultSortFor("ipo")).toBe("listed-new");
+    expect(names(sortRows([held, gone], "listed-new"))).toBe("GH");
+    expect(names(sortRows([held, gone], "listed-old"))).toBe("HG");
+    expect(sortsForTab("invested").map(([k]) => k)).not.toContain("listed-new");
+  });
+  it("filters by listing date there, and by first investment elsewhere", () => {
+    const f = { ...emptyFilters(), from: "2026-06-01" };
+    expect(names(applyFilters([held, gone], f, null, "ipo"))).toBe("G");
+    expect(names(applyFilters([held], f))).toBe("");
+  });
+  it("keeps the tab in the URL", () => {
+    expect(queryToView("?tab=ipo")).toMatchObject({ tab: "ipo", sort: "listed-new" });
+    expect(viewToQuery(queryToView("?tab=ipo"))).toBe("?tab=ipo");
   });
 });

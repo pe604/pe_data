@@ -1,9 +1,10 @@
 import "server-only";
 import ExcelJS from "exceljs";
-import { STAGE_LABELS, type Status } from "@/lib/domain/constants";
+import { STAGE_LABELS } from "@/lib/domain/constants";
 import { daysFor, fmtTime, todayISO } from "@/lib/domain/dates";
 import { ROUND_TYPE_LABEL } from "@/lib/domain/portfolio";
 import type { CompanyRow, RoundItem } from "@/lib/domain/types";
+import { tabOf, type Tab } from "@/lib/domain/view";
 
 // Export to Excel (SPEC §12). Always everything, ignoring filters.
 
@@ -31,7 +32,7 @@ const list = (a: string[]) => a.join(", ");
 const stageAtExit = (c: CompanyRow) =>
   c.directInvested ? "Added directly" : STAGE_LABELS[c.exitStage ?? c.stage];
 
-function columns(status: Status, today: string): Col[] {
+function columns(tab: Tab, today: string): Col[] {
   const days = (c: CompanyRow) => daysFor(c, today);
   const base: Col[] = [
     { h: "Sr. No.", w: 7, t: "num", v: (_c, i) => i + 1 },
@@ -49,7 +50,7 @@ function columns(status: Status, today: string): Col[] {
   const via: Col = { h: "Via", w: 18, wrap: true, v: (c) => list(c.via) };
   const received: Col = { h: "Date received", w: 15, t: "date", v: (c) => xDate(c.dateReceived) };
 
-  if (status === "PIPELINE")
+  if (tab === "pipeline")
     return [
       ...base,
       { h: "Stage", w: 20, v: (c) => STAGE_LABELS[c.stage] },
@@ -62,7 +63,7 @@ function columns(status: Status, today: string): Col[] {
       od,
       { h: "Files", w: 8, t: "num", v: (c) => c.fileCount },
     ];
-  if (status === "REJECTED")
+  if (tab === "rejected")
     return [
       ...base,
       { h: "Stage at exit", w: 20, v: stageAtExit },
@@ -76,29 +77,34 @@ function columns(status: Status, today: string): Col[] {
       od,
     ];
   // Invested: no Priority, Stage at exit or Via (as on the dashboard); Amount invested instead.
+  const ipo: Col[] = [
+    { h: "Listed on", w: 15, t: "date", v: (c) => xDate(c.listedAt) },
+    { h: "Held", w: 8, t: "c", v: (c) => (c.status === "INVESTED" ? "Yes" : "No") },
+  ];
   return [
     ...base,
+    ...(tab === "ipo" ? ipo : []),
     { h: "Invested (₹ Cr)", w: 14, t: "num", v: (c) => c.holding?.invested ?? "" },
     { h: "Hedgehogs (₹ Cr)", w: 14, t: "num", v: (c) => c.holding?.byFund.Hedgehogs || "" },
     { h: "Sambhav (₹ Cr)", w: 14, t: "num", v: (c) => c.holding?.byFund.Sambhav || "" },
     { h: "Other (₹ Cr)", w: 12, t: "num", v: (c) => c.holding?.byFund.Other || "" },
     { h: "Rounds", w: 8, t: "num", v: (c) => c.holding?.rounds || "" },
     ...people.filter((p) => p.h !== "Priority"),
-    { h: "Latest update", w: 48, wrap: true, v: (c) => c.latestUpdate?.text ?? "" },
+    { h: "Latest update", w: 48, wrap: true, v: (c) => c.latestUpdate?.text ?? (c.status === "LISTED" ? (c.latestComment?.text ?? "") : "") },
     { h: "Update date", w: 15, t: "date", v: (c) => xDate(c.latestUpdate?.date ?? null) },
     received,
-    { h: "Invested on", w: 15, t: "date", v: (c) => xDate(c.exitAt) },
+    { h: "Invested on", w: 15, t: "date", v: (c) => xDate(c.status === "INVESTED" ? c.exitAt : null) },
     { h: "Days in pipeline", w: 11, t: "num", v: (c) => days(c) ?? "" },
     od,
   ];
 }
 
-function addSheet(wb: ExcelJS.Workbook, all: CompanyRow[], status: Status, title: string, today: string) {
+function addSheet(wb: ExcelJS.Workbook, all: CompanyRow[], tab: Tab, title: string, today: string) {
   const pr = (c: CompanyRow) => c.priority ?? 9;
   const rows = all
-    .filter((c) => c.status === status)
+    .filter((c) => tabOf(c) === tab)
     .sort((a, b) => pr(a) - pr(b) || (b.dateReceived ?? "").localeCompare(a.dateReceived ?? ""));
-  writeSheet(wb, title, rows, columns(status, today), ["company", "companies"], "No companies in this list.", (c) => c.oneDriveUrl);
+  writeSheet(wb, title, rows, columns(tab, today), ["company", "companies"], "No companies in this list.", (c) => c.oneDriveUrl);
 }
 
 /** Rounds sheet (SPEC §15.1): one row per round, the drawer's columns in field order, plus "Type confirmed". */
@@ -200,9 +206,10 @@ export async function buildWorkbook(all: CompanyRow[], rounds: ExportRound[] = [
   const wb = new ExcelJS.Workbook();
   wb.creator = "Niveshaay PE Desk";
   wb.created = new Date();
-  addSheet(wb, all, "PIPELINE", "Pipeline", today);
-  addSheet(wb, all, "REJECTED", "Rejected", today);
-  addSheet(wb, all, "INVESTED", "Invested", today);
+  addSheet(wb, all, "pipeline", "Pipeline", today);
+  addSheet(wb, all, "rejected", "Rejected", today);
+  addSheet(wb, all, "invested", "Invested", today);
+  addSheet(wb, all, "ipo", "IPO", today);
   const sorted = [...rounds].sort((a, b) => a.company.localeCompare(b.company) || a.date.localeCompare(b.date));
   writeSheet(wb, "Rounds", sorted, roundColumns(), ["round", "rounds"], "No rounds yet.", () => null);
   return Buffer.from(await wb.xlsx.writeBuffer());

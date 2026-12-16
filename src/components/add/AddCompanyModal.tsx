@@ -6,6 +6,7 @@ import { attachStagedToCompany, discardStaged, getJob, stopJob } from "@/actions
 import { todayISO } from "@/lib/domain/dates";
 import { findDuplicate, norm } from "@/lib/domain/names";
 import type { SectorOption } from "@/lib/domain/types";
+import { tabOf } from "@/lib/domain/view";
 import { renderMarkdown } from "@/lib/summary/render";
 import { useStore } from "../store";
 import { ChipPicker } from "../ui/ChipPicker";
@@ -285,7 +286,7 @@ export function AddCompanyModal({
 
   if (step === "review" && form) {
     const set = (p: Partial<Form>) => setForm((f) => (f ? { ...f, ...p } : f));
-    const where = dup ? { PIPELINE: "the pipeline", REJECTED: "Rejected", INVESTED: "Invested" }[dup.status] : "";
+    const where = dup ? { pipeline: "the pipeline", rejected: "Rejected", invested: "Invested", ipo: "IPO" }[tabOf(dup)] : "";
     return (
       <Modal size="wide" phoneFull onClose={onClose} busy={busy} labelledBy="add-title">
         <ModalHead

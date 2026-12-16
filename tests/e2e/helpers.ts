@@ -8,7 +8,7 @@ export async function toTop(page: Page) {
   await expect(page.getByRole("group", { name: "PE team" })).toBeVisible();
 }
 
-export async function openTab(page: Page, name: "Pipeline" | "Rejected" | "Invested") {
+export async function openTab(page: Page, name: "Pipeline" | "Rejected" | "Invested" | "IPO") {
   await page.getByRole("tab", { name: new RegExp("^" + name) }).click();
 }
 

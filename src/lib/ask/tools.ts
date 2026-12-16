@@ -93,7 +93,7 @@ const short = (max: number) => z.string().trim().min(1).max(max);
 const cursor = z.string().trim().max(12).optional().describe("From the previous page's nextCursor");
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const periodKey = z.string().regex(/^(\d{4}-\d{2}|FY\d{2}(-Q[1-4]|-H[12])?)$/, "Use a month (2026-03) or a period (FY26, FY27-Q1, FY27-H1)");
-const TABS = ["Pipeline", "Rejected", "Invested"] as const;
+const TABS = ["Pipeline", "Rejected", "Invested", "IPO"] as const;
 
 // ─── Shared loads ────────────────────────────────────────────────────────────
 
@@ -179,7 +179,7 @@ const overview = tool({
   name: "overview",
   title: "Overview",
   description:
-    "Counts by tab (Pipeline, Rejected, Invested) and Pipeline counts by stage and by AI view, the Second look count, the number of deals waiting for an analyst read, the thesis version and the latest funding note's date. Start here.",
+    "Counts by tab (Pipeline, Rejected, Invested, IPO) and Pipeline counts by stage and by AI view, the Second look count, the number of deals waiting for an analyst read, the thesis version and the latest funding note's date. Start here.",
   input: z.object({}),
   readOnly: true,
   async run() {
@@ -206,7 +206,7 @@ const listCompanies = tool({
   name: "list_companies",
   title: "List companies",
   description:
-    "Companies in one tab (default Pipeline), filtered by stage, sector, theme, priority (1 to 5 or none), person, hasRead, AI view stage or text. Compact rows: id, name, sector, stage, team priority and prioritySetBy (team, ai_view or null), the AI view and its reason line, why it is on Second look, highlights, theme, people, date received and days. Ordered by priority, then days waiting. 50 a page.",
+    "Companies in one tab (default Pipeline), filtered by stage, sector, theme, priority (1 to 5 or none), person, hasRead, AI view stage or text. Compact rows: id, name, sector, stage, team priority and prioritySetBy (team, ai_view or null), the AI view and its reason line, why it is on Second look, highlights, theme, people, date received and days. The IPO tab has listed companies, with listedOn and held (true when we still own it). Ordered by priority, then days waiting. 50 a page.",
   input: listCompaniesInput,
   readOnly: true,
   async run(input: z.output<typeof listCompaniesInput>) {
@@ -514,7 +514,7 @@ const listRejections = tool({
 const portfolio = tool({
   name: "portfolio",
   title: "Portfolio",
-  description: "Invested companies with the amount invested by fund (INR crore), the number of rounds and the first invested date, and totals by fund.",
+  description: "Invested companies with the amount invested by fund (INR crore), the number of rounds and the first invested date, and totals by fund. Includes companies we hold that have listed (listedOn).",
   input: z.object({}),
   readOnly: true,
   async run() {

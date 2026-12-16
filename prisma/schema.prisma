@@ -41,6 +41,8 @@ enum CompanyStatus {
   PIPELINE
   REJECTED
   INVESTED
+  /// Listed on an exchange while in the pipeline: closed, not held (SPEC §10.3).
+  LISTED
 }
 
 enum PersonRole {
@@ -203,6 +205,8 @@ model Company {
   exitAt         DateTime?     @db.Date
   exitStage      Stage?
   directInvested Boolean       @default(false)
+  /// Listing date. Set = on the IPO tab; an INVESTED company with it set is listed and still held.
+  listedAt       DateTime?     @db.Date
 
   // Other
   rejectReason    String?

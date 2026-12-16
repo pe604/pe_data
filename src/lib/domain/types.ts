@@ -18,6 +18,8 @@ export interface CompanyRow {
   status: Status;
   dateReceived: string | null;
   exitAt: string | null;
+  /** Listing date; set = on the IPO tab (SPEC §10.3). With status INVESTED we still hold it. */
+  listedAt: string | null;
   exitStage: Stage | null;
   directInvested: boolean;
   /** Invested companies only: rounds total, current value, MOIC (SPEC §15). */

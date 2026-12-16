@@ -1,5 +1,5 @@
 import "server-only";
-import { STAGE_LABELS, STATUS_LABELS, type Stage, type Status } from "@/lib/domain/constants";
+import { STAGE_LABELS, type Stage } from "@/lib/domain/constants";
 import { daysFor } from "@/lib/domain/dates";
 import { FUNDS } from "@/lib/domain/portfolio";
 import {
@@ -19,6 +19,7 @@ import {
 import type { StoredThesisRow, ThemeOption } from "@/lib/domain/thesis";
 import type { CompanyRow } from "@/lib/domain/types";
 import type { FundingDealItem } from "@/lib/domain/funding";
+import { TAB_LABELS, tabOf } from "@/lib/domain/view";
 import { clip } from "./result";
 
 // Pure shaping for the query layer (SPEC §18.2): every result is built here from named fields, never by spreading a
@@ -79,6 +80,8 @@ export interface CompactRow {
   rejectedBy?: string | null;
   rejectReason?: string | null;
   investedCr?: number | null;
+  listedOn?: string;
+  held?: boolean;
 }
 
 /** A company as the lists show it (list_companies, get_theme). */
@@ -87,7 +90,7 @@ export function compactRow(c: CompanyRow, themes: readonly ThemeOption[], setBy:
   return {
     id: c.id,
     name: c.name,
-    tab: STATUS_LABELS[c.status],
+    tab: TAB_LABELS[tabOf(c)],
     sector: c.sector,
     subSector: c.subSector,
     stage: STAGE_LABELS[c.stage],
@@ -102,6 +105,7 @@ export function compactRow(c: CompanyRow, themes: readonly ThemeOption[], setBy:
     days: daysFor(c, today),
     ...(c.status === "REJECTED" ? { rejectedOn: c.exitAt, rejectedBy: c.rejectedBy, rejectReason: c.rejectReason } : {}),
     ...(c.status === "INVESTED" ? { investedCr: c.holding?.invested ?? null } : {}),
+    ...(c.listedAt ? { listedOn: c.listedAt, held: c.status === "INVESTED" } : {}),
   };
 }
 
@@ -109,13 +113,10 @@ export function compactRow(c: CompanyRow, themes: readonly ThemeOption[], setBy:
 export const byPriorityThenDays = (today?: string) => (a: CompanyRow, b: CompanyRow) =>
   (a.priority ?? 9) - (b.priority ?? 9) || (daysFor(b, today) ?? -1) - (daysFor(a, today) ?? -1) || a.name.localeCompare(b.name);
 
-const TAB_STATUS: Record<string, Status> = { Pipeline: "PIPELINE", Rejected: "REJECTED", Invested: "INVESTED" };
-export const tabStatus = (tab: string): Status => TAB_STATUS[tab] ?? "PIPELINE";
-
 const has = (hay: string | null | undefined, needle: string) => !!hay && hay.toLowerCase().includes(needle);
 
 export interface CompanyFilter {
-  tab: "Pipeline" | "Rejected" | "Invested";
+  tab: "Pipeline" | "Rejected" | "Invested" | "IPO";
   stage?: Stage;
   sector?: string;
   theme?: string;
@@ -128,14 +129,13 @@ export interface CompanyFilter {
 
 /** list_companies' filters, applied to the rows of one tab. */
 export function filterCompanies(rows: readonly CompanyRow[], f: CompanyFilter): CompanyRow[] {
-  const status = tabStatus(f.tab);
   const sector = f.sector?.trim().toLowerCase();
   const person = f.person?.trim().toLowerCase();
   const text = f.text?.trim().toLowerCase();
   const theme = f.theme?.trim().toLowerCase();
   return rows.filter(
     (c) =>
-      c.status === status &&
+      TAB_LABELS[tabOf(c)] === f.tab &&
       (!f.stage || c.stage === f.stage) &&
       (!sector || has(c.sector, sector)) &&
       (!theme || c.themeCode?.toLowerCase() === theme) &&
@@ -190,13 +190,14 @@ export interface Overview {
 }
 
 export function overviewOf(rows: readonly CompanyRow[], thesisVersion: number | null, note: Overview["latestFundingNote"]): Overview {
-  const byTab: Record<string, number> = { Pipeline: 0, Rejected: 0, Invested: 0 };
+  const byTab: Record<string, number> = { Pipeline: 0, Rejected: 0, Invested: 0, IPO: 0 };
   const pipelineByStage: Record<string, number> = Object.fromEntries(Object.values(STAGE_LABELS).map((l) => [l, 0]));
   const pipelineAiView: Record<string, number> = { ...Object.fromEntries(Object.values(VIEW_STAGE_LABELS).map((l) => [l, 0])), "No read": 0 };
   let second = 0;
   let waiting = 0;
   for (const c of rows) {
-    byTab[STATUS_LABELS[c.status]] = (byTab[STATUS_LABELS[c.status]] ?? 0) + 1;
+    const tab = TAB_LABELS[tabOf(c)];
+    byTab[tab] = (byTab[tab] ?? 0) + 1;
     if (c.status !== "PIPELINE") continue;
     const s = STAGE_LABELS[c.stage];
     pipelineByStage[s] = (pipelineByStage[s] ?? 0) + 1;
@@ -260,7 +261,7 @@ export function portfolioOf(rows: readonly CompanyRow[]) {
         if (v) byFund[f === "unset" ? "Fund not set" : f] = v;
         totals[f] = Math.round(((totals[f] ?? 0) + v) * 100) / 100;
       }
-      return { id: c.id, name: c.name, sector: c.sector, subSector: c.subSector, investedCr: h?.invested ?? null, byFundCr: byFund, rounds: h?.rounds ?? 0, firstInvested: h?.firstDate ?? null, directInvested: c.directInvested };
+      return { id: c.id, name: c.name, sector: c.sector, subSector: c.subSector, investedCr: h?.invested ?? null, byFundCr: byFund, rounds: h?.rounds ?? 0, firstInvested: h?.firstDate ?? null, listedOn: c.listedAt, directInvested: c.directInvested };
     })
     .sort((a, b) => (b.investedCr ?? 0) - (a.investedCr ?? 0) || a.name.localeCompare(b.name));
   const totalsByFund = Object.fromEntries(Object.entries(totals).filter(([, v]) => v).map(([k, v]) => [k === "unset" ? "Fund not set" : k, v]));

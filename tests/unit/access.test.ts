@@ -9,7 +9,7 @@ const unlinked: Viewer = { ...researcher, memberId: null };
 const head: Viewer = { role: "RESEARCH", memberId: "h1", team: "SCUTTLEBUTT", teamHead: true, teamMemberIds: ["m1", "m2"] };
 const member: Viewer = { role: "RESEARCH", memberId: "m1", team: "SCUTTLEBUTT", teamHead: false, teamMemberIds: [] };
 
-const co = (status: "PIPELINE" | "REJECTED" | "INVESTED", ...researchIds: string[]) => ({ status, researchIds });
+const co = (status: "PIPELINE" | "REJECTED" | "INVESTED" | "LISTED", ...researchIds: string[]) => ({ status, researchIds });
 
 describe("accessOf", () => {
   it("gives Admins and Editors everything", () => {
@@ -46,6 +46,12 @@ describe("seesCompany", () => {
   it("shows a researcher the portfolio companies they are on", () => {
     expect(seesCompany(researcher, co("INVESTED", "r1"))).toBe(true);
     expect(seesCompany(researcher, co("INVESTED", "x"))).toBe(false);
+  });
+
+  it("shows a listed company by the Invested rule", () => {
+    expect(seesCompany(researcher, co("LISTED", "r1"))).toBe(true);
+    expect(seesCompany(researcher, co("LISTED", "x"))).toBe(false);
+    expect(seesCompany(member, co("LISTED", "m1"))).toBe(false);
   });
 
   it("never shows a Research login a rejected company, even one they were on", () => {

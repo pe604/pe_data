@@ -183,6 +183,81 @@ test("invest, then undo", async ({ page }) => {
   await expect(page.locator(".badge.pipeline")).toBeVisible();
 });
 
+test("move a pipeline deal to IPO, then restore it", async ({ page }) => {
+  const name = uniq("Listco");
+  await page.goto("/");
+  await addByName(page, name);
+  await openCompany(page, name);
+  await page.getByRole("button", { name: "Move to IPO" }).click();
+  const dlg = page.getByRole("dialog");
+  await dlg.getByLabel("Listed on").fill("2099-01-01");
+  await expect(dlg.getByRole("button", { name: "Move to IPO" })).toBeDisabled();
+  await dlg.getByLabel("Listed on").fill("2026-03-02");
+  await dlg.getByRole("button", { name: "Move to IPO" }).click();
+  await expect(page.getByRole("status")).toContainText("moved to IPO");
+  await expect(page.locator(".drawer .badge.ipo")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row(page, name)).toHaveCount(0);
+  await openTab(page, "IPO");
+  await expect(row(page, name)).toContainText("Not held");
+  await expect(row(page, name)).toContainText("2 Mar 2026");
+  await row(page, name).locator(".co-name").click();
+  await page.getByRole("button", { name: "Restore to pipeline" }).click();
+  await expect(page.locator(".drawer .badge.pipeline")).toBeVisible();
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.locator(".hist")).toContainText("Listing date");
+});
+
+test("a company we hold moves to IPO, stays held with its rounds, and comes back", async ({ page }) => {
+  const a = uniq("Heldco");
+  await page.goto("/");
+  await openTab(page, "Invested");
+  await page.getByRole("button", { name: "Add company" }).first().click();
+  const add = page.getByRole("dialog");
+  await add.getByText("Add several portfolio companies at once").click();
+  await add.locator("textarea").fill(a);
+  await add.locator("details").getByRole("button", { name: "Add to Invested" }).click();
+  await row(page, a).locator("td.c-amt").first().click();
+  const drawer = page.locator(".drawer.open");
+  const form = drawer.getByRole("form", { name: "Add round" });
+  await form.getByLabel("Fund").selectOption("Hedgehogs");
+  await form.getByLabel("Date").fill("2024-06-10");
+  await form.getByLabel("Amount invested (₹ Cr)").fill("7");
+  await form.getByRole("button", { name: "Add round" }).click();
+  await expect(drawer.locator(".inv-sum")).toContainText("₹ 7 Cr");
+  await page.keyboard.press("Escape");
+  const total = await page.locator(".pf-line .pf-total").innerText();
+
+  await row(page, a).locator(".co-name").click();
+  await drawer.getByRole("button", { name: "Move to IPO" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Move to IPO" }).click();
+  await expect(page.getByRole("status")).toContainText("moved to IPO");
+  await expect(drawer.getByRole("tab", { name: /Overview/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row(page, a)).toHaveCount(0);
+  await expect(page.locator(".pf-line .pf-total")).toHaveText(total);
+  await expect(page.locator(".pf-line")).toContainText("1 of them listed");
+
+  await page.reload();
+  await openTab(page, "IPO");
+  await expect(row(page, a)).toContainText("₹ 7 Cr");
+  await expect(row(page, a)).toContainText("Held");
+  await row(page, a).locator(".co-name").click();
+  await drawer.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Move back to Invested" }).click();
+  await expect(page.locator(".drawer .badge.invested")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await openTab(page, "Invested");
+  await expect(row(page, a)).toContainText("₹ 7 Cr");
+
+  // Later tests check the total invested, so this one leaves nothing behind.
+  await row(page, a).locator(".co-name").click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Reason for deleting").fill("Test");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete permanently" }).click();
+  await expect(page.getByRole("status")).toContainText("was deleted");
+});
+
 test("bulk add to Invested skips duplicates", async ({ page }) => {
   const a = uniq("Bulkone");
   await page.goto("/");

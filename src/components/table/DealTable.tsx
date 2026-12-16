@@ -29,6 +29,7 @@ const EMPTY = {
   pipeline: ["No companies in the pipeline yet", "Add a deck to start tracking your first deal."],
   rejected: ["No rejected companies", "Companies you reject appear here with the reason."],
   invested: ["No investments yet", "Companies you invest in move here from the pipeline."],
+  ipo: ["No listed companies", "When a company lists, open it and choose Move to IPO."],
 } as const;
 
 /** A Research login sees only its own companies (SPEC §3.2), so an empty list says so. */
@@ -36,6 +37,7 @@ const EMPTY_RESEARCH = {
   pipeline: ["No deals for you yet", "Deals where you're in Assigned Research show here."],
   rejected: EMPTY.rejected,
   invested: ["No portfolio companies for you yet", "Portfolio companies where you're in Assigned Research show here."],
+  ipo: ["No listed companies for you yet", "Listed companies where you're in Assigned Research show here."],
 } as const;
 
 export function DealTable({ rows, view, setView, openId }: Props) {
@@ -44,10 +46,12 @@ export function DealTable({ rows, view, setView, openId }: Props) {
   const ro = !access.edit;
   const [pop, setPop] = useState<Pop | null>(null);
   const today = todayISO();
-  const list = useMemo(() => sortRows(applyFilters(rows, view.f), view.sort, today), [rows, view.f, view.sort, today]);
+  const list = useMemo(() => sortRows(applyFilters(rows, view.f, null, view.tab), view.sort, today), [rows, view.f, view.tab, view.sort, today]);
   const exited = view.tab !== "pipeline";
   // Invested: no Priority, Stage at exit or Via; an Amount invested column instead.
-  const invested = view.tab === "invested";
+  // IPO has the same columns, with the listing date in place of First invested.
+  const ipo = view.tab === "ipo";
+  const invested = view.tab === "invested" || ipo;
   const colCount = invested ? 8 : 12;
   // Leaving the table (tab change, empty list) brings the stage bar and PE team back.
   useEffect(() => () => document.getElementById("app")?.classList.remove("table-scrolled"), []);
@@ -130,7 +134,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
             {th("c-re", "Assigned Research")}
             {th("c-cm", view.tab === "rejected" ? "Rejection reason" : invested ? "Latest update" : "Comment")}
             {!invested && th("c-via", "Via")}
-            {invested ? th("c-date", "First invested", "first") : th("c-date", "Date", "date")}
+            {ipo ? th("c-date", "Listed on", "listed") : invested ? th("c-date", "First invested", "first") : th("c-date", "Date", "date")}
             {!invested && th("c-days", "Days", "days")}
           </tr>
         </thead>
@@ -221,7 +225,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                     <span className="ph">Add sector</span>
                   )}
                 </td>
-                {invested && <HoldingCells c={c} open={() => openDrawer(c.id, "overview")} />}
+                {invested && <HoldingCells c={c} open={() => openDrawer(c.id, c.status === "LISTED" ? undefined : "overview")} />}
                 {!invested && (
                 <td className="c-stage">
                   <StageCell c={c} onChange={(s) => mutate(c.id, { stage: s }, () => updateCompany(c.id, { stage: s }))} />
@@ -273,7 +277,9 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                     <ViaChips c={c} />
                   </td>
                 )}
-                {invested ? (
+                {ipo ? (
+                  <td className="c-date">{fmtDate(c.listedAt)}</td>
+                ) : invested ? (
                   <td className="c-date editable" role="button" tabIndex={0} title="Date of the first round" onClick={() => openDrawer(c.id, "overview")} onKeyDown={(e) => e.key === "Enter" && openDrawer(c.id, "overview")}>
                     {c.holding?.firstDate ? fmtDate(c.holding.firstDate) : <span className="ph">–</span>}
                   </td>
@@ -441,7 +447,10 @@ function DealCards({
                   ) : (
                     <span className="ph">No rounds yet</span>
                   )}
+                  {c.listedAt && <div className="sub">Held</div>}
                 </div>
+              ) : c.status === "LISTED" ? (
+                <span className="dr-exit">Not held</span>
               ) : (
                 <span className="dr-exit">
                   Rejected {fmtDate(c.exitAt)}{c.rejectedBy && ` by ${c.rejectedBy}`}
@@ -465,7 +474,8 @@ function DealCards({
                   {d} d waiting
                 </span>
               )}
-              {invested && c.holding?.firstDate && <span>First invested {fmtDate(c.holding.firstDate)}</span>}
+              {c.listedAt && <span>Listed {fmtDate(c.listedAt)}</span>}
+              {invested && !c.listedAt && c.holding?.firstDate && <span>First invested {fmtDate(c.holding.firstDate)}</span>}
               {people.length > 0 && (
                 <span className="dr-people" title={people.join(", ")}>
                   {people.map((n) => (
@@ -569,7 +579,9 @@ function HoldingCells({ c, open }: { c: CompanyRow; open: () => void }) {
   return (
     <>
       <td className="c-amt editable" {...cell}>
-        {h?.invested ? (
+        {c.status === "LISTED" ? (
+          <span className="muted">Not held</span>
+        ) : h?.invested ? (
           <>
             <div className="amt">{fmtCr(h.invested)}</div>
             <FundSplitLine split={h.byFund} />
@@ -577,6 +589,7 @@ function HoldingCells({ c, open }: { c: CompanyRow; open: () => void }) {
         ) : (
           <span className="ph">Add rounds</span>
         )}
+        {c.status === "INVESTED" && c.listedAt && <div className="sub">Held</div>}
       </td>
     </>
   );

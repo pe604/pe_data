@@ -15,7 +15,7 @@ const problems = [];
 const check = (cond, msg) => cond || problems.push(msg);
 
 check(/Niveshaay PE Desk \d{4}-\d{2}-\d{2}\.xlsx/.test(decodeURIComponent(cd)), "filename: " + cd);
-check(wb.worksheets.map((w) => w.name).join(",") === "Pipeline,Rejected,Invested,Rounds", "sheet names");
+check(wb.worksheets.map((w) => w.name).join(",") === "Pipeline,Rejected,Invested,IPO,Rounds", "sheet names");
 
 const expectHeaders = {
   Pipeline: ["Sr. No.", "Company", "Sector", "Sub-sector", "Stage", "Priority", "Assigned PE", "Assigned Research", "Latest comment", "Comments", "Via", "Date received", "Days", "OneDrive", "Files"],
