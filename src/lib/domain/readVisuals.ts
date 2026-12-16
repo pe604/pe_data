@@ -40,6 +40,43 @@ export function axisRange(values: number[]): [number, number] {
   return [lo - pad, hi + pad];
 }
 
+/** A scatter's x axis turns logarithmic when its largest figure is over 20 times its smallest, so the small ones spread out. */
+export const needsLog = (values: number[]) => Math.min(...values) > 0 && Math.max(...values) / Math.min(...values) > 20;
+
+/** The range a log axis covers: just around the figures. */
+export function logRange(values: number[]): [number, number] {
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const pad = (hi / lo) ** 0.06;
+  return [lo / pad, hi * pad];
+}
+
+/** Round marks on a log axis (1, 2, 5, 10, 20…), thinned to 1, 10, 100 and so on when there are more than `most`. */
+export function logTicks(lo: number, hi: number, most: number): number[] {
+  const marks = (steps: number[]) => {
+    const out: number[] = [];
+    for (let k = Math.floor(Math.log10(lo)); k <= Math.ceil(Math.log10(hi)); k++) for (const m of steps) out.push(Number((m * 10 ** k).toPrecision(12)));
+    return out.filter((t) => t >= lo && t <= hi);
+  };
+  return [[1, 2, 5], [1, 3], [1]].map(marks).find((t) => t.length <= most) ?? marks([1]);
+}
+
+/** Labels under a bar, each centred on its part and kept inside `width`; one that would touch another drops a row. */
+export function staggerLabels(labels: { at: number; w: number }[], width: number, gap = 12): { x: number; row: number }[] {
+  const ends: number[] = []; // how far each row is filled
+  return labels.map(({ at, w }) => {
+    const x = Math.max(0, Math.min(at - w / 2, width - w));
+    let row = ends.findIndex((end) => x >= end + gap);
+    if (row < 0) row = ends.length;
+    ends[row] = x + w;
+    return { x, row };
+  });
+}
+
+/** Whether a label's line, going down to its row, would run through a label above it. Then the labels read better as a list. */
+export const linesCross = (labels: { at: number; w: number }[], spots: { x: number; row: number }[]) =>
+  labels.some((a, i) => spots.some((s, k) => k !== i && s.row < (spots[i]?.row ?? 0) && a.at > s.x - 2 && a.at < s.x + (labels[k]?.w ?? 0) + 2));
+
 /** About how wide text is at a font size (an average letter is a little over half its height). */
 export const textWidth = (s: string, size: number) => [...s].length * size * 0.56;
 

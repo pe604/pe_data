@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseRead, readV4Z, shownRead, storedAnyZ, type ReadContext } from "@/lib/domain/read";
-import { axisRange, fmtNum, overlap, placeLabels, textWidth, ticks, withUnit, wrapText } from "@/lib/domain/readVisuals";
+import { axisRange, fmtNum, linesCross, logRange, logTicks, needsLog, overlap, placeLabels, staggerLabels, textWidth, ticks, withUnit, wrapText } from "@/lib/domain/readVisuals";
 import { madeUpReadV3, madeUpReadV4, madeUpVisuals } from "../e2e/madeUpRead";
 
 // A schema 4 read's optional visuals (2026-12-16). Made-up company and figures only.
@@ -107,4 +107,31 @@ describe("chart geometry", () => {
 const SAMPLE = process.env.READ_VISUALS_SAMPLE ?? "thesis/read-format/visuals-sample.json";
 describe.skipIf(!existsSync(SAMPLE))("the reader's sample visuals", () => {
   it("load", () => expect(load(JSON.parse(readFileSync(SAMPLE, "utf8")))).toEqual([]));
+});
+
+describe("a log axis and a single bar", () => {
+  it("turns logarithmic only when the largest figure is over 20 times the smallest, and never with zero or less", () => {
+    expect(needsLog([10, 200])).toBe(false);
+    expect(needsLog([10, 201])).toBe(true);
+    expect(needsLog([0, 500])).toBe(false);
+    expect(needsLog([-5, 500])).toBe(false);
+  });
+  it("covers the figures, with round marks thinned to fit", () => {
+    const [lo, hi] = logRange([8, 9000]);
+    expect(lo).toBeLessThan(8);
+    expect(hi).toBeGreaterThan(9000);
+    expect(logTicks(lo, hi, 20)).toEqual([10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]);
+    expect(logTicks(lo, hi, 7)).toEqual([10, 30, 100, 300, 1000, 3000, 10000]);
+    expect(logTicks(lo, hi, 4)).toEqual([10, 100, 1000, 10000]);
+  });
+  it("drops a label a row when it would touch another, and keeps every label inside the card", () => {
+    const wide = [{ at: 100, w: 80 }, { at: 300, w: 80 }];
+    expect(staggerLabels(wide, 400).map((s) => s.row)).toEqual([0, 0]);
+    const close = [{ at: 100, w: 80 }, { at: 120, w: 80 }, { at: 395, w: 80 }];
+    const spots = staggerLabels(close, 400);
+    expect(spots.map((s) => s.row)).toEqual([0, 1, 0]);
+    for (const [i, s] of spots.entries()) expect(s.x >= 0 && s.x + (close[i]?.w ?? 0) <= 400).toBe(true);
+    expect(linesCross(wide, staggerLabels(wide, 400))).toBe(false);
+    expect(linesCross(close, spots)).toBe(true);
+  });
 });

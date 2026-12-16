@@ -205,7 +205,7 @@ export const BUSINESS_PART_TITLES: Record<BusinessPart, string> = {
   PEOPLE: "The people",
   MARKET: "The market",
   POSITION: "Where it stands",
-  MOAT: "The moat: proven vs claimed",
+  MOAT: "The moat",
   QUALITY: "Is it a good business",
   INDUSTRY_CALLS: "What the industry's calls say",
   DEAL_EXIT: "The deal, the price and the exit",

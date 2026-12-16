@@ -7,7 +7,7 @@ import "./globals.css";
 // SPEC §11: Hanken Grotesk for the UI and data (tabular figures), Jost for the wordmark, counts and titles,
 // Source Serif 4 for long reading text (Funding letters, analyst reads).
 // Served from src/app/fonts (latin subset, SIL Open Font License, see its README), not next/font/google: a clean
-// build fetching from Google failed on Next 16.3.6 ("next/font/google queries have exactly one entry"). All four
+// build fetching from Google failed on Next 16.3.6 ("next/font/google queries have exactly one entry"). All the
 // files are variable fonts; the weight ranges are the weights the app used from Google, so nothing renders differently.
 const sans = localFont({
   src: [
@@ -29,6 +29,22 @@ const serif = localFont({
   variable: "--font-serif",
   display: "swap",
   adjustFontFallback: "Times New Roman",
+});
+
+// The read's own pair (SPEC §17.10, schema 4): Space Grotesk for what it says, Inter for what that rests on. Not
+// preloaded, so no other page fetches them.
+const readDisplay = localFont({
+  src: [{ path: "./fonts/SpaceGrotesk-latin.woff2", weight: "500 700", style: "normal" }],
+  variable: "--font-read-display",
+  display: "swap",
+  preload: false,
+});
+
+const readSans = localFont({
+  src: [{ path: "./fonts/Inter-latin.woff2", weight: "400 700", style: "normal" }],
+  variable: "--font-read-sans",
+  display: "swap",
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -62,7 +78,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     // suppressHydrationWarning: browser extensions (QuillBot, Grammarly) add attributes to <html> before React loads.
     // It only affects this element's attributes, not the app below it.
-    <html lang="en" className={`${sans.variable} ${display.variable} ${serif.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${sans.variable} ${display.variable} ${serif.variable} ${readDisplay.variable} ${readSans.variable}`} suppressHydrationWarning>
       <body>{children}</body>
     </html>
   );

@@ -1,12 +1,12 @@
 "use client";
 
-// A read's visuals (SPEC §17.5, schema 4): a flow of boxes, bars, stacked bars or a scatter, each in a card with its
-// takeaway as the title and its source underneath. Plain SVG drawn at the card's real width, so text stays the same
+// A read's visuals (SPEC §17.5, schema 4): a flow of boxes, bars, stacked bars or a scatter, each with its takeaway as
+// the title and its source underneath. Plain SVG drawn at the figure's real width, so text stays the same
 // size on a phone; the flow's boxes are HTML so their words wrap. The company is the accent, everything else grey.
 // Every string is rendered as text. Geometry lives in lib/domain/readVisuals.ts.
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReadVisual } from "@/lib/domain/read";
-import { axisRange, fmtNum, placeLabels, textWidth, ticks, withUnit, wrapText } from "@/lib/domain/readVisuals";
+import { axisRange, fmtNum, logRange, logTicks, needsLog, placeLabels, linesCross, staggerLabels, textWidth, ticks, withUnit, wrapText } from "@/lib/domain/readVisuals";
 
 type Of<K extends ReadVisual["kind"]> = Extract<ReadVisual, { kind: K }>;
 interface Tip {
@@ -84,9 +84,11 @@ function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" }> }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // One stack on its own reads better lying down, and its labels name every part, so it needs no legend.
+  const single = v.kind === "STACKED_BARS" && v.categories.length === 1;
   return (
     <>
-      {v.kind !== "SCATTER" && v.series.length > 1 && (
+      {v.kind !== "SCATTER" && !single && v.series.length > 1 && (
         <ul className="viz-legend">
           {v.series.map((s, i) => (
             <li key={i}>
@@ -97,7 +99,7 @@ function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" }> }) {
         </ul>
       )}
       <div ref={ref} className="viz-plot" onPointerLeave={() => setTip(null)}>
-        {width > 0 && (v.kind === "SCATTER" ? <Scatter v={v} width={width} tip={setTip} /> : <Bars v={v} width={width} tip={setTip} onScroll={scroll} />)}
+        {width > 0 && (v.kind === "SCATTER" ? <Scatter v={v} width={width} tip={setTip} /> : single ? <ShareBar v={v} width={width} tip={setTip} /> : <Bars v={v} width={width} tip={setTip} onScroll={scroll} />)}
         {tip && (
           <div className="viz-tip" role="presentation" style={{ top: tip.y, left: at, transform: `translate(${at < 90 ? "0" : at > width - 90 ? "-100%" : "-50%"}, calc(-100% - 8px))` }}>
             <b>{tip.head}</b>
@@ -243,23 +245,85 @@ function Bars({ v, width, tip, onScroll }: { v: Of<"BARS"> | Of<"STACKED_BARS">;
   );
 }
 
+/** A stack with one category: one bar lying down, filled to 100%, its labels staggered underneath. */
+function ShareBar({ v, width, tip }: { v: Of<"STACKED_BARS">; width: number; tip: ShowTip }) {
+  const category = v.categories[0] ?? "";
+  const sum = v.series.reduce((s, x) => s + (x.values[0] ?? 0), 0);
+  // Figures already in % that stop short of 100 leave the rest of the bar empty instead of being stretched.
+  const percent = v.unit.trim().startsWith("%");
+  const whole = percent ? Math.max(sum, sum > 99 ? 0 : 100) : sum;
+  const share = (x: number) => (whole ? x / whole : 0);
+  const top = 22;
+  const bar = 30;
+  const parts = v.series.map((s, i) => {
+    const value = s.values[0] ?? 0;
+    const x = v.series.slice(0, i).reduce((a, z) => a + share(z.values[0] ?? 0), 0) * width;
+    const figure = percent ? withUnit(value, v.unit) : `${withUnit(value, v.unit)} (${fmtNum(Math.round(share(value) * 100))}%)`;
+    const lines = wrapText(`${s.name}: ${figure}`, Math.min(width - 18, 260), 12);
+    return { name: s.name, value, figure, x, w: share(value) * width, lines };
+  });
+  const labels = parts.map((p) => ({ at: p.x + p.w / 2, w: Math.max(...p.lines.map((l) => textWidth(l, 12.5))) }));
+  const staggered = staggerLabels(labels, width);
+  // Where lines would run through words (a narrow card), the labels become a list keyed by colour.
+  const list = linesCross(labels, staggered);
+  const spots = list ? labels.map((_, row) => ({ x: 18, row })) : staggered;
+  const rowH = Math.max(...parts.map((p) => p.lines.length)) * 15 + 8;
+  const under = top + bar + 12;
+  const H = under + (Math.max(...spots.map((s) => s.row)) + 1) * rowH;
+  return (
+    <svg width={width} height={H} viewBox={`0 0 ${width} ${H}`} role="group" aria-label={`${v.title} (${v.unit})`}>
+      <text className="viz-unit" x={0} y={10}>
+        {percent ? `${category}, ${v.unit}` : `${category}, total ${withUnit(sum, v.unit)}`}
+      </text>
+      <rect className="viz-track" x={0} y={top} width={width} height={bar} />
+      {parts.map((p, i) => {
+        const spot = spots[i];
+        if (!spot) return null;
+        const y = under + spot.row * rowH;
+        const at = p.x + p.w / 2;
+        const t: Tip = { x: at, y: top, head: p.figure, lines: [`${p.name}, ${category}`] };
+        return (
+          <g key={i} {...markProps(t, tip)}>
+            {p.value > 0 && <rect className={`viz-bar ${tone(v.series, i)}`} x={p.x + (i > 0 ? 1 : 0)} y={top} width={Math.max(1, p.w - (i > 0 ? 2 : 1))} height={bar} />}
+            {list ? (
+              <rect className={`viz-bar ${tone(v.series, i)}`} x={0} y={y + 2} width={10} height={10} rx={2} />
+            ) : (
+              <line className="viz-leader" x1={at} x2={at} y1={top + bar} y2={y} />
+            )}
+            <text className={`viz-pt${v.series[i]?.highlight ? " on" : ""}`}>
+              {p.lines.map((l, k) => (
+                <tspan key={k} x={spot.x} y={y + 12 + k * 15}>
+                  {l}
+                </tspan>
+              ))}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 function Scatter({ v, width, tip }: { v: Of<"SCATTER">; width: number; tip: ShowTip }) {
-  const [x0, x1] = axisRange(v.points.map((p) => p.x));
+  const xs = v.points.map((p) => p.x);
+  const log = needsLog(xs);
+  const [x0, x1] = log ? logRange(xs) : axisRange(xs);
   const [y0, y1] = axisRange(v.points.map((p) => p.y));
-  const tx = ticks(x0, x1, width < 420 ? 4 : 6).filter((t) => t >= x0 && t <= x1);
+  const tx = log ? logTicks(x0, x1, width < 420 ? 5 : 9) : ticks(x0, x1, width < 420 ? 4 : 6).filter((t) => t >= x0 && t <= x1);
   const ty = ticks(y0, y1, 5).filter((t) => t >= y0 && t <= y1);
   const left = Math.max(...ty.map((t) => textWidth(fmtNum(t), FONT))) + 10;
   const area = { x: left, y: 24, w: width - left - 12, h: 210 };
   const H = area.y + area.h + 40;
-  const px = (x: number) => area.x + ((x - x0) / (x1 - x0)) * area.w;
+  const px = (x: number) => area.x + (log ? Math.log(x / x0) / Math.log(x1 / x0) : (x - x0) / (x1 - x0)) * area.w;
   const py = (y: number) => area.y + ((y1 - y) / (y1 - y0)) * area.h;
   const pts = v.points.map((p) => ({ x: px(p.x), y: py(p.y), w: textWidth(p.label, 12) + 4, highlight: !!p.highlight }));
   const spots = placeLabels(pts, area, { r: 6, h: 15 });
   // The company is drawn last, on top of a neighbour it touches.
   const order = v.points.map((_, i) => i).sort((a, b) => Number(!!v.points[a]?.highlight) - Number(!!v.points[b]?.highlight));
   const named = (a: { label: string; unit?: string }) => (a.unit ? `${a.label} (${a.unit})` : a.label);
+  const across = log ? `${v.x.label}${v.x.unit ? `, ${v.x.unit}` : ""} (log scale)` : named(v.x);
   return (
-    <svg width={width} height={H} viewBox={`0 0 ${width} ${H}`} role="group" aria-label={`${v.title}. ${named(v.y)} against ${named(v.x)}`}>
+    <svg width={width} height={H} viewBox={`0 0 ${width} ${H}`} role="group" aria-label={`${v.title}. ${named(v.y)} against ${across}`}>
       <text className="viz-unit" x={0} y={10}>
         {named(v.y)}
       </text>
@@ -278,7 +342,7 @@ function Scatter({ v, width, tip }: { v: Of<"SCATTER">; width: number; tip: Show
         </text>
       ))}
       <text className="viz-unit" x={area.x + area.w} y={H - 6} textAnchor="end">
-        {named(v.x)}
+        {across}
       </text>
       {spots.map((l, i) => {
         const at = pts[i];
