@@ -35,6 +35,7 @@ const row = (p: Partial<CompanyRow>): CompanyRow => ({
   directInvested: false,
   holding: null,
   rejectReason: null,
+  rejectedBy: null,
   oneDriveUrl: null,
   pe: [],
   research: [],

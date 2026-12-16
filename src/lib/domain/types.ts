@@ -23,6 +23,8 @@ export interface CompanyRow {
   /** Invested companies only: rounds total, current value, MOIC (SPEC §15). */
   holding: Holding | null;
   rejectReason: string | null;
+  /** Who rejected it (the latest Rejection row); null when not rejected, or rejected under the shared Team user. */
+  rejectedBy: string | null;
   oneDriveUrl: string | null;
   pe: string[];
   research: string[];

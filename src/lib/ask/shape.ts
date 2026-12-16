@@ -76,6 +76,7 @@ export interface CompactRow {
   dateReceived: string | null;
   days: number | null;
   rejectedOn?: string | null;
+  rejectedBy?: string | null;
   rejectReason?: string | null;
   investedCr?: number | null;
 }
@@ -99,7 +100,7 @@ export function compactRow(c: CompanyRow, themes: readonly ThemeOption[], setBy:
     people: { pe: [...c.pe], research: [...c.research], via: [...c.via] },
     dateReceived: c.dateReceived,
     days: daysFor(c, today),
-    ...(c.status === "REJECTED" ? { rejectedOn: c.exitAt, rejectReason: c.rejectReason } : {}),
+    ...(c.status === "REJECTED" ? { rejectedOn: c.exitAt, rejectedBy: c.rejectedBy, rejectReason: c.rejectReason } : {}),
     ...(c.status === "INVESTED" ? { investedCr: c.holding?.invested ?? null } : {}),
   };
 }
@@ -239,6 +240,7 @@ export function rejectionList(rows: readonly CompanyRow[], f: RejectionFilter, t
       subSector: c.subSector,
       theme: c.themeCode ? { code: c.themeCode, name: themeName(themes, c.themeCode) } : null,
       rejectedOn: c.exitAt,
+      rejectedBy: c.rejectedBy,
       stageAtExit: c.exitStage ? STAGE_LABELS[c.exitStage] : null,
       reason: c.rejectReason,
     }));

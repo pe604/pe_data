@@ -205,7 +205,7 @@ function DrawerBody({
   const restore = async () => {
     const r = await mutate(
       c.id,
-      { status: "PIPELINE", exitAt: null, exitStage: null, rejectReason: null, directInvested: false, dateReceived: c.dateReceived ?? todayISO() },
+      { status: "PIPELINE", exitAt: null, exitStage: null, rejectReason: null, rejectedBy: null, directInvested: false, dateReceived: c.dateReceived ?? todayISO() },
       () => restoreCompany(c.id),
     );
     if (r) toast(`${c.name} is back in the pipeline.`);
@@ -426,7 +426,7 @@ function DrawerBody({
         </div>
         {st === "REJECTED" && (
           <div className="reject-note">
-            <strong>Rejected on {fmtDate(c.exitAt)}.</strong> {c.rejectReason}
+            <strong>Rejected on {fmtDate(c.exitAt)}{c.rejectedBy && ` by ${c.rejectedBy}`}.</strong> {c.rejectReason}
           </div>
         )}
         {st === "INVESTED" && (

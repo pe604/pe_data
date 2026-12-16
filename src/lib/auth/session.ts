@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { env, fundingOnly } from "@/lib/env";
-import { COOKIE_DAYS, SESSION_COOKIE, SESSION_MS, touchedEnd } from "@/lib/domain/login";
+import { COOKIE_DAYS, SESSION_COOKIE, SESSION_MS, TEAM_EMAIL, touchedEnd } from "@/lib/domain/login";
 import type { AppRole } from "@/lib/domain/access";
 import type { Me } from "@/lib/domain/types";
 
@@ -23,7 +23,6 @@ export class AuthError extends Error {
 // once every 10 minutes). Every route and action calls requireRole(); pages redirect to /login.
 
 /** The shared "Team" user: background jobs and scripts act as it. It is never on the allow list. */
-const TEAM_EMAIL = "team@portal.invalid";
 let teamUser: Promise<Me> | null = null;
 
 async function loadTeamUser(): Promise<Me> {

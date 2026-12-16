@@ -5,6 +5,7 @@ import { emptyBankerLinks } from "@/lib/domain/bankers";
 import { db, type Tx } from "@/lib/db";
 import { PERSON_ROLES, type PersonRole } from "@/lib/domain/constants";
 import { dateToISO } from "@/lib/domain/dates";
+import { rejectedByOf } from "@/lib/domain/login";
 import { nameKey, titleCase } from "@/lib/domain/names";
 import type { CompanyRow, DashboardData, FileItem, Me, TeamMemberOption } from "@/lib/domain/types";
 import { safeHref } from "@/lib/domain/onedrive";
@@ -37,6 +38,8 @@ export const rowInclude = {
     select: { date: true, text: true, createdBy: { select: { name: true } } },
     orderBy: [{ date: "desc" }, { createdAt: "desc" }],
   },
+  // Newest first: who rejected it last (a restored company keeps its earlier rows).
+  rejections: { select: { by: { select: { name: true, email: true } } }, orderBy: { at: "desc" } },
   // Analyst read (SPEC §17.10): the stage and its line. `body` holds only the highlights and the check (rowReadBodyZ),
   // never sent to the table. `overall` (schema 1) is not selected: no number from a read reaches the page.
   activeRead: { select: { stage: true, reason: true, readAt: true, loadedAt: true, thesisVersion: true, body: true } },
@@ -129,6 +132,7 @@ export function toRow(c: RowSource, ctx: RowContext): CompanyRow {
           )
         : null,
     rejectReason: c.rejectReason,
+    rejectedBy: rejectedByOf(c.status, c.rejections),
     oneDriveUrl: safeHref(c.oneDriveUrl),
     pe: people("PE"),
     research: people("RESEARCH"),
@@ -177,13 +181,14 @@ const groupBy = <T extends { companyId: string | null }>(rows: T[]) => {
  */
 async function loadRowSources(ids: string[] | null, tx: Tx | typeof db): Promise<RowSource[]> {
   const byCo = ids ? { companyId: { in: ids } } : {};
-  const [companies, people, comments, files, rounds, updates, reads, bodies] = await Promise.all([
+  const [companies, people, comments, files, rounds, updates, rejections, reads, bodies] = await Promise.all([
     tx.company.findMany({ where: ids ? { id: { in: ids } } : {}, include: { sector: { select: { name: true } } } }),
     tx.companyPerson.findMany({ where: byCo, include: rowInclude.people.include, orderBy: rowInclude.people.orderBy }),
     tx.comment.findMany({ where: byCo, select: { companyId: true, ...rowInclude.comments.select }, orderBy: rowInclude.comments.orderBy }),
     tx.file.groupBy({ by: ["companyId", "kind"], where: ids ? byCo : { companyId: { not: null } }, _count: { _all: true }, _max: { uploadedAt: true } }),
     tx.investmentRound.findMany({ where: byCo, select: { companyId: true, ...rowInclude.rounds.select } }),
     tx.companyUpdate.findMany({ where: byCo, select: { companyId: true, ...rowInclude.updates.select }, orderBy: rowInclude.updates.orderBy }),
+    tx.rejection.findMany({ where: byCo, select: { companyId: true, ...rowInclude.rejections.select }, orderBy: rowInclude.rejections.orderBy }),
     tx.analystRead.findMany({
       where: { activeFor: ids ? { is: { id: { in: ids } } } : { isNot: null } },
       select: { companyId: true, stage: true, reason: true, readAt: true, loadedAt: true, thesisVersion: true },
@@ -193,7 +198,7 @@ async function loadRowSources(ids: string[] | null, tx: Tx | typeof db): Promise
       FROM "AnalystRead" r JOIN "Company" c ON c."activeReadId" = r.id
       ${ids ? Prisma.sql`WHERE c.id IN (${Prisma.join(ids)})` : Prisma.empty}`,
   ]);
-  const [peopleBy, commentsBy, filesBy, roundsBy, updatesBy] = [groupBy(people), groupBy(comments), groupBy(files), groupBy(rounds), groupBy(updates)];
+  const [peopleBy, commentsBy, filesBy, roundsBy, updatesBy, rejectionsBy] = [groupBy(people), groupBy(comments), groupBy(files), groupBy(rounds), groupBy(updates), groupBy(rejections)];
   const readBy = new Map(reads.map((r) => [r.companyId, r]));
   const bodyBy = new Map(bodies.map((b) => [b.companyId, { highlights: b.highlights, sweetCheck: b.sweetCheck ?? undefined }]));
   return companies.map((c) => {
@@ -208,6 +213,7 @@ async function loadRowSources(ids: string[] | null, tx: Tx | typeof db): Promise
       _count: { files: f.reduce((n, x) => n + x._count._all, 0) },
       rounds: roundsBy.get(c.id) ?? [],
       updates: updatesBy.get(c.id) ?? [],
+      rejections: rejectionsBy.get(c.id) ?? [],
       activeRead: r ? { ...r, body: (bodyBy.get(c.id) ?? null) as Prisma.JsonValue } : null,
       files: [
         ...(lastDeck ? [{ uploadedAt: lastDeck, kind: "DECK" as const }] : []),
