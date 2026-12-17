@@ -86,7 +86,7 @@ Claude (web, desktop or phone) can read what the dashboard holds, and load analy
 
 - **Adding it (Team plan Owner, once):** Organization settings, Connectors, Add custom connector. Name `Niveshaay PE Desk`, URL `<dashboard address>/api/mcp`, sign-in OAuth. No client ID or secret. Members then click Connect under Customize, Connectors and sign in with their code.
 - **Claude Code:** `claude mcp add --transport http niveshaay-pe <url>/api/mcp`, then `/mcp` to sign in. The shared `MCP_TOKEN` works only with `MCP_TOKEN_ENABLED=true`.
-- Every call acts as the signed-in person, so History and `ConnectorCall` show their name. Only `load_read` changes anything. Remove someone's access from the PE team list (the edit button). Sign-in lasts 30 days from the last use.
+- Every call acts as the signed-in person, so History and `ConnectorCall` show their name. Only `load_read` and `load_summary` (a deck summary written by Claude, SPEC §9.8) change anything, plus the owner's write tools (SPEC §18.4.2). Remove someone's access from the PE team list (the edit button). Sign-in lasts 30 days from the last use.
 - **Ask** is the panel inside the dashboard (the Ask button in the header). It answers from the same tools with `OPENROUTER_ASK_MODEL`, capped by `ASK_MONTHLY_CAP_USD`.
 
 ## Production (Docker)

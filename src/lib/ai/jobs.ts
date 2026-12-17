@@ -56,15 +56,41 @@ export function matchSector(name: string | null | undefined, sectors: { id: stri
 
 type JobRow = Prisma.SummaryJobGetPayload<object>;
 
-/** Creates a new Summary version and applies the field update rules (SPEC §9.5). */
 async function writeSummary(tx: Tx, job: JobRow & { companyId: string }, actorId: string, modelName: string | null = null) {
   const json = job.resultJson as SummaryOutput;
-  const markdown = job.resultMarkdown ?? buildMarkdown(json);
+  const { id } = await saveSummaryVersion(tx, {
+    companyId: job.companyId,
+    fileId: job.sourceFileId,
+    json,
+    markdown: job.resultMarkdown ?? buildMarkdown(json),
+    createdById: job.createdById,
+    actorId,
+    modelName,
+    note: "Generated summary version",
+  });
+  await tx.summaryJob.update({ where: { id: job.id }, data: { summaryId: id } });
+}
+
+export interface NewSummary {
+  companyId: string;
+  fileId: string | null;
+  json: SummaryOutput;
+  markdown: string;
+  createdById: string;
+  actorId: string;
+  modelName: string | null;
+  /** How History words it: "<note> 3 from deck.pdf" */
+  note: string;
+}
+
+/** Creates a new Summary version and applies the field update rules (SPEC §9.5). Also for load_summary (§9.8). */
+export async function saveSummaryVersion(tx: Tx, s: NewSummary): Promise<{ id: string; version: number; showing: boolean }> {
+  const { json, markdown, modelName } = s;
   const company = await tx.company.findUniqueOrThrow({
-    where: { id: job.companyId },
+    where: { id: s.companyId },
     include: { activeSummary: true, sector: true },
   });
-  const file = job.sourceFileId ? await tx.file.findUnique({ where: { id: job.sourceFileId } }) : null;
+  const file = s.fileId ? await tx.file.findUnique({ where: { id: s.fileId } }) : null;
   const last = await tx.summary.findFirst({ where: { companyId: company.id }, orderBy: { version: "desc" } });
   const version = (last?.version ?? 0) + 1;
   const summary = await tx.summary.create({
@@ -76,20 +102,21 @@ async function writeSummary(tx: Tx, job: JobRow & { companyId: string }, actorId
       sourceFileName: file ? (modelName ? `${file.originalName} + ${modelName}` : file.originalName) : null,
       json: json as Prisma.InputJsonValue,
       markdown,
-      createdById: job.createdById,
+      createdById: s.createdById,
     },
   });
 
   const data: Prisma.CompanyUncheckedUpdateInput = {};
   const changes: { field: string; from: string | null; to: string | null }[] = [];
   // An edited active summary stays active; otherwise the new one takes over.
-  if (!company.activeSummary?.edited) data.activeSummaryId = summary.id;
+  const showing = !company.activeSummary?.edited;
+  if (showing) data.activeSummaryId = summary.id;
   if (!company.sectorEdited && json.sector) {
     const sectors = await tx.sector.findMany();
-    const s = matchSector(json.sector, sectors);
-    if (s && s.id !== company.sectorId) {
-      data.sectorId = s.id;
-      changes.push({ field: "sector", from: company.sector?.name ?? null, to: s.name });
+    const m = matchSector(json.sector, sectors);
+    if (m && m.id !== company.sectorId) {
+      data.sectorId = m.id;
+      changes.push({ field: "sector", from: company.sector?.name ?? null, to: m.name });
     }
   }
   const sub = json.subSector?.trim();
@@ -103,16 +130,17 @@ async function writeSummary(tx: Tx, job: JobRow & { companyId: string }, actorId
     changes.push({ field: "name", from: null, to: name });
   }
   await tx.company.update({ where: { id: company.id }, data });
-  await tx.summaryJob.update({ where: { id: job.id }, data: { summaryId: summary.id } });
-  await audit(tx, company.id, actorId, [
-    { note: `Generated summary version ${version}` + (file ? ` from ${file.originalName}` : "") + (modelName ? ` with the model ${modelName}` : "") },
+  await audit(tx, company.id, s.actorId, [
+    { note: `${s.note} ${version}` + (file ? ` from ${file.originalName}` : "") + (modelName ? ` with the model ${modelName}` : "") },
     ...changes,
   ]);
+  return { id: summary.id, version, showing };
 }
 
-function friendly(e: unknown): string {
+/** The message a person sees when a summary fails. Out of credit says so (SPEC §9.8). */
+export function friendly(e: unknown): string {
   if (e instanceof AiError) {
-    if (e.code === "not_configured" || e.code === "blocked" || e.code === "empty") return e.message;
+    if (e.code === "no_credits" || e.code === "not_configured" || e.code === "blocked" || e.code === "empty") return e.message;
   }
   const m = (e as Error)?.message;
   if (m === "no_text") return "No readable text was found in this deck. Write the summary by hand.";

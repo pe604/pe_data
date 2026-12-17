@@ -343,6 +343,17 @@ A summary is generated:
 - **Cost:** a summary with a model is about US$0.10–0.20 (Claude Sonnet 5.5, deck only about US$0.08).
 - **Existing models:** `scripts/model-backfill.mts` lists the Pipeline companies with a deck and a model (dry run) and, with `--write`, queues their summaries. Run once, after a go.
 
+### 9.8 A summary written by Claude (2026-12-17)
+
+The automatic summary (§9.6) stays the normal way: it is ready in under a minute, and a new company's name and sector come from it. Claude can write one too, through the connector (§18.2), when OpenRouter fails or a better version is wanted, usually in the same session as the read while the deck is open. It makes no AI call from the dashboard.
+
+- **Same rules, same checks.** `waiting_for_summary` with `rules: true` gives the automatic summary's own prompt and format (`systemPrompt`, `responseJsonSchema`). `load_summary` runs the result through the same code: the zod schema, `cleanFinancials`, the figure check against the deck's text and the Excel model (§9.7), the source line and the growth line. Deck only: nothing from the web or the read goes in.
+- **A figure not found refuses the summary** and is named, so it can be corrected (in place of the automatic corrective retry). One read off a picture is saved with `keepUnverified: true` and listed under the table to check, as the automatic summary lists it.
+- **Own figures:** the automatic summary asks a second AI call whether the table is the company's own. Here the writer confirms it with `ownFigures: true`, or the summary is refused. Not needed when the table is found in the company's own model.
+- **Saved as a new version** (§9.5): an edited version stays showing, with the banner; sector and sub-sector follow unless a person set them. History: "<name> wrote summary with Claude, version 3 from <file>". The same summary sent twice is stored once. Refused while the worker is writing one for that company; that deck's own queued job is cancelled.
+- **Waiting for a summary:** Pipeline companies whose newest deck has no summary written from it (nor one a person wrote or edited after it arrived), or whose latest job failed with no summary since. One being written now is not listed.
+- **When a summary fails,** the Summary tab keeps the reason showing until a summary is written (the pop-up message goes after a few seconds). Out of credit says so: "The AI account is out of credit. Top up OpenRouter and generate again."
+
 ## 10. Company File (full page; a sheet on phones)
 
 **Full page (2026-12-17, the team; it was a 780px panel on the right).** On a computer an open company fills the window. The list stays underneath as it was, so closing the file returns to the same tab, filters, sort and scroll at once.
@@ -1605,7 +1616,7 @@ model AnalystRead {
 
 ### 18.2 Tools
 
-Every tool validates its input with zod and returns JSON. All are read-only except `load_read`.
+Every tool validates its input with zod and returns JSON. All are read-only except `load_read` and `load_summary`.
 
 | Tool | Input | Returns |
 |---|---|---|
@@ -1627,6 +1638,8 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 | `get_file` | `companyId`, `file` (the file's id from `get_company`, or its exact name ignoring case; several matches are listed, none is guessed), optional `from` (the part to start at; default 1) | Connector only. One file on that company as text, in numbered parts: a page of a PDF, a slide of a PPTX, a block of rows of an Excel sheet (`R<row>: <column>=<value> (=<formula>)`, visible sheets), a part of a Word or text file. As many parts as fit in 40 KB from `from`, with `totalParts` and `nextFrom`. Old Office files (.ppt, .doc, .xls) are read through LibreOffice where it is installed. Images and zips have no text: the result says so. Never the file itself |
 | `get_page_images` | `companyId`, `file` (as `get_file`), `pages` (1 to 4 page numbers), optional `dpi` (50 to 150; default 100) | Connector only. Those pages of one PDF, PowerPoint or Word file as JPEG images, for charts, scans and slides saved as pictures. A text part comes first (`company`, `file`, `totalPages`, `pages`), then one image per page in page order. An image is at most 2,000 pixels on its longest side. The 40 KB cap covers the text part only. A page that does not exist, another kind of file, or a server without the renderer gives an error that says so |
 | `load_read` | `read` (one read, as §17.5) | Connector only. Runs `loadReads` of §17.11 for that one read as the "Claude (connector)" user and returns ok with the company id, or the reasons. It never echoes the read back. It can set P1 through auto-P1 (never overwriting a person's priority) |
+| `waiting_for_summary` | optional `rules` (default false) | Connector only. Pipeline decks waiting for a summary (§9.8): the company, the deck's file id, whether it has an Excel model, why, and the error when the last one failed. With `rules: true` also `rules` and `format`, how a summary is written (about 20 KB) |
+| `load_summary` | `companyId`, `summary` (in `format`), optional `fileId` (default the newest deck), `ownFigures`, `keepUnverified` | Connector only. Checks and saves one deck summary as a new version (§9.8) and returns ok with the version and whether it is the one showing, or the reasons and the figures it could not find. It never echoes the summary back |
 
 - Every result carries company ids, so one tool's answer can feed the next.
 - **Size:** a result is at most 40 KB of JSON. Longer lists page with a cursor. `get_company` trims in this order and says what it trimmed: history, then comments, then company updates, then the summary.
@@ -1648,7 +1661,7 @@ Every tool validates its input with zod and returns JSON. All are read-only exce
 - **Auth:** each person signs in with OAuth (§18.4.1); every call then acts as that person. A second way in, for Claude Code only: the shared token in `MCP_TOKEN` (32+ characters, `Authorization: Bearer <token>`, compared in constant time), accepted only when `MCP_TOKEN_ENABLED=true` (off by default); its calls act as "Claude (connector)" (Editor, cannot sign in). A missing or bad token: 401 with the `WWW-Authenticate` challenge of §18.4.1. A token is never accepted in a URL.
 - **This route does not use the browser login of §3.1** (no cookie): Claude's servers call it with a bearer token. The person behind an OAuth token signed in with §3.1's email code when they allowed it.
 - **Identity:** an OAuth call acts as the signed-in person, with their role, so `ConnectorCall` and History show their name. Both roles see the same tools (there is no Viewer role, and no tool needs Admin), except the write tools of §18.4.2, which only the owners on `MCP_WRITE_OWNERS` see. Someone taken off the sign-in list stops working at once.
-- **Tool annotations:** every tool has a title. Every read tool sets `readOnlyHint: true`. `load_read` and the write tools of §18.4.2 set `readOnlyHint: false, destructiveHint: false, idempotentHint: true`, and their descriptions start by saying they change data, so Claude asks before using them unless the person has allowed it.
+- **Tool annotations:** every tool has a title. Every read tool sets `readOnlyHint: true`. `load_read`, `load_summary` and the write tools of §18.4.2 set `readOnlyHint: false, destructiveHint: false, idempotentHint: true`, and their descriptions start by saying they change data, so Claude asks before using them unless the person has allowed it.
 - **`get_file`:** reads the file through `StorageDriver` and decrypts it in memory; a file staged in someone's Add company flow (no company yet) is never found. The parts of the last 6 files read are kept in memory for 10 minutes, so paging through a deck reads it from the bucket once; nothing is written to disk except LibreOffice's temp folder, deleted afterwards. Contact details inside the text are replaced as everywhere else in §18.3. A file that cannot be parsed (damaged, password-protected, scanned) gives a note, never a crash. Its text is never logged.
 - **`get_page_images`:** finds and decrypts the file as `get_file` does, turns an Office file into a PDF with LibreOffice, and draws only the pages asked for with poppler's `pdftoppm` in a temp folder that is deleted afterwards. The last 2 PDFs are kept in memory for 10 minutes, so a deck read four pages at a time is fetched once. The `ConnectorCall` row counts the images in the result size.
 - **Rate limit:** 120 tool calls a minute across the connector, counted from `ConnectorCall`. Over the limit the tool returns an error result ("Too many calls. Wait a minute."), writes no row and does not crash.

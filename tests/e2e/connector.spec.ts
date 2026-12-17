@@ -84,11 +84,11 @@ test("connector: token, initialize, tools, the made-up data, load_read and one C
   const list = await rpc(request, "tools/list", {});
   const tools = list.body?.result?.tools ?? [];
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["compare_metrics", "events", "funding", "get_company", "get_file", "get_page_images", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read"].sort(),
+    ["compare_metrics", "events", "funding", "get_company", "get_file", "get_page_images", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "load_summary", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read", "waiting_for_summary"].sort(),
   );
   for (const t of tools) {
     expect(t.title).toBeTruthy();
-    if (t.name === "load_read") expect(t.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
+    if (t.name === "load_read" || t.name === "load_summary") expect(t.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     else expect(t.annotations?.readOnlyHint).toBe(true);
   }
 
@@ -149,6 +149,85 @@ test("connector: token, initialize, tools, the made-up data, load_read and one C
   await page.getByRole("button", { name: "Harbor Kilns", exact: true }).click();
   await page.getByRole("tab", { name: "History" }).click();
   await expect(page.locator(".dbody")).toContainText("Claude (connector)");
+});
+
+/** A one-page made-up deck with enough text for the figure checks. */
+function madeUpDeck(): Buffer {
+  const lines = [
+    "Harbor Kilns pitch deck. Test fixture. Not a real company.",
+    "We make ceramic kilns for small potteries and sell them through dealers.",
+    "Each kiln is built in our own workshop and installed by our own team.",
+    "Buyers pay per kiln, with a yearly service contract after the first year.",
+    "Our financials in Rs Cr: FY24 revenue 41.5, FY25 revenue 58.2, FY26 revenue 73.9",
+    "We are raising a Series A round to add a second workshop for larger kilns.",
+  ];
+  const stream = lines.map((l, i) => `BT /F1 12 Tf 60 ${700 - i * 30} Td (${l}) Tj ET`).join("\n");
+  return Buffer.from(
+    [
+      "%PDF-1.4",
+      "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+      "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+      "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
+      `4 0 obj << /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj`,
+      "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+      "trailer << /Root 1 0 R >>",
+      "%%EOF\n",
+    ].join("\n"),
+  );
+}
+
+test("connector: a failed summary shows why, waits for Claude, and load_summary checks it and saves a version", async ({ page }) => {
+  const request = page.request;
+  // Kestrel has a deck and no summary; the rules come only when asked for
+  const w = (await callTool(request, "waiting_for_summary", { rules: true })).data as { items: { name: string; why: string; deck: { id: string } }[]; rules: string; format: { required: string[] } };
+  expect(w.items.find((i) => i.name === "Kestrel Foods")).toMatchObject({ why: "No summary yet", deck: { id: "e2e-deck" } });
+  expect(w.rules).toContain("Use only what the deck states");
+  expect(w.format.required).toContain("business");
+
+  const up = await request.post("/api/files", { multipart: { file: { name: "harbor-deck.pdf", mimeType: "application/pdf", buffer: madeUpDeck() }, kind: "DECK", companyId: "e2e-harbor" } });
+  expect(up.ok()).toBe(true);
+  const credit = "The AI account is out of credit. Top up OpenRouter and generate again.";
+  await withDb((db) =>
+    db.query(
+      `insert into "SummaryJob"(id, "companyId", "sourceFileId", status, error, "createdById", "createdAt", "finishedAt")
+       select 'e2e-failed-job', 'e2e-harbor', f.id, 'FAILED', $1, f."uploadedById", now() at time zone 'utc', now() at time zone 'utc' from "File" f where f."companyId" = 'e2e-harbor' and f.kind = 'DECK'`,
+      [credit],
+    ),
+  );
+  const openSummary = async () => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: /^Rejected/ }).click();
+    await page.getByRole("button", { name: "Harbor Kilns", exact: true }).click();
+    await page.getByRole("tab", { name: "Summary" }).click();
+  };
+  await openSummary();
+  await expect(page.locator(".banner.err")).toHaveText(credit);
+
+  const summary = (fy26: string) => ({
+    company: "Harbor Kilns",
+    round: "Series A",
+    business: ["Makes ceramic kilns for small potteries, sold through dealers and paid for per kiln."],
+    financials: { unit: "₹ Cr", columns: ["FY24", "FY25", "FY26"], rows: [{ label: "Revenue", values: ["41.5", "58.2", fy26] }], statedCagrs: [], note: null },
+  });
+  const load = async (args: Record<string, unknown>) => (await callTool(request, "load_summary", { companyId: "e2e-harbor", ...args })).data as { ok: boolean; unverified?: string[]; reasons?: string[]; version?: number; showing?: boolean; changed?: boolean };
+  // A figure the deck does not print: refused and named, nothing saved
+  expect(await load({ summary: summary("99.4"), ownFigures: true })).toMatchObject({ ok: false, unverified: ["FY26 Revenue 99.4"] });
+  // The writer must say the table is the company's own
+  expect((await load({ summary: summary("73.9") })).reasons?.[0]).toMatch(/ownFigures/);
+  expect(await withDb(async (db) => (await db.query(`select 1 from "Summary" where "companyId" = 'e2e-harbor'`)).rowCount)).toBe(0);
+  expect(await load({ summary: summary("73.9"), ownFigures: true })).toMatchObject({ ok: true, version: 1, showing: true, changed: true });
+  expect(await load({ summary: summary("73.9"), ownFigures: true })).toMatchObject({ ok: true, version: 1, changed: false });
+
+  await openSummary();
+  await expect(page.locator(".dbody .md")).toContainText("Makes ceramic kilns");
+  await expect(page.locator(".dbody .md")).toContainText("Growth: 33% CAGR actual (FY24–FY26)");
+  await expect(page.locator(".banner.err")).toHaveCount(0);
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.locator(".dbody")).toContainText("wrote summary with Claude, version 1 from harbor-deck.pdf");
+
+  // A version a person edited stays the one showing
+  await withDb((db) => db.query(`update "Summary" set edited = true, "editedAt" = now() at time zone 'utc' where "companyId" = 'e2e-harbor'`));
+  expect(await load({ summary: { ...summary("73.9"), round: null }, ownFigures: true })).toMatchObject({ ok: true, version: 2, showing: false });
 });
 
 test("connector: GET and DELETE run the same checks", async ({ request }) => {

@@ -97,7 +97,7 @@ On this Windows machine Node and Git are portable installs in `%LOCALAPPDATA%\Pr
 │       ├── events/                 # events tracker (§15.14): starting list, weekly scan (Google News, LinkedIn via Apify, listing sites; keyword check before AI); pure helpers in domain/events.ts and domain/eventListings.ts
 │       ├── funding/                # funding tab (§15.16): news read twice a day, deals merged, Opus column and weekly note, WhatsApp (India only); us.ts (US news + SEC Form D, SEC_USER_AGENT), taxonomy.ts (sectors and sub-sectors in the DB, monthly review, §15.16.1); pure helpers in domain/funding.ts and domain/fundingTaxonomy.ts
 │       ├── domain/                 # pure, client-safe: constants, dates, names, view (filter/sort/URL), onedrive, types, thesis.ts and read.ts (SPEC §17)
-│       ├── server/                 # row loading/serialising, audit(), action wrapper, upload sniffing, HTTP errors; read.ts (loadRead, SPEC §17.11)
+│       ├── server/                 # row loading/serialising, audit(), action wrapper, upload sniffing, HTTP errors; read.ts (loadRead, SPEC §17.11), summary.ts (load_summary, SPEC §9.8)
 │       └── excel/                  # export workbook builder
 ├── tests/  unit/ e2e/ fixtures/    # fixtures are non-confidential only
 ├── Dockerfile  docker-compose.prod.yml

@@ -131,6 +131,11 @@ vi.mock("@/lib/server/read", () => ({
   loadReads: async (list: { company?: string }[], actorId: string) =>
     list.map((r) => (r.company === "Ember Robotics" ? { company: r.company, ok: true, id: "read-new", companyId: "c-ember", actor: actorId } : { company: r.company ?? null, ok: false, reasons: [{ code: "NO_COMPANY", at: "company", message: "No pipeline or rejected company has that name." }] })),
 }));
+vi.mock("@/lib/server/summary", () => ({
+  waitingForSummary: async (ids: string[]) => ids.filter((i) => i === "c-kestrel").map((companyId) => ({ companyId, deck: { id: "file1", name: "made-up-deck.pdf", uploadedOn: "2026-10-01" }, hasModel: false, why: "No summary yet", error: null })),
+  summaryRules: async () => ({ rules: "Use only what the deck states.", format: { type: "object" } }),
+  loadSummary: async (i: { companyId: string }, actorId: string) => ({ ok: true, company: { id: i.companyId, name: "Kestrel Foods" }, version: 1, showing: true, changed: true, unverified: [], checked: true, by: actorId }),
+}));
 const longText = (n: number) => "A long made-up paragraph about the business. ".repeat(n);
 vi.mock("@/lib/server/detail", () => ({
   loadCompanyDetail: async (id: string) => ({
@@ -245,12 +250,12 @@ beforeEach(() => {
 });
 
 describe("the registry", () => {
-  it("defines every tool of §18.2 once, with a title, description and zod input; only load_read writes", () => {
+  it("defines every tool of §18.2 once, with a title, description and zod input; only load_read and load_summary write", () => {
     const names = TOOLS.map((t) => t.name);
     expect(names).toEqual([
       "overview", "list_companies", "get_company", "search", "get_thesis", "get_theme", "list_rejections", "portfolio",
       "numbers", "compare_metrics", "funding", "events", "waiting_for_read", "second_look", "recent_activity", "get_file",
-      "get_page_images", "load_read",
+      "get_page_images", "load_read", "waiting_for_summary", "load_summary",
     ]);
     expect(new Set(names).size).toBe(names.length);
     for (const t of TOOLS) {
@@ -258,8 +263,8 @@ describe("the registry", () => {
       expect(t.description.length).toBeGreaterThan(20);
       expect(t.input).toBeInstanceOf(z.ZodType);
     }
-    expect(TOOLS.filter((t) => !t.readOnly).map((t) => t.name)).toEqual(["load_read"]);
-    expect(askTools().map((t) => t.name)).not.toContain("load_read");
+    expect(TOOLS.filter((t) => !t.readOnly).map((t) => t.name)).toEqual(["load_read", "load_summary"]);
+    for (const n of ["load_read", "load_summary", "waiting_for_summary"]) expect(askTools().map((t) => t.name)).not.toContain(n);
     // §18.3: file text goes to Claude through the connector, never to Ask's model
     expect(askTools().map((t) => t.name)).not.toContain("get_file");
     expect(askTools().map((t) => t.name)).not.toContain("get_page_images");
@@ -585,6 +590,17 @@ describe("every tool on made-up data", () => {
     expect(JSON.stringify(no.result)).not.toMatch(/smart meter/);
   });
 
+  it("waiting_for_summary lists Pipeline decks, with the rules only when asked; load_summary runs as the caller", async () => {
+    const w = await dataOf("waiting_for_summary");
+    expect((w.items as Data[]).map((x) => [x.name, x.why])).toEqual([["Kestrel Foods", "No summary yet"]]);
+    expect(w).not.toHaveProperty("rules");
+    expect(await dataOf("waiting_for_summary", { rules: true })).toMatchObject({ rules: "Use only what the deck states.", format: { type: "object" } });
+    const r = await call("load_summary", { companyId: "c-kestrel", summary: { business: ["Makes snacks."] } });
+    expect(r.result.data).toMatchObject({ ok: true, version: 1, by: "u-test" });
+    expect(r.companies).toEqual([{ id: "c-kestrel", name: "Kestrel Foods" }]);
+    expect(JSON.stringify(r.result)).not.toContain("Makes snacks");
+  });
+
   it("wraps every result as { note, data } and nothing §18.3 names ever leaves", async () => {
     db.company.findUnique.mockResolvedValue({ id: "c-inv1", name: "Orrin Looms", status: "INVESTED" } as never);
     const inputs: Record<string, unknown> = {
@@ -594,6 +610,7 @@ describe("every tool on made-up data", () => {
       numbers: { companyId: "c-inv1" },
       compare_metrics: { companyId: "c-inv1", metrics: [{ line: "l-rev" }] },
       load_read: { read: madeUpRead("Ember Robotics") },
+      load_summary: { companyId: "c-kestrel", summary: { business: ["Makes snacks."] } },
       get_file: { companyId: "c-inv1", file: "file1" },
       get_page_images: { companyId: "c-inv1", file: "file1", pages: [1] },
     };
