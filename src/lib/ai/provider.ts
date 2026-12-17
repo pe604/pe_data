@@ -222,7 +222,7 @@ class OpenRouterProvider implements AiProvider {
       ({ res, body } = await call(next));
     }
     await countUsage(purpose, used, body?.usage, res.ok && !body?.error && Boolean(body?.choices?.[0]?.message?.content));
-    if (res.status === 402) throw new AiError("no_credits", "The AI account is out of credits. Top up OpenRouter and generate again.", 402);
+    if (res.status === 402 || body?.error?.code === 402) throw new AiError("no_credits", "The AI account is out of credit. Top up OpenRouter and generate again.", 402);
     // The key's own monthly spending limit (set in OpenRouter) is reached: 403 with scope "key_limit".
     if (res.status === 403 && body?.error?.metadata?.scope === "key_limit") {
       throw new AiError("no_credits", "The AI key has reached its monthly spending limit. Raise the limit in OpenRouter (Settings, Keys) and try again.", 403);
@@ -295,7 +295,7 @@ class OpenRouterProvider implements AiProvider {
     await countUsage(purpose, body?.model ?? used, u, res.ok && !body?.error && body?.choices?.[0]?.finish_reason !== "content_filter");
     // A failure after the usage arrived still cost money: the error carries it, so Ask's log and monthly cap count it.
     const spent = u?.cost ?? 0;
-    if (res.status === 402) throw new AiError("no_credits", "The AI account is out of credits.", 402, spent);
+    if (res.status === 402) throw new AiError("no_credits", "The AI account is out of credit. Top up OpenRouter and try again.", 402, spent);
     if (res.status === 403 && body?.error?.metadata?.scope === "key_limit") throw new AiError("no_credits", "The AI key has reached its monthly spending limit.", 403, spent);
     if (!res.ok || body?.error) throw new AiError("failed", "The model could not answer.", body?.error?.code ?? res.status, spent);
     const choice = body?.choices?.[0];

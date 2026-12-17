@@ -38,8 +38,7 @@ export async function summarise(deck: DeckInput, sectors: string[], signal?: Abo
       const text = await provider.generateJson({ ...base, prompt });
       try {
         const r = summarySchema.safeParse(JSON.parse(text));
-        // `source` is set below in code, never taken from the AI.
-        if (r.success) return cleanFinancials({ ...r.data, financials: r.data.financials ? { ...r.data.financials, source: null } : r.data.financials });
+        if (r.success) return tidySummary(r.data);
       } catch {
         /* retry */
       }
@@ -65,15 +64,28 @@ export async function summarise(deck: DeckInput, sectors: string[], signal?: Abo
     parsed = { ...parsed, financials: null };
     unverified = [];
   }
-  if (parsed.financials && source && model) {
-    const line = source === "model" ? `Figures from the model (${model.fileName}).` : `Figures from the model (${model.fileName}) and the deck.`;
-    parsed = { ...parsed, financials: { ...parsed.financials, source: line } };
-  }
-
-  // The growth line is worked out in code from the table; a CAGR the deck states counts only if its text prints it.
-  parsed = statedInDeck(parsed, deck.text);
-  return { parsed, markdown: buildMarkdown(parsed, unverified), unverified };
+  parsed = withModelSource(parsed, source, model);
+  return finishSummary(parsed, unverified, deck.text);
 }
+
+/**
+ * The last step for every summary, whoever wrote it. The growth line is worked out in code from the table; a CAGR the
+ * deck states counts only if its text prints it.
+ */
+export function finishSummary(parsed: SummaryOutput, unverified: string[], deckText: string): SummaryResult {
+  const done = statedInDeck(parsed, deckText);
+  return { parsed: done, markdown: buildMarkdown(done, unverified), unverified };
+}
+
+/** The line under a table that rests on the Excel model (SPEC §9.7); the summary unchanged when it doesn't. */
+export function withModelSource(parsed: SummaryOutput, source: "model" | "both" | null, model: ModelInput | null | undefined): SummaryOutput {
+  if (!parsed.financials || !source || !model) return parsed;
+  const line = source === "model" ? `Figures from the model (${model.fileName}).` : `Figures from the model (${model.fileName}) and the deck.`;
+  return { ...parsed, financials: { ...parsed.financials, source: line } };
+}
+
+/** An answer as the checks expect it: `source` is set in code, never taken from the writer; odd rows and extra years go. */
+export const tidySummary = (s: SummaryOutput): SummaryOutput => cleanFinancials({ ...s, financials: s.financials ? { ...s.financials, source: null } : s.financials });
 
 const ownAnswer = z.object({ own: z.boolean() });
 

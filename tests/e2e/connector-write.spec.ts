@@ -11,7 +11,9 @@ const HEADERS = { Accept: "application/json, text/event-stream", "Content-Type":
 const SHARED = "e2e-made-up-connector-token-0000000000";
 const READ_ONLY = "Read only: only the dashboard owner can make changes from Claude.";
 const WRITES = ["set_priority", "assign", "set_stage", "set_sector_theme", "add_update"];
-const READS = ["compare_metrics", "events", "funding", "get_company", "get_file", "get_page_images", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read"];
+const READS = ["compare_metrics", "events", "funding", "get_company", "get_file", "get_page_images", "get_theme", "get_thesis", "list_companies", "list_rejections", "load_read", "load_summary", "numbers", "overview", "portfolio", "recent_activity", "search", "second_look", "waiting_for_read", "waiting_for_summary"];
+/** Open to everyone on the connector, and they change data (SPEC §18.2) */
+const LOADS = ["load_read", "load_summary"];
 
 const token = () => "pea_" + randomBytes(32).toString("base64url").slice(0, 43);
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
@@ -134,14 +136,14 @@ test("write tools: listed only for the owner, with the write hints; the read too
     if (WRITES.includes(t.name)) {
       expect(t.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
       expect(t.description).toMatch(/^Changes data on the dashboard \(owner only\)\./);
-    } else if (t.name !== "load_read") expect(t.annotations).toEqual({ readOnlyHint: true });
+    } else if (!LOADS.includes(t.name)) expect(t.annotations).toEqual({ readOnlyHint: true });
   }
   // A non-owner and the shared token: exactly the read tools as before
   for (const tok of [TOK.reader, SHARED]) {
     const tools = await listed(request, tok);
     expect(tools.map((t) => t.name).sort()).toEqual(READS);
-    expect(tools.find((t) => t.name === "load_read")?.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
-    expect(tools.filter((t) => t.name !== "load_read").every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
+    for (const n of LOADS) expect(tools.find((t) => t.name === n)?.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
+    expect(tools.filter((t) => !LOADS.includes(t.name)).every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
   }
   // A read gives the owner and a non-owner the same answer
   const a = await call(request, "get_company", { id: PIPE }, TOK.owner);

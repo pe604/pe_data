@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { dateToISO } from "@/lib/domain/dates";
+import { failedSince } from "@/lib/domain/summaryWait";
 import type { CompanyDetail, FileItem, HistoryItem, RoundItem } from "@/lib/domain/types";
 import type { ExportRound } from "@/lib/excel/export";
 import type { InvestmentRound } from "@/generated/prisma/client";
@@ -14,7 +15,7 @@ import { asFund, asRoundType, fileItemSelect, getRow, num, toFileItem } from "@/
  */
 export async function loadCompanyDetail(cid: string): Promise<CompanyDetail> {
   const where = { companyId: cid };
-  const [row, co, files, summaries, activeText, latestText, comments, job, rounds, contacts] = await Promise.all([
+  const [row, co, files, summaries, activeText, latestText, comments, job, lastJob, rounds, contacts] = await Promise.all([
     getRow(cid),
     db.company.findUniqueOrThrow({ where: { id: cid }, select: { activeSummaryId: true } }),
     loadCompanyFiles(cid),
@@ -31,6 +32,7 @@ export async function loadCompanyDetail(cid: string): Promise<CompanyDetail> {
       include: { sourceFile: { select: { originalName: true } } },
       orderBy: { createdAt: "desc" },
     }),
+    db.summaryJob.findFirst({ where, orderBy: { createdAt: "desc" }, select: { status: true, createdAt: true, heartbeatAt: true, error: true } }),
     db.investmentRound.findMany({ where, orderBy: [{ date: "asc" }, { createdAt: "asc" }] }),
     db.companyContact.findMany({ where, orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] }),
   ]);
@@ -66,6 +68,7 @@ export async function loadCompanyDetail(cid: string): Promise<CompanyDetail> {
           sourceFileName: job.sourceFile?.originalName ?? null,
         }
       : null,
+    summaryError: failedSince(lastJob, summaries) ? (lastJob?.error ?? "The last summary could not be written.") : null,
     rounds: rounds.map(toRoundItem),
     contacts: contacts.map((x) => ({
       id: x.id,

@@ -16,6 +16,7 @@ import { UserError } from "@/lib/server/action";
 import { loadAllRows } from "@/lib/server/company";
 import { loadCompanyDetail, loadHistory } from "@/lib/server/detail";
 import { loadReads } from "@/lib/server/read";
+import { loadSummary, summaryRules, waitingForSummary } from "@/lib/server/summary";
 import { currentThesis } from "@/lib/server/thesis";
 import { compareOf, investedOnly, loadStatementLines, numbersOf } from "./numbers";
 import { fileText } from "./fileText";
@@ -75,7 +76,7 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
   title: string;
   description: string;
   input: S;
-  /** False only for load_read */
+  /** False for load_read and load_summary (and the write tools, writeTools.ts) */
   readOnly: boolean;
   /** Offered to the connector only, never to Ask */
   connectorOnly?: boolean;
@@ -757,6 +758,48 @@ const loadReadTool = tool({
   },
 });
 
+const waitingForSummaryTool = tool({
+  name: "waiting_for_summary",
+  title: "Waiting for a summary",
+  description:
+    "Pipeline deals whose newest deck has no deck summary, or whose last summary could not be written (with the error), by priority then days: the company, the deck's file id, whether it has an Excel model, and why. With rules: true also gives `rules` and `format`, the dashboard's own instructions for writing a summary: follow them before load_summary. Connector only.",
+  input: z.object({ rules: z.boolean().default(false).describe("Also return how a summary is written (about 20 KB); ask for it once, before the first load_summary") }),
+  readOnly: true,
+  connectorOnly: true,
+  async run({ rules }: { rules: boolean }) {
+    const w = await world();
+    const pipeline = w.rows.filter((c) => c.status === "PIPELINE").sort(byPriorityThenDays(w.today));
+    const waiting = new Map((await waitingForSummary(pipeline.map((c) => c.id))).map((x) => [x.companyId, x]));
+    const items = pipeline.flatMap((c) => {
+      const x = waiting.get(c.id);
+      return x ? [{ id: c.id, name: c.name, priority: c.priority, why: x.why, error: x.error, deck: x.deck, hasModel: x.hasModel }] : [];
+    });
+    return { data: capData({ items, ...(rules ? await summaryRules() : {}) }), companies: touched(items) };
+  },
+});
+
+const loadSummaryInput = z.object({
+  companyId: id,
+  fileId: id.optional().describe("The deck it was written from; default the company's newest deck"),
+  summary: z.record(z.string(), z.unknown()).describe("One deck summary in the `format` that waiting_for_summary gives with rules: true"),
+  ownFigures: z.boolean().default(false).describe("True only after checking that every figure in financials is the company's own, not a peer's, a market size, an order value or funding"),
+  keepUnverified: z.boolean().default(false).describe("True only for figures read off a picture of the page and checked: they are saved and listed under the table to check"),
+});
+
+const loadSummaryTool = tool({
+  name: "load_summary",
+  title: "Load a deck summary",
+  description:
+    "Changes data on the dashboard. Saves one deck summary as a new version, as the signed-in person, after the same figure checks as the automatic summary. First read the whole deck (get_file, get_page_images) and the rules (waiting_for_summary with rules: true). Facts from the deck only: nothing from the web or from an analyst read. Returns ok with the version, or the reasons and the figures it could not find. A summary a person edited stays showing (showing: false). Sector and sub-sector follow the summary unless a person set them.",
+  input: loadSummaryInput,
+  readOnly: false,
+  connectorOnly: true,
+  async run(input: z.output<typeof loadSummaryInput>, caller: Caller) {
+    const r = await loadSummary(input, caller.userId);
+    return { data: r, companies: [r.company] };
+  },
+});
+
 /** Every tool (SPEC §18.2). The connector registers all of them; Ask is given the read tools. */
 export const TOOLS: readonly ToolDef[] = [
   overview,
@@ -777,6 +820,8 @@ export const TOOLS: readonly ToolDef[] = [
   getFile,
   getPageImages,
   loadReadTool,
+  waitingForSummaryTool,
+  loadSummaryTool,
 ];
 
 export const toolByName = (name: string) => TOOLS.find((t) => t.name === name);

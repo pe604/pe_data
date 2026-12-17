@@ -97,6 +97,13 @@ export function SummaryTab({
     </div>
   );
 
+  // The pop-up message goes; this stays until a summary is written.
+  const failed = !job && !ro && detail.summaryError && (
+    <div className="banner err" role="status">
+      <span style={{ flex: 1 }}>{detail.summaryError}</span>
+    </div>
+  );
+
   if (editing) {
     return (
       <>
@@ -120,6 +127,7 @@ export function SummaryTab({
     return (
       <>
         {gen}
+        {failed}
         <div className="empty" style={{ padding: "50px 10px" }}>
           <h3>No summary yet</h3>
           <p>
@@ -155,6 +163,7 @@ export function SummaryTab({
   return (
     <>
       {gen}
+      {failed}
       {newer && !ro && (
         <div className="banner info">
           <span style={{ flex: 1 }}>

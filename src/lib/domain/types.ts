@@ -177,6 +177,8 @@ export interface CompanyDetail {
   comments: CommentItem[];
   /** History is not here: the History section loads it itself, 50 at a time (listHistory). */
   activeJob: JobItem | null;
+  /** Why the last summary could not be written, until one is (SPEC §9.8) */
+  summaryError: string | null;
   rounds: RoundItem[];
   contacts: ContactItem[];
 }
