@@ -10,7 +10,7 @@ import { CostsModal } from "../bars/CostsModal";
 import { WaSettingsModal } from "../bars/WaSettingsModal";
 
 /** On phones, foldables and tablets (mobile Phase 0) the header keeps the logo and has Search, Add company and Menu. */
-export type PhoneHeader = { onSearch: () => void; onMenu: () => void; menu: boolean };
+export type PhoneHeader = { onSearch: () => void; onMenu: () => void; menu: boolean; search: boolean };
 
 export function Header({ phone }: { phone?: PhoneHeader | null }) {
   const { openAdd, toast, me, access } = useStore();
@@ -35,9 +35,11 @@ export function Header({ phone }: { phone?: PhoneHeader | null }) {
       {phone ? (
         <div className="top-right top-phone">
           {access.admin && <AskButton icon />}
-          <button className="btn icon-40" type="button" onClick={phone.onSearch} aria-label="Search">
-            <IconSearch />
-          </button>
+          {phone.search && (
+            <button className="btn icon-40" type="button" onClick={phone.onSearch} aria-label="Search">
+              <IconSearch />
+            </button>
+          )}
           {access.edit && (
             <button className="btn primary icon-40" type="button" onClick={openAdd} aria-label="Add company">
               <IconPlus />

@@ -181,6 +181,8 @@ const groupBy = <T extends { companyId: string | null }>(rows: T[]) => {
  * highlights and sweet spot check, picked out in SQL. `ids` null = every company.
  */
 async function loadRowSources(ids: string[] | null, tx: Tx | typeof db): Promise<RowSource[]> {
+  // A login with no companies (SPEC §3.2): nothing to load, and the SQL below can't take an empty list.
+  if (ids && !ids.length) return [];
   const byCo = ids ? { companyId: { in: ids } } : {};
   const [companies, people, comments, files, rounds, updates, rejections, reads, bodies] = await Promise.all([
     tx.company.findMany({ where: ids ? { id: { in: ids } } : {}, include: { sector: { select: { name: true } } } }),

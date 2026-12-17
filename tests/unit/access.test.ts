@@ -22,6 +22,12 @@ describe("accessOf", () => {
     expect(a).toMatchObject({ edit: false, thesis: false, rejected: false, bankers: false, admin: false, comment: true, invested: true });
   });
 
+  it("gives a login linked to no one Events and Funding only: no company list, no comments", () => {
+    expect(accessOf(unlinked)).toEqual({ edit: false, companies: false, invested: false, rejected: false, thesis: false, bankers: false, admin: false, comment: false });
+    expect(accessOf(researcher).companies).toBe(true);
+    expect(accessOf(member).companies).toBe(true);
+  });
+
   it("gives a Scuttlebutt member no Invested tab, and the head one", () => {
     expect(accessOf(member).invested).toBe(false);
     expect(accessOf(head).invested).toBe(true);

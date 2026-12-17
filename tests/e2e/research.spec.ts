@@ -21,8 +21,8 @@ async function sql<T extends Record<string, unknown>>(text: string, params: unkn
 const tokens: Record<string, string> = {};
 
 /** A browser signed in as one of the made-up Research logins. */
-async function as(browser: Browser, who: "tara" | "noor") {
-  const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+async function as(browser: Browser, who: "tara" | "noor" | "finn", phone = false) {
+  const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] }, ...(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : {}) });
   await ctx.addCookies([{ name: "pe_session", value: tokens[who], domain: "127.0.0.1", path: "/", httpOnly: true, sameSite: "Lax" }]);
   return ctx;
 }
@@ -50,9 +50,10 @@ test.beforeAll(async () => {
   await sql(
     `insert into "User"(id, name, email, role, "canLogin", "teamMemberId") values
        ('e2e-rs-u-tara', 'Tara Testmoor', 'tara.test@niveshaay.com', 'RESEARCH', true, 'e2e-rs-tara'),
-       ('e2e-rs-u-noor', 'Noor Testfield', 'noor.test@niveshaay.com', 'RESEARCH', true, 'e2e-rs-noor')`,
+       ('e2e-rs-u-noor', 'Noor Testfield', 'noor.test@niveshaay.com', 'RESEARCH', true, 'e2e-rs-noor'),
+       ('e2e-rs-u-finn', 'Finn Testbrook', 'finn.test@niveshaay.com', 'RESEARCH', true, null)`,
   );
-  for (const who of ["tara", "noor"] as const) {
+  for (const who of ["tara", "noor", "finn"] as const) {
     tokens[who] = randomBytes(32).toString("base64url");
     await sql(`insert into "Session"(id, "tokenHash", "userId", "expiresAt") values ($1, $2, $3, (now() at time zone 'utc') + interval '10 days')`, [
       `e2e-rs-s-${who}`,
@@ -63,10 +64,10 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await sql(`delete from "Session" where "userId" in ('e2e-rs-u-tara', 'e2e-rs-u-noor')`);
-  await sql(`delete from "Comment" where "authorId" in ('e2e-rs-u-tara', 'e2e-rs-u-noor')`);
-  await sql(`delete from "AuditLog" where "actorId" in ('e2e-rs-u-tara', 'e2e-rs-u-noor')`);
-  await sql(`delete from "User" where id in ('e2e-rs-u-tara', 'e2e-rs-u-noor')`);
+  await sql(`delete from "Session" where "userId" in ('e2e-rs-u-tara', 'e2e-rs-u-noor', 'e2e-rs-u-finn')`);
+  await sql(`delete from "Comment" where "authorId" in ('e2e-rs-u-tara', 'e2e-rs-u-noor', 'e2e-rs-u-finn')`);
+  await sql(`delete from "AuditLog" where "actorId" in ('e2e-rs-u-tara', 'e2e-rs-u-noor', 'e2e-rs-u-finn')`);
+  await sql(`delete from "User" where id in ('e2e-rs-u-tara', 'e2e-rs-u-noor', 'e2e-rs-u-finn')`);
   await sql(`delete from "Company" where id in ('e2e-rs-wren', 'e2e-rs-quill', 'e2e-rs-slate')`);
   await sql(`delete from "TeamMember" where id in ('e2e-rs-tara', 'e2e-rs-noor')`);
 });
@@ -135,4 +136,46 @@ test("a Scuttlebutt member gets no Invested tab", async ({ browser }) => {
   await expect(page.getByRole("button", { name: "Wrenfield Ceramics", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Quillmark Paper", exact: true })).toHaveCount(0);
   await ctx.close();
+});
+
+test("a researcher with no deals yet gets an empty Pipeline, not an error", async ({ browser }) => {
+  const was = await sql<{ companyId: string; position: number }>(`delete from "CompanyPerson" where "teamMemberId" = 'e2e-rs-noor' returning "companyId", position`);
+  const ctx = await as(browser, "noor");
+  const page = await ctx.newPage();
+  await page.goto("/");
+  await expect(page.getByRole("tablist", { name: "Lists" }).getByRole("tab", { name: /Pipeline/ })).toBeVisible();
+  await expect(page.getByText("Something went wrong")).toHaveCount(0);
+  await ctx.close();
+  for (const p of was) await sql(`insert into "CompanyPerson"("companyId", "teamMemberId", role, position) values ($1, 'e2e-rs-noor', 'RESEARCH', $2)`, [p.companyId, p.position]);
+});
+
+test("a login linked to no one has Funding and Events only, on a computer and a phone", async ({ browser }) => {
+  const ctx = await as(browser, "finn");
+  const page = await ctx.newPage();
+  // Whatever the link, it opens on Funding
+  for (const url of ["/", "/?tab=invested", "/?view=thesis", "/?view=numbers&co=e2e-rs-quill", "/?co=e2e-rs-wren&sec=read"]) {
+    await page.goto(url);
+    const tabs = page.getByRole("tablist", { name: "Lists" }).getByRole("tab");
+    await expect(tabs).toHaveText(["Events", "Funding"]);
+    await expect(tabs.filter({ hasText: "Funding" })).toHaveAttribute("aria-selected", "true");
+    // No company of ours is in the page at all
+    expect(await page.content()).not.toMatch(/Wrenfield|Quillmark|Voltaris|Kestrel Foods/);
+  }
+  for (const name of ["Export to Excel", "Add company", "Running costs", "Ask"]) await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Events" }).click();
+  await expect(page.getByRole("tab", { name: "Events" })).toHaveAttribute("aria-selected", "true");
+  for (const url of ["/api/files/e2e-deck", "/api/companies/e2e-rs-wren/download-all"]) expect((await ctx.request.get(url)).status()).toBe(404);
+  expect((await ctx.request.get("/api/export")).status()).toBe(403);
+  await ctx.close();
+
+  const small = await as(browser, "finn", true);
+  const phone = await small.newPage();
+  await phone.goto("/");
+  const nav = phone.getByRole("navigation", { name: "Sections" });
+  await expect(nav.getByRole("button")).toHaveText(["Funding", "Events"]);
+  await expect(nav.getByRole("button", { name: "Funding" })).toHaveAttribute("aria-current", "page");
+  await expect(phone.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
+  await nav.getByRole("button", { name: "Events" }).click();
+  await expect(nav.getByRole("button", { name: "Events" })).toHaveAttribute("aria-current", "page");
+  await small.close();
 });
