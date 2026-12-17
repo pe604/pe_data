@@ -244,7 +244,8 @@ export async function loadAllRows(ids: string[] | null = null): Promise<CompanyR
  * links: what it can't see is never sent to its browser.
  */
 export async function loadDashboard(me: Me): Promise<DashboardData> {
-  const [visible, access] = await Promise.all([visibleCompanyIds(me), accessFor(me)]);
+  const visible = await visibleCompanyIds(me);
+  const access = await accessFor(me, visible);
   const ids = visible ? [...visible] : null;
   const [companies, sectors, team, peLog, thesis, bankerLinks, home] = await Promise.all([
     loadAllRows(ids),

@@ -25,8 +25,10 @@ export const viewerOf = cache(async (me: Pick<Me, "id" | "role">): Promise<Viewe
   return { role: "RESEARCH", memberId: m?.id ?? null, team: m?.team ?? null, teamHead: m?.teamHead ?? false, teamMemberIds: mates };
 });
 
-export async function accessFor(me: Me): Promise<Access> {
-  return accessOf(await viewerOf(me));
+/** `visible` when the caller already has visibleCompanyIds(me). */
+export async function accessFor(me: Me, visible?: Set<string> | null): Promise<Access> {
+  const ids = visible === undefined ? await visibleCompanyIds(me) : visible;
+  return accessOf(await viewerOf(me), ids === null || ids.size > 0);
 }
 
 /** The companies a login may see: null = all of them (Admin, Editor); otherwise the ids of their own companies. */

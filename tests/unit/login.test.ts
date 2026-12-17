@@ -10,6 +10,8 @@ import {
   formatCode,
   isFirmEmail,
   MAX_ATTEMPTS,
+  maySignIn,
+  nameFromEmail,
   rejectedByOf,
   TEAM_EMAIL,
   SESSION_MS,
@@ -27,6 +29,15 @@ describe("who can sign in", () => {
     expect(isFirmEmail("a@niveshaay.co")).toBe(false);
     expect(isFirmEmail("a@b@niveshaay.com")).toBe(false);
     expect(isFirmEmail("niveshaay.com")).toBe(false);
+  });
+  it("people on the list, and anyone else at the firm; never someone taken off it, another domain or a + alias", () => {
+    expect(maySignIn("a.person@niveshaay.com", { canLogin: true })).toBe(true);
+    expect(maySignIn("a.person@niveshaay.com", null)).toBe(true);
+    expect(maySignIn("a.person@niveshaay.com", { canLogin: false })).toBe(false);
+    expect(maySignIn("a.person+x@niveshaay.com", null)).toBe(false);
+    expect(maySignIn("a.person@gmail.com", null)).toBe(false);
+    expect(maySignIn("a.person@gmail.com", { canLogin: true })).toBe(false);
+    expect(nameFromEmail("made.up_person@niveshaay.com")).toBe("Made Up Person");
   });
   it("inputs are normalised and checked", () => {
     expect(emailZ.parse(" Someone@Niveshaay.com ")).toBe("someone@niveshaay.com");

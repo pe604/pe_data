@@ -1,4 +1,5 @@
-// The sign-in allow list (SPEC §3.1). Only @niveshaay.com addresses.
+// The sign-in list (SPEC §3.1). Only @niveshaay.com addresses. Anyone else at the firm can sign in too, with Events and
+// Funding only, and is added here as such on their first sign-in; `remove` keeps a person out for good.
 //   npx tsx --conditions=react-server scripts/users.mts list
 //   npx tsx --conditions=react-server scripts/users.mts add <email> "<Full Name>" [admin|editor]
 //   npx tsx --conditions=react-server scripts/users.mts add <email> "<Full Name>" research "<Research-list name>"
@@ -20,7 +21,7 @@
 import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { db } from "../src/lib/db";
-import { isFirmEmail, normEmail } from "../src/lib/domain/login";
+import { isFirmEmail, nameFromEmail, normEmail } from "../src/lib/domain/login";
 import { HOME_VIEWS, HOME_VIEWS_KEY, homeViewOf, parseHomeViews, type HomeView, type HomeViews } from "../src/lib/domain/home";
 import { nameKey } from "../src/lib/domain/names";
 
@@ -65,15 +66,6 @@ async function homeUser(email: string) {
   if (!u || !u.canLogin) throw new Error(`Not on the list: ${email}`);
   return u;
 }
-
-/** "ajay.surya@…" → "Ajay Surya": the name History shows for a Research login. */
-const nameFromEmail = (email: string) =>
-  email
-    .split("@")[0]
-    .split(/[._-]+/)
-    .filter(Boolean)
-    .map((w) => w[0].toUpperCase() + w.slice(1))
-    .join(" ");
 
 try {
   if (mode === "list") {
@@ -209,10 +201,16 @@ try {
     }
   } else if (mode === "remove" && a1) {
     const email = normEmail(a1);
-    const u = await db.user.findUnique({ where: { email }, select: { id: true } });
-    if (!u) throw new Error(`Not on the list: ${email}`);
+    if (!isFirmEmail(email)) throw new Error("Only @niveshaay.com addresses can sign in.");
     // Kept as a user (their past changes stay attributed), but can no longer sign in, and is signed out everywhere.
-    await db.$transaction([db.user.update({ where: { id: u.id }, data: { canLogin: false } }), db.session.deleteMany({ where: { userId: u.id } })]);
+    // Someone who never signed in gets a blocked row, or their first code would let them in (SPEC §3.1).
+    const u = await db.user.upsert({
+      where: { email },
+      create: { email, name: nameFromEmail(email), role: "RESEARCH", canLogin: false },
+      update: { canLogin: false },
+      select: { id: true },
+    });
+    await db.session.deleteMany({ where: { userId: u.id } });
     console.log(`removed ${email}; their sessions are ended`);
   } else {
     console.error(

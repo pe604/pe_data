@@ -1,7 +1,7 @@
 // Login by emailed code (SPEC §3.1): the rules, with no database, React or Node crypto, so they can be unit-tested.
 import { z } from "zod";
 
-/** Only the firm's own addresses can be on the allow list. */
+/** Only the firm's own addresses can sign in. */
 export const LOGIN_DOMAIN = "niveshaay.com";
 /** A session ends after 10 days without use: every use moves its end to 10 days later. */
 export const SESSION_DAYS = 10;
@@ -34,6 +34,23 @@ export const isFirmEmail = (email: string) => {
   const e = normEmail(email);
   return z.email().safeParse(e).success && e.endsWith(`@${LOGIN_DOMAIN}`) && e.split("@").length === 2;
 };
+
+/**
+ * May this address sign in (SPEC §3.1)? `user` is its row, or null when it has none. Someone on the list: while they can
+ * sign in; someone taken off it: never. A firm address with no row may too, and gets Events and Funding only; not a
+ * "+" alias, which could let a removed person back in.
+ */
+export const maySignIn = (email: string, user: { canLogin: boolean } | null): boolean =>
+  isFirmEmail(email) && (user ? user.canLogin : !email.includes("+"));
+
+/** "ajay.surya@…" → "Ajay Surya": the name a login gets when nobody typed one. */
+export const nameFromEmail = (email: string) =>
+  email
+    .split("@")[0]
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
 
 export const emailZ = z
   .string()
