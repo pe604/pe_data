@@ -78,7 +78,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // What this login is shown (SPEC §3.2): a Research login has no Rejected, Thesis or Bankers, and a Scuttlebutt member
   // no Invested. A link to one of those opens Pipeline instead.
   const access = initial.access;
-  const tabShown = (t: Tab) => (t === "rejected" ? access.rejected : t === "invested" || t === "ipo" ? access.invested : true);
+  const tabShown = (t: Tab) => (t === "rejected" ? access.rejected : t === "invested" || t === "ipo" ? access.invested : access.companies);
   const [pipeView, setPipeView] = useState<"deals" | "bankers">(() => (access.bankers && bankersFromQuery(query) ? "bankers" : "deals"));
   const [bankerPage, setBankerPage] = useState<BankerTarget | null>(() => bankersFromQuery(query)?.page ?? null);
   const [bankerSort, setBankerSort] = useState<FirmSort>(() => bankersFromQuery(query)?.sort ?? "sent");
@@ -111,10 +111,12 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   const [resultsFor, setResultsFor] = useState<string | null>(null);
   // The Events, Funding and Thesis tabs sit beside the company lists (SPEC §15.14, §15.16, §17.3). "?view=funding"
   // (the link in the WhatsApp funding notes) opens Funding; "?view=thesis&theme=T06" opens a theme page.
-  const [side, setSide] = useState<"events" | "funding" | "thesis" | "numbers" | null>(() => {
+  const [sidePick, setSide] = useState<"events" | "funding" | "thesis" | "numbers" | null>(() => {
     const v = new URLSearchParams(query).get("view");
     return v === "funding" ? "funding" : v === "thesis" && access.thesis ? "thesis" : (v === "numbers" || v === "analyse") && numbersFromQuery(query) ? "numbers" : null;
   });
+  // A login with no companies (SPEC §3.2) has Funding and Events only, wherever a link or a Back would land.
+  const side = access.companies ? sidePick : sidePick === "events" ? "events" : "funding";
   const [themePage, setThemePage] = useState<string | null>(() => thesisFromQuery(query) ?? null);
   // A company's full-page numbers (SPEC §15.17): "?view=numbers&co=<id>&g=Q&from=…&to=…&t=pnl".
   const [numbers, setNumbers] = useState<NumbersState | null>(() => numbersFromQuery(query));
@@ -474,6 +476,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
                   },
                   onMenu: () => setMenuOpen(true),
                   menu: !rail,
+                  search: access.companies,
                 }
               : null
           }
@@ -481,6 +484,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         {phone && (
           <PhoneNav
             rail={rail}
+            showPipeline={access.companies}
             showPortfolio={access.invested}
             active={
               side === "funding"

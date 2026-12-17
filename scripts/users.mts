@@ -2,6 +2,7 @@
 //   npx tsx --conditions=react-server scripts/users.mts list
 //   npx tsx --conditions=react-server scripts/users.mts add <email> "<Full Name>" [admin|editor]
 //   npx tsx --conditions=react-server scripts/users.mts add <email> "<Full Name>" research "<Research-list name>"
+//   npx tsx --conditions=react-server scripts/users.mts add <email> "<Full Name>" funding      (Events and Funding only)
 //   npx tsx --conditions=react-server scripts/users.mts research <file.json> [--write]
 //   npx tsx --conditions=react-server scripts/users.mts remove <email>      (also ends their sessions at once)
 //   npx tsx --conditions=react-server scripts/users.mts link <email> "<Team name>" | unlink <email>
@@ -10,7 +11,7 @@
 //
 // A Research login (SPEC §3.2) is linked to one person on the Research list: it sees the companies where that person
 // is in Assigned Research. `research` adds many at once from [{ "member": "<Research-list name>", "email": "…" }]:
-// a dry run unless --write.
+// a dry run unless --write. `funding` is a Research login linked to no one: Events and Funding only, no company ever.
 //
 // Today on phones (SPEC §15.26): `link` ties an Admin or Editor login to the person it is on the team lists (PE,
 // Research or Via), which decides only whose deals Today shows; `view` sets founder or shared (personal is the
@@ -83,7 +84,7 @@ try {
     });
     const views = await readViews();
     for (const u of users) {
-      const link = u.teamMember ? (u.role === "RESEARCH" ? `sees ${u.teamMember.name}'s companies` : `is ${u.teamMember.name}`) : "not linked";
+      const link = u.teamMember ? (u.role === "RESEARCH" ? `sees ${u.teamMember.name}'s companies` : `is ${u.teamMember.name}`) : u.role === "RESEARCH" ? "Events and Funding only" : "not linked";
       console.log([u.email, u.name, u.role, link, `${homeViewOf(views, u.id)} view`].join("\t"));
     }
     console.log(`${users.length} can sign in`);
@@ -91,16 +92,16 @@ try {
     const email = normEmail(a1);
     if (!isFirmEmail(email)) throw new Error(`Only @niveshaay.com addresses can sign in: ${email}`);
     const roleArg = (a3 ?? "editor").toLowerCase();
-    const role = roleArg === "admin" ? "ADMIN" : roleArg === "research" ? "RESEARCH" : roleArg === "editor" ? "EDITOR" : null;
-    if (!role) throw new Error(`Role must be admin, editor or research: ${a3}`);
+    const role = roleArg === "admin" ? "ADMIN" : roleArg === "research" || roleArg === "funding" ? "RESEARCH" : roleArg === "editor" ? "EDITOR" : null;
+    if (!role) throw new Error(`Role must be admin, editor, research or funding: ${a3}`);
     const name = a2.trim().replace(/\s+/g, " ");
     // A Research login must be linked to a person on the Research list; an Admin or Editor is linked to no one.
-    const member = role === "RESEARCH" ? await researchMember(a4 ?? name) : null;
+    const member = roleArg === "research" ? await researchMember(a4 ?? name) : null;
     if (member?.login && member.login.email !== email) throw new Error(`"${member.name}" is already linked to another login`);
     // An Admin or Editor keeps the team name it was linked to for Today (SPEC §15.26).
-    const data = { name, role, canLogin: true, ...(member ? { teamMemberId: member.id } : {}) } as const;
+    const data = { name, role, canLogin: true, ...(member ? { teamMemberId: member.id } : roleArg === "funding" ? { teamMemberId: null } : {}) } as const;
     await db.user.upsert({ where: { email }, create: { email, ...data }, update: data });
-    console.log(`added ${email} (${role.toLowerCase()}${member ? `, sees ${member.name}'s companies` : ""})`);
+    console.log(`added ${email} (${roleArg === "funding" ? "Events and Funding only" : role.toLowerCase()}${member ? `, sees ${member.name}'s companies` : ""})`);
   } else if (mode === "research" && a1) {
     const write = a2 === "--write";
     const rows = JSON.parse(readFileSync(a1, "utf8")) as { member: string; email: string }[];
@@ -215,7 +216,7 @@ try {
     console.log(`removed ${email}; their sessions are ended`);
   } else {
     console.error(
-      'Usage: users.mts list | add <email> "<Full Name>" [admin|editor|research "<Research-list name>"] | research <file.json> [--write] | remove <email> | link <email> "<Team name>" | unlink <email> | view <email> personal|founder|shared | home <file.json> [--write]',
+      'Usage: users.mts list | add <email> "<Full Name>" [admin|editor|funding|research "<Research-list name>"] | research <file.json> [--write] | remove <email> | link <email> "<Team name>" | unlink <email> | view <email> personal|founder|shared | home <file.json> [--write]',
     );
     process.exitCode = 1;
   }

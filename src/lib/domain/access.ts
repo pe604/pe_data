@@ -6,7 +6,7 @@ export type AppRole = "ADMIN" | "EDITOR" | "RESEARCH";
 /** The Research-list person behind a Research login, and their sub-team (SPEC §15.9). */
 export interface Viewer {
   role: AppRole;
-  /** The linked TeamMember; null = a Research login not yet linked to anyone (sees no companies). */
+  /** The linked TeamMember; null = a login for Events and Funding only (sees no companies, now or later). */
   memberId: string | null;
   /** "SCUTTLEBUTT" or null. */
   team: string | null;
@@ -19,6 +19,8 @@ export interface Viewer {
 export interface Access {
   /** False for a Research login: no field changes, no reject/invest/restore/delete, no summary edits. */
   edit: boolean;
+  /** Any company list at all. False for a login with no linked person: Events and Funding only. */
+  companies: boolean;
   invested: boolean;
   rejected: boolean;
   thesis: boolean;
@@ -29,7 +31,7 @@ export interface Access {
   comment: boolean;
 }
 
-export const FULL_ACCESS: Access = { edit: true, invested: true, rejected: true, thesis: true, bankers: true, admin: true, comment: true };
+export const FULL_ACCESS: Access = { edit: true, companies: true, invested: true, rejected: true, thesis: true, bankers: true, admin: true, comment: true };
 
 export const isResearch = (v: Pick<Viewer, "role">) => v.role === "RESEARCH";
 
@@ -38,14 +40,16 @@ const membersOnlyPipeline = (v: Viewer) => v.team !== null && !v.teamHead;
 
 export function accessOf(v: Viewer): Access {
   if (!isResearch(v)) return FULL_ACCESS;
+  const companies = v.memberId !== null;
   return {
     edit: false,
-    invested: !membersOnlyPipeline(v),
+    companies,
+    invested: companies && !membersOnlyPipeline(v),
     rejected: false,
     thesis: false,
     bankers: false,
     admin: false,
-    comment: true,
+    comment: companies,
   };
 }
 

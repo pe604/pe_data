@@ -52,16 +52,19 @@ export function PhoneNav({
   active,
   onPick,
   rail,
+  showPipeline,
   showPortfolio,
   onMenu,
 }: {
   active: NavKey | null;
   onPick: (k: NavKey) => void;
   rail: boolean;
+  /** False for a login with no companies: Funding and Events only (SPEC §3.2) */
+  showPipeline: boolean;
   showPortfolio: boolean;
   onMenu: () => void;
 }) {
-  const keys: NavKey[] = ["today", "pipeline", ...(showPortfolio ? (["portfolio"] as const) : []), "funding", "events"];
+  const keys: NavKey[] = [...(showPipeline ? (["today", "pipeline"] as const) : []), ...(showPortfolio ? (["portfolio"] as const) : []), "funding", "events"];
   return (
     <nav className={rail ? "pnav pnav-rail" : "pnav pnav-bar"} aria-label="Sections">
       {keys.map((k) => (
