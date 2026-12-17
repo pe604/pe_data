@@ -343,11 +343,19 @@ A summary is generated:
 - **Cost:** a summary with a model is about US$0.10–0.20 (Claude Sonnet 5.5, deck only about US$0.08).
 - **Existing models:** `scripts/model-backfill.mts` lists the Pipeline companies with a deck and a model (dry run) and, with `--write`, queues their summaries. Run once, after a go.
 
-## 10. Company File drawer (right side, ~780px, full width on mobile)
+## 10. Company File (full page; a sheet on phones)
+
+**Full page (2026-12-17, the team; it was a 780px panel on the right).** On a computer an open company fills the window. The list stays underneath as it was, so closing the file returns to the same tab, filters, sort and scroll at once.
+
+- **Back:** "Back to Pipeline" (or Invested, Thesis, Bankers: wherever it was opened) at the top left, Escape, or the browser's Back. One step, however many tabs were looked at. Forward opens it again.
+- **Tabs switch in place**, the read included. Each keeps its scroll position while the file is open, and the read is fetched ahead so it opens at once. The last tab used stays for the next company, but a read opens only when asked for.
+- **Address:** the list's own, plus `co=<id>&sec=<tab>`, so a link or a reload opens the same company over the same list. `?open=<id>&tab=<tab>` and `?view=read&co=<id>` still work. A link to a company that isn't in the person's lists says so and shows the list.
+- **Layout:** header, tabs and body share one centred column (1120px). The header and tabs stay in place; the body scrolls.
+- **Phones** keep the sheet, and tablets the file beside the list, where a read takes the whole screen. An Invested company's Numbers keeps its own full page (§15.17).
 
 ### 10.1 Header
 
-- Close button.
+- Back button (a close button on phones and tablets).
 - Actions:
   - Pipeline: **Invest** and **Reject**.
   - Rejected or Invested: **Restore to pipeline**.
@@ -1474,7 +1482,7 @@ Facts shown beside the AI view. **No flag or highlight sets a stage by code.**
 - **Sorts:** "Read, highest first" is removed. No sort uses the AI view. The default sort does not change.
 - **Filters:** AI view (the six stages plus "No read") on Pipeline and Rejected; Theme (theme names plus "No theme") on all three tabs; Highlights (Small qualified vendor, Priority theme) on Pipeline.
 - **Company cell:** highlight chips under the name. **Phone cards** (§11): the AI view chip and its reason sit under the priority.
-- **Full page (2026-12-16):** above the phone layout, a read opens as a full page in place of the lists, at `?view=read&co=<id>`, with the dashboard's tabs above it, a back link, and Summary, Materials, Comments and History, which open the company file. Back, Forward and Escape work as in Numbers. On phones, and for a company with no read, it stays the company file's Read tab.
+- **Full page:** the read is a tab of the company file, which fills the window on a computer (§10, 2026-12-17; on 2026-12-16 it had been a page of its own).
 - **Schema 4, the Cockpit page (2026-12-16):** its own look, scoped to the read (`.ck` in `globals.css`), in light and dark with the dashboard's theme: Space Grotesk for what the read says, Inter for what that rests on, gradient name and part headers, Lucide icons, and one colour per group of parts (Business model, Market and rivals, People, Economics, Check). Schemas 2 and 3 keep their own look. In this order: the name, type, date, confidence and stage chip; the verdict beside "The catch"; the team's priority, themes, reason and "Why this stage"; a strip of nine tiles, one per part, each with its status; a bar of icons with status dots that stays on screen; "The business", nine open parts; "What decides this deal", each question marked Helps, Hurts or Cuts both ways; Also worth knowing; What would change our view; What we couldn't check; then the research, thesis and sources as in schema 3. The parts show in a reading order of their own, whatever order they are stored in: What it does and how it makes money; The market; What the industry's calls say; Where it stands; The moat; The people; Is it a good business; The deal, the price and the exit; Where the deck and the record differ. A part shows its `read` first, then "Not found:" from `gap`, its items ("deck" marks a deck figure, numbers link to sources), its table and its visuals. Its **status** is "Deck disagrees" when an item is marked MISMATCH, else "Gap in research" when it has a `gap`, else "Covered". A tile or a bar icon scrolls to its part and leaves the address alone. On a phone the strip is three across and the verdict stacks.
 - **Company file:** a **Read** tab after Summary, for Pipeline and Rejected companies, in this order (schemas 2 and 3):
   1. The AI view: the stage chip with `reason`, then the team's priority beside it ("Team P2 · AI view High"), then `view.why`, then the reasons as a list. Each reason shows its kind ("Clock", "Thesis match", "Spike", "Outside trigger", "Blocker"), its text, and its source numbers or "From the deck".

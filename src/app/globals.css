@@ -2785,9 +2785,9 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .g-biz{--gc:var(--ck-biz);--gw:var(--ck-biz-w)}.g-ppl{--gc:var(--ck-ppl);--gw:var(--ck-ppl-w)}.g-mkt{--gc:var(--ck-mkt);--gw:var(--ck-mkt-w)}.g-eco{--gc:var(--ck-eco);--gw:var(--ck-eco-w)}.g-chk{--gc:var(--ck-chk);--gw:var(--ck-chk-w)}.g-q{--gc:var(--ck-ink)}
 .ck-ok{--st:var(--ck-good);--sw:color-mix(in srgb,var(--ck-good) 12%,transparent)}.ck-flag{--st:var(--ck-gap);--sw:var(--ck-gap-wash)}.ck-bad{--st:var(--ck-bad);--sw:color-mix(in srgb,var(--ck-bad) 12%,transparent)}
 /* The dashboard's own pieces around and inside the read (buttons, links, the footer) take its colours */
-.ck,.rp:has(.ck){--paper:var(--ck-paper);--surface:var(--ck-wash);--surface-2:var(--ck-panel);--hover:var(--ck-accent-wash);--ink:var(--ck-ink);--ink-2:var(--ck-ink);--muted:var(--ck-ink2);--faint:var(--ck-g0);--rule:var(--ck-rule);--rule-2:var(--ck-rule);--green:var(--ck-accent);--green-soft:var(--ck-accent-wash);--gold:var(--ck-gap);--gold-soft:var(--ck-gap-wash);--amber:var(--ck-gap);--brick:var(--ck-bad);--brick-soft:color-mix(in srgb,var(--ck-bad) 12%,transparent);--ck-display:var(--font-read-display),var(--font-read-sans),sans-serif;--sans:var(--font-read-sans),system-ui,sans-serif;--serif:var(--sans);color:var(--ink);font-family:var(--sans)}
+.ck{--paper:var(--ck-paper);--surface:var(--ck-wash);--surface-2:var(--ck-panel);--hover:var(--ck-accent-wash);--ink:var(--ck-ink);--ink-2:var(--ck-ink);--muted:var(--ck-ink2);--faint:var(--ck-g0);--rule:var(--ck-rule);--rule-2:var(--ck-rule);--green:var(--ck-accent);--green-soft:var(--ck-accent-wash);--gold:var(--ck-gap);--gold-soft:var(--ck-gap-wash);--amber:var(--ck-gap);--brick:var(--ck-bad);--brick-soft:color-mix(in srgb,var(--ck-bad) 12%,transparent);--ck-display:var(--font-read-display),var(--font-read-sans),sans-serif;--sans:var(--font-read-sans),system-ui,sans-serif;--serif:var(--sans);color:var(--ink);font-family:var(--sans)}
 .ck{font-size:15px;line-height:1.6;font-variant-numeric:normal}
-.dbody:has(>.ck),.rp:has(.ck){background:var(--ck-bg)}
+.dbody:has(>.ck){background:var(--ck-bg)}
 .ck-body{container:ck/inline-size;min-width:0}
 .ck-body p{margin:0;overflow-wrap:anywhere}
 .ck-body svg.lucide{flex:none;width:22px;height:22px}
@@ -2819,7 +2819,6 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .ck-tile:hover{border-color:var(--gc);transform:translateY(-2px)}
 @media (prefers-reduced-motion:reduce){.ck-tile{transition:none}.ck-tile:hover{transform:none}}
 .ck-bar{position:sticky;top:0;z-index:5;display:flex;gap:6px;margin:20px -32px 0;padding:12px 32px;background:var(--ck-bar);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid var(--ck-rule)}
-#app[data-nav] .ck-bar{top:var(--top-h,64px)}
 .ck-chip{flex:none;display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--ck-rule);border-radius:999px;color:var(--gc)}
 .ck-chip:hover{border-color:var(--gc)}
 .ck-chip svg.lucide{width:16px;height:16px}
@@ -2885,18 +2884,7 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .ck-q{padding:16px}
 .viz{padding:14px 12px 10px}
 }
-.rp:has(.ck){margin:0;padding-top:14px;min-height:100%}
-.rp:has(.ck) .np-title{display:none}
-#app:has(.ck)~.drawer:not(.open){box-shadow:none}
-.rp:has(.ck) .rp-body{max-width:1184px;padding:18px 32px 80px}
-.rp:has(.ck) .rp-head{max-width:1120px;margin:0 auto}
-@media (max-width:1184px){.rp:has(.ck) .rp-head{margin:0 32px}}
-@media (max-width:760px){.rp:has(.ck) .rp-head{margin:0 16px}.rp:has(.ck) .rp-body{padding:14px 16px 48px}}
 /* A read as a full page (2026-12-16) */
-.rp-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 28px 14px}
-.rp-head .seg-switch{margin:0 0 0 auto}
-.rp-body{max-width:1000px;margin:0 auto;padding:0 28px 40px}
-@media (max-width:760px){.rp-head{margin:0 16px 12px}.rp-head .seg-switch{margin:0;max-width:100%;overflow-x:auto}.rp-body{padding:0 16px 32px}}
 /* Read visuals (schema 4, 2026-12-16): the company in the accent, everything else grey */
 .ck{--viz-on:var(--ck-accent);--viz-on-soft:var(--ck-accent-wash);--viz-g0:var(--ck-g0);--viz-g1:var(--ck-g1);--viz-g2:var(--ck-ink2)}
 .viz{margin:22px 0 0;padding:18px 18px 12px;border:1px solid var(--ck-rule);border-radius:12px;background:var(--ck-panel);min-width:0}
@@ -2945,3 +2933,20 @@ label.field .mf-short{display:block;margin:4px 0 0}
 @container (max-width:339px){.viz-n2,.viz-n3{flex-direction:column}.viz-n2>li,.viz-n3>li{flex-direction:column;flex:none}.viz-n2 .viz-arrow,.viz-n3 .viz-arrow{transform:rotate(90deg);margin:6px 0}.viz-n2 .viz-node,.viz-n3 .viz-node{flex:none}}
 @container (max-width:479px){.viz-n4{flex-direction:column}.viz-n4>li{flex-direction:column;flex:none}.viz-n4 .viz-arrow{transform:rotate(90deg);margin:6px 0}.viz-n4 .viz-node{flex:none}}
 @container (max-width:579px){.viz-n5,.viz-n6{flex-direction:column}.viz-n5>li,.viz-n6>li{flex-direction:column;flex:none}.viz-n5 .viz-arrow,.viz-n6 .viz-arrow{transform:rotate(90deg);margin:6px 0}.viz-n5 .viz-node,.viz-n6 .viz-node{flex:none}}
+
+/* Company file, full page (SPEC 10, 2026-12-17): on a computer it fills the window over the list, which keeps its place
+   underneath. Header, tabs and body share one centred column; the body scrolls, so the tabs are always in reach. */
+.drawer.drawer-full{--col:max(28px,calc((100% - 1120px)/2));left:0;width:100%;transform:none;transition:none;box-shadow:none;visibility:hidden;background:var(--paper)}
+.drawer.drawer-full.open{visibility:visible;animation:page-in .16s ease-out}
+@keyframes page-in{from{opacity:0;transform:translateY(6px)}}
+html:has(.drawer-full.open){overflow:hidden}
+.drawer-full .dh{padding-left:var(--col);padding-right:var(--col)}
+.drawer-full .dbody{padding:24px var(--col) 64px;overscroll-behavior:contain;background-color:var(--surface)}
+.drawer-full .dbody:has(>.ck){background:var(--ck-bg)}
+.drawer-full .dh-top{margin-left:-10px}
+.drawer-full .dh-name{margin-top:6px}
+.drawer-full .dh-meta{margin:6px 0 10px}
+.drawer-full .md{max-width:none;font-size:15px}
+.drawer-full .md :is(p,li){max-width:84ch}
+.dh .dh-back{color:var(--band-ink);font-weight:500}
+@media (prefers-reduced-motion:reduce){.drawer.drawer-full.open{animation:none}}
