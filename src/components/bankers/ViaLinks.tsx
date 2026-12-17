@@ -15,25 +15,17 @@ const own = (open: () => void) => ({
   onKeyDown: (e: KeyboardEvent) => e.stopPropagation(),
 });
 
-/** The Via cell: the deal's firms, every banker named on it, then the Via names (a link when tied to a banker). */
+/** The Via cell: the banks the deal came from, then the Via names (a link when tied to a banker). People stay on the bank's page. */
 export function ViaChips({ c, placeholder = "Add" }: { c: CompanyRow; placeholder?: string }) {
   const { bankerLinks, openBanker } = useStore();
   const firms = bankerLinks.byCompany[c.id]?.firms ?? [];
-  // A Via name tied to a banker is already there as its own chip.
-  const inVia = new Set(c.via.map((n) => bankerLinks.byVia[normPersonKey(n)]));
-  const people = (bankerLinks.byCompany[c.id]?.people ?? []).filter((p) => !inVia.has(p.id));
-  if (!c.via.length && !firms.length && !people.length) return <span className="ph">{placeholder}</span>;
+  if (!c.via.length && !firms.length) return <span className="ph">{placeholder}</span>;
   const go = (t: BankerTarget) => () => openBanker(t);
   return (
     <div className="chips">
       {firms.map((f) => (
         <button key={"f" + f.id} type="button" className="chip via-firm via-link" title={`Open ${f.name}`} {...own(go({ kind: "firm", id: f.id }))}>
           {f.name}
-        </button>
-      ))}
-      {people.map((p) => (
-        <button key={"p" + p.id} type="button" className="via-person via-link" title={`Open ${p.name}`} {...own(go({ kind: "person", id: p.id }))}>
-          {p.name}
         </button>
       ))}
       {c.via.map((n) => {
@@ -52,23 +44,19 @@ export function ViaChips({ c, placeholder = "Add" }: { c: CompanyRow; placeholde
   );
 }
 
-/** "Via" with the deal's firms and bankers as links; nothing when the deal has none. */
+/** "Via" with the banks the deal came from as links; nothing when the deal has none. */
 export function BankerNames({ companyId, className }: { companyId: string; className?: string }) {
   const { bankerLinks, openBanker } = useStore();
-  const l = bankerLinks.byCompany[companyId];
-  if (!l || (!l.firms.length && !l.people.length)) return null;
-  const items: (BankerTarget & { name: string })[] = [
-    ...l.firms.map((f) => ({ kind: "firm" as const, id: f.id, name: f.name })),
-    ...l.people.map((p) => ({ kind: "person" as const, id: p.id, name: p.name })),
-  ];
+  const firms = bankerLinks.byCompany[companyId]?.firms ?? [];
+  if (!firms.length) return null;
   return (
     <span className={className}>
       Via{" "}
-      {items.map((t, i) => (
-        <span key={t.kind + t.id}>
+      {firms.map((f, i) => (
+        <span key={f.id}>
           {i > 0 && ", "}
-          <button type="button" className="bk-link" {...own(() => openBanker({ kind: t.kind, id: t.id }))}>
-            {t.name}
+          <button type="button" className="bk-link" {...own(() => openBanker({ kind: "firm", id: f.id }))}>
+            {f.name}
           </button>
         </span>
       ))}

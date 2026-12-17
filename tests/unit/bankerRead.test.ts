@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isCertain, isOwnCompanyDomain, localMatchesName, nameCandidates, readBankers } from "@/lib/domain/bankerRead";
+import { isAdviserFirm, isCertain, isOwnCompanyDomain, localMatchesName, nameCandidates, readBankers } from "@/lib/domain/bankerRead";
 
 // Made-up names, firms and numbers only.
 const contactPage = `Thank you
@@ -57,16 +57,15 @@ describe("bankerRead", () => {
     expect(r.firms[0].people[0]).toMatchObject({ name: "Asha Kumari", email: "asha@madeupadv.com" });
   });
 
-  it("is certain only with a matched name at a stored firm or one printed as an adviser", () => {
+  it("is certain of a firm printed as an adviser, and of a person whose email matches the name", () => {
     const [f] = readBankers([contactPage], { company: "Widgetco Foods" }).firms;
-    expect(isCertain(f.people[0], f, false)).toBe(true);
-    expect(isCertain({ ...f.people[0], confidence: "check" }, f, true)).toBe(false);
-    expect(isCertain({ ...f.people[0], name: "" }, f, true)).toBe(false);
-    // Could be the company itself under a project name: waits unless the firm is already stored.
-    const plain = { name: "Madeup Foods Private Limited", confidence: "high" as const };
-    expect(isCertain(f.people[0], plain, false)).toBe(false);
-    expect(isCertain(f.people[0], plain, true)).toBe(true);
-    expect(isCertain(f.people[0], { name: "Madeupadv", confidence: "check" }, false)).toBe(false);
+    expect(isAdviserFirm(f)).toBe(true);
+    // Could be the company itself under a project name, or a name made from the domain: waits.
+    expect(isAdviserFirm({ name: "Madeup Foods Private Limited", confidence: "high" })).toBe(false);
+    expect(isAdviserFirm({ name: "Madeup Advisors", confidence: "check" })).toBe(false);
+    expect(isCertain(f.people[0])).toBe(true);
+    expect(isCertain({ ...f.people[0], confidence: "check" })).toBe(false);
+    expect(isCertain({ ...f.people[0], name: "" })).toBe(false);
   });
 
   it("reads nothing from a scanned deck", () => {

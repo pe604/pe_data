@@ -31,24 +31,19 @@ const toDeal = (c: DealCo): BankerDeal => ({
 });
 
 /**
- * Links shown beside Via and in the drawer: per company its firms and people, and the Via names tied to a banker.
+ * Links shown beside Via and in the drawer: per company its firms, and the Via names tied to a banker.
  * Empty (never an error) while no bankers are stored.
  */
 export async function loadBankerLinks(): Promise<BankerLinks> {
-  const [firms, people, via] = await Promise.all([
+  const [firms, via] = await Promise.all([
     db.dealFirm.findMany({ select: { companyId: true, firm: { select: { id: true, name: true } } } }),
-    db.dealBanker.findMany({ select: { companyId: true, banker: { select: { id: true, name: true } } } }),
     db.banker.findMany({ where: { teamMemberId: { not: null } }, select: { id: true, teamMember: { select: { name: true } } } }),
   ]);
-  if (!firms.length && !people.length && !via.length) return emptyBankerLinks();
+  if (!firms.length && !via.length) return emptyBankerLinks();
   const out = emptyBankerLinks();
-  const at = (id: string) => (out.byCompany[id] ??= { firms: [], people: [] });
+  const at = (id: string) => (out.byCompany[id] ??= { firms: [] });
   for (const f of firms) at(f.companyId).firms.push(f.firm);
-  for (const p of people) at(p.companyId).people.push(p.banker);
-  for (const v of Object.values(out.byCompany)) {
-    v.firms.sort((a, b) => a.name.localeCompare(b.name));
-    v.people.sort((a, b) => a.name.localeCompare(b.name));
-  }
+  for (const v of Object.values(out.byCompany)) v.firms.sort((a, b) => a.name.localeCompare(b.name));
   for (const b of via) if (b.teamMember) out.byVia[normPersonKey(b.teamMember.name)] = b.id;
   return out;
 }

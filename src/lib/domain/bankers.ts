@@ -66,9 +66,9 @@ export interface PersonPage extends ContactFields {
   stats: BankerStats;
 }
 
-/** Per company: the firms and people linked to it; per Via name key: the banker it is. Empty when none are stored. */
+/** Per company: the firms linked to it; per Via name key: the banker it is. Empty when none are stored. */
 export interface BankerLinks {
-  byCompany: Record<string, { firms: { id: string; name: string }[]; people: { id: string; name: string }[] }>;
+  byCompany: Record<string, { firms: { id: string; name: string }[] }>;
   byVia: Record<string, string>;
 }
 export const emptyBankerLinks = (): BankerLinks => ({ byCompany: {}, byVia: {} });

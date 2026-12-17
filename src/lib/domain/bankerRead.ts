@@ -65,13 +65,13 @@ const ADVISER_WORDS = /\b(advisors?|advisers?|advisory|securities|merchant bank(
 const LEGAL = /\b(pvt\.?|private|ltd\.?|limited|llp|llc|inc\.?)\b/i;
 
 /**
- * Can this person be stored and linked without anyone confirming? Only when the email matches the printed name, and
- * the firm is already stored or its printed name says it is an adviser. (Under a project code name the company's own
- * people can look like bankers, so an unknown firm without such a name still waits.)
+ * Can this firm be stored and linked without anyone confirming? Only when its name is printed beside its email and says
+ * it is an adviser. (Under a project code name the company's own firm can look like a bank, so any other new one waits.)
  */
-export function isCertain(p: Pick<ReadPerson, "confidence" | "name">, f: Pick<ReadFirm, "name" | "confidence">, firmKnown: boolean): boolean {
-  return p.confidence === "high" && !!p.name && (firmKnown || (f.confidence === "high" && ADVISER_WORDS.test(f.name)));
-}
+export const isAdviserFirm = (f: Pick<ReadFirm, "name" | "confidence">): boolean => f.confidence === "high" && ADVISER_WORDS.test(f.name);
+
+/** Can this person be stored under a stored firm without anyone confirming? Only when the email matches the printed name. */
+export const isCertain = (p: Pick<ReadPerson, "confidence" | "name">): boolean => p.confidence === "high" && !!p.name;
 
 const cap = (w: string) => (w.length <= 1 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1).toLowerCase());
 /** "ASHA MADEUP" → "Asha Madeup"; mixed case kept. */
