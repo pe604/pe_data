@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CompanyRow } from "@/lib/domain/types";
-import { applyFilters, defaultSortFor, emptyFilters, filtersForTab, NO_READ, NO_THEME, queryToView, sortRows, sortsForTab, tabOf, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
+import { applyFilters, companyFromQuery, companyQuery, defaultSortFor, emptyFilters, filtersForTab, NO_READ, NO_THEME, queryToView, sortRows, sortsForTab, tabOf, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
 import type { ViewStage } from "@/lib/domain/read";
 
 describe("per-tab filters and sorts", () => {
@@ -221,6 +221,21 @@ describe("one fund's view of the Invested tab (SPEC §15.1, 2026-12-02)", () => 
     expect(viewToQuery(v)).toBe("?tab=invested&fund=Sambhav");
     expect(queryToView(viewToQuery(v))).toEqual(v);
     expect(queryToView("?tab=invested&fund=Nope").f.fund).toBe("");
+  });
+});
+
+describe("company file address (SPEC §10)", () => {
+  it("sits on top of the list's own address", () => {
+    const q = companyQuery("?tab=rejected&q=pump", "c1", "read");
+    expect(companyFromQuery(q)).toEqual({ id: "c1", section: "read" });
+    expect(queryToView(q)).toMatchObject({ tab: "rejected", f: { q: "pump", view: [] } });
+    expect(companyQuery("", "c1", "summary")).toBe("?co=c1&sec=summary");
+  });
+  it("still reads the older links, and leaves the numbers page alone", () => {
+    expect(companyFromQuery("?open=c1&tab=comments")).toEqual({ id: "c1", section: "comments" });
+    expect(companyFromQuery("?view=read&co=c1")).toEqual({ id: "c1", section: "read" });
+    expect(companyFromQuery("?view=numbers&co=c1")).toBeNull();
+    expect(companyFromQuery("?tab=invested")).toBeNull();
   });
 });
 

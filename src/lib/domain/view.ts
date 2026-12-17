@@ -263,9 +263,30 @@ export function thesisFromQuery(search: string | URLSearchParams): string | null
   return t && /^[A-Za-z0-9:_-]{1,20}$/.test(t) ? t : null;
 }
 
-/** A company's read as a full page (SPEC §17.10): "?view=read&co=<id>". */
-export const readQuery = (companyId: string) => `?view=read&co=${encodeURIComponent(companyId)}`;
+/** The address of an open company file (SPEC §10): the list underneath, plus "co=<id>&sec=read". */
+export function companyQuery(list: string, companyId: string, section: string): string {
+  const p = new URLSearchParams(list);
+  p.set("co", companyId);
+  p.set("sec", section);
+  return "?" + p.toString();
+}
 
+/**
+ * The company file an address opens: "co" and "sec" (above), the older "?open=<id>&tab=comments" (Copy link on phones)
+ * and "?view=read&co=<id>". The full-page numbers have their own "co" and are not a company file.
+ */
+export function companyFromQuery(search: string): { id: string; section: string | null } | null {
+  const p = new URLSearchParams(search);
+  const read = readFromQuery(search);
+  if (read) return { id: read, section: "read" };
+  const open = p.get("open");
+  if (open) return { id: open, section: p.get("tab") };
+  const co = p.get("co");
+  if (!co || p.get("view") === "numbers" || p.get("view") === "analyse") return null;
+  return { id: co, section: p.get("sec") };
+}
+
+/** The older address of a read: "?view=read&co=<id>". */
 export function readFromQuery(search: string): string | null {
   const p = new URLSearchParams(search);
   const co = p.get("co");

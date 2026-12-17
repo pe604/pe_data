@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   deleteCompany,
   getCompanyDetail,
@@ -15,10 +15,9 @@ import { getJob } from "@/actions/files";
 import { STAGE_LABELS } from "@/lib/domain/constants";
 import { daysFor, fmtDate, todayISO } from "@/lib/domain/dates";
 import { loadFail, loadWithRetry, type LoadFail } from "@/lib/domain/retry";
-import type { CompanyDetail } from "@/lib/domain/types";
+import type { CompanyDetail, CompanyRow } from "@/lib/domain/types";
 import { DatePopover, OneDrivePopover, PeoplePopover, SectorPopover } from "../cells/popovers";
 import { normaliseTab, useStore, type DrawerTab } from "../store";
-import { IconX } from "../ui/icons";
 import { Popover, ReasonModal } from "../ui/overlay";
 import { LoadFailed } from "../ui/LoadFailed";
 import { fmtCr } from "@/lib/domain/money";
@@ -28,7 +27,7 @@ import { UpdatesTab } from "./UpdatesTab";
 import { CompanyMeetings } from "../portfolio/MeetingsView";
 import { MaterialsTab } from "./MaterialsTab";
 import { SummaryTab } from "./SummaryTab";
-import { ReadTab } from "./ReadTab";
+import { prefetchRead, ReadTab } from "./ReadTab";
 import { AnalyseTab } from "../analyse/AnalyseTab";
 import { ThemePopover, themeLabel } from "../thesis/ThemePicker";
 import { BankerNames } from "../bankers/ViaLinks";
@@ -39,9 +38,23 @@ import { PhoneDrawer, type PhonePop } from "./PhoneDrawer";
 import { ListModal } from "./ListModal";
 import { TAB_LABELS, tabOf } from "@/lib/domain/view";
 
-type Props = { openId: string | null; tab: DrawerTab; setTab: (t: DrawerTab) => void; onClose: () => void };
+type Props = {
+  openId: string | null;
+  tab: DrawerTab;
+  setTab: (t: DrawerTab) => void;
+  onClose: () => void;
+  /** What lies underneath, for the back button: "Pipeline", "Thesis". */
+  backTo: string;
+};
 
-export function Drawer({ openId, tab, setTab, onClose }: Props) {
+/** On a tablet a read takes the whole screen; the file's other tabs sit beside the list. */
+export const readFills = (tab: DrawerTab, row: CompanyRow | undefined) => tab === "read" && !!row?.read && row.status !== "INVESTED";
+
+/**
+ * The company file (SPEC §10). On a computer it fills the window, over the list, which stays as it was underneath: the
+ * same filters, sort and scroll when it closes. Every tab, the read included, switches inside it.
+ */
+export function Drawer({ openId, tab, setTab, onClose, backTo }: Props) {
   const { getRow, detailVersion, syncRow, toast } = useStore();
   const [detail, setDetail] = useState<CompanyDetail | null>(null);
   // The company whose file failed to load twice (one silent retry), or since a deploy: a Retry or Reload state for it.
@@ -55,7 +68,7 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   const { layout, short } = useLayout();
   const phone = layout !== "desk";
   // Unfolded foldables and tablets (mobile Phase 3): the file sits beside the list instead of covering it.
-  const pane = twoPanes(layout, short);
+  const pane = twoPanes(layout, short) && !readFills(tab, row);
 
   const reload = useCallback(async () => {
     if (!openId) return;
@@ -119,18 +132,20 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
   }, [openId, onClose, busyEditing]);
 
   const open = !!openId && !!row;
-  useBackClose(open && phone, onClose, busyEditing);
+  useBackClose(open, onClose, busyEditing);
   const d = detail && row && detail.row.id === row.id ? detail : null;
   const failed = row && failedLoad?.id === row.id ? failedLoad.kind : null;
 
   return (
     <>
-      <div className={"scrim" + (open && !pane ? " open" : "")} onClick={() => !busyEditing && onClose()} />
+      <div className={"scrim" + (open && phone && !pane ? " open" : "")} onClick={() => !busyEditing && onClose()} />
       <aside
-        className={"drawer" + (open ? " open" : "") + (phone ? " drawer-phone" : "") + (pane ? " drawer-pane" + (layout === "medium" ? " pane-bar" : "") : "")} aria-hidden={!open} aria-label="Company file">
+        className={"drawer" + (open ? " open" : "") + (phone ? " drawer-phone" : " drawer-full") + (pane ? " drawer-pane" + (layout === "medium" ? " pane-bar" : "") : "")} aria-hidden={!open} aria-label="Company file">
         {open && row && (
           <DrawerBody
             key={row.id}
+            row={row}
+            backTo={backTo}
             closeBtn={closeBtn}
             detail={d}
             failed={failed}
@@ -147,6 +162,8 @@ export function Drawer({ openId, tab, setTab, onClose }: Props) {
 }
 
 function DrawerBody({
+  row,
+  backTo,
   closeBtn,
   detail,
   failed,
@@ -156,6 +173,8 @@ function DrawerBody({
   reload,
   setBusyEditing,
 }: {
+  row: CompanyRow;
+  backTo: string;
   closeBtn: React.RefObject<HTMLButtonElement | null>;
   detail: CompanyDetail | null;
   /** The last load failed twice (Retry) or hit a deploy (Reload): shown instead of "Loading…", or as a bar above a file already shown. */
@@ -168,31 +187,29 @@ function DrawerBody({
 }) {
   const store = useStore();
   const phone = useLayout().layout !== "desk";
-  const { mutate, putRow, removeRow, toast, openNumbers, openDrawer } = store;
+  const { mutate, putRow, removeRow, toast, openNumbers } = store;
   // A Research login (SPEC §3.2) reads the whole file and can comment and upload, but changes nothing else.
   const ro = !store.access.edit;
   const [editName, setEditName] = useState(false);
   const [modal, setModal] = useState<"reject" | "delete" | "list" | null>(null);
   const [pop, setPop] = useState<{ kind: PhonePop | "more"; el: HTMLElement } | null>(null);
-  const openId = detail?.row.id;
-  const c = store.companies.find((x) => x.id === openId) ?? detail?.row;
+  const c = row;
+  const current = normaliseTab(tab, c.status === "INVESTED");
 
   useEffect(() => setBusyEditing(editName), [editName, setBusyEditing]);
 
-  if (!c) {
-    return (
-      <div className="dh">
-        <div className="dh-top">
-          <button ref={closeBtn} className="icon-btn" type="button" onClick={onClose} aria-label="Close company file">
-            <IconX />
-          </button>
-        </div>
-        <p className="muted" style={{ padding: "20px 0" }}>
-          Loading…
-        </p>
-      </div>
-    );
-  }
+  // Each tab keeps its place, so going from the summary to the read and back loses nothing.
+  const body = useRef<HTMLDivElement>(null);
+  const places = useRef<Partial<Record<DrawerTab, number>>>({});
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = places.current[current] ?? 0;
+  }, [current]);
+  // The read is fetched once the file is in, so its tab opens at once.
+  const loaded = !!detail;
+  const hasRead = !!c.read && c.status !== "INVESTED";
+  useEffect(() => {
+    if (loaded && hasRead) prefetchRead(c.id);
+  }, [loaded, hasRead, c.id]);
 
   const st = c.status;
   const days = daysFor(c);
@@ -240,7 +257,6 @@ function DrawerBody({
         ["comments", "Comments", detail?.comments.length ?? c.commentCount],
         ["history", "History", null],
       ];
-  const current = normaliseTab(tab, invested);
   const h = c.holding;
   const popups = (
     <>
@@ -356,8 +372,8 @@ function DrawerBody({
     <>
       <div className="dh">
         <div className="dh-top">
-          <button ref={closeBtn} className="icon-btn" type="button" onClick={onClose} aria-label="Close company file">
-            <IconX />
+          <button ref={closeBtn} className="btn-ghost dh-back" type="button" onClick={onClose}>
+            <span aria-hidden="true">←</span> Back to {backTo}
           </button>
           {!ro && (
           <div className="dh-actions">
@@ -491,16 +507,24 @@ function DrawerBody({
         )}
         <nav className="dtabs" role="tablist" aria-label="Company file sections">
           {tabs.map(([k, l, n]) => (
-            <button key={k} className="dtab" role="tab" type="button" aria-selected={current === k} onClick={() => (k === "numbers" ? openNumbers(c.id) : k === "read" ? openDrawer(c.id, "read") : setTab(k))}>
+            <button key={k} className="dtab" role="tab" type="button" aria-selected={current === k} onClick={() => (k === "numbers" ? openNumbers(c.id) : setTab(k))}>
               {l}
               {n ? <span className="n">{n}</span> : null}
             </button>
           ))}
         </nav>
       </div>
-      <div className="dbody">
+      <div
+        className="dbody"
+        ref={body}
+        onScroll={(e) => {
+          if (e.target === e.currentTarget) places.current[current] = e.currentTarget.scrollTop;
+        }}
+      >
         {failed && detail && <LoadFailed bar kind={failed} text="Couldn't load this company." onRetry={() => void reload()} />}
-        {!detail ? (
+        {current === "read" ? (
+          <ReadTab c={c} />
+        ) : !detail ? (
           failed ? (
             <LoadFailed kind={failed} text="Couldn't load this company." onRetry={() => void reload()} />
           ) : (
@@ -536,8 +560,6 @@ function DrawerBody({
             <div className="tab-gap" />
             <CompanyMeetings companyId={c.id} />
           </>
-        ) : current === "read" ? (
-          <ReadTab c={c} />
         ) : current === "summary" ? (
           <SummaryTab detail={detail} reload={reload} goMaterials={() => setTab("materials")} setBusyEditing={setBusyEditing} />
         ) : current === "materials" ? (

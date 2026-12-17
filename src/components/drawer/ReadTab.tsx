@@ -139,11 +139,27 @@ export function LoadRead({ onLoaded, label = "Load a read" }: { onLoaded?: () =>
  * Company file → Read (SPEC §17.10), in the order the spec lists. The AI view suggests what to look at first; it never
  * decides, and no number from a read is shown. Every string from a read is rendered as text.
  */
+/** Reads already fetched on this page, by company: the tab shows one at once and refreshes it behind. */
+const fetched = new Map<string, ReadDetail>();
+
+/** Fetches a company's read ahead of its tab being opened. A failure is left to the tab, which says so. */
+export function prefetchRead(id: string) {
+  if (fetched.has(id)) return;
+  void getReadDetail(id)
+    .then((r) => {
+      if (r.ok && !fetched.has(id)) fetched.set(id, r.data);
+    })
+    .catch(() => undefined);
+}
+
 export function ReadTab({ c }: { c: CompanyRow }) {
   const { toast, mutate, themes, access } = useStore();
   // A Research login reads the read (SPEC §3.2): no theme (the thesis is the PE team's), no loading, no checking.
   const ro = !access.edit;
-  const [data, setData] = useState<{ id: string; d: ReadDetail } | null>(null);
+  const [data, setData] = useState<{ id: string; d: ReadDetail } | null>(() => {
+    const d = fetched.get(c.id);
+    return d ? { id: c.id, d } : null;
+  });
   const [earlier, setEarlier] = useState<ReadView | null>(null);
   const [themePop, setThemePop] = useState<HTMLElement | null>(null);
   const [checking, setChecking] = useState(false);
@@ -154,8 +170,10 @@ export function ReadTab({ c }: { c: CompanyRow }) {
   const load = useCallback(async () => {
     const r = await getReadDetail(c.id).catch(() => null);
     if (!live.current) return;
-    if (r?.ok) setData({ id: c.id, d: r.data });
-    else toast(r && !r.ok ? r.error : "Could not load the read. Check your connection and try again.");
+    if (r?.ok) {
+      fetched.set(c.id, r.data);
+      setData({ id: c.id, d: r.data });
+    } else toast(r && !r.ok ? r.error : "Could not load the read. Check your connection and try again.");
   }, [c.id, toast]);
 
   useEffect(() => {

@@ -81,6 +81,8 @@ function useEntry(
     if (pendingBack > 0) {
       pendingBack--;
       window.history.replaceState(state, "");
+    } else if (expectBack === 0 && depthOf(window.history.state) === stack.length) {
+      // Already on this sheet's own entry: Forward came back to it, or the page was reloaded with it open.
     } else {
       window.history.pushState(state, "");
     }
