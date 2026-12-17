@@ -122,6 +122,34 @@ test("firm and person pages: counts, deals, people, links from Via and the drawe
   expect(chipBox && cellBox && chipBox.x + chipBox.width <= cellBox.x + cellBox.width).toBe(true);
   await sql(`update "BankerFirm" set name = 'Other Made-up Bank' where id = 'e2e-bk-f2'`);
 
+  // Every banker named on the deal shows in Via, inside the cell, and opens their page; one who is also a Via name shows once.
+  const many = ["Anil Samplename", "Bina Samplename", "Chitra Venkatanarasimharajuvaripeta Samplename", "Dev Samplename", "Esha Samplename", "Farid Samplename"];
+  for (const [i, n] of many.entries()) {
+    await sql(`insert into "Banker"(id, name, "nameKey", "firmId", "updatedAt") values ($1, $2, lower($2), 'e2e-bk-f2', now())`, [`e2e-bk-m${i}`, n]);
+    await sql(`insert into "DealBanker"("companyId", "bankerId", "firmId", source) values ('e2e-kestrel', $1, 'e2e-bk-f2', 'deck')`, [`e2e-bk-m${i}`]);
+  }
+  await page.goto("/");
+  await expect(longCell.locator(".via-person")).toHaveText(many);
+  await expect(longCell.getByRole("button", { name: "Asha Madeup" })).toHaveCount(1);
+  const cell = await longCell.boundingBox();
+  for (const p of await longCell.locator(".via-person").all()) {
+    const b = await p.boundingBox();
+    expect(b && cell && b.x >= cell.x && b.x + b.width <= cell.x + cell.width).toBe(true);
+    expect(await p.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true); // whole, never cut
+  }
+  await longCell.getByRole("button", { name: "Bina Samplename" }).click();
+  await expect(page.getByRole("region", { name: "Banker: Bina Samplename" })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.locator(".dcard").filter({ hasText: "Kestrel Foods" }).locator(".dc-via")).toContainText("Farid Samplename");
+  const last = page.locator(".dcard").filter({ hasText: "Kestrel Foods" }).getByRole("button", { name: "Farid Samplename" });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  expect(await noSideScroll(page)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await sql(`delete from "Banker" where id like 'e2e-bk-m%'`);
+  await page.goto("/");
+
   // Rejected list too.
   await page.getByRole("tablist", { name: "Pipeline views" }).getByRole("tab", { name: "Deals" }).click();
   await openTab(page, "Rejected");
@@ -222,7 +250,7 @@ test("LinkedIn: an icon beside names with a link, and a profile to confirm", asy
   await sql(`update "Banker" set "linkedinUrl" = null where id = 'e2e-bk-p1'`);
 });
 
-test("a new deck: a known banker is linked at once, a new one waits in To confirm", async ({ page }) => {
+test("a new deck: known and certain bankers are linked at once, an unsure one waits in To confirm", async ({ page }) => {
   // The made-up deck names two people at one firm; one of them is already stored (by email).
   await sql(`insert into "Banker"(id, name, "nameKey", "firmId", email, "updatedAt") values
     ('e2e-bk-p3', 'Kabir Examplar', 'kabir examplar', 'e2e-bk-f2', 'kexamplar@testbank.example', now())`);
@@ -240,8 +268,21 @@ test("a new deck: a known banker is linked at once, a new one waits in To confir
   const fileId = await upload();
   // Read after the response, without AI.
   await expect
-    .poll(async () => (await sql(`select count(*)::int n from "BankerCheck" where "companyId" = 'e2e-orrin' and status = 'OPEN'`)).rows[0].n)
-    .toBe(1);
+    .poll(async () => (await sql(`select b.name from "DealBanker" d join "Banker" b on b.id = d."bankerId" where d."companyId" = 'e2e-orrin' order by b.name`)).rows.map((r) => r.name))
+    .toEqual(["Kabir Examplar", "Meera Testname"]);
+  // The new one's firm is printed as an adviser and the name matches the email: stored and in Via without asking.
+  expect((await sql(`select 1 from "BankerCheck" where "companyId" = 'e2e-orrin'`)).rowCount).toBe(0);
+  // The same deck again adds nothing new.
+  await upload();
+  await page.waitForTimeout(1500);
+  expect((await sql(`select count(*)::int n from "DealBanker" where "companyId" = 'e2e-orrin'`)).rows[0].n).toBe(2);
+  expect((await sql(`select count(*)::int n from "Banker" where email like '%@testbank.example'`)).rows[0].n).toBe(2);
+
+  // Put back to unconfirmed, as an unsure read leaves it.
+  await sql(`delete from "Banker" where email = 'meera.testname@testbank.example'`);
+  await sql(`delete from "BankerFirm" where domain = 'testbank.example'`);
+  await sql(`insert into "BankerCheck"(id, key, "companyId", "fileId", page, name, title, email, "firmName", reason) values
+    ('e2e-bk-c1', 'e2e-orrin:meera.testname@testbank.example', 'e2e-orrin', $1, 2, 'Meera Testname', 'Director', 'meera.testname@testbank.example', 'Testbank', 'firm name made from the email domain')`, [fileId]);
   expect((await sql(`select 1 from "DealBanker" where "companyId" = 'e2e-orrin' and "bankerId" = 'e2e-bk-p3' and "fileId" = $1`, [fileId])).rowCount).toBe(1);
 
   await page.goto("/?view=bankers");
@@ -266,11 +307,6 @@ test("a new deck: a known banker is linked at once, a new one waits in To confir
   await expect(card).toContainText("1 sent");
   await card.click();
   await expect(page.getByRole("region", { name: "Firm: Testbank Advisory" }).locator(".bk-deals")).toContainText("Orrin Looms");
-
-  // The same deck again adds nothing new.
-  await upload();
-  await page.waitForTimeout(1500);
-  expect((await sql(`select count(*)::int n from "BankerCheck" where "companyId" = 'e2e-orrin'`)).rows[0].n).toBe(1);
 
   // Not a banker: closed, nothing stored. On a phone the box never scrolls sideways.
   await sql(`insert into "BankerCheck"(id, key, "companyId", page, name, email, "firmName", reason) values

@@ -18,7 +18,7 @@ import { Sheet } from "../ui/sheet";
 import { AiViewCell } from "../read/AiView";
 import { readDraft, writeDraft } from "../phone/panes";
 import { StageRail } from "../table/DealTable";
-import { BankerNames } from "../bankers/ViaLinks";
+import { ViaChips } from "../bankers/ViaLinks";
 import { themeLabel } from "../thesis/ThemePicker";
 import { CommentsTab, HistoryTab } from "./CommentsHistory";
 import { InvestmentTab } from "./InvestmentTab";
@@ -265,7 +265,7 @@ export function PhoneDrawer({
                 </>
               )}
               <dt>Via</dt>
-              <dd>{c.via.length ? <BankerNames companyId={c.id} /> : "–"}</dd>
+              <dd><ViaChips c={c} placeholder="–" /></dd>
               <dt>Received</dt>
               <dd>{c.dateReceived ? fmtDate(c.dateReceived) : "–"}</dd>
               <dt>OneDrive</dt>

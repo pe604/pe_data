@@ -56,11 +56,22 @@ const NOT_NAME = new Set(
     "office", "registered", "floor", "tower", "road", "marg", "building", "house", "wing", "unit", "sector", "plot", "complex",
     "park", "mumbai", "delhi", "new", "bangalore", "bengaluru", "chennai", "hyderabad", "pune", "gurgaon", "gurugram", "noida",
     "india", "lower", "parel", "bandra", "kurla", "east", "west", "confidential", "strictly", "project", "name", "id", "website",
-    "www", "disclaimer", "page", "fy", "cr", "mn", "inr", "usd", "rs", "let's", "lets", "connect", "presentation", "document",
+    "www", "near", "opp", "opposite", "behind", "street", "nagar", "lane", "svp", "avp", "evp", "vp", "ceo", "cfo", "coo", "disclaimer", "page", "fy", "cr", "mn", "inr", "usd", "rs", "let's", "lets", "connect", "presentation", "document",
   ].map((w) => w.toLowerCase()),
 );
 const FIRM_WORDS = /\b(advisors?|advisers?|advisory|capital|securities|partners|consultants|ventures|investment|banking|finance|financial|corporate)\b/i;
+/** Words only an adviser's own name carries; a plain "Capital" or "Finance" could be the company itself. */
+const ADVISER_WORDS = /\b(advisors?|advisers?|advisory|securities|merchant bank(ers?|ing)?|investment bank(ers?|ing)?)\b/i;
 const LEGAL = /\b(pvt\.?|private|ltd\.?|limited|llp|llc|inc\.?)\b/i;
+
+/**
+ * Can this person be stored and linked without anyone confirming? Only when the email matches the printed name, and
+ * the firm is already stored or its printed name says it is an adviser. (Under a project code name the company's own
+ * people can look like bankers, so an unknown firm without such a name still waits.)
+ */
+export function isCertain(p: Pick<ReadPerson, "confidence" | "name">, f: Pick<ReadFirm, "name" | "confidence">, firmKnown: boolean): boolean {
+  return p.confidence === "high" && !!p.name && (firmKnown || (f.confidence === "high" && ADVISER_WORDS.test(f.name)));
+}
 
 const cap = (w: string) => (w.length <= 1 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1).toLowerCase());
 /** "ASHA MADEUP" → "Asha Madeup"; mixed case kept. */
@@ -182,7 +193,8 @@ export function readBankers(pages: string[], opt: ReadOptions): DeckRead {
     const emails = [...text.matchAll(EMAIL_RE)];
     if (!emails.length) return;
     for (const m of emails) {
-      const email = m[0].toLowerCase().replace(/\.+$/, "");
+      // A phone number printed right before an email runs into it: "98200 00001asha@…".
+      const email = m[0].toLowerCase().replace(/\.+$/, "").replace(/^\+?\d{5,}(?=[a-z])/, "");
       const [local, domain] = email.split("@");
       if (!domain || skip.has(domain) || FREE_MAIL.has(domain) || isOwnCompanyDomain(domain, opt.company)) continue;
       const at = m.index ?? 0;

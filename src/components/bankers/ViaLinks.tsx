@@ -15,17 +15,25 @@ const own = (open: () => void) => ({
   onKeyDown: (e: KeyboardEvent) => e.stopPropagation(),
 });
 
-/** The Via cell: Via names (a link when tied to a banker) and the deal's linked firms. */
+/** The Via cell: the deal's firms, every banker named on it, then the Via names (a link when tied to a banker). */
 export function ViaChips({ c, placeholder = "Add" }: { c: CompanyRow; placeholder?: string }) {
   const { bankerLinks, openBanker } = useStore();
   const firms = bankerLinks.byCompany[c.id]?.firms ?? [];
-  if (!c.via.length && !firms.length) return <span className="ph">{placeholder}</span>;
+  // A Via name tied to a banker is already there as its own chip.
+  const inVia = new Set(c.via.map((n) => bankerLinks.byVia[normPersonKey(n)]));
+  const people = (bankerLinks.byCompany[c.id]?.people ?? []).filter((p) => !inVia.has(p.id));
+  if (!c.via.length && !firms.length && !people.length) return <span className="ph">{placeholder}</span>;
   const go = (t: BankerTarget) => () => openBanker(t);
   return (
     <div className="chips">
       {firms.map((f) => (
         <button key={"f" + f.id} type="button" className="chip via-firm via-link" title={`Open ${f.name}`} {...own(go({ kind: "firm", id: f.id }))}>
           {f.name}
+        </button>
+      ))}
+      {people.map((p) => (
+        <button key={"p" + p.id} type="button" className="via-person via-link" title={`Open ${p.name}`} {...own(go({ kind: "person", id: p.id }))}>
+          {p.name}
         </button>
       ))}
       {c.via.map((n) => {

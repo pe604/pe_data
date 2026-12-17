@@ -2019,6 +2019,9 @@ table.grid{min-width:1240px}
 /* A chip never runs past its table cell: a long name is cut with an ellipsis (its title gives it whole). */
 .grid .chips{min-width:0}
 .grid .chips .chip{display:block;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Bankers named on the deal: plain names, one to a line, under their firm. */
+.via-person{display:block;flex:0 0 100%;min-width:0;padding:0 2px;background:none;color:var(--ink-2);font-size:12px;line-height:1.35;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.grid .c-via:has(.via-person){min-width:126px;max-width:136px}
 .dc-via{font-size:13px;color:var(--muted)}
 .dh-meta .bk-link{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:2px}
 .dh-meta .bk-link:hover{text-decoration-color:currentColor}
@@ -2284,7 +2287,8 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 /* A dense row is also a .dcard (older tests and links find rows by it): undo the old card look */
 #app .drow.dcard{background:none;border:0;border-bottom:1px solid var(--rule-2);border-radius:0;box-shadow:none;padding:10px 0;gap:4px;transform:none}
 #app .drow.dcard.open{background:var(--sel);box-shadow:inset 3px 0 0 var(--green);margin:0 -16px;padding-left:16px;padding-right:16px}
-.dr-foot .dc-via{min-width:0;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dr-foot:has(.dc-via){flex-wrap:wrap}
+.dr-foot .dc-via{min-width:0;margin-left:auto;overflow-wrap:anywhere}
 .dr-foot .dc-via .bk-link{min-height:32px}
 
 /* Denser rows (about eight to a phone screen): slim pills and stage line, their touch areas still 44px */

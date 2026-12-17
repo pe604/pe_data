@@ -21,6 +21,7 @@ import {
   phoneFromJid,
 } from "@/lib/domain/whatsapp";
 import { aiConfigured, env, maxUploadBytes, whatsappConfigured } from "@/lib/env";
+import { readDeckBankersQuietly } from "@/lib/server/bankerIntake";
 import { audit, replacePeople } from "@/lib/server/company";
 import { sniff } from "@/lib/server/upload";
 import { storage } from "@/lib/storage";
@@ -177,6 +178,7 @@ async function handleDeck(rec: EvoRecord, context: EvoRecord[], botId: string) {
         ]);
       });
       if (jobId) await attachJobToCompany(jobId, existing.id, botId);
+      await readDeckBankersQuietly(file.id);
       // The summary above was written before the company was known, so without its model: rewrite it with the model.
       if (aiConfigured && (await newestModelFile(existing.id))) await queueModelSummary(existing.id, botId);
       await db.whatsAppIntake.update({
@@ -210,6 +212,7 @@ async function handleDeck(rec: EvoRecord, context: EvoRecord[], botId: string) {
       return c.id;
     });
     if (jobId) await attachJobToCompany(jobId, companyId, botId);
+    await readDeckBankersQuietly(file.id);
     await db.whatsAppIntake.update({
       where: { id: rec.key.id },
       data: { status: "DONE", companyId, senderName: sender.name, senderNumber: sender.number, viaName: via },

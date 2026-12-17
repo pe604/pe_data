@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isOwnCompanyDomain, localMatchesName, nameCandidates, readBankers } from "@/lib/domain/bankerRead";
+import { isCertain, isOwnCompanyDomain, localMatchesName, nameCandidates, readBankers } from "@/lib/domain/bankerRead";
 
 // Made-up names, firms and numbers only.
 const contactPage = `Thank you
@@ -45,6 +45,28 @@ describe("bankerRead", () => {
   it("marks a name it couldn't tie to the email as a check", () => {
     const r = readBankers(["Asha Kumari Director x9@madeupadv.com"], { company: "Widgetco Foods" });
     expect(r.firms[0].people[0]).toMatchObject({ confidence: "check" });
+  });
+
+  it("never takes an address word or a short title as part of a name", () => {
+    expect(nameCandidates("Near JB Towers").map((n) => n.name)).not.toContain("Near JB");
+    expect(nameCandidates("Asha Kumari SVP").map((n) => n.name)).toEqual(["Asha Kumari"]);
+  });
+
+  it("drops a phone number that runs into an email", () => {
+    const r = readBankers(["Asha Kumari +91 98200 00001asha@madeupadv.com"], { company: "Widgetco Foods" });
+    expect(r.firms[0].people[0]).toMatchObject({ name: "Asha Kumari", email: "asha@madeupadv.com" });
+  });
+
+  it("is certain only with a matched name at a stored firm or one printed as an adviser", () => {
+    const [f] = readBankers([contactPage], { company: "Widgetco Foods" }).firms;
+    expect(isCertain(f.people[0], f, false)).toBe(true);
+    expect(isCertain({ ...f.people[0], confidence: "check" }, f, true)).toBe(false);
+    expect(isCertain({ ...f.people[0], name: "" }, f, true)).toBe(false);
+    // Could be the company itself under a project name: waits unless the firm is already stored.
+    const plain = { name: "Madeup Foods Private Limited", confidence: "high" as const };
+    expect(isCertain(f.people[0], plain, false)).toBe(false);
+    expect(isCertain(f.people[0], plain, true)).toBe(true);
+    expect(isCertain(f.people[0], { name: "Madeupadv", confidence: "check" }, false)).toBe(false);
   });
 
   it("reads nothing from a scanned deck", () => {
