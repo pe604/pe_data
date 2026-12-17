@@ -2018,10 +2018,10 @@ table.grid{min-width:1240px}
 .chip.via-firm{background:var(--gold-soft)}
 /* A chip never runs past its table cell: a long name is cut with an ellipsis (its title gives it whole). */
 .grid .chips{min-width:0}
+.grid .c-via:has(.via-firm){min-width:126px;max-width:136px}
 .grid .chips .chip{display:block;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Bankers named on the deal: plain names, one to a line, under their firm. */
-.via-person{display:block;flex:0 0 100%;min-width:0;padding:0 2px;background:none;color:var(--ink-2);font-size:12px;line-height:1.35;text-align:left;white-space:normal;overflow-wrap:anywhere}
-.grid .c-via:has(.via-person){min-width:126px;max-width:136px}
+/* The bank's name is never cut: it wraps. */
+.grid .c-via .via-firm{white-space:normal;overflow-wrap:anywhere}
 .dc-via{font-size:13px;color:var(--muted)}
 .dh-meta .bk-link{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:2px}
 .dh-meta .bk-link:hover{text-decoration-color:currentColor}

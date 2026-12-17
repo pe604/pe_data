@@ -7,6 +7,8 @@ import { writeFileSync } from "node:fs";
 import { db } from "../src/lib/db";
 import { readDeck, readDeckBankers } from "../src/lib/server/bankerIntake";
 
+const ADVISER_LINE = /\b(investment bank(er|ing)?s?|merchant bank|lead manager|brlm|prepared by|(financial|transaction|exclusive|sole|deal|fund ?raise) advis[oe]rs?|advis(ors|ers|ory) (pvt|private|llp|services)|capital advis[oe]rs|securities (pvt|private|ltd|limited)|advised by)\b/i;
+
 const args = process.argv.slice(2);
 const valueOf = (flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
 const since = valueOf("--since");
@@ -35,8 +37,10 @@ try {
         if (!deck) continue;
         // The pages that name an adviser, for a person to check the read against; a page near 0 characters is an image.
         const { pages, ...rest } = deck;
+        // Lines anywhere in the deck that may name an adviser the reader can't tie to an email.
+        const hits = pages.flatMap((p, i) => p.split("\n").filter((l) => ADVISER_LINE.test(l)).map((l) => `${i + 1}: ${l.trim().slice(0, 300)}`));
         const keep = (i: number) => i < 2 || i >= pages.length - 4;
-        found.push({ ...rest, pageText: pages.map((p) => p.trim().length), ends: pages.map((p, i) => (keep(i) ? p : null)) });
+        found.push({ ...rest, hits, pageText: pages.map((p) => p.trim().length), ends: pages.map((p, i) => (keep(i) ? p : null)) });
       }
     } catch (e) {
       failed++;

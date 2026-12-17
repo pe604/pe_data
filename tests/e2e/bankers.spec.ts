@@ -112,7 +112,7 @@ test("firm and person pages: counts, deals, people, links from Via and the drawe
   await page.locator("table.grid tbody tr").filter({ hasText: "Voltaris Grid Systems" }).locator("td.c-via").getByRole("button", { name: "Made-up Advisory" }).click();
   await expect(page.getByRole("region", { name: "Firm: Made-up Advisory" })).toBeVisible();
 
-  // A long firm name stays inside the Via cell (cut with an ellipsis, whole in its title).
+  // A long firm name stays inside the Via cell (it wraps, never cut).
   await sql(`update "BankerFirm" set name = 'Made-up Advisory Financial Services Private Limited' where id = 'e2e-bk-f2'`);
   await page.goto("/");
   const longCell = page.locator("table.grid tbody tr").filter({ hasText: "Kestrel Foods" }).locator("td.c-via");
@@ -120,34 +120,18 @@ test("firm and person pages: counts, deals, people, links from Via and the drawe
   await expect(longChip).toHaveAttribute("title", "Open Made-up Advisory Financial Services Private Limited");
   const [cellBox, chipBox] = [await longCell.boundingBox(), await longChip.boundingBox()];
   expect(chipBox && cellBox && chipBox.x + chipBox.width <= cellBox.x + cellBox.width).toBe(true);
+  expect(await longChip.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   await sql(`update "BankerFirm" set name = 'Other Made-up Bank' where id = 'e2e-bk-f2'`);
 
-  // Every banker named on the deal shows in Via, inside the cell, and opens their page; one who is also a Via name shows once.
-  const many = ["Anil Samplename", "Bina Samplename", "Chitra Venkatanarasimharajuvaripeta Samplename", "Dev Samplename", "Esha Samplename", "Farid Samplename"];
-  for (const [i, n] of many.entries()) {
-    await sql(`insert into "Banker"(id, name, "nameKey", "firmId", "updatedAt") values ($1, $2, lower($2), 'e2e-bk-f2', now())`, [`e2e-bk-m${i}`, n]);
-    await sql(`insert into "DealBanker"("companyId", "bankerId", "firmId", source) values ('e2e-kestrel', $1, 'e2e-bk-f2', 'deck')`, [`e2e-bk-m${i}`]);
-  }
+  // Via names the bank, not its people; a person shows there only as a Via name. Same in the phone cards.
   await page.goto("/");
-  await expect(longCell.locator(".via-person")).toHaveText(many);
-  await expect(longCell.getByRole("button", { name: "Asha Madeup" })).toHaveCount(1);
-  const cell = await longCell.boundingBox();
-  for (const p of await longCell.locator(".via-person").all()) {
-    const b = await p.boundingBox();
-    expect(b && cell && b.x >= cell.x && b.x + b.width <= cell.x + cell.width).toBe(true);
-    expect(await p.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true); // whole, never cut
-  }
-  await longCell.getByRole("button", { name: "Bina Samplename" }).click();
-  await expect(page.getByRole("region", { name: "Banker: Bina Samplename" })).toBeVisible();
+  const voltaris = page.locator("table.grid tbody tr").filter({ hasText: "Voltaris Grid Systems" }).locator("td.c-via");
+  await expect(voltaris.getByRole("button", { name: "Made-up Advisory" })).toBeVisible();
+  await expect(voltaris).not.toContainText("Asha Madeup");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await expect(page.locator(".dcard").filter({ hasText: "Kestrel Foods" }).locator(".dc-via")).toContainText("Farid Samplename");
-  const last = page.locator(".dcard").filter({ hasText: "Kestrel Foods" }).getByRole("button", { name: "Farid Samplename" });
-  await last.scrollIntoViewIfNeeded();
-  await expect(last).toBeInViewport();
-  expect(await noSideScroll(page)).toBe(true);
+  await expect(page.locator(".dcard").filter({ hasText: "Voltaris Grid Systems" }).locator(".dc-via")).toHaveText("Via Made-up Advisory");
   await page.setViewportSize({ width: 1280, height: 720 });
-  await sql(`delete from "Banker" where id like 'e2e-bk-m%'`);
   await page.goto("/");
 
   // Rejected list too.
