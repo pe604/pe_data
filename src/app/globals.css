@@ -2942,7 +2942,9 @@ label.field .mf-short{display:block;margin:4px 0 0}
 html:has(.drawer-full.open){overflow:hidden}
 .drawer-full .dh{padding-left:var(--col);padding-right:var(--col)}
 .drawer-full .dbody{padding:24px var(--col) 64px;overscroll-behavior:contain;background-color:var(--surface)}
-.drawer-full .dbody:has(>.ck){background:var(--ck-bg)}
+/* No padding above the read: its icon bar sticks right under the header, with nothing showing through between them. */
+.drawer-full .dbody:has(>.ck){background:var(--ck-bg);padding-top:0}
+.drawer-full .dbody>.ck{padding-top:24px}
 .drawer-full .dh-top{margin-left:-10px}
 .drawer-full .dh-name{margin-top:6px}
 .drawer-full .dh-meta{margin:6px 0 10px}

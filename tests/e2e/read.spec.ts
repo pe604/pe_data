@@ -442,6 +442,9 @@ test("read: a schema 4 read shows the business before what decides the deal", as
   await bar.getByRole("link", { name: "What decides this deal" }).click();
   await expect(tab.getByRole("heading", { name: "What decides this deal" })).toBeInViewport();
   await expect(bar).toBeInViewport();
+  // It sticks right under the header, with no gap for the text to show through
+  const top = async (sel: string) => (await page.locator(sel).boundingBox())?.y ?? -1;
+  await expect.poll(async () => Math.abs((await top(".drawer.open .ck-bar")) - (await top(READ)))).toBeLessThan(1);
 
   // Its own colours follow the dashboard's light and dark
   const paper = () => page.locator(".drawer.open .dbody").evaluate((e) => getComputedStyle(e).backgroundColor);
