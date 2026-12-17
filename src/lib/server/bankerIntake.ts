@@ -1,11 +1,12 @@
 import "server-only";
-// Bankers from new decks (SPEC §15.23): read without AI from the deck's text layer when a deck is uploaded. A person
-// whose email is already a stored banker is linked straight away (an exact match, not a guess); everything else waits
-// in "To confirm" on the Bankers page. Never logs a name, email or deck text.
+// Bankers from new decks (SPEC §15.23): read without AI from the deck's text layer when a deck is saved to a company.
+// A stored banker (by email) is linked straight away, and a new one is stored and linked when certain (isCertain);
+// everything else waits in "To confirm" on the Bankers page. Never logs a name, email or deck text.
 import { systemUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { officeConvert, pdfPages, pptxText } from "@/lib/ai/deck";
-import { readBankers } from "@/lib/domain/bankerRead";
+import { isCertain, readBankers } from "@/lib/domain/bankerRead";
+import { normPersonKey } from "@/lib/domain/bankers";
 import { storage } from "@/lib/storage";
 import { audit } from "./company";
 
@@ -24,26 +25,41 @@ async function deckPages(bytes: Buffer, name: string, mime: string): Promise<str
 /** Check keys: one per company and email (or firm), so a deck read twice adds nothing new. */
 export const checkKey = (companyId: string, what: string) => `${companyId}:${what.toLowerCase()}`;
 
-/** Reads one stored deck for bankers. Safe to call more than once for the same file. */
-export async function readDeckBankers(fileId: string): Promise<{ linked: number; toConfirm: number }> {
+/** What one stored deck says about its bankers; writes nothing. Null when the file isn't a company's deck. */
+export async function readDeck(fileId: string) {
   const f = await db.file.findUnique({
     where: { id: fileId },
     select: { id: true, companyId: true, originalName: true, mime: true, storageKey: true, kind: true, company: { select: { name: true } } },
   });
-  if (!f?.companyId || !f.company || f.kind !== "DECK") return { linked: 0, toConfirm: 0 };
-  const companyId = f.companyId;
+  if (!f?.companyId || !f.company || f.kind !== "DECK") return null;
   const pages = await deckPages(await storage().read(f.storageKey), f.originalName, f.mime);
-  const read = readBankers(pages, { company: f.company.name });
+  return {
+    fileId,
+    fileName: f.originalName,
+    companyId: f.companyId,
+    company: f.company.name,
+    pages,
+    read: readBankers(pages, { company: f.company.name }),
+  };
+}
+
+/** Reads one stored deck for bankers and stores what it finds. Safe to call more than once for the same file. */
+export async function readDeckBankers(fileId: string): Promise<{ linked: number; toConfirm: number }> {
+  const deck = await readDeck(fileId);
+  if (!deck) return { linked: 0, toConfirm: 0 };
+  const { companyId, read } = deck;
   if (!read.firms.length) return { linked: 0, toConfirm: 0 };
 
   const emails = read.firms.flatMap((x) => x.people.map((p) => p.email).filter((e): e is string => !!e));
   const domains = read.firms.map((x) => x.domain).filter((d): d is string => !!d);
-  const [known, knownFirms] = await Promise.all([
+  const keys = read.firms.map((x) => x.key);
+  const [known, knownFirms, dismissed] = await Promise.all([
     db.banker.findMany({ where: { email: { in: emails } }, select: { id: true, email: true, firmId: true, title: true } }),
-    db.bankerFirm.findMany({ where: { domain: { in: domains } }, select: { id: true, domain: true } }),
+    db.bankerFirm.findMany({ where: { OR: [{ domain: { in: domains } }, { nameKey: { in: keys } }] }, select: { id: true, domain: true, nameKey: true } }),
+    db.bankerCheck.findMany({ where: { companyId, status: "DISMISSED" }, select: { key: true } }),
   ]);
   const byEmail = new Map(known.map((b) => [b.email ?? "", b]));
-  const firmByDomain = new Map(knownFirms.map((x) => [x.domain ?? "", x.id]));
+  const notBankers = new Set(dismissed.map((c) => c.key));
 
   const me = await systemUser();
   let linked = 0;
@@ -52,18 +68,32 @@ export async function readDeckBankers(fileId: string): Promise<{ linked: number;
     const linkFirm = (firmId: string, page: number) =>
       tx.dealFirm.upsert({
         where: { companyId_firmId: { companyId, firmId } },
-        create: { companyId, firmId, source: "deck", fileId: f.id, page },
+        create: { companyId, firmId, source: "deck", fileId, page },
         update: {},
       });
     for (const firm of read.firms) {
-      const firmId = firm.domain ? firmByDomain.get(firm.domain) : undefined;
+      // By email domain, else by its printed name (a name made from the domain is no evidence).
+      let firmId =
+        knownFirms.find((x) => firm.domain && x.domain === firm.domain)?.id ??
+        (firm.confidence === "high" ? knownFirms.find((x) => x.nameKey === firm.key)?.id : undefined);
       if (firmId) await linkFirm(firmId, firm.page);
       for (const p of firm.people) {
-        const b = p.email ? byEmail.get(p.email) : undefined;
+        const key = checkKey(companyId, p.email ?? `${firm.key}:${p.name}`);
+        let b = p.email ? byEmail.get(p.email) : undefined;
+        if (!b && isCertain(p, firm, !!firmId) && !notBankers.has(key)) {
+          firmId ??= (await tx.bankerFirm.create({ data: { name: firm.name, nameKey: firm.key, domain: firm.domain, email: firm.email, phone: firm.phone } })).id;
+          await linkFirm(firmId, firm.page);
+          const nameKey = normPersonKey(p.name);
+          const select = { id: true, email: true, firmId: true, title: true } as const;
+          b =
+            (await tx.banker.findFirst({ where: { nameKey, firmId }, select })) ??
+            (await tx.banker.create({ data: { name: p.name, nameKey, title: p.title, firmId, email: p.email, phone: p.phone }, select }));
+          await tx.bankerCheck.updateMany({ where: { key, status: "OPEN" }, data: { status: "DONE", resolvedAt: new Date(), resolvedById: me.id } });
+        }
         if (b) {
           const had = await tx.dealBanker.findUnique({ where: { companyId_bankerId: { companyId, bankerId: b.id } }, select: { bankerId: true } });
           if (!had) {
-            await tx.dealBanker.create({ data: { companyId, bankerId: b.id, firmId: b.firmId, title: p.title ?? b.title, source: "deck", fileId: f.id, page: p.page } });
+            await tx.dealBanker.create({ data: { companyId, bankerId: b.id, firmId: b.firmId, title: p.title ?? b.title, source: "deck", fileId, page: p.page } });
             linked++;
           }
           if (b.firmId) await linkFirm(b.firmId, p.page);
@@ -72,9 +102,9 @@ export async function readDeckBankers(fileId: string): Promise<{ linked: number;
         const r = await tx.bankerCheck.createMany({
           data: [
             {
-              key: checkKey(companyId, p.email ?? `${firm.key}:${p.name}`),
+              key,
               companyId,
-              fileId: f.id,
+              fileId,
               page: p.page,
               name: p.name || null,
               title: p.title,
@@ -91,7 +121,7 @@ export async function readDeckBankers(fileId: string): Promise<{ linked: number;
       // A new firm printed with no person: the firm alone is worth confirming.
       if (!firmId && !firm.people.length) {
         const r = await tx.bankerCheck.createMany({
-          data: [{ key: checkKey(companyId, `firm:${firm.domain ?? firm.key}`), companyId, fileId: f.id, page: firm.page, firmName: firm.name, email: firm.email, phone: firm.phone, reason: "new firm, no person printed" }],
+          data: [{ key: checkKey(companyId, `firm:${firm.domain ?? firm.key}`), companyId, fileId, page: firm.page, firmName: firm.name, email: firm.email, phone: firm.phone, reason: "new firm, no person printed" }],
           skipDuplicates: true,
         });
         toConfirm += r.count;
@@ -99,7 +129,7 @@ export async function readDeckBankers(fileId: string): Promise<{ linked: number;
     }
     if (linked || toConfirm)
       await audit(tx, companyId, me.id, [
-        { note: `Bankers read from ${f.originalName}: ${linked} linked${toConfirm ? `, ${toConfirm} to confirm` : ""}` },
+        { note: `Bankers read from ${deck.fileName}: ${linked} linked${toConfirm ? `, ${toConfirm} to confirm` : ""}` },
       ]);
   });
   return { linked, toConfirm };
