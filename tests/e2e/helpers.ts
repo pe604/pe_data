@@ -9,6 +9,12 @@ export async function toTop(page: Page) {
 }
 
 export async function openTab(page: Page, name: "Pipeline" | "Rejected" | "Invested" | "IPO") {
+  // IPO sits inside Invested, beside Portfolio (SPEC §10.3.1).
+  if (name === "IPO") {
+    await page.getByRole("tablist", { name: "Lists" }).getByRole("tab", { name: /^Invested/ }).click();
+    await page.getByRole("tablist", { name: "Invested views" }).getByRole("tab", { name: "IPO", exact: true }).click();
+    return;
+  }
   await page.getByRole("tab", { name: new RegExp("^" + name) }).click();
 }
 

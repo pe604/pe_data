@@ -493,7 +493,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
                   ? "events"
                   : side
                     ? null
-                    : view.tab === "invested"
+                    : view.tab === "invested" || view.tab === "ipo"
                       ? "portfolio"
                       : view.tab === "pipeline"
                         ? navPick
@@ -516,10 +516,11 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
           />
         )}
         <nav className="tabs" role="tablist" aria-label="Lists">
-          {TABS.filter(tabShown).map((k) => (
-            <button key={k} className="tab" role="tab" type="button" aria-selected={!side && view.tab === k} onClick={() => setTab(k)}>
+          {/* IPO sits inside Invested, beside Portfolio (SPEC §10.3.1): the Invested count includes it. */}
+          {TABS.filter((k) => k !== "ipo" && tabShown(k)).map((k) => (
+            <button key={k} className="tab" role="tab" type="button" aria-selected={!side && (view.tab === k || (k === "invested" && view.tab === "ipo"))} onClick={() => setTab(k)}>
               {TAB_LABELS[k]}
-              <span className="n">{counts[k]}</span>
+              <span className="n">{k === "invested" ? counts.invested + counts.ipo : counts[k]}</span>
             </button>
           ))}
           <button className="tab" role="tab" type="button" aria-selected={side === "events"} onClick={() => setSide("events")}>
@@ -582,20 +583,33 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
             {phone && <FoldBar live={shownList.length} dd={shownList.filter((c) => c.stage === "DUE_DILIGENCE").length} filters={activeFilterCount(view.f)} />}
           </>
         )}
-        {view.tab === "invested" && held.length > 0 && (
+        {(view.tab === "invested" || view.tab === "ipo") && (held.length > 0 || counts.ipo > 0) && (
           <div className={"seg-switch" + (phone ? " inv-seg" : "")} role="tablist" aria-label="Invested views">
             {(
               [
                 ["portfolio", "Portfolio"],
+                ["ipo", "IPO"],
                 ["quarterly", phone ? "Quarterly" : "Quarterly tracker"],
                 ["meetings", "Meetings"],
                 ["results", "Results"],
               ] as const
-            ).map(([k, l]) => (
-              <button key={k} type="button" role="tab" aria-selected={invView === k} onClick={() => setInvView(k)}>
-                {l}
-              </button>
-            ))}
+            )
+              .filter(([k]) => k === "portfolio" || k === "ipo" || held.length > 0)
+              .map(([k, l]) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="tab"
+                  aria-selected={k === "ipo" ? view.tab === "ipo" : view.tab === "invested" && invView === k}
+                  onClick={() => {
+                    if (k === "ipo") return setTab("ipo");
+                    setInvView(k);
+                    if (view.tab !== "invested") setTab("invested");
+                  }}
+                >
+                  {l}
+                </button>
+              ))}
           </div>
         )}
         {bankersOn ? (
@@ -643,8 +657,6 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         onClose={() => setMenuOpen(false)}
         rejectedCount={counts.rejected}
         onRejected={() => setTab("rejected")}
-        ipoCount={counts.ipo}
-        onIpo={() => setTab("ipo")}
         onThesis={() => setSide("thesis")}
       />
       {addOpen && (

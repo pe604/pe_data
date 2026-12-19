@@ -417,9 +417,10 @@ A company moves to the **IPO** tab once, when it lists. Until then (filed, draft
 - **A pipeline deal** that lists without us: status LISTED, exitAt = today, exitStage = its stage, `listedAt` = the listing date. Marked **Not held**. The day counter freezes. If we did invest, choose Invest first, then Move to IPO.
 - **A rejected company** is restored to the pipeline first.
 - **Which tab:** `tabOf` in `src/lib/domain/view.ts`, used everywhere a tab is named (lists, Excel, the connector).
-- **The tab:** the Invested columns, with **Listed on** in place of First invested; newest listing first. The same filters as Invested; the date filter is the listing date.
+- **Where (2026-12-19):** inside **Invested**, as the second of its views: **Portfolio, IPO**, Quarterly tracker, Meetings, Results. There is no IPO tab of its own; the Invested count in the tab bar includes the listed companies. IPO shows when there is anything held or listed.
+- **The list:** the Invested columns, with **Listed on** in place of First invested; newest listing first. The same filters as Invested; the date filter is the listing date.
 - **Back:** a held company has **Move back to Invested**; one we don't hold has **Restore to pipeline**. **Change listing date** corrects the date. Every step is in History.
-- **Phones:** IPO is in the menu, under Rejected. Move to IPO is in the company's More actions.
+- **Phones:** IPO is in the Invested switch, as on a computer. Move to IPO is in the company's More actions.
 - **Research login (§3.2):** the IPO tab follows the Invested rule.
 - **Bankers (§15.23):** a deal that listed without us counts by the stage it left at, as a rejected one does, and reads "Listed, not invested".
 

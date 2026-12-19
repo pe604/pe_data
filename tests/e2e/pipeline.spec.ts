@@ -239,7 +239,16 @@ test("a company we hold moves to IPO, stays held with its rounds, and comes back
   await expect(page.locator(".pf-line")).toContainText("1 of them listed");
 
   await page.reload();
+  // IPO is inside Invested, not a tab of its own
+  await expect(page.getByRole("tablist", { name: "Lists" }).getByRole("tab", { name: /^IPO/ })).toHaveCount(0);
   await openTab(page, "IPO");
+  await expect(page.getByRole("tablist", { name: "Lists" }).getByRole("tab", { name: /^Invested/ })).toHaveAttribute("aria-selected", "true");
+  const views = page.getByRole("tablist", { name: "Invested views" });
+  await expect(views.getByRole("tab", { name: "IPO", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(views.getByRole("tab", { name: "Portfolio", exact: true })).toHaveAttribute("aria-selected", "false");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".pnav-item", { hasText: "Portfolio" })).toHaveAttribute("aria-current", "page");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await expect(row(page, a)).toContainText("₹ 7 Cr");
   await expect(row(page, a)).toContainText("Held");
   await row(page, a).locator(".co-name").click();

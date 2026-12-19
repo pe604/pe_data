@@ -2364,7 +2364,8 @@ html:has(#app[data-nav]),html:has(#app[data-nav]) body{height:auto;min-height:10
 @media (horizontal-viewport-segments:2){.drawer.drawer-pane{border-left:0}}
 /* ── Mobile Phase 4: Invested on phones, foldables and tablets. Only classes those layouts render. ── */
 .inv-seg{position:sticky;top:var(--top-h,64px);z-index:15;display:flex;margin:8px 16px;box-shadow:0 1px 0 var(--rule)}
-.inv-seg button{flex:1 1 0;min-height:44px;white-space:nowrap}
+.inv-seg{overflow-x:auto;scrollbar-width:none}
+.inv-seg button{flex:1 0 auto;min-height:44px;white-space:nowrap;padding:6px 10px}
 .pf-phone{margin:8px 16px 4px;display:flex;flex-direction:column;gap:10px}
 .pf-kpis{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
 .pf-kpi{flex:1 0 auto;min-width:96px;background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column}
