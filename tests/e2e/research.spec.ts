@@ -138,15 +138,18 @@ test("a Scuttlebutt member gets no Invested tab", async ({ browser }) => {
   await ctx.close();
 });
 
-test("a researcher with no deals yet gets an empty Pipeline, not an error", async ({ browser }) => {
+test("a researcher on no deal gets Events and Funding only, and their Pipeline once they are on one", async ({ browser }) => {
   const was = await sql<{ companyId: string; position: number }>(`delete from "CompanyPerson" where "teamMemberId" = 'e2e-rs-noor' returning "companyId", position`);
   const ctx = await as(browser, "noor");
   const page = await ctx.newPage();
+  const tabs = page.getByRole("tablist", { name: "Lists" }).getByRole("tab");
   await page.goto("/");
-  await expect(page.getByRole("tablist", { name: "Lists" }).getByRole("tab", { name: /Pipeline/ })).toBeVisible();
-  await expect(page.getByText("Something went wrong")).toHaveCount(0);
-  await ctx.close();
+  await expect(tabs).toHaveText(["Events", "Funding"]);
   for (const p of was) await sql(`insert into "CompanyPerson"("companyId", "teamMemberId", role, position) values ($1, 'e2e-rs-noor', 'RESEARCH', $2)`, [p.companyId, p.position]);
+  await page.goto("/");
+  await expect(tabs.filter({ hasText: "Pipeline" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Wrenfield Ceramics", exact: true })).toBeVisible();
+  await ctx.close();
 });
 
 test("a login linked to no one has Funding and Events only, on a computer and a phone", async ({ browser }) => {

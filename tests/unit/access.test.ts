@@ -13,24 +13,28 @@ const co = (status: "PIPELINE" | "REJECTED" | "INVESTED" | "LISTED", ...research
 
 describe("accessOf", () => {
   it("gives Admins and Editors everything", () => {
-    expect(accessOf(admin)).toEqual(FULL_ACCESS);
-    expect(accessOf(editor)).toEqual(FULL_ACCESS);
+    expect(accessOf(admin, true)).toEqual(FULL_ACCESS);
+    expect(accessOf(editor, true)).toEqual(FULL_ACCESS);
   });
 
   it("gives a Research login no edits, Thesis, Rejected, Bankers or PE-team tools, but comments", () => {
-    const a = accessOf(researcher);
+    const a = accessOf(researcher, true);
     expect(a).toMatchObject({ edit: false, thesis: false, rejected: false, bankers: false, admin: false, comment: true, invested: true });
   });
 
   it("gives a login linked to no one Events and Funding only: no company list, no comments", () => {
-    expect(accessOf(unlinked)).toEqual({ edit: false, companies: false, invested: false, rejected: false, thesis: false, bankers: false, admin: false, comment: false });
-    expect(accessOf(researcher).companies).toBe(true);
-    expect(accessOf(member).companies).toBe(true);
+    expect(accessOf(unlinked, true)).toEqual({ edit: false, companies: false, invested: false, rejected: false, thesis: false, bankers: false, admin: false, comment: false });
+    // The same for a linked researcher on no deal; a deal brings the lists back. Never for the PE team.
+    expect(accessOf(researcher, false)).toEqual(accessOf(unlinked, true));
+    expect(accessOf(head, false).invested).toBe(false);
+    expect(accessOf(editor, false)).toEqual(FULL_ACCESS);
+    expect(accessOf(researcher, true).companies).toBe(true);
+    expect(accessOf(member, true).companies).toBe(true);
   });
 
   it("gives a Scuttlebutt member no Invested tab, and the head one", () => {
-    expect(accessOf(member).invested).toBe(false);
-    expect(accessOf(head).invested).toBe(true);
+    expect(accessOf(member, true).invested).toBe(false);
+    expect(accessOf(head, true).invested).toBe(true);
   });
 });
 

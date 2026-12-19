@@ -57,14 +57,14 @@ test("signed out: every page goes to sign in, and routes answer 401", async ({ p
   expect((await page.request.get("/api/health")).status()).toBe(200); // the health check stays public
 });
 
-test("the reply never reveals who may sign in, and only allowed people get an email", async ({ page }) => {
+test("the reply never reveals who may sign in, and no one outside the firm or taken off the list gets an email", async ({ page }) => {
   const since = Date.now();
-  for (const email of ["nobody.here@niveshaay.com", "someone@gmail.com", "old.test@niveshaay.com"]) {
+  for (const email of ["someone+alias@niveshaay.com", "someone@gmail.com", "old.test@niveshaay.com"]) {
     await askCode(page, email);
     await expect(page.locator(".login-note")).toHaveText(SENT);
   }
   await page.waitForTimeout(2_000);
-  expect(mails("nobody.here@niveshaay.com", since)).toHaveLength(0);
+  expect(mails("someone+alias@niveshaay.com", since)).toHaveLength(0);
   expect(mails("someone@gmail.com", since)).toHaveLength(0);
   expect(mails("old.test@niveshaay.com", since)).toHaveLength(0); // on the list once, removed: no email
 });
@@ -117,6 +117,33 @@ test("sign in with the emailed code, stay signed in for 10 days, sign out", asyn
   await expect(page).toHaveURL(/\/login$/);
   const [left] = await sql<{ n: string }>(`select count(*) n from "Session" where "userId" = 'e2e-login'`);
   expect(Number(left?.n)).toBe(0);
+});
+
+test("someone at the firm who was never added signs in to Events and Funding only", async ({ page }) => {
+  const email = "nina.newtest@niveshaay.com";
+  const row = () => sql<{ name: string; role: string; canLogin: boolean; teamMemberId: string | null }>(`select name, role, "canLogin", "teamMemberId" from "User" where email = $1`, [email]);
+  const since = Date.now();
+  await askCode(page, email);
+  await expect(page.locator(".login-note")).toHaveText(SENT);
+  const code = await codeFor(email, since);
+  // Asking for a code, or a wrong one, adds nobody
+  await page.getByLabel("6-digit code").fill(code === "000000" ? "111111" : "000000");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator(".login-note.bad")).toHaveText(WRONG);
+  expect(await row()).toHaveLength(0);
+  await page.getByLabel("6-digit code").fill(code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator(".signout-name")).toHaveText("Nina Newtest");
+  await expect(page.getByRole("tablist", { name: "Lists" }).getByRole("tab")).toHaveText(["Events", "Funding"]);
+  expect(await page.content()).not.toMatch(/Voltaris|Kestrel Foods|Mokobara/);
+  expect((await page.request.get("/api/files/e2e-deck")).status()).toBe(404);
+  expect((await page.request.get("/api/export")).status()).toBe(403);
+  expect(await row()).toEqual([{ name: "Nina Newtest", role: "RESEARCH", canLogin: true, teamMemberId: null }]);
+  // Taken off the list: out at once
+  await sql(`update "User" set "canLogin" = false where email = $1`, [email]);
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login$/);
+  await sql(`delete from "User" where email = $1`, [email]);
 });
 
 test("a session ends after 10 days without use (each use restarts them), when the person is removed from the list, and a code dies after five wrong tries", async ({ page }) => {

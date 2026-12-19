@@ -19,7 +19,7 @@ export interface Viewer {
 export interface Access {
   /** False for a Research login: no field changes, no reject/invest/restore/delete, no summary edits. */
   edit: boolean;
-  /** Any company list at all. False for a login with no linked person: Events and Funding only. */
+  /** Any company list at all. False for a login with no company to see: Events and Funding only. */
   companies: boolean;
   invested: boolean;
   rejected: boolean;
@@ -38,9 +38,10 @@ export const isResearch = (v: Pick<Viewer, "role">) => v.role === "RESEARCH";
 /** A Scuttlebutt member who is not the head gets no Invested tab (SPEC §3.2). */
 const membersOnlyPipeline = (v: Viewer) => v.team !== null && !v.teamHead;
 
-export function accessOf(v: Viewer): Access {
+/** `hasCompanies`: whether the login can see any company now. With none, it is Events and Funding only until it can. */
+export function accessOf(v: Viewer, hasCompanies: boolean): Access {
   if (!isResearch(v)) return FULL_ACCESS;
-  const companies = v.memberId !== null;
+  const companies = v.memberId !== null && hasCompanies;
   return {
     edit: false,
     companies,
