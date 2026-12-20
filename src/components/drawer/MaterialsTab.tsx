@@ -7,7 +7,8 @@ import { fmtTime } from "@/lib/domain/dates";
 import type { CompanyDetail, FileItem } from "@/lib/domain/types";
 import { useStore } from "../store";
 import { downloadUrl } from "../ui/download";
-import { ConfirmModal, Modal, ModalHead, Popover } from "../ui/overlay";
+import { FileViewer } from "../ui/FileViewer";
+import { ConfirmModal, Popover } from "../ui/overlay";
 import { uploadFile } from "../ui/upload";
 
 const extOf = (n: string) => /\.([a-z0-9]+)$/i.exec(n)?.[1]?.toLowerCase() ?? "";
@@ -203,17 +204,7 @@ export function MaterialsTab({ detail, reload }: { detail: CompanyDetail; reload
       )}
 
       {view && (
-        <Modal size="full" onClose={() => setView(null)}>
-          <ModalHead title={view.originalName} onClose={() => setView(null)} />
-          <div className="viewer">
-            {view.mime === "application/pdf" ? (
-              <iframe className="pdf-frame" src={`/api/files/${view.id}`} title={view.originalName} />
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={`/api/files/${view.id}`} alt={view.originalName} />
-            )}
-          </div>
-        </Modal>
+        <FileViewer file={{ id: view.id, name: view.originalName, mime: view.mime }} onClose={() => setView(null)} />
       )}
     </>
   );

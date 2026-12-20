@@ -2953,3 +2953,15 @@ html:has(.drawer-full.open){overflow:hidden}
 .drawer-full .md :is(p,li){max-width:84ch}
 .dh .dh-back{color:var(--band-ink);font-weight:500}
 @media (prefers-reduced-motion:reduce){.drawer.drawer-full.open{animation:none}}
+/* File reader (2026-12-20): the whole window, Back on the left, Download and Close on the right */
+.modal-root.reader-root{padding:0}
+.modal.reader{width:100vw;height:100vh;height:100dvh;max-height:none;border-radius:0;border:0;display:flex;flex-direction:column;overflow:hidden}
+.modal.reader .viewer{padding:0;flex:1;min-height:0}
+.modal.reader .pdf-frame{min-height:0;height:100%}
+.modal.reader .viewer img{max-height:100%;object-fit:contain;margin:auto}
+.rd-head{display:flex;align-items:center;gap:12px;padding:8px 16px;border-bottom:1px solid var(--rule);background:var(--surface);flex:none}
+.rd-back,.rd-btn{display:inline-flex;align-items:center;gap:6px;height:36px;font-size:14px}
+.rd-back{border:1px solid var(--rule);padding:0 12px;color:var(--ink)}
+.rd-name{flex:1;min-width:0;margin:0;font-family:var(--display);font-weight:500;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rd-close{width:36px;height:36px}
+.sheet.full .rd-head{padding:8px 12px}

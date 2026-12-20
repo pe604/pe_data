@@ -391,7 +391,7 @@ The automatic summary (§9.6) stays the normal way: it is ready in under a minut
 - **Read** (Pipeline and Rejected companies, after Summary): the analyst read, as §17.10.
 - **Materials:**
   - an upload zone with a Deck / Model / Other selector (drag and drop, or pick multiple files)
-  - a file list with a type badge, size, uploader and date, and the actions View (PDF or image, inline), Download, Type (change kind) and Remove (with a confirm dialog)
+  - a file list with a type badge, size, uploader and date, and the actions View (PDF or image, in the **reader**: the whole window, with **← Back** on the left and Download and Close on the right; Escape closes it too, 2026-12-20; every View in the app opens the same reader), Download, Type (change kind) and Remove (with a confirm dialog)
   - **Download all**, as a zip grouped into Deck/, Model/ and Other/ folders
 - **Comments:**
   - an add box

@@ -113,7 +113,7 @@ function AnchoredPopover({
 
 type ModalProps = {
   onClose: () => void;
-  size?: "" | "wide" | "full";
+  size?: "" | "wide" | "full" | "reader";
   busy?: boolean;
   children: React.ReactNode;
   labelledBy?: string;
@@ -126,7 +126,7 @@ export function Modal(props: ModalProps) {
   const phone = usePhone();
   if (phone)
     return (
-      <Sheet onClose={props.onClose} busy={props.busy} size={props.size} full={props.size === "full" || props.phoneFull} labelledBy={props.labelledBy}>
+      <Sheet onClose={props.onClose} busy={props.busy} size={props.size === "reader" ? "full" : props.size} full={props.size === "full" || props.size === "reader" || props.phoneFull} labelledBy={props.labelledBy}>
         {props.children}
       </Sheet>
     );
@@ -161,7 +161,7 @@ function CentredModal({ onClose, size, busy, children, labelledBy }: ModalProps)
 
   return createPortal(
     <div
-      className="modal-root"
+      className={"modal-root" + (size === "reader" ? " reader-root" : "")}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busyRef.current) onClose();
       }}
