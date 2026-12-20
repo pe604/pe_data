@@ -629,7 +629,21 @@ test("quarterly tracker: upload MIS and result note from the table, view them in
   await expect(q).toContainText("mokobara-result-note.pdf");
   await q.getByRole("button", { name: "View" }).first().click();
   await expect(page.locator(".pdf-frame")).toBeVisible();
+  // The reader fills the window, with Back and Close (2026-12-20)
+  const vp = page.viewportSize();
+  const box = await page.locator(".modal.reader").boundingBox();
+  expect(box && vp && box.width >= vp.width - 1 && box.height >= vp.height - 1).toBe(true);
+  expect((await page.locator(".pdf-frame").boundingBox())?.height ?? 0).toBeGreaterThan((vp?.height ?? 0) - 80);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: "test-results/reader.png" });
+  await page.locator(".modal.reader").getByRole("button", { name: "Back" }).click();
+  await expect(page.locator(".pdf-frame")).toHaveCount(0);
+  await q.getByRole("button", { name: "View" }).first().click();
+  await page.locator(".modal.reader").getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".pdf-frame")).toHaveCount(0);
+  await q.getByRole("button", { name: "View" }).first().click();
   await page.keyboard.press("Escape");
+  await expect(page.locator(".pdf-frame")).toHaveCount(0);
   // History is in the company file
   await page.getByRole("button", { name: "Back to Invested" }).click();
   await page.getByRole("tab", { name: "Portfolio" }).click();
