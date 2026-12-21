@@ -162,3 +162,67 @@ export function placeLabels(points: { x: number; y: number; w: number; highlight
   }
   return out;
 }
+
+/**
+ * Squares for a mix (2026-12-21): each value's share of a box as a rectangle, as close to square as the shares allow
+ * (the squarified layout of Bruls, Huizing and van Wijk). Returns fractions of the box (0 to 1), in the order given,
+ * so the caller can draw them at any size. Values must be positive; sort largest first for the squarest result.
+ */
+export function squarify(values: number[], aspect = 1): { x: number; y: number; w: number; h: number }[] {
+  const total = values.reduce((a, b) => a + b, 0);
+  if (!values.length || total <= 0) return [];
+  let x = 0;
+  let y = 0;
+  let w = aspect; // work in a box aspect wide and 1 high, then scale back
+  let h = 1;
+  const areas = values.map((v) => (v / total) * aspect);
+  const out: { x: number; y: number; w: number; h: number }[] = [];
+  const worst = (row: number[], side: number) => {
+    const s = row.reduce((a, b) => a + b, 0);
+    return Math.max(...row.map((a) => Math.max((side * side * a) / (s * s), (s * s) / (side * side * a))));
+  };
+  let i = 0;
+  while (i < areas.length) {
+    const side = Math.min(w, h);
+    let row = [areas[i] as number];
+    let j = i + 1;
+    while (j < areas.length && worst([...row, areas[j] as number], side) <= worst(row, side)) row = [...row, areas[j++] as number];
+    const s = row.reduce((a, b) => a + b, 0);
+    if (w >= h) {
+      const cw = s / h;
+      let yy = y;
+      for (const a of row) {
+        out.push({ x: x / aspect, y: yy, w: cw / aspect, h: a / cw });
+        yy += a / cw;
+      }
+      x += cw;
+      w -= cw;
+    } else {
+      const ch = s / w;
+      let xx = x;
+      for (const a of row) {
+        out.push({ x: xx / aspect, y, w: a / ch / aspect, h: ch });
+        xx += a / ch;
+      }
+      y += ch;
+      h -= ch;
+    }
+    i = j;
+  }
+  return out;
+}
+
+/** A waterfall's bars (2026-12-21): START and TOTAL stand on the base; a STEP floats from the running total. */
+export function waterfallBars(steps: { value: number; kind: "START" | "STEP" | "TOTAL" }[]): { from: number; to: number; shown: number }[] {
+  let run = 0;
+  return steps.map((s) => {
+    if (s.kind === "START") {
+      run = s.value;
+      return { from: 0, to: s.value, shown: s.value };
+    }
+    if (s.kind === "TOTAL") return { from: 0, to: run, shown: run };
+    const from = run;
+    run += s.value;
+    return { from, to: run, shown: s.value };
+  });
+}

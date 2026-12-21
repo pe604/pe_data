@@ -20,7 +20,7 @@ import { WRITE_TOOLS } from "./writeTools";
 
 /** Tool calls a minute across the connector, counted from ConnectorCall. */
 export const CONNECTOR_PER_MINUTE = 120;
-/** The largest request the route accepts (a read is at most 64 KB; this leaves room). */
+/** The largest request the route accepts (a read is at most 96 KB; this leaves room). */
 export const MCP_MAX_BODY = 600 * 1024;
 
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest();

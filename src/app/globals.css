@@ -2930,6 +2930,26 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .viz-node b{font-size:12.5px;font-weight:600;color:var(--ink);line-height:1.3}
 .viz-node.on{border-color:var(--viz-on);background:var(--viz-on-soft);color:var(--ink-2)}
 .viz-note{margin:0;font-size:12.5px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
+/* Sub-heads inside a business part, and squares for a mix (2026-12-21) */
+.ck-sub{margin:16px 0 0;padding-top:14px;border-top:1px dashed var(--ck-rule)}
+.ck-sub:first-of-type{border-top:0;padding-top:2px}
+.ck-sub h5{margin:0 0 6px;font:600 12px/1.2 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--ck-accent)}
+.ck-sub .viz{margin-top:14px}
+.viz-tm{display:grid;gap:18px;container-type:inline-size}
+.viz-tm2{grid-template-columns:repeat(2,minmax(0,1fr))}.viz-tm3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@container (max-width:560px){.viz-tm2,.viz-tm3{grid-template-columns:minmax(0,1fr)}}
+.viz-tm-group{min-width:0}
+.viz-tm-head{display:flex;justify-content:space-between;gap:8px;margin:0 0 6px;font-size:12.5px;color:var(--ck-ink2)}
+.viz-tm-head b{color:var(--ink);font-weight:600}
+.viz-tm-box{position:relative;aspect-ratio:1.6;min-height:180px}
+.viz-tile{position:absolute;box-sizing:border-box;border:2px solid var(--ck-panel);border-radius:6px;padding:7px 8px;overflow:hidden;display:flex;flex-direction:column;gap:1px;color:var(--ink)}
+.viz-t-on{background:var(--viz-on);color:#fff}
+.viz-t-off0{background:var(--ck-g1)}.viz-t-off1{background:var(--ck-node)}.viz-t-off2{background:var(--ck-g0);color:#0a0f1e}
+.viz-tile-l{font-size:12px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.viz-tile-p{font:700 19px/1.15 var(--ck-display)}
+.viz-tile-n{font-size:11px;line-height:1.3;opacity:.85;margin-top:4px}
+.viz-tile.tiny{padding:3px 4px}.viz-tile.tiny .viz-tile-p{font:600 10.5px/1.2 var(--sans)}
+.viz-tm-rest{margin:6px 0 0;font-size:12px;color:var(--ck-ink2)}
 /* A row that would squeeze its boxes turns into a column, its lines run together */
 @container (max-width:339px){.viz-n2,.viz-n3{flex-direction:column}.viz-n2>li,.viz-n3>li{flex-direction:column;flex:none}.viz-n2 .viz-arrow,.viz-n3 .viz-arrow{transform:rotate(90deg);margin:6px 0}.viz-n2 .viz-node,.viz-n3 .viz-node{flex:none}}
 @container (max-width:479px){.viz-n4{flex-direction:column}.viz-n4>li{flex-direction:column;flex:none}.viz-n4 .viz-arrow{transform:rotate(90deg);margin:6px 0}.viz-n4 .viz-node{flex:none}}

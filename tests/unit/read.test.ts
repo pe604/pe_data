@@ -111,11 +111,11 @@ describe("readZ, schema 2 (SPEC §17.5)", () => {
   it("allows an empty public record but not an empty list of rivals", () => {
     expect(readZ.safeParse(edit((r) => (r.research.whoElse = []))).success).toBe(false);
   });
-  it("refuses a schema 1 read as earlier format, and a read over 64 KB, before anything else", () => {
+  it("refuses a schema 1 read as earlier format, and a read over 96 KB, before anything else", () => {
     const v1 = parseRead({ schema: 1, company: "Voltaris Grid Systems", overall: { score: 7 } }, ctx);
     expect(v1.ok).toBe(false);
     if (!v1.ok) expect(v1.reasons).toEqual([{ code: "EARLIER_FORMAT", at: "schema", message: "Earlier format: write the read in schema 4." }]);
-    const big = parseRead({ ...good(), padding: "x".repeat(70_000) }, ctx);
+    const big = parseRead({ ...good(), padding: "x".repeat(100_000) }, ctx);
     if (!big.ok) expect(big.reasons.map((r) => r.code)).toEqual(["TOO_LARGE"]);
   });
   it("turns shape errors into reasons with paths and no values", () => {
