@@ -321,7 +321,7 @@ function Scatter({ v, width, tip }: { v: Of<"SCATTER">; width: number; tip: Show
   const tx = log ? logTicks(x0, x1, width < 420 ? 5 : 9) : ticks(x0, x1, width < 420 ? 4 : 6).filter((t) => t >= x0 && t <= x1);
   const ty = ticks(y0, y1, 5).filter((t) => t >= y0 && t <= y1);
   const left = Math.max(...ty.map((t) => textWidth(fmtNum(t), FONT))) + 10;
-  const area = { x: left, y: 24, w: width - left - 12, h: 210 };
+  const area = { x: left, y: 24, w: width - left - 12, h: 180 };
   const H = area.y + area.h + 40;
   const px = (x: number) => area.x + (log ? Math.log(x / x0) / Math.log(x1 / x0) : (x - x0) / (x1 - x0)) * area.w;
   const py = (y: number) => area.y + ((y1 - y) / (y1 - y0)) * area.h;
@@ -396,7 +396,7 @@ function Treemap({ v }: { v: Of<"TREEMAP"> }) {
         // Figures already in % that add up to about 100 are shown as given, not re-based.
         const asGiven = v.unit.trim().startsWith("%") && sum >= 95 && sum <= 105;
         const pct = (x: number) => Math.round(asGiven ? x : (x / sum) * 100);
-        const boxes = squarify(tiles.map((t) => t.value), 1.6);
+        const boxes = squarify(tiles.map((t) => t.value), 2);
         const small = tiles.filter((_, i) => (boxes[i]?.w ?? 0) * (boxes[i]?.h ?? 0) < 0.045);
         let off = 0;
         return (
@@ -447,7 +447,7 @@ function Waterfall({ v, width, tip }: { v: Of<"WATERFALL">; width: number; tip: 
   const bar = Math.min(72, slot * 0.6);
   const labels = v.steps.map((s) => wrapText(s.label, slot - 6, FONT));
   const top = 24;
-  const plot = 180;
+  const plot = 150;
   const y = (x: number) => top + ((hi - x) / (hi - lo)) * plot;
   const H = top + plot + 16 + Math.max(...labels.map((l) => l.length)) * 14 + 6;
   return (
