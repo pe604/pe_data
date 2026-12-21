@@ -212,3 +212,17 @@ describe("squares, waterfalls and sub-heads", () => {
     ]);
   });
 });
+
+// Donut, line and dumbbell (2026-12-21). Made-up figures only.
+describe("donuts, lines and dumbbells", () => {
+  const donut = { part: "MARKET", kind: "DONUT", title: "Online is a quarter of sales", source: "Made up.", unit: "%", center: "₹100 Cr", slices: [{ label: "Online", value: 25, highlight: true }, { label: "Shops", value: 75 }] };
+  const line = { part: "QUALITY", kind: "LINE", title: "Margin rose for three years", source: "Made up.", unit: "%", categories: ["FY24", "FY25", "FY26"], series: [{ name: "Company", values: [5, 8, 11], highlight: true }, { name: "Peer", values: [9, 9, 10] }] };
+  const dumb = { part: "QUALITY", kind: "DUMBBELL", title: "Costs fell as a share of sales", source: "Made up.", unit: "% of revenue", from: "FY24", to: "FY26", rows: [{ label: "Ads", a: 40, b: 32, highlight: true }, { label: "People", a: 20, b: 18 }] };
+  it("loads each, and refuses bad ones", () => {
+    expect(load([donut, line, dumb])).toEqual([]);
+    expect(load([{ ...donut, slices: donut.slices.slice(0, 1) }])).toEqual(["SHAPE visuals.0.slices"]);
+    expect(load([{ ...line, series: [{ name: "Company", values: [1, 2] }] }])).toEqual(["VISUAL_VALUES visuals.0.series.0.values"]);
+    expect(load([{ ...dumb, rows: dumb.rows.slice(0, 1) }])).toEqual(["SHAPE visuals.0.rows"]);
+    expect(load([{ ...dumb, from: undefined }])).toEqual(["SHAPE visuals.0.from"]);
+  });
+});
