@@ -284,23 +284,36 @@ function BusinessBlock({ b, visuals, refs }: { b: BusinessPart; visuals: ReadVis
           <div key={i} className="ck-sub">
             <h5>{g.label}</h5>
             <Points list={g.items} refs={refs} short />
-            {visuals
-              .filter((v) => v.label === g.label)
-              .map((v, j) => (
-                <ReadVisualCard key={j} v={v} />
-              ))}
+            <VisualGroup list={visuals.filter((v) => v.label === g.label)} />
           </div>
         ))
       ) : (
         b.items.length > 0 && (b.part === "DECK_VS_PUBLIC" ? <DeckChecks items={b.items} refs={refs} /> : <Points list={b.items} refs={refs} short />)
       )}
       {b.table && <ReadTableView t={b.table} label={title} />}
-      {visuals
-        .filter((v) => !subheads.some((g) => g.label === v.label))
-        .map((v, i) => (
-          <ReadVisualCard key={i} v={v} />
-        ))}
+      <VisualGroup list={visuals.filter((v) => !subheads.some((g) => g.label === v.label))} />
     </section>
+  );
+}
+
+/** Flows full width, the rest two to a row on a wide card so a diagram never fills a laptop screen on its own. */
+function VisualGroup({ list }: { list: ReadVisual[] }) {
+  if (list.length === 0) return null;
+  const flows = list.filter((v) => v.kind === "FLOW");
+  const rest = list.filter((v) => v.kind !== "FLOW");
+  return (
+    <>
+      {flows.map((v, i) => (
+        <ReadVisualCard key={`f${i}`} v={v} />
+      ))}
+      {rest.length > 0 && (
+        <div className={rest.length >= 2 ? "ck-vizrow two" : "ck-vizrow"}>
+          {rest.map((v, i) => (
+            <ReadVisualCard key={`r${i}`} v={v} />
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 

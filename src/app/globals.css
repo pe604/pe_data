@@ -2941,7 +2941,11 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .viz-tm-group{min-width:0}
 .viz-tm-head{display:flex;justify-content:space-between;gap:8px;margin:0 0 6px;font-size:12.5px;color:var(--ck-ink2)}
 .viz-tm-head b{color:var(--ink);font-weight:600}
-.viz-tm-box{position:relative;aspect-ratio:1.6;min-height:180px}
+.viz-tm-box{position:relative;height:190px}
+.viz-tm1{max-width:480px}
+.ck-vizrow{container-type:inline-size;display:grid;grid-template-columns:minmax(0,1fr);gap:0 16px}
+.ck-vizrow.two{grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))}
+.ck-vizrow .viz{margin-top:14px}
 .viz-tile{position:absolute;box-sizing:border-box;border:2px solid var(--ck-panel);border-radius:6px;padding:7px 8px;overflow:hidden;display:flex;flex-direction:column;gap:1px;color:var(--ink)}
 .viz-t-on{background:var(--viz-on);color:#fff}
 .viz-t-off0{background:var(--ck-g1)}.viz-t-off1{background:var(--ck-node)}.viz-t-off2{background:var(--ck-g0);color:#0a0f1e}
