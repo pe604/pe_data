@@ -351,7 +351,7 @@ export const readV3Z = z.strictObject({
 });
 export type ReadV3 = z.infer<typeof readV3Z>;
 
-// Schema 4's visuals (2026-12-16; 2026-12-21: up to sixteen, square mixes and waterfalls, and a sub-head label): each
+// Schema 4's visuals (2026-12-16; 2026-12-21: up to sixteen, square mixes, waterfalls, donuts, lines and dumbbells, and a sub-head label): each
 // sits under one part of the business, and under one of that part's sub-heads when it names one. A title says the
 // takeaway and a source says where the figures come from; both are required.
 const num = z.number();
@@ -391,6 +391,31 @@ export const visualZ = z.discriminatedUnion("kind", [
       )
       .min(1)
       .max(3),
+  }),
+  // Shares of one whole as a ring (2026-12-21): a few parts, one period.
+  z.strictObject({
+    ...visualBase,
+    kind: z.literal("DONUT"),
+    unit: str(20),
+    center: str(20).optional(),
+    slices: z.array(z.strictObject({ label: str(30), value: z.number().positive(), highlight })).min(2).max(8),
+  }),
+  // A trend: up to four series over time, one axis (2026-12-21).
+  z.strictObject({
+    ...visualBase,
+    kind: z.literal("LINE"),
+    unit: str(20),
+    categories: z.array(str(30)).min(2).max(16),
+    series: z.array(z.strictObject({ name: str(30), values: z.array(num).min(2).max(16), highlight })).min(1).max(4),
+  }),
+  // Each row moved from one figure to another: margins, shares, costs as % of revenue, company against peer (2026-12-21).
+  z.strictObject({
+    ...visualBase,
+    kind: z.literal("DUMBBELL"),
+    unit: str(20),
+    from: str(20),
+    to: str(20),
+    rows: z.array(z.strictObject({ label: str(30), a: num, b: num, highlight })).min(2).max(10),
   }),
   // A value walked down step by step: a price to what is left of it, a plan to its gaps. START and TOTAL stand on the base.
   z.strictObject({
@@ -857,6 +882,10 @@ export function checkReadV4(read: ReadV4, ctx: ReadContext): Reason[] {
     if (v.label && !read.business.some((b) => b.part === v.part && b.items.some((x) => x.label === v.label)))
       add("VISUAL_LABEL", `visuals.${i}.label`, `visuals.${i}: no item in ${v.part} has the sub-head "${v.label}".`);
     if (v.kind === "WATERFALL" && v.steps[0]?.kind !== "START") add("VISUAL_VALUES", `visuals.${i}.steps.0.kind`, `visuals.${i}: a waterfall starts with a START step.`);
+    if (v.kind === "LINE")
+      v.series.forEach((s, j) => {
+        if (s.values.length !== v.categories.length) add("VISUAL_VALUES", `visuals.${i}.series.${j}.values`, `visuals.${i}.series.${j}.values: ${s.values.length} values for ${v.categories.length} categories.`);
+      });
     if (v.kind !== "BARS" && v.kind !== "STACKED_BARS") return;
     v.series.forEach((s, j) => {
       const at = `visuals.${i}.series.${j}.values`;

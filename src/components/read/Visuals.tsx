@@ -23,7 +23,7 @@ export function ReadVisualCard({ v }: { v: ReadVisual }) {
   return (
     <figure className="viz" aria-label={v.title}>
       <p className="viz-title">{v.title}</p>
-      {v.kind === "FLOW" ? <Flow v={v} /> : v.kind === "TREEMAP" ? <Treemap v={v} /> : <Plot v={v} />}
+      {v.kind === "FLOW" ? <Flow v={v} /> : v.kind === "TREEMAP" ? <Treemap v={v} /> : v.kind === "DONUT" ? <Donut v={v} /> : <Plot v={v} />}
       <figcaption className="viz-source">Source: {v.source.replace(/^source:\s*/i, "")}</figcaption>
     </figure>
   );
@@ -62,7 +62,7 @@ function Flow({ v }: { v: Of<"FLOW"> }) {
 // ─── Charts ─────────────────────────────────────────────────────────────────
 
 /** Measures the card, draws the chart at that width and shows one tooltip for the mark under the pointer or in focus. */
-function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" | "TREEMAP" }> }) {
+function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" | "TREEMAP" | "DONUT" }> }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [tip, setTip] = useState<Tip | null>(null);
@@ -88,7 +88,7 @@ function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" | "TREEMAP" }> }) {
   const single = v.kind === "STACKED_BARS" && v.categories.length === 1;
   return (
     <>
-      {(v.kind === "BARS" || v.kind === "STACKED_BARS") && !single && v.series.length > 1 && (
+      {(v.kind === "BARS" || v.kind === "STACKED_BARS" || v.kind === "LINE") && !single && v.series.length > 1 && (
         <ul className="viz-legend">
           {v.series.map((s, i) => (
             <li key={i}>
@@ -104,6 +104,10 @@ function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" | "TREEMAP" }> }) {
             <Scatter v={v} width={width} tip={setTip} />
           ) : v.kind === "WATERFALL" ? (
             <Waterfall v={v} width={width} tip={setTip} />
+          ) : v.kind === "LINE" ? (
+            <Lines v={v} width={width} tip={setTip} />
+          ) : v.kind === "DUMBBELL" ? (
+            <Dumbbell v={v} width={width} tip={setTip} />
           ) : single ? (
             <ShareBar v={v as Of<"STACKED_BARS">} width={width} tip={setTip} />
           ) : (
@@ -488,5 +492,175 @@ function Waterfall({ v, width, tip }: { v: Of<"WATERFALL">; width: number; tip: 
         })}
       </svg>
     </div>
+  );
+}
+
+// ─── Donut, line and dumbbell (2026-12-21) ──────────────────────────────────
+
+/** A slice of a ring from angle a0 to a1 (radians, 0 at twelve o'clock), outer radius r, inner radius ri. */
+function arc(cx: number, cy: number, r: number, ri: number, a0: number, a1: number): string {
+  const p = (rad: number, a: number) => `${cx + rad * Math.sin(a)} ${cy - rad * Math.cos(a)}`;
+  const big = a1 - a0 > Math.PI ? 1 : 0;
+  return `M${p(r, a0)}A${r} ${r} 0 ${big} 1 ${p(r, a1)}L${p(ri, a1)}A${ri} ${ri} 0 ${big} 0 ${p(ri, a0)}Z`;
+}
+
+/** Shares of one whole: a small ring beside a list of its parts with their shares. The company's slice is the accent. */
+function Donut({ v }: { v: Extract<ReadVisual, { kind: "DONUT" }> }) {
+  const sum = v.slices.reduce((a, s) => a + s.value, 0);
+  const asGiven = v.unit.trim().startsWith("%") && sum >= 95 && sum <= 105;
+  const pct = (x: number) => Math.round(asGiven ? x : (x / sum) * 100);
+  const size = 168;
+  const c = size / 2;
+  const ends = v.slices.map((_, i) => (v.slices.slice(0, i + 1).reduce((a, s) => a + s.value, 0) / sum) * Math.PI * 2);
+  const parts = v.slices.map((s, i) => {
+    const greys = v.slices.slice(0, i).filter((x) => !x.highlight).length;
+    const tone = s.highlight ? "on" : `off${greys % 3}`;
+    return { s, a0: i ? (ends[i - 1] ?? 0) : 0, a1: Math.min(ends[i] ?? 0, Math.PI * 2 - 1e-4), tone };
+  });
+  return (
+    <div className="viz-donut">
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${v.title}: ${v.slices.map((s) => `${s.label} ${pct(s.value)}%`).join(", ")}`}>
+        {parts.map((p, i) => (
+          <path key={i} className={`viz-slice viz-t-${p.tone}`} d={arc(c, c, c - 2, c * 0.58, p.a0, p.a1)}>
+            <title>{`${p.s.label}: ${withUnit(p.s.value, v.unit)} (${pct(p.s.value)}%)`}</title>
+          </path>
+        ))}
+        {v.center && (
+          <text className="viz-donut-c" x={c} y={c + 5} textAnchor="middle">
+            {v.center}
+          </text>
+        )}
+      </svg>
+      <ul className="viz-donut-list">
+        {parts.map((p, i) => (
+          <li key={i} className={p.s.highlight ? "on" : ""}>
+            <span className={`viz-donut-key viz-t-${p.tone}`} aria-hidden="true" />
+            <span className="viz-donut-l">{p.s.label}</span>
+            <b>{pct(p.s.value)}%</b>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Up to four series over time on one axis, each named at its end; the company's line is the accent. */
+function Lines({ v, width, tip }: { v: Extract<ReadVisual, { kind: "LINE" }>; width: number; tip: ShowTip }) {
+  const all = v.series.flatMap((s) => s.values);
+  const lo = Math.min(0, ...all);
+  const hi = Math.max(...all) || 1;
+  const T = ticks(lo, hi).filter((t) => t >= lo && t <= hi);
+  const left = Math.max(...T.map((t) => textWidth(fmtNum(t), FONT))) + 10;
+  const right = Math.min(130, Math.max(...v.series.map((s) => textWidth(s.name, 12))) + 14);
+  const n = v.categories.length;
+  const W = Math.max(width, left + right + n * 34);
+  const top = 22;
+  const plot = 160;
+  const x = (i: number) => left + 8 + (i * (W - left - right - 16)) / Math.max(n - 1, 1);
+  const y = (val: number) => top + ((hi - val) / (hi - lo || 1)) * plot;
+  const H = top + plot + 30;
+  const step = Math.ceil(n / Math.max(2, Math.floor((W - left - right) / 56)));
+  return (
+    <div className="viz-scroll">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`${v.title} (${v.unit})`}>
+        <text className="viz-unit" x={0} y={10}>
+          {v.unit}
+        </text>
+        {T.map((t) => (
+          <g key={t}>
+            <line className={t === 0 ? "viz-base" : "viz-grid"} x1={left} x2={W - right} y1={y(t)} y2={y(t)} />
+            <text className="viz-tick" x={left - 6} y={y(t) + 4} textAnchor="end">
+              {fmtNum(t)}
+            </text>
+          </g>
+        ))}
+        {v.categories.map((c, i) =>
+          i % step === 0 || i === n - 1 ? (
+            <text key={i} className="viz-cat" x={x(i)} y={top + plot + 18} textAnchor="middle">
+              {c}
+            </text>
+          ) : null,
+        )}
+        {v.series.map((s, j) => {
+          const tone = tone4(v.series, j);
+          const last = s.values[s.values.length - 1] ?? 0;
+          return (
+            <g key={j}>
+              <path className={`viz-line ${tone}`} d={s.values.map((val, i) => `${i ? "L" : "M"}${x(i)} ${y(val)}`).join("")} />
+              {s.values.map((val, i) => (
+                <circle
+                  key={i}
+                  {...markProps({ x: x(i), y: y(val) - 6, head: withUnit(val, v.unit), lines: [v.series.length > 1 ? `${s.name}, ${v.categories[i] ?? ""}` : (v.categories[i] ?? "")] }, tip)}
+                  className={`viz-mark viz-dot ${tone}`}
+                  cx={x(i)}
+                  cy={y(val)}
+                  r={s.highlight ? 3.5 : 2.5}
+                />
+              ))}
+              <text className={`viz-pt${s.highlight ? " on" : ""}`} x={x(n - 1) + 8} y={y(last) + 4}>
+                {s.name}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+const tone4 = (series: { highlight?: boolean }[], i: number) => (series[i]?.highlight ? "viz-on0" : `viz-off${Math.min(series.slice(0, i).filter((s) => !s.highlight).length, 2)}`);
+
+/** Each row moved from one figure to another: a grey dot for the first, an accent or dark dot for the second. */
+function Dumbbell({ v, width, tip }: { v: Extract<ReadVisual, { kind: "DUMBBELL" }>; width: number; tip: ShowTip }) {
+  const all = v.rows.flatMap((r) => [r.a, r.b]);
+  const lo = Math.min(0, ...all);
+  const hi = Math.max(...all) || 1;
+  const T = ticks(lo, hi).filter((t) => t >= lo && t <= hi);
+  const label = Math.min(170, Math.max(...v.rows.map((r) => textWidth(r.label, 12))) + 12);
+  const left = label;
+  const right = 16;
+  const rowH = 26;
+  const top = 26;
+  const x = (val: number) => left + ((val - lo) / (hi - lo || 1)) * (width - left - right);
+  const H = top + v.rows.length * rowH + 22;
+  return (
+    <svg width={width} height={H} viewBox={`0 0 ${width} ${H}`} role="group" aria-label={`${v.title} (${v.unit})`}>
+      <text className="viz-unit" x={0} y={10}>
+        {v.unit}
+      </text>
+      <g className="viz-dkey">
+        <circle className="viz-dot viz-off0" cx={width - 150} cy={7} r={4} />
+        <text className="viz-tick" x={width - 142} y={11}>
+          {v.from}
+        </text>
+        <circle className="viz-dot viz-on0" cx={width - 72} cy={7} r={4} />
+        <text className="viz-tick" x={width - 64} y={11}>
+          {v.to}
+        </text>
+      </g>
+      {T.map((t) => (
+        <g key={t}>
+          <line className={t === 0 ? "viz-base" : "viz-grid"} x1={x(t)} x2={x(t)} y1={top - 6} y2={top + v.rows.length * rowH} />
+          <text className="viz-tick" x={x(t)} y={H - 4} textAnchor="middle">
+            {fmtNum(t)}
+          </text>
+        </g>
+      ))}
+      {v.rows.map((r, i) => {
+        const cy = top + i * rowH + rowH / 2;
+        const t: Tip = { x: x(r.b), y: cy - 8, head: r.label, lines: [`${v.from}: ${withUnit(r.a, v.unit)}`, `${v.to}: ${withUnit(r.b, v.unit)}`] };
+        return (
+          <g key={i} {...markProps(t, tip)}>
+            <rect className="viz-hit" x={0} y={cy - rowH / 2} width={width} height={rowH} />
+            <text className={`viz-pt${r.highlight ? " on" : ""}`} x={0} y={cy + 4}>
+              {r.label}
+            </text>
+            <line className="viz-leader" x1={x(r.a)} x2={x(r.b)} y1={cy} y2={cy} strokeWidth={2} />
+            <circle className="viz-dot viz-off0" cx={x(r.a)} cy={cy} r={5} />
+            <circle className={`viz-dot ${r.highlight ? "viz-on0" : "viz-off2"}`} cx={x(r.b)} cy={cy} r={5.5} />
+          </g>
+        );
+      })}
+    </svg>
   );
 }
