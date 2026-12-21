@@ -2989,3 +2989,9 @@ html:has(.drawer-full.open){overflow:hidden}
 .rd-name{flex:1;min-width:0;margin:0;font-family:var(--display);font-weight:500;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rd-close{width:36px;height:36px}
 .sheet.full .rd-head{padding:8px 12px}
+/* Company page header folds while reading (2026-12-21): one row of Back, name and actions, then the tabs */
+.dh-mini{display:none}
+.drawer-full .dh.folded{padding-top:6px;padding-bottom:0}
+.drawer-full .dh.folded :is(.dh-name,.dh-meta,.reject-note){display:none}
+.drawer-full .dh.folded .dh-mini{display:block;flex:1;min-width:0;margin:0 14px;font:500 17px/1.2 var(--display);color:var(--band-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drawer-full .dh.folded .dtabs{margin-top:2px}

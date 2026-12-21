@@ -546,6 +546,17 @@ test("company file: fills the window; summary and read switch in place; Back ret
   await file.getByRole("tab", { name: "Read" }).click();
   await expect(ai).toBeVisible();
   await expect(page.locator(READ)).toHaveJSProperty("scrollTop", 200);
+  // Scrolled down, the header folds to one row and the tabs stay; back at the top it opens again (2026-12-21)
+  await expect(file.locator(".dh.folded")).toBeVisible();
+  await expect(file.locator(".dh-name")).toBeHidden();
+  await expect(file.locator(".dh-mini")).toHaveText(VOLTARIS);
+  await expect(file.getByRole("tab", { name: "Summary" })).toBeVisible();
+  expect((await file.locator(".dh").boundingBox())?.height ?? 999).toBeLessThan(130);
+  await page.screenshot({ path: "test-results/folded-head.png" });
+  await page.locator(READ).evaluate((el) => (el.scrollTop = 0));
+  await expect(file.locator(".dh-name")).toBeVisible();
+  await page.locator(READ).evaluate((el) => (el.scrollTop = 200));
+  await expect(file.locator(".dh.folded")).toBeVisible();
 
   // One Back, whatever was looked at inside: the same sort and place in the list
   await page.goBack();
