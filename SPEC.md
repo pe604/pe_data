@@ -357,7 +357,7 @@ The automatic summary (§9.6) stays the normal way: it is ready in under a minut
 
 ## 10. Company File (full page; a sheet on phones)
 
-**Full page (2026-12-17, the team; it was a 780px panel on the right).** On a computer an open company fills the window. The list stays underneath as it was, so closing the file returns to the same tab, filters, sort and scroll at once.
+**Full page (2026-12-17, the team; it was a 780px panel on the right).** On a computer an open company fills the window. The list stays underneath as it was, so closing the file returns to the same tab, filters, sort and scroll at once. **While reading (2026-12-21):** once the body is scrolled down, the header folds to one row (Back, the company name, the actions) above the section tabs, to leave room for the read and the summary; scrolled back to the top, it opens again. Each company opens unfolded.
 
 - **Back:** "Back to Pipeline" (or Invested, Thesis, Bankers: wherever it was opened) at the top left, Escape, or the browser's Back. One step, however many tabs were looked at. Forward opens it again.
 - **Tabs switch in place**, the read included. Each keeps its scroll position while the file is open, and the read is fetched ahead so it opens at once. The last tab used stays for the next company, but a read opens only when asked for.

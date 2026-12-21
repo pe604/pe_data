@@ -204,6 +204,11 @@ function DrawerBody({
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = places.current[current] ?? 0;
   }, [current]);
+  // Scrolled down, the header folds to one row (Back, the name, the actions, the tabs) to leave room for reading;
+  // back at the top it opens again (SPEC §10, 2026-12-21). The gap between 4 and 56 px keeps it from flickering.
+  // Kept per company: another company opens unfolded.
+  const [foldedFor, setFoldedFor] = useState<string | null>(null);
+  const folded = foldedFor === c.id;
   // The read is fetched once the file is in, so its tab opens at once.
   const loaded = !!detail;
   const hasRead = !!c.read && c.status !== "INVESTED";
@@ -370,11 +375,14 @@ function DrawerBody({
     );
   return (
     <>
-      <div className="dh">
+      <div className={"dh" + (folded && !editName ? " folded" : "")}>
         <div className="dh-top">
           <button ref={closeBtn} className="btn-ghost dh-back" type="button" onClick={onClose}>
             <span aria-hidden="true">←</span> Back to {backTo}
           </button>
+          <span className="dh-mini" aria-hidden="true">
+            {c.name || "Untitled"}
+          </span>
           {!ro && (
           <div className="dh-actions">
             {st === "PIPELINE" ? (
@@ -518,7 +526,10 @@ function DrawerBody({
         className="dbody"
         ref={body}
         onScroll={(e) => {
-          if (e.target === e.currentTarget) places.current[current] = e.currentTarget.scrollTop;
+          if (e.target !== e.currentTarget) return;
+          const top = e.currentTarget.scrollTop;
+          places.current[current] = top;
+          setFoldedFor(top > (folded ? 4 : 56) ? c.id : null);
         }}
       >
         {failed && detail && <LoadFailed bar kind={failed} text="Couldn't load this company." onRetry={() => void reload()} />}
