@@ -7,8 +7,8 @@ import { canonicalJson } from "./thesis";
 
 /** Revenue under which a qualified vendor is a "sweet spot" (SPEC §17.8, H01). An assumption to confirm with the IC. */
 export const SMALL_REVENUE_CR = 100;
-/** A read is at most 64 KB (SPEC §17.5). */
-export const MAX_READ_BYTES = 64 * 1024;
+/** A read is at most 96 KB (SPEC §17.5; raised from 64 KB on 2026-12-21 for sub-headed business parts and more visuals). */
+export const MAX_READ_BYTES = 96 * 1024;
 /** A read is out of date after this many days (SPEC §17.7). */
 export const READ_MAX_AGE_DAYS = 90;
 /** The sweet spot check needs a note this long (SPEC §17.8). */
@@ -351,11 +351,12 @@ export const readV3Z = z.strictObject({
 });
 export type ReadV3 = z.infer<typeof readV3Z>;
 
-// Schema 4's optional visuals (2026-12-16): at most four, each under one part of the business. A title says the
+// Schema 4's visuals (2026-12-16; 2026-12-21: up to sixteen, square mixes and waterfalls, and a sub-head label): each
+// sits under one part of the business, and under one of that part's sub-heads when it names one. A title says the
 // takeaway and a source says where the figures come from; both are required.
 const num = z.number();
 const highlight = z.boolean().optional();
-const visualBase = { part: z.enum(BUSINESS_PARTS), title: str(120), source: str(200) };
+const visualBase = { part: z.enum(BUSINESS_PARTS), label: str(40).optional(), title: str(120), source: str(200) };
 const flowNodeZ = z.strictObject({ label: str(30), sub: z.array(str(30)).max(3).optional(), highlight });
 const barFields = {
   ...visualBase,
@@ -375,6 +376,29 @@ export const visualZ = z.discriminatedUnion("kind", [
     y: axisZ,
     points: z.array(z.strictObject({ label: str(25), x: num, y: num, highlight })).min(3).max(15),
   }),
+  // Squares sized by share: up to three mixes side by side (segments, channels, a market and its players).
+  z.strictObject({
+    ...visualBase,
+    kind: z.literal("TREEMAP"),
+    unit: str(20),
+    groups: z
+      .array(
+        z.strictObject({
+          name: str(40),
+          total: str(20).optional(),
+          tiles: z.array(z.strictObject({ label: str(30), value: z.number().positive(), note: str(60).optional(), highlight })).min(2).max(10),
+        }),
+      )
+      .min(1)
+      .max(3),
+  }),
+  // A value walked down step by step: a price to what is left of it, a plan to its gaps. START and TOTAL stand on the base.
+  z.strictObject({
+    ...visualBase,
+    kind: z.literal("WATERFALL"),
+    unit: str(20),
+    steps: z.array(z.strictObject({ label: str(30), value: num, kind: z.enum(["START", "STEP", "TOTAL"]), highlight })).min(3).max(8),
+  }),
 ]);
 export type ReadVisual = z.infer<typeof visualZ>;
 
@@ -388,14 +412,14 @@ export const readV4Z = readV3Z.extend({
     .array(
       z.strictObject({
         part: z.enum(BUSINESS_PARTS),
-        items: z.array(pointZ.extend({ mark: z.enum(DECK_MARKS).optional() })).max(8).default([]),
+        items: z.array(pointZ.extend({ mark: z.enum(DECK_MARKS).optional(), label: str(40).optional() })).max(14).default([]),
         table: readTableZ.optional(),
         read: str(300).optional(),
         gap: str(200).optional(),
       }),
     )
     .length(BUSINESS_PARTS.length),
-  visuals: z.array(visualZ).max(4).optional(),
+  visuals: z.array(visualZ).max(16).optional(),
   questions: readV3Z.shape.questions.max(4),
   alsoWorth: readV3Z.shape.alsoWorth.max(4),
 });
@@ -568,6 +592,8 @@ export type ReasonCode =
   | "PART_MARK"
   | "CODE_IN_TEXT"
   | "VISUAL_VALUES"
+  | "VISUAL_LABEL"
+  | "PART_ITEMS"
   | "FAILED";
 
 /** One reason a read is refused: a code for scripts and logs, a message for people. Never carries the read's text. */
@@ -822,11 +848,15 @@ export function checkReadV4(read: ReadV4, ctx: ReadContext): Reason[] {
       if (b.part === "DECK_VS_PUBLIC" && !x.mark) add("PART_MARK", `${at}.items.${j}.mark`, `${at}: every deck check has a mark: ${DECK_MARKS.join(", ")}.`);
       if (b.part !== "DECK_VS_PUBLIC" && x.mark) add("PART_MARK", `${at}.items.${j}.mark`, `${at}: a mark is allowed only in DECK_VS_PUBLIC.`);
     });
+    if (b.items.length > 8 && !b.items.every((x) => x.label)) add("PART_ITEMS", `${at}.items`, `${at}: more than eight items only when every item has a sub-head label.`);
     checkTable(b.table, `${at}.table`, add);
   });
 
   const visuals = read.visuals ?? [];
   visuals.forEach((v, i) => {
+    if (v.label && !read.business.some((b) => b.part === v.part && b.items.some((x) => x.label === v.label)))
+      add("VISUAL_LABEL", `visuals.${i}.label`, `visuals.${i}: no item in ${v.part} has the sub-head "${v.label}".`);
+    if (v.kind === "WATERFALL" && v.steps[0]?.kind !== "START") add("VISUAL_VALUES", `visuals.${i}.steps.0.kind`, `visuals.${i}: a waterfall starts with a START step.`);
     if (v.kind !== "BARS" && v.kind !== "STACKED_BARS") return;
     v.series.forEach((s, j) => {
       const at = `visuals.${i}.series.${j}.values`;
@@ -863,7 +893,7 @@ export function checkReadV4(read: ReadV4, ctx: ReadContext): Reason[] {
  */
 export function parseRead(input: unknown, ctx: ReadContext): { ok: true; read: AnyRead } | { ok: false; reasons: Reason[] } {
   const size = new TextEncoder().encode(JSON.stringify(input ?? null)).length;
-  if (size > MAX_READ_BYTES) return { ok: false, reasons: [{ code: "TOO_LARGE", at: "(read)", message: "A read is at most 64 KB." }] };
+  if (size > MAX_READ_BYTES) return { ok: false, reasons: [{ code: "TOO_LARGE", at: "(read)", message: "A read is at most 96 KB." }] };
   const schema = (input as { schema?: unknown } | null)?.schema;
   if (schema === 1) return { ok: false, reasons: [EARLIER_FORMAT] };
   if (schema === 3) {

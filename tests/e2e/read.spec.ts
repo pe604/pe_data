@@ -180,7 +180,7 @@ test("read: POST /api/reads refuses a read for each code check, and checks where
   expect(await refused(edit((r) => (r.theme.code = "T03")))).toContain("UNKNOWN_THEME"); // cross-sector
   expect(await refused(edit((r) => (r.highlights[0].code = "H02")))).toContain("UNKNOWN_HIGHLIGHT");
   expect(await refused({ ...base(), extra: true })).toContain("SHAPE");
-  expect(await refused({ ...base(), padding: "x".repeat(70_000) })).toContain("TOO_LARGE");
+  expect(await refused({ ...base(), padding: "x".repeat(100_000) })).toContain("TOO_LARGE");
   expect(await refused(madeUpRead("No Such Company Pvt Ltd"))).toContain("NO_COMPANY");
   expect(await refused(madeUpRead("Mokobara"))).toContain("NO_COMPANY"); // Invested: reads are for Pipeline and Rejected
 

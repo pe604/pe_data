@@ -1,12 +1,12 @@
 "use client";
 
-// A read's visuals (SPEC §17.5, schema 4): a flow of boxes, bars, stacked bars or a scatter, each with its takeaway as
+// A read's visuals (SPEC §17.5, schema 4): a flow of boxes, bars, stacked bars, a scatter, squares for a mix or a waterfall, each with its takeaway as
 // the title and its source underneath. Plain SVG drawn at the figure's real width, so text stays the same
 // size on a phone; the flow's boxes are HTML so their words wrap. The company is the accent, everything else grey.
 // Every string is rendered as text. Geometry lives in lib/domain/readVisuals.ts.
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReadVisual } from "@/lib/domain/read";
-import { axisRange, fmtNum, logRange, logTicks, needsLog, placeLabels, linesCross, staggerLabels, textWidth, ticks, withUnit, wrapText } from "@/lib/domain/readVisuals";
+import { axisRange, fmtNum, logRange, logTicks, needsLog, placeLabels, linesCross, squarify, staggerLabels, textWidth, ticks, waterfallBars, withUnit, wrapText } from "@/lib/domain/readVisuals";
 
 type Of<K extends ReadVisual["kind"]> = Extract<ReadVisual, { kind: K }>;
 interface Tip {
@@ -23,7 +23,7 @@ export function ReadVisualCard({ v }: { v: ReadVisual }) {
   return (
     <figure className="viz" aria-label={v.title}>
       <p className="viz-title">{v.title}</p>
-      {v.kind === "FLOW" ? <Flow v={v} /> : <Plot v={v} />}
+      {v.kind === "FLOW" ? <Flow v={v} /> : v.kind === "TREEMAP" ? <Treemap v={v} /> : <Plot v={v} />}
       <figcaption className="viz-source">Source: {v.source.replace(/^source:\s*/i, "")}</figcaption>
     </figure>
   );
@@ -62,7 +62,7 @@ function Flow({ v }: { v: Of<"FLOW"> }) {
 // ─── Charts ─────────────────────────────────────────────────────────────────
 
 /** Measures the card, draws the chart at that width and shows one tooltip for the mark under the pointer or in focus. */
-function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" }> }) {
+function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" | "TREEMAP" }> }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [tip, setTip] = useState<Tip | null>(null);
@@ -88,7 +88,7 @@ function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" }> }) {
   const single = v.kind === "STACKED_BARS" && v.categories.length === 1;
   return (
     <>
-      {v.kind !== "SCATTER" && !single && v.series.length > 1 && (
+      {(v.kind === "BARS" || v.kind === "STACKED_BARS") && !single && v.series.length > 1 && (
         <ul className="viz-legend">
           {v.series.map((s, i) => (
             <li key={i}>
@@ -99,7 +99,16 @@ function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" }> }) {
         </ul>
       )}
       <div ref={ref} className="viz-plot" onPointerLeave={() => setTip(null)}>
-        {width > 0 && (v.kind === "SCATTER" ? <Scatter v={v} width={width} tip={setTip} /> : single ? <ShareBar v={v} width={width} tip={setTip} /> : <Bars v={v} width={width} tip={setTip} onScroll={scroll} />)}
+        {width > 0 &&
+          (v.kind === "SCATTER" ? (
+            <Scatter v={v} width={width} tip={setTip} />
+          ) : v.kind === "WATERFALL" ? (
+            <Waterfall v={v} width={width} tip={setTip} />
+          ) : single ? (
+            <ShareBar v={v as Of<"STACKED_BARS">} width={width} tip={setTip} />
+          ) : (
+            <Bars v={v} width={width} tip={setTip} onScroll={scroll} />
+          ))}
         {tip && (
           <div className="viz-tip" role="presentation" style={{ top: tip.y, left: at, transform: `translate(${at < 90 ? "0" : at > width - 90 ? "-100%" : "-50%"}, calc(-100% - 8px))` }}>
             <b>{tip.head}</b>
@@ -369,5 +378,115 @@ function Scatter({ v, width, tip }: { v: Of<"SCATTER">; width: number; tip: Show
         );
       })}
     </svg>
+  );
+}
+
+// ─── Squares and waterfall (2026-12-21) ─────────────────────────────────────
+
+/**
+ * Squares for a mix: each group (segments, channels, a market and its players) is a box cut into tiles by share. The
+ * tiles are HTML so their words wrap; a tile too small for words shows its share, and is named in the line under the box.
+ */
+function Treemap({ v }: { v: Of<"TREEMAP"> }) {
+  return (
+    <div className={`viz-tm viz-tm${v.groups.length}`}>
+      {v.groups.map((g, gi) => {
+        const tiles = [...g.tiles].sort((a, b) => b.value - a.value);
+        const sum = tiles.reduce((a, t) => a + t.value, 0);
+        // Figures already in % that add up to about 100 are shown as given, not re-based.
+        const asGiven = v.unit.trim().startsWith("%") && sum >= 95 && sum <= 105;
+        const pct = (x: number) => Math.round(asGiven ? x : (x / sum) * 100);
+        const boxes = squarify(tiles.map((t) => t.value), 1.6);
+        const small = tiles.filter((_, i) => (boxes[i]?.w ?? 0) * (boxes[i]?.h ?? 0) < 0.045);
+        let off = 0;
+        return (
+          <div key={gi} className="viz-tm-group">
+            <p className="viz-tm-head">
+              <b>{g.name}</b>
+              {g.total && <span>{g.total}</span>}
+            </p>
+            <div className="viz-tm-box" role="list" aria-label={`${g.name}, ${v.unit}`}>
+              {tiles.map((t, i) => {
+                const b = boxes[i];
+                if (!b) return null;
+                const tiny = small.includes(t);
+                const tone = t.highlight ? "on" : `off${off++ % 3}`;
+                return (
+                  <div
+                    key={i}
+                    role="listitem"
+                    className={`viz-tile viz-t-${tone}${tiny ? " tiny" : ""}`}
+                    style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }}
+                    title={`${t.label}: ${withUnit(t.value, v.unit)} (${pct(t.value)}%)`}
+                    aria-label={`${t.label}: ${withUnit(t.value, v.unit)}, ${pct(t.value)}%`}
+                  >
+                    {!tiny && <span className="viz-tile-l">{t.label}</span>}
+                    <span className="viz-tile-p">{pct(t.value)}%</span>
+                    {!tiny && t.note && b.h * b.w > 0.12 && <span className="viz-tile-n">{t.note}</span>}
+                  </div>
+                );
+              })}
+            </div>
+            {small.length > 0 && <p className="viz-tm-rest">{small.map((t) => `${t.label} ${pct(t.value)}%`).join(", ")}</p>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A value walked down: START and TOTAL stand on the base, each step floats from the running total, losses in brick. */
+function Waterfall({ v, width, tip }: { v: Of<"WATERFALL">; width: number; tip: ShowTip }) {
+  const bars = waterfallBars(v.steps);
+  const all = bars.flatMap((b) => [b.from, b.to]);
+  const lo = Math.min(0, ...all);
+  const hi = Math.max(0, ...all) || 1;
+  const n = v.steps.length;
+  const slot = Math.max(width / n, 64);
+  const W = Math.max(width, slot * n);
+  const bar = Math.min(72, slot * 0.6);
+  const labels = v.steps.map((s) => wrapText(s.label, slot - 6, FONT));
+  const top = 24;
+  const plot = 180;
+  const y = (x: number) => top + ((hi - x) / (hi - lo)) * plot;
+  const H = top + plot + 16 + Math.max(...labels.map((l) => l.length)) * 14 + 6;
+  return (
+    <div className="viz-scroll">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`${v.title} (${v.unit})`}>
+        <text className="viz-unit" x={0} y={10}>
+          {v.unit}
+        </text>
+        <line className="viz-base" x1={0} x2={W} y1={y(0)} y2={y(0)} />
+        {v.steps.map((s, i) => {
+          const b = bars[i];
+          if (!b) return null;
+          const cx = slot * i + slot / 2;
+          const y0 = y(Math.max(b.from, b.to));
+          const y1 = y(Math.min(b.from, b.to));
+          const stands = s.kind !== "STEP";
+          const tone = s.highlight || (s.kind === "TOTAL" && i === n - 1) ? "viz-on0" : stands ? "viz-off0" : b.shown < 0 ? "viz-neg" : "viz-off1";
+          const next = bars[i + 1];
+          const figure = `${!stands && b.shown > 0 ? "+" : ""}${fmtNum(b.shown)}`;
+          const t: Tip = { x: cx, y: y0 - 12, head: withUnit(b.shown, v.unit), lines: [s.label] };
+          return (
+            <g key={i} {...markProps(t, tip)}>
+              <rect className="viz-hit" x={cx - bar / 2 - 2} width={bar + 4} y={y0 - 14} height={Math.max(y1 - y0, 2) + 14} />
+              <rect className={`viz-bar ${tone}`} x={cx - bar / 2} width={bar} y={y0} height={Math.max(y1 - y0, 2)} rx={3} />
+              {next && i < n - 1 && <line className="viz-leader" strokeDasharray="3 3" x1={cx + bar / 2} x2={cx + slot - bar / 2} y1={y(b.to)} y2={y(b.to)} />}
+              <text className="viz-val" x={cx} y={y0 - 5} textAnchor="middle">
+                {figure}
+              </text>
+              <text className="viz-cat" textAnchor="middle">
+                {(labels[i] ?? []).map((l, k) => (
+                  <tspan key={k} x={cx} y={top + plot + 16 + k * 14}>
+                    {l}
+                  </tspan>
+                ))}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
   );
 }

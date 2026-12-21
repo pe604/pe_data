@@ -236,11 +236,27 @@ export function ReadV4Body({
   );
 }
 
+/**
+ * A part's items under their sub-heads (2026-12-21), in the order they come; an item with no label joins the one before.
+ * Empty when no item has a label, and for the deck check, which keeps its own list.
+ */
+function subheadsOf(b: BusinessPart): { label: string; items: BusinessPart["items"] }[] {
+  if (b.part === "DECK_VS_PUBLIC" || !b.items.some((x) => x.label)) return [];
+  const out: { label: string; items: BusinessPart["items"] }[] = [];
+  for (const x of b.items) {
+    const last = out[out.length - 1];
+    if (last && (!x.label || x.label === last.label)) last.items.push(x);
+    else out.push({ label: x.label ?? "", items: [x] });
+  }
+  return out;
+}
+
 /** One part of the business, open: what it says, what is missing, what it rests on, its table and its charts. */
 function BusinessBlock({ b, visuals, refs }: { b: BusinessPart; visuals: ReadVisual[]; refs: Refs }) {
   const { Icon, group } = LOOKS[b.part];
   const title = BUSINESS_PART_TITLES[b.part];
   const s = statusOf(b);
+  const subheads = subheadsOf(b);
   return (
     <section className={`ck-part g-${group}`} aria-labelledby={partId(b)}>
       <header>
@@ -263,11 +279,27 @@ function BusinessBlock({ b, visuals, refs }: { b: BusinessPart; visuals: ReadVis
           <b>Not found:</b> {b.gap}
         </p>
       )}
-      {b.items.length > 0 && (b.part === "DECK_VS_PUBLIC" ? <DeckChecks items={b.items} refs={refs} /> : <Points list={b.items} refs={refs} short />)}
+      {subheads.length > 0 ? (
+        subheads.map((g, i) => (
+          <div key={i} className="ck-sub">
+            <h5>{g.label}</h5>
+            <Points list={g.items} refs={refs} short />
+            {visuals
+              .filter((v) => v.label === g.label)
+              .map((v, j) => (
+                <ReadVisualCard key={j} v={v} />
+              ))}
+          </div>
+        ))
+      ) : (
+        b.items.length > 0 && (b.part === "DECK_VS_PUBLIC" ? <DeckChecks items={b.items} refs={refs} /> : <Points list={b.items} refs={refs} short />)
+      )}
       {b.table && <ReadTableView t={b.table} label={title} />}
-      {visuals.map((v, i) => (
-        <ReadVisualCard key={i} v={v} />
-      ))}
+      {visuals
+        .filter((v) => !subheads.some((g) => g.label === v.label))
+        .map((v, i) => (
+          <ReadVisualCard key={i} v={v} />
+        ))}
     </section>
   );
 }

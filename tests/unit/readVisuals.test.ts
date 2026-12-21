@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseRead, readV4Z, shownRead, storedAnyZ, type ReadContext } from "@/lib/domain/read";
-import { axisRange, fmtNum, linesCross, logRange, logTicks, needsLog, overlap, placeLabels, staggerLabels, textWidth, ticks, withUnit, wrapText } from "@/lib/domain/readVisuals";
+import { axisRange, fmtNum, linesCross, logRange, logTicks, needsLog, overlap, placeLabels, squarify, staggerLabels, textWidth, ticks, waterfallBars, withUnit, wrapText } from "@/lib/domain/readVisuals";
 import { madeUpReadV3, madeUpReadV4, madeUpVisuals } from "../e2e/madeUpRead";
 
 // A schema 4 read's optional visuals (2026-12-16). Made-up company and figures only.
@@ -26,8 +26,9 @@ describe("visuals on a schema 4 read", () => {
     expect(shown.schema === 4 && shown.visuals).toEqual(madeUpVisuals());
     expect(parseRead({ ...madeUpReadV3("Saucewell Foods"), visuals: [] }, ctx).ok).toBe(false);
   });
-  it("takes at most four, on a known part, of a known kind, with a title and a source", () => {
-    expect(load([...madeUpVisuals(), ...one("FLOW")])).toEqual(["SHAPE visuals"]);
+  it("takes at most sixteen, on a known part, of a known kind, with a title and a source", () => {
+    expect(load(Array.from({ length: 16 }, () => one("FLOW")[0]))).toEqual([]);
+    expect(load(Array.from({ length: 17 }, () => one("FLOW")[0]))).toEqual(["SHAPE visuals"]);
     expect(load(one("FLOW", { part: "RISKS" }))).toEqual(["SHAPE visuals.0.part"]);
     expect(load(one("FLOW", { kind: "PIE" }))).toEqual(["SHAPE visuals.0.kind"]);
     for (const k of ["title", "source"]) expect(load(one("BARS", { [k]: undefined }))).toEqual([`SHAPE visuals.0.${k}`]);
@@ -133,5 +134,81 @@ describe("a log axis and a single bar", () => {
     for (const [i, s] of spots.entries()) expect(s.x >= 0 && s.x + (close[i]?.w ?? 0) <= 400).toBe(true);
     expect(linesCross(wide, staggerLabels(wide, 400))).toBe(false);
     expect(linesCross(close, spots)).toBe(true);
+  });
+});
+
+// Squares for a mix, a waterfall and sub-head labels (2026-12-21). Made-up figures only.
+const treemap = {
+  part: "WHAT_IT_DOES",
+  kind: "TREEMAP",
+  title: "Enclosures make most of the sales",
+  source: "Deck page 6.",
+  unit: "% of revenue",
+  groups: [
+    { name: "Products", tiles: [{ label: "Enclosures", value: 70, highlight: true }, { label: "Spares", value: 30 }] },
+    { name: "Buyers", total: "₹10 Cr", tiles: [{ label: "Utilities", value: 6, note: "four states" }, { label: "Contractors", value: 4 }] },
+  ],
+};
+const waterfall = {
+  part: "QUALITY",
+  kind: "WATERFALL",
+  title: "Of ₹100 of sales, ₹8 is left",
+  source: "Derived from the deck.",
+  unit: "₹",
+  steps: [
+    { label: "Sales", value: 100, kind: "START" },
+    { label: "Steel", value: -60, kind: "STEP" },
+    { label: "People", value: -32, kind: "STEP" },
+    { label: "EBITDA", value: 8, kind: "TOTAL" },
+  ],
+};
+describe("squares, waterfalls and sub-heads", () => {
+  it("loads a treemap and a waterfall, and refuses bad ones", () => {
+    expect(load([treemap, waterfall])).toEqual([]);
+    expect(load([{ ...treemap, groups: [] }])).toEqual(["SHAPE visuals.0.groups"]);
+    expect(load([{ ...treemap, groups: [{ name: "One", tiles: [{ label: "Only", value: 1 }] }] }])).toEqual(["SHAPE visuals.0.groups.0.tiles"]);
+    expect(load([{ ...treemap, groups: [{ name: "Neg", tiles: [{ label: "A", value: -1 }, { label: "B", value: 2 }] }] }])).toEqual(["SHAPE visuals.0.groups.0.tiles.0.value"]);
+    expect(load([{ ...waterfall, steps: waterfall.steps.slice(1) }])).toEqual(["VISUAL_VALUES visuals.0.steps.0.kind"]);
+    expect(load([{ ...waterfall, steps: [{ label: "Sales", value: 1, kind: "MIDDLE" }, ...waterfall.steps] }])).toEqual(["SHAPE visuals.0.steps.0.kind"]);
+  });
+  it("places a visual under a sub-head only when the part has that sub-head", () => {
+    const r = madeUpReadV4("Saucewell Foods");
+    const what = r.business.find((b) => b.part === "WHAT_IT_DOES")!;
+    what.items = what.items.map((x, i) => ({ ...x, label: i === 0 ? "What it sells" : "How it is made" }));
+    expect(parseRead({ ...r, visuals: [{ ...treemap, label: "What it sells" }] }, ctx).ok).toBe(true);
+    const p = parseRead({ ...r, visuals: [{ ...treemap, label: "Unit economics" }] }, ctx);
+    expect(p.ok ? [] : p.reasons.map((x) => `${x.code} ${x.at}`)).toEqual(["VISUAL_LABEL visuals.0.label"]);
+  });
+  it("takes more than eight items in a part only when every item has a sub-head", () => {
+    const r = madeUpReadV4("Saucewell Foods");
+    const what = r.business.find((b) => b.part === "WHAT_IT_DOES")!;
+    const x = what.items[0]!;
+    what.items = Array.from({ length: 12 }, () => ({ ...x }));
+    const p = parseRead(r, ctx);
+    expect(p.ok ? [] : p.reasons.map((y) => y.code)).toEqual(["PART_ITEMS"]);
+    what.items = what.items.map((y) => ({ ...y, label: "What it sells" }));
+    expect(parseRead(r, ctx).ok).toBe(true);
+  });
+  it("cuts a box into tiles that fill it without overlap", () => {
+    const boxes = squarify([52, 22, 9, 9, 7], 1.6);
+    expect(boxes).toHaveLength(5);
+    const area = boxes.reduce((a, b) => a + b.w * b.h, 0);
+    expect(area).toBeCloseTo(1, 6);
+    for (const b of boxes) {
+      expect(b.x).toBeGreaterThanOrEqual(-1e-9);
+      expect(b.y).toBeGreaterThanOrEqual(-1e-9);
+      expect(b.x + b.w).toBeLessThanOrEqual(1 + 1e-9);
+      expect(b.y + b.h).toBeLessThanOrEqual(1 + 1e-9);
+    }
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) expect(overlap(boxes[i]!, boxes[j]!)).toBeLessThan(1e-9);
+    expect(squarify([])).toEqual([]);
+  });
+  it("walks a waterfall from its start to its total", () => {
+    expect(waterfallBars(waterfall.steps as { value: number; kind: "START" | "STEP" | "TOTAL" }[])).toEqual([
+      { from: 0, to: 100, shown: 100 },
+      { from: 100, to: 40, shown: -60 },
+      { from: 40, to: 8, shown: -32 },
+      { from: 0, to: 8, shown: 8 },
+    ]);
   });
 });
