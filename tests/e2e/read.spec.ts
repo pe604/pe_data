@@ -201,7 +201,10 @@ test("read: POST /api/reads refuses a read for each code check, and checks where
 test("thesis: how the AI view works, and the Second look list", async ({ page }) => {
   await page.goto("/?view=thesis");
   await page.getByRole("tab", { name: "How the AI view works" }).click();
-  for (const [, label] of STAGES) await expect(page.locator(".ev-body .av-chip", { hasText: new RegExp(`^${label}$`) })).toHaveCount(1);
+  // Medium is explained as Medium high and Medium low; plain Medium is only for earlier reads (§17.7)
+  const chip = (label: string) => page.locator(".ev-body .av-chip", { hasText: new RegExp(`^${label}$`) });
+  for (const label of [...STAGES.map(([, l]) => l).filter((l) => l !== "Medium"), "Medium high", "Medium low"]) await expect(chip(label)).toHaveCount(1);
+  await expect(chip("Medium")).toHaveCount(0);
   for (const k of ["Clock", "Thesis match", "Spike", "Outside trigger", "Blocker"]) await expect(page.locator(".ev-body").getByText(k, { exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "How deals are scored" })).toHaveCount(0);
   const thesisCopy = await page.locator(".ev-body").innerText();
