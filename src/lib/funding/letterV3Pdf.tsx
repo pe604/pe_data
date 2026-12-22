@@ -154,6 +154,7 @@ function PLogo({ row, size, logos }: { row: Pick<RoundRow, "company" | "domain" 
   if (img)
     return (
       <View style={{ width: size, height: size, borderRadius: 4, borderWidth: 0.8, borderColor: C.rule, backgroundColor: C.white, alignItems: "center", justifyContent: "center" }}>
+        {/* eslint-disable-next-line jsx-a11y/alt-text -- a react-pdf Image, not an HTML img: PDFs carry no alt text */}
         <Image src={{ data: img, format: img[0] === 0x89 ? "png" : "jpg" }} style={{ width: size * 0.8, height: size * 0.8 }} />
       </View>
     );

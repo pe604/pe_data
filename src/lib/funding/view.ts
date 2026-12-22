@@ -1,4 +1,5 @@
 import "server-only";
+import type { LetterV3 } from "@/lib/domain/fundingV3View";
 import { db } from "@/lib/db";
 import { todayISO } from "@/lib/domain/dates";
 import {
@@ -49,6 +50,9 @@ export interface TaxonomyChangeItem {
   reason: string;
   status: "APPLIED" | "OPEN" | "DISMISSED";
 }
+/** A stored note written from v3 carries its page (SPEC §15.16.3). */
+const isV3 = (t: unknown): t is { v: 3; view: LetterV3 } => !!t && typeof t === "object" && (t as { v?: unknown }).v === 3 && !!(t as { view?: unknown }).view;
+
 export interface FundingView {
   periods: FundingPeriod[];
   period: FundingPeriod;
@@ -57,6 +61,8 @@ export interface FundingView {
   deals: FundingDealItem[];
   column: FundingColumn | null;
   week: FundingWeekNote | null;
+  /** A note written from v3 (SPEC §15.16.3): its stored page, shown as it is in the PDF; column and week are then null */
+  v3: LetterV3 | null;
   /** When the note is a weekly note shown for a month still in progress, its week */
   weekOf: string | null;
   unchecked: string[];
@@ -198,8 +204,9 @@ export async function buildView(want: string | null, region: Region, opts: { sha
     // Shared outside the team: which companies we have seen stays private.
     deals: shareable ? deals.filter((d) => !d.hidden).map((d) => ({ ...d, ours: null, suggestion: null })) : deals,
     readOnly: shareable,
-    column: shown?.kind === "MONTH" ? (text as unknown as FundingColumn) : null,
-    week: shown?.kind === "WEEK" ? (text as unknown as FundingWeekNote) : null,
+    column: shown?.kind === "MONTH" && !isV3(text) ? (text as unknown as FundingColumn) : null,
+    week: shown?.kind === "WEEK" && !isV3(text) ? (text as unknown as FundingWeekNote) : null,
+    v3: isV3(text) ? text.view : null,
     weekOf: shown && weekNote ? weekLabel(weekNote.period) : null,
     unchecked: (shareable ? shown?.publicUnchecked : shown?.unchecked) ?? [],
     writtenAt: shown ? shown.createdAt.toISOString() : null,

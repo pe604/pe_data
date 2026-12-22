@@ -48,6 +48,8 @@ export function Logo({ row, size = 36 }: { row: Pick<RoundRow, "company" | "doma
       <span className="lv-mono" aria-hidden>
         {initials(row.company)}
       </span>
+      {/* A plain img: the logo comes from Google's favicon service, which next/image would proxy through the app. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
       {row.domain && <img className="lv-logo" src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(row.domain)}&sz=128`} alt={`${row.company} logo`} loading="lazy" referrerPolicy="no-referrer" />}
     </span>
   );

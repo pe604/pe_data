@@ -3174,3 +3174,4 @@ li.drow.kept{border-style:dashed}
   .lv-rtk.five{grid-template-columns:repeat(5,minmax(0,1fr))!important}
 }
 @media (prefers-reduced-motion:reduce){.lv *{transition:none!important}}
+.fd-v3{padding:0;overflow:hidden}.fd-v3 .lv{max-width:none}.fd-v3>.fd-mm{padding:10px 16px 0}

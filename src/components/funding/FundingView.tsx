@@ -22,6 +22,7 @@ import { echoLine, largestThemes, radarTiles, SIGNAL_LABEL, themeMomentum, type 
 import { BUSINESS_MODELS, INDIA_PULL_LABEL, isOtherSub, LEGACY_SECTORS, SORT_LABELS, sortRounds, subKey, type IndiaPull, type Region, type SortMode } from "@/lib/domain/fundingTaxonomy";
 import { customKey, customProblem, dayLabel, DEFAULT_RANGE, QUICK_RANGES } from "@/lib/domain/fundingRange";
 import { useToast } from "../ui/toast";
+import { LetterV3View } from "./LetterV3View";
 import { loadFail, loadWithRetry, type LoadFail, failedSave } from "@/lib/domain/retry";
 import { LoadFailed } from "../ui/LoadFailed";
 
@@ -348,6 +349,14 @@ function Column({ data, count, urlFor }: { data: Data; count: number; urlFor: (n
     return (
       <section className="fd-card fd-column-empty">
         <p>The column is written for each month and week. Pick a month or week above to read it.</p>
+      </section>
+    );
+  // A note written from v3 (SPEC §15.16.3): the same page as the PDF.
+  if (data.v3)
+    return (
+      <section className="fd-card fd-v3" aria-label={data.v3.kind === "WEEK" ? "Weekly funding note" : "Monthly funding letter"}>
+        {data.weekOf && <p className="fd-mm">The month&apos;s letter is written after it ends. This is the latest weekly note, for {data.weekOf}.</p>}
+        <LetterV3View d={data.v3} tab />
       </section>
     );
   const { column: c, week: w } = data;
@@ -1374,7 +1383,7 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
           <p className="fd-sub">{us ? "US startup and growth equity rounds, read from the news twice a day and from SEC Form D filings." : "Indian startup and growth equity rounds, read from the news twice a day."}</p>
         </div>
         <div className="fd-chips" role="group" aria-label="Period">
-          {!us && ((data.period.kind === "MONTH" && data.column) || (data.period.kind === "WEEK" && data.week)) && (
+          {!us && ((data.period.kind === "MONTH" && (data.column || (data.v3 && !data.weekOf))) || (data.period.kind === "WEEK" && (data.week || data.v3))) && (
             <a className="btn fd-pdf" href={`/api/funding/letter/${data.period.key}`} target="_blank" rel="noopener">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />

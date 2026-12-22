@@ -54,11 +54,10 @@ export async function letterContext(period: string, shared: boolean): Promise<Le
       const ds = span.filter((d) => bucket(d) === k);
       const st = periodStats(ds);
       const b = ds.filter(big);
-      return { label: month ? monthName(k).slice(0, 3) : shortDate(weekRange(k)[0]), total: st.total, count: st.count, bigTotal: Math.round(b.reduce((x, d) => x + (d.amountUsdM ?? 0), 0) * 10) / 10, bigCount: b.length, k };
+      return { label: month ? monthName(k).slice(0, 3) : shortDate(weekRange(k)[0]), total: st.total, count: st.count, bigTotal: Math.round(b.reduce((x, d) => x + (d.amountUsdM ?? 0), 0) * 10) / 10, bigCount: b.length };
     })
     // Only periods on record: rounds are stored from September 2026, so earlier periods would read as zeros.
-    .filter((p, i, all) => p.count > 0 || all.slice(0, i).some((x) => x.count > 0))
-    .map(({ k: _k, ...p }) => p);
+    .filter((p, i, all) => p.count > 0 || all.slice(0, i).some((x) => x.count > 0));
   const six = (list: FundingDealItem[]) =>
     keys.slice(-6).map((k) => ({ label: monthName(k).slice(0, 3), total: periodStats(list.filter((d) => monthOf(d.date) === k)).total }));
   const sectorSpark = month ? Object.fromEntries([...new Set(india.map((d) => d.sector))].map((s) => [s, keys.slice(-3).map((k) => periodStats(span.filter((d) => d.sector === s && monthOf(d.date) === k)).total)])) : null;
