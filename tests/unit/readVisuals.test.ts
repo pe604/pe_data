@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseRead, readV4Z, shownRead, storedAnyZ, type ReadContext } from "@/lib/domain/read";
 import { axisRange, fmtNum, linesCross, logRange, logTicks, needsLog, overlap, placeLabels, squarify, staggerLabels, textWidth, ticks, waterfallBars, withUnit, wrapText } from "@/lib/domain/readVisuals";
+import { readFlow } from "@/lib/domain/readMoneyFlow";
+import { flowGraph } from "@/lib/domain/moneyFlow";
 import { madeUpReadV3, madeUpReadV4, madeUpVisuals } from "../e2e/madeUpRead";
 
 // A schema 4 read's optional visuals (2026-12-16). Made-up company and figures only.
@@ -224,5 +226,55 @@ describe("donuts, lines and dumbbells", () => {
     expect(load([{ ...line, series: [{ name: "Company", values: [1, 2] }] }])).toEqual(["VISUAL_VALUES visuals.0.series.0.values"]);
     expect(load([{ ...dumb, rows: dumb.rows.slice(0, 1) }])).toEqual(["SHAPE visuals.0.rows"]);
     expect(load([{ ...dumb, from: undefined }])).toEqual(["SHAPE visuals.0.from"]);
+  });
+});
+
+// The money flow in a read (2026-12-22), drawn with the Numbers Sankey. Made-up figures only.
+describe("a read's money flow", () => {
+  const mf = {
+    part: "QUALITY",
+    kind: "MONEYFLOW",
+    title: "₹100 Cr of sales leaves ₹12 Cr of EBITDA",
+    source: "Made up.",
+    unit: "₹ Cr",
+    period: "FY25",
+    revenue: 100,
+    split: { label: "Revenue by channel", parts: [{ name: "Online", value: 60 }, { name: "Shops", value: 40 }] },
+    costs: [
+      { name: "Materials", value: 45, after: "Gross profit" },
+      { name: "Ads", value: 18 },
+      { name: "People and overheads", value: 25, derived: true, parts: [{ name: "People", value: 15 }, { name: "Other", value: 10, derived: true }] },
+    ],
+    ebitda: 12,
+    below: { income: [{ name: "Other income", value: 1 }], costs: [{ name: "Depreciation", value: 3 }, { name: "Finance cost", value: 2 }, { name: "Tax", value: 2 }], pat: 6 },
+  };
+  it("loads one that adds up, and refuses one that doesn't", () => {
+    expect(load([mf])).toEqual([]);
+    expect(load([{ ...mf, ebitda: 20 }])).toEqual(["VISUAL_VALUES visuals.0.ebitda", "VISUAL_VALUES visuals.0.below.pat"]);
+    expect(load([{ ...mf, split: { ...mf.split, parts: [{ name: "Online", value: 60 }, { name: "Shops", value: 30 }] } }])).toEqual(["VISUAL_VALUES visuals.0.split.parts"]);
+    expect(load([{ ...mf, costs: [{ ...mf.costs[0], parts: [{ name: "A", value: 1 }, { name: "B", value: 1 }] }, ...mf.costs.slice(1)] }])).toEqual(["VISUAL_VALUES visuals.0.costs.0.parts"]);
+    expect(load([{ ...mf, unit: "₹ lakh" }])).toEqual(["SHAPE visuals.0.unit"]);
+  });
+  it("becomes a Flow the Sankey draws: blocks, what is left, EBITDA and PAT", () => {
+    const p = parseRead({ ...madeUpReadV4("Saucewell Foods"), visuals: [mf] }, ctx);
+    expect(p.ok).toBe(true);
+    const f = readFlow(mf as Parameters<typeof readFlow>[0]);
+    expect(f.steps.map((s) => [s.block, s.after, s.total, s.sub])).toEqual([
+      ["Materials", "Gross profit", 45, 55],
+      ["Ads", "After ads", 18, 37],
+      ["People and overheads", "EBITDA", 25, 12],
+    ]);
+    expect(f.steps[2]?.parts.map((x) => x.worked)).toEqual([false, true]);
+    expect(f.below?.pat).toBe(6);
+    const g = flowGraph(f, new Set(["rev", "s2"]));
+    expect(g.nodes.map((n) => n.kind)).toContain("pat");
+    expect(g.nodes.filter((n) => n.kind === "split").map((n) => n.name)).toEqual(["Online", "Shops"]);
+    expect(g.nodes.filter((n) => n.kind === "part").map((n) => n.name)).toEqual(["People", "Other"]);
+  });
+  it("draws a loss as funded by investors", () => {
+    const loss = { ...mf, costs: [{ name: "Costs", value: 130 }], ebitda: -30, below: undefined, split: undefined };
+    expect(load([loss])).toEqual([]);
+    const g = flowGraph(readFlow(loss as Parameters<typeof readFlow>[0]), new Set());
+    expect(g.nodes.find((n) => n.kind === "loss")?.value).toBe(30);
   });
 });

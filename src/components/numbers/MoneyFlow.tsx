@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { periodLabel } from "@/lib/domain/misHistory";
 import type { Headline } from "@/lib/domain/headline";
 import type { PnlSpec } from "@/lib/domain/pnlSpec";
@@ -11,13 +11,13 @@ import {
 } from "@/lib/domain/statements";
 import { todayISO } from "@/lib/domain/dates";
 import { useNames } from "./names";
+import { FlowSankey } from "./FlowSankey";
 import type { FlowMap } from "@/lib/domain/moneyFlowMaps";
 import {
   CONCEPT_NAMES,
   comparePeriod,
   companyFlows,
   fCr,
-  flowGraph,
   flowHeadline,
   BELOW_NAME,
   insights,
@@ -25,26 +25,12 @@ import {
   splitChoices,
   tieText,
   type OneSourceColumns,
-  type FlowNode,
 } from "@/lib/domain/moneyFlow";
-import {
-  mixOver,
-  reducedMotion,
-  useEChart,
-} from "../charts/echarts";
 
 // Numbers → Money flow (2026-12-11): one period's revenue through each cost block to EBITDA, rebuilt from the lines
 // through the company's map and checked against its EBITDA line. It follows the page's period control (the latest
 // period in range; the quarter of the month picked on Monthly) and has its own picker.
 
-const SHORT: Record<string, string> = {
-  "Loss, funded by investors": "Loss, funded",
-  "Cost of materials consumed": "Materials",
-  "People and overheads": "People, overheads",
-  "Materials and direct costs": "Materials, direct",
-  "Depreciation, interest and tax": "Dep., interest, tax",
-  "Exceptional and other items": "Exceptional, other",
-};
 
 /** A share of revenue, one decimal. */
 const pctOf = (v: number, r: number) =>
@@ -140,184 +126,7 @@ export function MoneyFlow({
     setOpen((s) => new Set(s).add("rev"));
   };
 
-  // Short labels (SPEC §15.20): a node named as a stored line shows that line's shown label.
   const names = useNames();
-  const graph = useMemo(
-    () => (flow ? flowGraph(flow, open) : null),
-    [flow, open],
-  );
-  const el = useRef<HTMLDivElement | null>(null);
-  const expandable = (n: FlowNode | undefined): string | null => {
-    if (!n || !flow) return null;
-    if (n.kind === "revenue") return flow.split ? "rev" : null;
-    if (n.kind === "below") return (flow.below?.costs.length ?? 0) > 1 ? "pat" : null;
-    if (
-      (n.kind === "cost" || n.kind === "part") &&
-      n.index !== undefined &&
-      (flow.steps[n.index]?.parts.length ?? 0) > 1
-    )
-      return `s${n.index}`;
-    return null;
-  };
-  useEChart(
-    el,
-    (c, w) => {
-      if (!flow || !graph) return null;
-      const nar = w < 640;
-      const R = flow.revenue;
-      const cols = Math.max(...graph.nodes.map((n) => n.depth)) + 1;
-      const maxCol = Math.max(
-        ...Array.from(
-          { length: cols },
-          (_, d) => graph.nodes.filter((n) => n.depth === d).length,
-        ),
-      );
-      if (el.current)
-        el.current.style.height = `${Math.max(nar ? 420 : 380, maxCol * (nar ? 78 : 86))}px`;
-      const gap = (w - 4 - (nar ? 96 : 190)) / Math.max(1, cols - 1);
-      const tight = nar || gap < 175;
-      const ramp = [
-        c.green,
-        mixOver(c.green, c.surface, 0.78),
-        mixOver(c.green, c.surface, 0.6),
-        mixOver(c.green, c.surface, 0.46),
-        mixOver(c.green, c.surface, 0.36),
-        mixOver(c.green, c.surface, 0.3),
-      ];
-      const catCol = [
-        c.green,
-        c.gold,
-        c.blue,
-        c.s3,
-        mixOver(c.coral, c.surface, 0.8),
-        mixOver(c.grey, c.surface, 0.5),
-        mixOver(c.green, c.surface, 0.5),
-      ];
-      const colour = (n: FlowNode) =>
-        n.kind === "revenue"
-          ? c.ink2
-          : n.kind === "split"
-            ? (flow.split?.kind === "category" ? catCol : ramp)[
-                (n.index ?? 0) % (flow.split?.kind === "category" ? 7 : 6)
-              ]
-            : n.kind === "cost"
-              ? mixOver(c.grey, c.surface, 0.7)
-              : n.kind === "part"
-                ? mixOver(c.grey, c.surface, 0.55)
-                : n.kind === "sub"
-                  ? c.s4
-                  : n.kind === "ebitda" || n.kind === "pat"
-                    ? c.green
-                    : n.kind === "income"
-                      ? c.gold
-                      : n.kind === "below"
-                        ? mixOver(c.grey, c.surface, open.has("pat") ? 0.55 : 0.7)
-                        : c.coral;
-      const byName = new Map(graph.nodes.map((n) => [n.name, n]));
-      const flowNames = names.many(graph.nodes.map((n) => ({ key: n.name, label: n.name.replace(/​/g, "") })));
-      const name = (s: string) => flowNames.get(s)?.shown ?? s.replace(/​/g, "");
-      return {
-        animation: !reducedMotion(),
-        animationDuration: 450,
-        textStyle: { fontFamily: c.sans },
-        tooltip: {
-          trigger: "item",
-          backgroundColor: c.surface,
-          borderColor: c.rule,
-          textStyle: { color: c.ink, fontFamily: c.sans, fontSize: 13 },
-          extraCssText: "max-width:320px;white-space:normal;border-radius:8px",
-          formatter: (p: {
-            dataType: string;
-            name: string;
-            data: { source?: string; target?: string; value?: number };
-          }) => {
-            if (p.dataType === "edge")
-              return `${esc(name(p.data.source ?? ""))} → ${esc(name(p.data.target ?? ""))}<br><b>${fCr(p.data.value ?? 0, 2)}</b>, ${Math.round(((p.data.value ?? 0) / R) * 100)}% of revenue`;
-            const n = byName.get(p.name);
-            const e = expandable(n);
-            return `<b>${esc(name(p.name))}: ${fCr(n?.value ?? 0, 2)}</b><br>${Math.round(((n?.value ?? 0) / R) * 100)}% of revenue, ${esc(periodLabel(flow.period))}${e && !(e === "rev" && choices.length > 1) ? `<br><span style="opacity:.7">Click to ${open.has(e) ? "close" : "break down"}</span>` : ""}`;
-          },
-        },
-        series: [
-          {
-            type: "sankey",
-            left: 4,
-            right: nar ? 96 : 190,
-            top: 18,
-            bottom: 10,
-            nodeWidth: nar ? 10 : 14,
-            nodeGap: maxCol > 3 ? (nar ? 26 : 30) : nar ? 14 : 18,
-            layoutIterations: 0,
-            draggable: false,
-            data: graph.nodes.map((n) => ({
-              name: n.name,
-              depth: n.depth,
-              itemStyle: { color: colour(n), borderWidth: 0 },
-            })),
-            links: graph.links,
-            lineStyle: { color: "gradient", opacity: 0.28, curveness: 0.5 },
-            emphasis: { focus: "adjacency", lineStyle: { opacity: 0.5 } },
-            label: {
-              color: c.ink,
-              formatter: (p: { name: string }) => {
-                const n = byName.get(p.name);
-                const v = n?.value ?? 0;
-                if (
-                  Math.abs(v) <
-                    R * (nar && cols > 6 ? 0.09 : nar ? 0.012 : 0.003) &&
-                  n?.kind !== "revenue"
-                )
-                  return "";
-                const e = expandable(n);
-                const nm = name(p.name);
-                return `{n|${tight && SHORT[nm] ? SHORT[nm] : nm}}${e ? (open.has(e) ? "  {x|−}" : "  {x|+}") : ""}\n{v|${fCr(v)}}${tight ? "" : `{p|  ${Math.round((v / R) * 100)}%}`}`;
-              },
-              width: Math.max(70, gap - 22),
-              overflow: "truncate",
-              rich: {
-                n: {
-                  fontSize: nar ? 11 : 13,
-                  fontWeight: 600,
-                  color: c.ink,
-                  lineHeight: nar ? 15 : 18,
-                  fontFamily: c.sans,
-                },
-                v: {
-                  fontSize: nar ? 12 : 15,
-                  fontWeight: 600,
-                  color: c.ink,
-                  lineHeight: nar ? 16 : 20,
-                  fontFamily: c.display,
-                },
-                p: {
-                  fontSize: nar ? 10 : 12,
-                  color: c.muted,
-                  fontFamily: c.sans,
-                },
-                x: {
-                  fontSize: 12,
-                  fontWeight: 700,
-                  color: c.onGreen,
-                  backgroundColor: c.green,
-                  borderRadius: 4,
-                  padding: [1, 5],
-                  lineHeight: 16,
-                },
-              },
-            },
-          },
-        ],
-      };
-    },
-    [flow, graph, open, names],
-    (p) => {
-      if (p.dataType !== "node" || !p.name) return;
-      const e = expandable(graph?.nodes.find((n) => n.name === p.name));
-      if (e === "rev") clickRevenue();
-      else if (e) toggle(e);
-    },
-  );
-
   if (!flow) {
     return (
       <div className="mf-card">
@@ -435,11 +244,12 @@ export function MoneyFlow({
           )}
         </div>
       )}
-      <div
-        ref={el}
-        className="mf-chart"
-        role="img"
-        aria-label={`Money flow for ${label}: revenue ${fCr(flow.revenue)} through ${flow.steps.map((s) => `${s.block} ${fCr(s.total)}`).join(", ")} to ${flow.ebitda < 0 ? `a loss of ${fCr(-flow.ebitda)}` : `EBITDA of ${fCr(flow.ebitda)}`}${flow.below ? `, then PAT of ${fCr(flow.below.pat)}` : ""}`}
+      <FlowSankey
+        flow={flow}
+        open={open}
+        onToggle={toggle}
+        manyWays={choices.length > 1}
+        ariaLabel={`Money flow for ${label}: revenue ${fCr(flow.revenue)} through ${flow.steps.map((s) => `${s.block} ${fCr(s.total)}`).join(", ")} to ${flow.ebitda < 0 ? `a loss of ${fCr(-flow.ebitda)}` : `EBITDA of ${fCr(flow.ebitda)}`}${flow.below ? `, then PAT of ${fCr(flow.below.pat)}` : ""}`}
       />
       {negatives.length > 0 && (
         <p className="mf-note">
@@ -510,11 +320,3 @@ export function MoneyFlow({
   );
 }
 
-const esc = (s: string) =>
-  s.replace(
-    /[&<>"']/g,
-    (ch) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        ch
-      ] ?? ch,
-  );
