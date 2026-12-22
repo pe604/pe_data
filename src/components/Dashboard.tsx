@@ -55,6 +55,7 @@ import { PhoneMenu } from "./phone/PhoneMenu";
 import { TapTips } from "./phone/TapTips";
 import { FoldBar } from "./phone/FoldBar";
 import { SHEET_POP, sheetsOpen } from "./ui/sheet";
+import { isNewerBuild } from "@/lib/domain/build";
 import { APP_UPDATED, isAppUpdated, failedSave } from "@/lib/domain/retry";
 
 const SIDE_LABELS = { events: "Events", funding: "Funding", thesis: "Thesis", numbers: "Numbers" } as const;
@@ -401,6 +402,31 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     return () => clearInterval(t);
   }, [load]);
 
+  // An old page (2026-12-22, the team): every minute, and on coming back to the tab, ask the server which build it
+  // runs; a newer one shows the Reload bar at once, before any save fails. A failed check says nothing.
+  useEffect(() => {
+    let stop = false;
+    const check = async () => {
+      if (stop || document.hidden) return;
+      const res = await fetch("/api/version", { cache: "no-store" }).catch(() => null);
+      if (!res?.ok) return;
+      const body = (await res.json().catch(() => null)) as { build?: unknown } | null;
+      if (!stop && isNewerBuild(body?.build)) setAppUpdated(true);
+    };
+    const t = setInterval(() => void check(), 60_000);
+    const back = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => {
+      stop = true;
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
+  }, []);
+
   // Phones and tablets (mobile Phase 6): coming back to the app fetches what changed while it was away.
   useEffect(() => {
     if (!phone) return;
@@ -664,7 +690,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
       {phone && <OfflineBanner />}
       {appUpdated && (
         <div className="offline-bar app-updated" role="status">
-          PE Desk was updated.
+          A newer version of PE Desk is live. Please reload to use it.
           <button className="btn sm" type="button" onClick={() => window.location.reload()}>
             Reload
           </button>

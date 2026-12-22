@@ -17,8 +17,13 @@ const securityHeaders = [
 ];
 // The Content-Security-Policy (with a per-request nonce) is set in src/proxy.ts.
 
+// A new id for every build, written into both the page code and the server code (2026-12-22): an open page compares
+// its own with the server's (/api/version) and asks for a reload when a newer version is live. Not a secret.
+const peDeskBuild = Date.now().toString(36);
+
 const nextConfig: NextConfig = {
   output: "standalone",
+  env: { PE_DESK_BUILD: peDeskBuild },
   // The E2E server runs alongside the normal dev server, so it builds into its own folder.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
