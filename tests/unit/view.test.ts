@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CompanyRow } from "@/lib/domain/types";
-import { applyFilters, withKept, companyFromQuery, companyQuery, defaultSortFor, emptyFilters, filtersForTab, NO_READ, NO_THEME, queryToView, sortRows, sortsForTab, tabOf, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
+import { applyFilters, pickPeople, withKept, companyFromQuery, companyQuery, defaultSortFor, emptyFilters, filtersForTab, NO_READ, NO_THEME, queryToView, sortRows, sortsForTab, tabOf, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
 import type { ViewStage } from "@/lib/domain/read";
 
 describe("per-tab filters and sorts", () => {
@@ -273,5 +273,16 @@ describe("withKept: an edited row stays in the filter it left", () => {
     expect(withKept([a, b, c], filtered, new Set(["b"])).map((x) => x.id)).toEqual(["a", "b"]);
     expect(withKept([a, b, c], filtered, new Set(["a"])).map((x) => x.id)).toEqual(["a"]);
     expect(withKept([a, c], filtered, new Set(["gone"])).map((x) => x.id)).toEqual(["a"]);
+  });
+});
+
+describe("pickPeople: a chosen person's companies all show", () => {
+  const f = { ...emptyFilters(), stage: ["NOT_ASSIGNED"], pe: ["Asha"] };
+  it("adding a person clears the stage selection", () => {
+    expect(pickPeople(f, "pe", ["Asha", "Bina"])).toEqual({ pe: ["Asha", "Bina"], stage: [] });
+    expect(pickPeople(f, "research", ["Chetan"])).toEqual({ research: ["Chetan"], stage: [] });
+  });
+  it("removing a person keeps the stage", () => {
+    expect(pickPeople(f, "pe", [])).toEqual({ pe: [] });
   });
 });

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { STAGE_LABELS, STAGES } from "@/lib/domain/constants";
 import type { CompanyRow } from "@/lib/domain/types";
-import { applyFilters, type ViewState } from "@/lib/domain/view";
+import { applyFilters, pickPeople, type ViewState } from "@/lib/domain/view";
 import { useStore } from "../store";
 import { usePhone } from "../phone/useLayout";
 import { ManageTeamModal } from "./ManageTeamModal";
@@ -102,7 +102,8 @@ export function PeBar({ rows, view, setView }: Props) {
     () => team.filter((t) => t.peRank !== null).sort((a, b) => a.peRank! - b.peRank!).map((t) => t.name),
     [team],
   );
-  const base = useMemo(() => applyFilters(rows, view.f, "pe"), [rows, view.f]);
+  // Each person's count is all their deals on this tab, whatever stage is picked: picking them shows exactly these.
+  const base = useMemo(() => applyFilters(rows, { ...view.f, stage: [] }, "pe"), [rows, view.f]);
   const dim = view.f.pe.length > 0;
   const phone = usePhone();
   if (phone)
@@ -118,7 +119,7 @@ export function PeBar({ rows, view, setView }: Props) {
               type="button"
               aria-pressed={view.f.pe.includes(n)}
               aria-label={`${n}: ${cnt}`}
-              onClick={() => setView((v) => ({ ...v, f: { ...v.f, pe: toggle(v.f.pe, n) } }))}
+              onClick={() => setView((v) => ({ ...v, f: { ...v.f, ...pickPeople(v.f, "pe", toggle(v.f.pe, n)) } }))}
             >
               <span className="av" aria-hidden="true">
                 {initials(n)}
@@ -155,7 +156,7 @@ export function PeBar({ rows, view, setView }: Props) {
               type="button"
               aria-pressed={view.f.pe.includes(n)}
               title={`Show only ${n}’s companies`}
-              onClick={() => setView((v) => ({ ...v, f: { ...v.f, pe: toggle(v.f.pe, n) } }))}
+              onClick={() => setView((v) => ({ ...v, f: { ...v.f, ...pickPeople(v.f, "pe", toggle(v.f.pe, n)) } }))}
             >
               <span className="av" aria-hidden="true">
                 {initials(n)}

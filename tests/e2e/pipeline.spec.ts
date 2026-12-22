@@ -95,6 +95,35 @@ test("under the Not Assigned filter, assigning PE keeps the row until the filter
   await expect(row(page, name)).toHaveCount(0);
 });
 
+test("picking a person shows all their deals, whatever stage was selected", async ({ page }) => {
+  const one = uniq("Personone");
+  const two = uniq("Persontwo");
+  const person = uniq("Pickme").replace(/\s/g, "");
+  const shown = person.charAt(0).toUpperCase() + person.slice(1).toLowerCase();
+  await page.goto("/");
+  for (const name of [one, two]) {
+    await addByName(page, name);
+    const r = row(page, name);
+    await r.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await r.locator("td.c-pe").click();
+    const input = page.locator(".pop").getByRole("textbox", { name: "Assigned PE" });
+    await input.fill(person.toLowerCase());
+    const add = page.locator(".pop").getByRole("option", { name: /Add .* as a new team member/ });
+    if (await add.count()) await add.click();
+    else await input.press("Enter");
+    await page.locator(".pop").getByRole("button", { name: "Done" }).click();
+    await expect(r.locator("td.c-pe")).toContainText(shown);
+  }
+  // Both are Call Pending now. With Not Assigned selected, picking the person still shows both.
+  await page.goto("/?stage=NOT_ASSIGNED");
+  const card = page.locator(".strip.pe .seg", { hasText: shown });
+  await expect(card).toContainText("2");
+  await card.click();
+  await expect(row(page, one)).toBeVisible();
+  await expect(row(page, two)).toBeVisible();
+  await expect(page).not.toHaveURL(/stage=/);
+});
+
 test("an old page asks for a reload as soon as a newer version is live, before anything fails", async ({ page }) => {
   await page.goto("/");
   // The real server answers with this page's own build: no bar.

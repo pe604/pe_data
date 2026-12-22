@@ -157,6 +157,16 @@ export function withKept(all: readonly CompanyRow[], filtered: CompanyRow[], kep
   return extra.length ? [...filtered, ...extra] : filtered;
 }
 
+/**
+ * The filter change for picking people in PE, Research or Via (2026-12-22, the team: a chosen person's companies
+ * must all show). Adding a person clears the stage selection, which would otherwise hide their deals in other stages;
+ * a stage picked afterwards still narrows them. Removing a person changes nothing else.
+ */
+export function pickPeople(f: Filters, k: "pe" | "research" | "via", sel: string[]): Partial<Filters> {
+  const added = sel.some((n) => !f[k].includes(n));
+  return added ? { [k]: sel, stage: [] } : { [k]: sel };
+}
+
 /** Apply every filter except `skip` (for cross-filtered bar counts). On the IPO tab the dates are listing dates. */
 export function applyFilters(list: CompanyRow[], f: Filters, skip?: "stage" | "pe" | null, tab?: Tab): CompanyRow[] {
   let out = f.fund ? list.map((c) => inFund(c, f.fund)).filter((c): c is CompanyRow => c !== null) : list;
