@@ -431,8 +431,8 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     <NamesProvider userId={me.id} lines={d?.lines ?? NO_LINES} revenue={headlines?.revenue ? [headlines.revenue.id] : NO_IDS}>
     <div className="pview np">
       <div className="np-head">
-        <button className="linkbtn" type="button" onClick={onBack}>
-          Back to Invested
+        <button className="back-btn" type="button" onClick={onBack}>
+          <span className="back-arrow" aria-hidden="true">←</span> Back to Invested
         </button>
         <h2 className="np-title">{d?.company ?? "Numbers"}</h2>
         <div className="seg-switch" role="radiogroup" aria-label="View">

@@ -16,8 +16,8 @@ export function FileViewer({ file, onClose }: { file: ViewableFile; onClose: () 
   return (
     <Modal size="reader" onClose={onClose} labelledBy="rd-name">
       <div className="rd-head">
-        <button className="btn-ghost rd-back" type="button" onClick={onClose}>
-          <span aria-hidden="true">←</span> Back
+        <button className="back-btn rd-back" type="button" onClick={onClose}>
+          <span className="back-arrow" aria-hidden="true">←</span> Back
         </button>
         <h2 id="rd-name" className="rd-name" title={file.name}>
           {file.name}

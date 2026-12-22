@@ -215,8 +215,8 @@ function PersonView({ id, setPage }: { id: string; setPage: Props["setPage"] }) 
 
 function BackLink({ onClick, label }: { onClick: () => void; label?: string }) {
   return (
-    <button type="button" className="bk-back" onClick={onClick}>
-      <span aria-hidden="true">‹</span> {label ?? "All bankers"}
+    <button type="button" className="back-btn bk-back" onClick={onClick}>
+      <span className="back-arrow" aria-hidden="true">←</span> {label ?? "All bankers"}
     </button>
   );
 }
