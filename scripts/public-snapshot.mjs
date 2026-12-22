@@ -76,9 +76,10 @@ const keep = [...inPeData].filter((p) => !excluded(p));
 const tmp = mkdtempSync(join(tmpdir(), "snap-"));
 const tar = join(tmp, "snap.tar");
 try {
-  git(src, "-c", "core.autocrlf=false", "archive", "-o", tar, ref);
-  const ex = [...EXCLUDED.map((x) => x.replace(/\/$/, "")), "*.tmp.mts", ".env"].flatMap((x) => ["--exclude", x]);
-  execFileSync("tar", ["-xf", tar, "-C", pub, ...ex]);
+  // The exclusions are pathspecs anchored at the top: a tar --exclude of "thesis" also dropped src/components/thesis/.
+  const skip = EXCLUDED.map((x) => `:(top,exclude)${x.replace(/\/$/, "")}`);
+  git(src, "-c", "core.autocrlf=false", "archive", "-o", tar, ref, "--", ".", ...skip, ":(top,exclude,glob)**/*.tmp.mts", ":(top,exclude,glob)**/.env");
+  execFileSync("tar", ["-xf", tar, "-C", pub]);
 } finally {
   rmSync(tar, { force: true }); // the one file this script made, then its empty folder: never a recursive delete
   rmdirSync(tmp);
