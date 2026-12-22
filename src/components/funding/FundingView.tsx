@@ -1,8 +1,9 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyFundingProposal,
+  clearFundingHold,
   dismissFundingProposal,
   getFunding,
   lockFundingItem,
@@ -26,6 +27,9 @@ import { LoadFailed } from "../ui/LoadFailed";
 
 /** A share of the money: "<1%" rather than "0%" for a small one. */
 const pct = (share: number) => (share > 0 && share < 1 ? "<1%" : `${Math.round(share)}%`);
+
+/** "Looks right" on a held round (SPEC §15.16.3), given to every round table without threading a prop through. */
+const HoldContext = createContext<(id: string) => void>(() => undefined);
 
 const KIND_LABEL = { EQUITY: "Equity round", DEBT: "Debt", ACQUISITION: "Acquisition" } as const;
 type Patch = Parameters<typeof updateFundingDeal>[1];
@@ -885,6 +889,7 @@ function DealTable({
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [reading, setReading] = useState<string | null>(null);
+  const clearHold = useContext(HoldContext);
   const readOnly = data.readOnly;
   const us = data.region === "US";
   const cols = 6 + Number(showSector) + Number(!readOnly);
@@ -923,7 +928,13 @@ function DealTable({
                     <span className="fd-co">{d.company}</span>
                   )}
                   {d.ours && <span className="fd-ours">{d.ours}</span>}
-                  {d.hidden && <span className="fd-ours muted">{d.brief?.money === "secondary" ? "Secondary sale, left out" : "Left out"}</span>}
+                  {d.held ? (
+                    <span className="fd-held" title="Held out of every figure until someone checks it">
+                      Held: {d.held}
+                    </span>
+                  ) : (
+                    d.hidden && <span className="fd-ours muted">{d.brief?.money === "secondary" ? "Secondary sale, left out" : "Left out"}</span>
+                  )}
                   {us && d.hq && <span className="fd-hq">{d.hq}</span>}
                   {(d.what || d.businessModel) && (
                     <span className="fd-w">
@@ -970,12 +981,25 @@ function DealTable({
                 </td>
                 {!readOnly && (
                   <td className="fd-acts">
-                    <button className="btn-ghost sm" type="button" onClick={() => setEditing(editing === d.id ? null : d.id)}>
-                      Edit
-                    </button>
-                    <button className="btn-ghost sm" type="button" onClick={() => void onPatch(d.id, { hidden: !d.hidden })} title={d.hidden ? "Count it again" : "Not a real round: leave it out of the figures"}>
-                      {d.hidden ? "Count it" : "Leave out"}
-                    </button>
+                    {d.held ? (
+                      <>
+                        <button className="btn-ghost sm" type="button" onClick={() => clearHold(d.id)} title="The row is right: count it">
+                          Looks right
+                        </button>
+                        <button className="btn-ghost sm" type="button" onClick={() => setEditing(editing === d.id ? null : d.id)}>
+                          Fix
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button className="btn-ghost sm" type="button" onClick={() => setEditing(editing === d.id ? null : d.id)}>
+                          Edit
+                        </button>
+                        <button className="btn-ghost sm" type="button" onClick={() => void onPatch(d.id, { hidden: !d.hidden })} title={d.hidden ? "Count it again" : "Not a real round: leave it out of the figures"}>
+                          {d.hidden ? "Count it" : "Leave out"}
+                        </button>
+                      </>
+                    )}
                   </td>
                 )}
               </tr>
@@ -1280,6 +1304,9 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
   const settle = (id: string, accept: boolean) => {
     if (data) act(() => settleFundingSuggestion(id, accept, data.period.key, data.region));
   };
+  const clearHold = (id: string) => {
+    if (data) act(() => clearFundingHold(id, data.period.key, data.region));
+  };
   const pickTheme = (sector: string, sub: string) => {
     setMode("sector");
     setOpen(sector);
@@ -1339,6 +1366,7 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
   const subRows = themes.filter((r) => r.rounds > 0);
 
   return (
+    <HoldContext.Provider value={clearHold}>
     <div className={`fd${loading ? " fd-loading" : ""}`}>
       <div className="fd-head">
         <div>
@@ -1531,5 +1559,6 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
         Acquisitions and debt are kept out of every figure and chart; investor totals credit each round in full to its lead, because reports rarely give each investor&apos;s share.{data.readOnly ? "" : " Use Edit or Leave out to correct a round; figures update at once."}
       </p>
     </div>
+    </HoldContext.Provider>
   );
 }

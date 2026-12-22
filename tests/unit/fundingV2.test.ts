@@ -257,7 +257,9 @@ describe("funding v2: Form D", () => {
     const key = formDKey("ZENTRIX ROBOTICS, INC.");
     expect(formDMatch({ key, date: "2026-12-02" }, { key: "zentrixrobotics", date: "2026-10-18" })).toBe(true); // 45 days
     expect(formDMatch({ key, date: "2026-12-02" }, { key: "zentrixrobotics", date: "2026-10-17" })).toBe(false); // 46 days
-    expect(formDMatch({ key, date: "2026-12-02" }, { key: "zentrix", date: "2026-12-20" })).toBe(true); // short name
+    // Short name: matched on whole words when both names are given (SPEC §15.16.3), never on a key prefix alone.
+    expect(formDMatch({ key, date: "2026-12-02", company: "Zentrix Robotics" }, { key: "zentrix", date: "2026-12-20", company: "Zentrix" })).toBe(true);
+    expect(formDMatch({ key, date: "2026-12-02" }, { key: "zentrix", date: "2026-12-20" })).toBe(false);
     expect(formDMatch({ key, date: "2026-12-02" }, { key: "brightloop", date: "2026-12-02" })).toBe(false);
   });
 });

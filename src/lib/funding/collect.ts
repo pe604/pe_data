@@ -6,6 +6,7 @@ import { todayISO } from "@/lib/domain/dates";
 import { formDMatch } from "@/lib/domain/formD";
 import { FUNDING_SITES, FUNDING_TERMS, fundingNewsUrl, looksLikeRound, mergeDeal, rejectReason, sameRound, toDealRow, US_FUNDING_SITES, US_FUNDING_TERMS, type DealRowData } from "@/lib/domain/funding";
 import type { Region, Taxonomy } from "@/lib/domain/fundingTaxonomy";
+import { holdReason, snippetText } from "@/lib/domain/fundingChecks";
 import { parseGoogleNewsRss } from "@/lib/domain/news";
 
 // Reading headlines and storing rounds, for both regions (SPEC §15.16, §15.16.1). Logs counts, tokens and cost only:
@@ -18,7 +19,8 @@ export const day = (iso: string) => new Date(iso + "T00:00:00Z");
 export const addDaysISO = (iso: string, n: number) => new Date(day(iso).getTime() + n * 86_400_000).toISOString().slice(0, 10);
 const istDate = (ts: string) => todayISO(new Date(ts));
 
-export type Headline = { key: string; title: string; url: string; outlet: string | null; date: string };
+/** A headline and its RSS description (stripped, at most 300 characters; SPEC §15.16.3). */
+export type Headline = { key: string; title: string; url: string; outlet: string | null; date: string; snippet?: string };
 type Window = { days: number } | { after: string; before: string };
 
 const SOURCES: Record<Region, { sites: string[]; terms: string[] }> = {
@@ -44,7 +46,8 @@ export async function headlines(windows: Window[], from: string, to: string, reg
             const date = istDate(r.publishedAt);
             if (date < from || date >= to) continue;
             seenTitle.add(r.title);
-            out.push({ title: r.title, url: r.url, outlet: r.outlet, date });
+            const snippet = snippetText(r.text);
+            out.push({ title: r.title, url: r.url, outlet: r.outlet, date, ...(snippet && snippet !== r.title ? { snippet } : {}) });
           }
         } catch (e) {
           console.error("[funding] news failed", region, errCode(e));
@@ -55,7 +58,10 @@ export async function headlines(windows: Window[], from: string, to: string, reg
   return out.filter((h) => !seen.has(h.url)).map((h, i) => ({ ...h, key: `H${i + 1}` }));
 }
 
-type Known = { id: string; edited: boolean; origin: string; data: DealRowData };
+type Known = { id: string; edited: boolean; origin: string; held: string | null; checked: boolean; data: DealRowData };
+
+/** The hold a round should carry now (SPEC §15.16.3): none once edited or cleared by a person. */
+const holdOf = (k: Pick<Known, "edited" | "checked">, d: DealRowData, region: Region) => (k.edited || k.checked ? null : holdReason({ ...d, region }));
 
 /** Reads the headlines, keeps real rounds, and folds them into the region's deal list. */
 export async function readAndStore(list: Headline[], region: Region, t: Taxonomy): Promise<{ read: number; filtered: number; added: number; merged: number; dropped: number; tokens: number; cost: number }> {
@@ -81,6 +87,8 @@ export async function readAndStore(list: Headline[], region: Region, t: Taxonomy
     id: r.id,
     edited: r.edited,
     origin: r.origin,
+    held: r.held,
+    checked: !!r.checkedAt,
     data: {
       company: r.company,
       key: r.key,
@@ -107,7 +115,7 @@ export async function readAndStore(list: Headline[], region: Region, t: Taxonomy
     let found;
     try {
       found = await extractDeals(
-        batch.map((h) => ({ key: h.key, title: h.title })),
+        batch.map((h) => ({ key: h.key, title: h.title, snippet: h.snippet })),
         { region, taxonomy: t },
       );
     } catch (e) {
@@ -126,8 +134,10 @@ export async function readAndStore(list: Headline[], region: Region, t: Taxonomy
       const match = known.find((k) => k.origin !== "FORM_D" && sameRound(k.data, row));
       if (match) {
         const patch = mergeDeal({ ...match.data, edited: match.edited }, row);
-        await db.fundingDeal.update({ where: { id: match.id }, data: { ...patch, ...(patch.date ? { date: day(patch.date) } : {}), ...(patch.sources ? { sources: patch.sources as object[] } : {}) } });
+        const held = holdOf(match, { ...match.data, ...patch }, region);
+        await db.fundingDeal.update({ where: { id: match.id }, data: { ...patch, ...(patch.date ? { date: day(patch.date) } : {}), ...(patch.sources ? { sources: patch.sources as object[] } : {}), ...(held !== match.held ? { held } : {}) } });
         Object.assign(match.data, patch);
+        match.held = held;
         merged++;
         continue;
       }
@@ -143,8 +153,9 @@ export async function readAndStore(list: Headline[], region: Region, t: Taxonomy
         merged++;
         continue;
       }
-      const c = await db.fundingDeal.create({ data: { ...row, region, date: day(row.date), sources: row.sources as object[] } });
-      known.push({ id: c.id, edited: false, origin: "NEWS", data: row });
+      const held = holdOf({ edited: false, checked: false }, row, region);
+      const c = await db.fundingDeal.create({ data: { ...row, region, date: day(row.date), sources: row.sources as object[], held } });
+      known.push({ id: c.id, edited: false, origin: "NEWS", held, checked: false, data: row });
       added++;
     }
     await db.fundingSeen.createMany({ data: batch.map((h) => ({ url: h.url })), skipDuplicates: true });
