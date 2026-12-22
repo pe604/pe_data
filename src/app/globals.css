@@ -3052,7 +3052,7 @@ li.drow.kept{border-style:dashed}
 .lv-kic{width:40px;height:40px;border-radius:10px;background:var(--lv-tint2);color:var(--green);display:flex;align-items:center;justify-content:center;flex:none}
 .lv-kpi small{display:block;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .lv-kpi b{display:block;font-size:24px;line-height:1.2;color:var(--green);letter-spacing:-.01em}
-.lv-kpi span{font-size:13px;color:var(--muted);line-height:1.35;display:block}
+.lv-kpi div>span{font-size:13px;color:var(--muted);line-height:1.35;display:block}
 .lv-us .lv-kpi b{color:var(--lv-us)}.lv-us .lv-kic{background:var(--gold-soft);color:var(--lv-us)}
 .lv-two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:28px}
 .lv-two-one{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px;margin-top:14px}

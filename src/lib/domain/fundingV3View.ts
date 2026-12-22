@@ -316,7 +316,7 @@ export function assemble(p: Prepared, a: Answer, meta: { unchecked: string[]; wr
   const patternIds = [...new Set(a.pattern.ids)].filter((i) => dealOf(i));
   const tiles: Tile[] = [
     { icon: "flag", label: "India equity", value: f["in.total"] ?? "", note: `${f["in.count"]} rounds; median ${f["in.median"]}` },
-    { icon: "trending-up", label: "Rounds of $10M+", value: f["in.big.total"] ?? "", note: [f["in.big.vsAvg4"] ? `${f["in.big.vsAvg4"]} on ${ctx.kind === "WEEK" ? "4-week" : "4-month"} avg` : null, f["in.big.lo12"] ? `${f["in.big.weeks"]}-${ctx.kind === "WEEK" ? "week" : "month"} range ${f["in.big.lo12"]} to ${f["in.big.hi12"]}` : null].filter(Boolean).join("; ") || `${bigDeals.length} rounds` },
+    { icon: "trending-up", label: "Rounds of $10M+", value: f["in.big.total"] ?? "", note: [f["in.big.vsAvg4"] ? `${f["in.big.vsAvg4"]} the ${ctx.kind === "WEEK" ? "4-week" : "4-month"} avg` : null, f["in.big.lo12"] ? `${f["in.big.weeks"]}-${ctx.kind === "WEEK" ? "week" : "month"} range ${f["in.big.lo12"]} to ${f["in.big.hi12"]}` : null].filter(Boolean).join("; ") || `${bigDeals.length} rounds` },
     ...(top ? [{ icon: sectorIcon(top.name, sectorInfo(top.name, looks).icon), label: top.name, value: money(top.amount), note: `${Math.round(top.share)}% of the ${ctx.kind === "WEEK" ? "week" : "month"}, ${top.count} rounds` }] : []),
     ...(patternIds.length && a.pattern.label ? [{ icon: "handshake", label: a.pattern.label, value: String(patternIds.length), note: a.pattern.note }] : []),
   ];

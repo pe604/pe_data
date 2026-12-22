@@ -1,10 +1,15 @@
 // SPEC §15.16.3, part D: which stored rounds the new checks would hold, over the last 8 weeks. Read only: changes
 // nothing, makes no AI call. Prints counts by reason; the rows themselves go to thesis/funding-holds-<date>.md
 // (git-ignored: it names companies). Works before the v3 migration (selects only columns that already exist).
-//   npx tsx --conditions=react-server scripts/funding-holds.mts [--weeks 8]
+//   npx tsx --conditions=react-server scripts/funding-holds.mts [--weeks 8]            (dry run)
+//   npx tsx --conditions=react-server scripts/funding-holds.mts --apply                 (writes the holds: after the
+//     letters-v3 migration, a backup and the owner's go; each hold is audit-logged; rows a person has edited or
+//     cleared are never held)
 import "dotenv/config";
 import { writeFileSync } from "node:fs";
+import { systemUser } from "../src/lib/auth/session";
 import { db } from "../src/lib/db";
+import { audit } from "../src/lib/server/company";
 import { todayISO } from "../src/lib/domain/dates";
 import { money, weekOf, type FundingSource } from "../src/lib/domain/funding";
 import { holdReason, identicalAmounts } from "../src/lib/domain/fundingChecks";
@@ -18,11 +23,11 @@ const rows = await db.fundingDeal.findMany({
   select: { id: true, company: true, amountUsdM: true, round: true, kind: true, lead: true, region: true, sources: true, edited: true, date: true, brief: true },
   orderBy: { date: "asc" },
 });
-const held: { region: string; week: string; company: string; amount: string; reason: string }[] = [];
+const held: { id: string; region: string; week: string; company: string; amount: string; reason: string }[] = [];
 for (const r of rows) {
   if (r.edited) continue; // a person has already looked at it
   const reason = holdReason({ company: r.company, amountUsdM: r.amountUsdM, round: r.round, kind: r.kind, lead: r.lead, region: r.region === "US" ? "US" : "IN", sources: (r.sources as unknown as FundingSource[]) ?? [] });
-  if (reason) held.push({ region: r.region, week: weekOf(r.date.toISOString().slice(0, 10)), company: r.company, amount: money(r.amountUsdM), reason });
+  if (reason) held.push({ id: r.id, region: r.region, week: weekOf(r.date.toISOString().slice(0, 10)), company: r.company, amount: money(r.amountUsdM), reason });
 }
 const checks: { region: string; week: string; amount: string; companies: string }[] = [];
 for (const region of ["IN", "US"]) {
@@ -74,4 +79,17 @@ writeFileSync(
   ].join("\n"),
 );
 console.log(`Rows listed in ${file}`);
+if (process.argv.includes("--apply")) {
+  const me = await systemUser();
+  let n = 0;
+  for (const h of held) {
+    const done = await db.$transaction(async (tx) => {
+      const r = await tx.fundingDeal.updateMany({ where: { id: h.id, edited: false, held: null, checkedAt: null }, data: { held: h.reason } });
+      if (r.count) await audit(tx, null, me.id, [{ note: `Funding round ${h.id} held: ${h.reason}` }]);
+      return r.count;
+    });
+    n += done;
+  }
+  console.log(`Applied: ${n} rounds held.`);
+} else console.log("Dry run: nothing changed. --apply writes the holds.");
 await db.$disconnect();

@@ -60,7 +60,7 @@ const VOICE = [
   "Say what the money means for a growth-stage investor in India.",
   "State the size of the evidence behind every pattern (\"three food brands in three months, deals of {in.big.threshold}+\" style). With fewer than 4 data points call it an early sign, not a trend.",
   "Never say prices rose or fell unless valuations in the data show it. If none was disclosed, say so.",
-  "Judge the period's total against the 4-period average ({in.avg4}) and the range ({in.lo12} to {in.hi12}), not only against the period before. Call it a shift only when it falls outside that range.",
+  "Judge the period's total against the average of the 4 periods before ({in.avg4}; call it the 4-week average in a weekly note and the 4-month average in a monthly letter) and the range ({in.lo12} to {in.hi12}), not only against the period before. Call it a shift only when it falls outside that range. {in.vsAvg4} and {in.change} are words (\"30% above\", \"up 12%\"): write \"{in.vsAvg4} the 4-week average\", never a + or − sign.",
   "Wrap each company name in [[ ]] exactly as in the data, e.g. [[Brightloop]]. Every company you name must be in the data.",
   "Rows marked HELD are not confirmed: never use them.",
 ];
@@ -82,7 +82,7 @@ function ask(p: LetterPrompt): string {
   return [
     `Return JSON for the ${p.month ? "monthly letter" : "weekly note"}.`,
     "headline: under 14 words, an argument, not a label.",
-    `standfirst: one sentence under 35 words: whether the ${p.month ? "month" : "week"}'s total was ordinary or a shift, judged against the 4-period average and the range.`,
+    `standfirst: one sentence under 35 words: whether the ${p.month ? "month" : "week"}'s total was ordinary or a shift, judged against the ${p.month ? "4-month" : "4-week"} average and the range.`,
     `picks: ${n.picks} India rounds to know (ids from INDIA ROUNDS), picked for what they say, not size. why: one sentence under 15 words.`,
     `argument: ${n.arg}, making one case for the period with the one hard fact behind it and the size of the evidence.`,
     "pattern: the week's pattern as a count of rounds: label (under 5 words, e.g. 'Food brands to FMCG'), ids (the rounds it counts, this period's or from the LINK CANDIDATES), note (under 10 words, e.g. 'since September, deals of $10M+' written with placeholders if it has a figure). Code counts the ids.",
@@ -119,9 +119,14 @@ export interface Written {
   model: string;
 }
 
+/** The system prompt, the user prompt and the schema for a letter (exported for the preview and its checks). */
+export function letterRequest(p: LetterPrompt): { system: string; prompt: string; schema: unknown } {
+  return { system: [p.shared ? sharedReader : teamReader, ...VOICE, p.month ? "This is the monthly funding letter: the long read." : "This is the weekly funding note, read as a one-page PDF on WhatsApp: tight."].join("\n"), prompt: prompt(p), schema };
+}
+
 /** Writes, checks every placeholder, retries once with the problems, then fills (dropping sentences that still fail). */
 export async function writeLetterV3(p: LetterPrompt): Promise<Written> {
-  const system = [p.shared ? sharedReader : teamReader, ...VOICE, p.month ? "This is the monthly funding letter: the long read." : "This is the weekly funding note, read as a one-page PDF on WhatsApp: tight."].join("\n");
+  const { system } = letterRequest(p);
   let model = letterModel;
   const call = async (text: string) => {
     const raw = await aiProvider().generateJson({
@@ -130,8 +135,9 @@ export async function writeLetterV3(p: LetterPrompt): Promise<Written> {
       prompt: text,
       jsonSchema: schema,
       model: letterModel,
+      // Thinking is kept low (models.ts: funding_column): OpenRouter ignored a 2,000-token budget for this model in the
+      // W51 trial (17,900 tokens out, the answer cut off), while low effort used 3,200 in all.
       maxTokens: p.month ? 16000 : 8000,
-      thinkingTokens: 2000,
       signal: AbortSignal.timeout(400_000),
       onModel: (m) => (model = m),
     });

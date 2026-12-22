@@ -9,7 +9,10 @@ import { identicalAmounts } from "./fundingChecks";
 
 export type Figures = Record<string, string>;
 const pctText = (n: number) => `${Math.round(n)}%`;
-const signed = (n: number | null) => (n == null ? "–" : `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(Math.round(n))}%`);
+/** A change as words the prose can carry: "up 12%", "down 3%", "flat". */
+const upDown = (n: number | null) => (n == null ? "–" : Math.round(n) === 0 ? "flat" : `${n > 0 ? "up" : "down"} ${Math.abs(Math.round(n))}%`);
+/** Against an average: "30% above", "12% below", "level with". */
+const aboveBelow = (n: number | null) => (n == null ? "–" : Math.round(n) === 0 ? "level with" : `${Math.abs(Math.round(n))}% ${n > 0 ? "above" : "below"}`);
 
 /** A period's tape for the trend baseline: oldest first, this period last. */
 export interface TrendPoint {
@@ -53,7 +56,7 @@ export function buildFigures(f: FigureInput): Figures {
   if (f.prev) {
     out["in.prevTotal"] = money(f.prev.total);
     out["in.prevCount"] = String(f.prev.count);
-    out["in.change"] = signed(change(s.total, f.prev.total));
+    out["in.change"] = upDown(change(s.total, f.prev.total));
   }
   const before = f.trend.slice(0, -1).slice(-4);
   const window = f.trend.slice(-12);
@@ -62,7 +65,7 @@ export function buildFigures(f: FigureInput): Figures {
     const a4 = avg(last4);
     if (a4 != null) {
       out[`${prefix}.avg4`] = money(a4);
-      out[`${prefix}.vsAvg4`] = signed(change(now, a4));
+      out[`${prefix}.vsAvg4`] = aboveBelow(change(now, a4));
     }
     if (series.length) {
       out[`${prefix}.lo12`] = money(Math.min(...series));

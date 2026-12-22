@@ -31,8 +31,6 @@ export interface GenerateRequest {
    * caching with the deck, so later calls on the same file pay about a tenth for both (SPEC §15.22).
    */
   shared?: string;
-  /** A thinking budget in tokens (OpenRouter reasoning.max_tokens), for a writer whose answer must not lose its room (SPEC §15.16.3) */
-  thinkingTokens?: number;
   /** Told which model actually answered (a fallback may have), so the note saves the real writer */
   onModel?: (model: string) => void;
 }
@@ -161,7 +159,7 @@ type ContentPart =
 
 /** OpenRouter chat completions (SPEC §2, §9, §13). Never logs deck content. */
 class OpenRouterProvider implements AiProvider {
-  async generateJson({ purpose, system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2, shared, thinkingTokens, onModel }: GenerateRequest): Promise<string> {
+  async generateJson({ purpose, system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2, shared, onModel }: GenerateRequest): Promise<string> {
     checkRunCap();
     const useModel = model ?? aiModel;
     const content: ContentPart[] = [];
@@ -195,7 +193,7 @@ class OpenRouterProvider implements AiProvider {
             model: m,
             ...(rejectsTemperature(m) ? {} : { temperature }),
             ...(maxTokens ? { max_tokens: maxTokens } : {}),
-            ...(thinkingTokens ? { reasoning: { max_tokens: thinkingTokens } } : reasoningParam(thinkingFor(purpose))),
+            ...reasoningParam(thinkingFor(purpose)),
             messages: [
               { role: "system", content: system },
               { role: "user", content },
