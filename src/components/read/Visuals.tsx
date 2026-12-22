@@ -6,6 +6,7 @@
 // Every string is rendered as text. Geometry lives in lib/domain/readVisuals.ts.
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReadVisual } from "@/lib/domain/read";
+import { ReadMoneyFlow } from "./ReadMoneyFlow";
 import { axisRange, fmtNum, logRange, logTicks, needsLog, placeLabels, linesCross, squarify, staggerLabels, textWidth, ticks, waterfallBars, withUnit, wrapText } from "@/lib/domain/readVisuals";
 
 type Of<K extends ReadVisual["kind"]> = Extract<ReadVisual, { kind: K }>;
@@ -23,7 +24,7 @@ export function ReadVisualCard({ v }: { v: ReadVisual }) {
   return (
     <figure className="viz" aria-label={v.title}>
       <p className="viz-title">{v.title}</p>
-      {v.kind === "FLOW" ? <Flow v={v} /> : v.kind === "TREEMAP" ? <Treemap v={v} /> : v.kind === "DONUT" ? <Donut v={v} /> : <Plot v={v} />}
+      {v.kind === "FLOW" ? <Flow v={v} /> : v.kind === "MONEYFLOW" ? <ReadMoneyFlow v={v} /> : v.kind === "TREEMAP" ? <Treemap v={v} /> : v.kind === "DONUT" ? <Donut v={v} /> : <Plot v={v} />}
       <figcaption className="viz-source">Source: {v.source.replace(/^source:\s*/i, "")}</figcaption>
     </figure>
   );
@@ -62,7 +63,7 @@ function Flow({ v }: { v: Of<"FLOW"> }) {
 // ─── Charts ─────────────────────────────────────────────────────────────────
 
 /** Measures the card, draws the chart at that width and shows one tooltip for the mark under the pointer or in focus. */
-function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" | "TREEMAP" | "DONUT" }> }) {
+function Plot({ v }: { v: Exclude<ReadVisual, { kind: "FLOW" | "TREEMAP" | "DONUT" | "MONEYFLOW" }> }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [tip, setTip] = useState<Tip | null>(null);

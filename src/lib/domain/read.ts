@@ -417,6 +417,36 @@ export const visualZ = z.discriminatedUnion("kind", [
     to: str(20),
     rows: z.array(z.strictObject({ label: str(30), a: num, b: num, highlight })).min(2).max(10),
   }),
+  // The money flow (2026-12-22): one year's revenue through each cost block to EBITDA and on to PAT, drawn as the
+  // Sankey on Numbers → Money flow. Figures in ₹ Cr; a line that is a remainder says so with derived.
+  z.strictObject({
+    ...visualBase,
+    kind: z.literal("MONEYFLOW"),
+    unit: z.literal("₹ Cr"),
+    period: str(20),
+    revenue: z.number().positive(),
+    split: z.strictObject({ label: str(40), parts: z.array(z.strictObject({ name: str(30), value: z.number().positive() })).min(2).max(8) }).optional(),
+    costs: z
+      .array(
+        z.strictObject({
+          name: str(30),
+          value: num,
+          after: str(30).optional(),
+          derived: z.boolean().optional(),
+          parts: z.array(z.strictObject({ name: str(30), value: num, derived: z.boolean().optional() })).min(2).max(6).optional(),
+        }),
+      )
+      .min(1)
+      .max(6),
+    ebitda: num,
+    below: z
+      .strictObject({
+        income: z.array(z.strictObject({ name: str(30), value: z.number().positive(), derived: z.boolean().optional() })).max(3).optional(),
+        costs: z.array(z.strictObject({ name: str(30), value: z.number().positive(), derived: z.boolean().optional() })).min(1).max(5),
+        pat: num,
+      })
+      .optional(),
+  }),
   // A value walked down step by step: a price to what is left of it, a plan to its gaps. START and TOTAL stand on the base.
   z.strictObject({
     ...visualBase,
@@ -426,6 +456,31 @@ export const visualZ = z.discriminatedUnion("kind", [
   }),
 ]);
 export type ReadVisual = z.infer<typeof visualZ>;
+
+/** How far a read's money flow may miss and still add up: ₹0.1 Cr, or 1% of revenue where that is more (rounded figures). */
+export const moneyFlowTolerance = (revenue: number) => Math.max(0.1, Math.abs(revenue) * 0.01);
+/**
+ * A read's money flow must add up (2026-12-22): revenue less the cost blocks is EBITDA, each block's parts make the
+ * block, the revenue split makes revenue, and EBITDA with other income less the costs below it is PAT. Returns each miss
+ * as [path suffix, message].
+ */
+export function moneyFlowTies(v: Extract<ReadVisual, { kind: "MONEYFLOW" }>): [string, string][] {
+  const out: [string, string][] = [];
+  const tol = moneyFlowTolerance(v.revenue);
+  const sum = (xs: readonly { value: number }[]) => xs.reduce((a, x) => a + x.value, 0);
+  const f = (x: number) => (Math.round(x * 100) / 100).toString();
+  const miss = v.revenue - sum(v.costs) - v.ebitda;
+  if (Math.abs(miss) > tol) out.push([".ebitda", `revenue ${f(v.revenue)} less the costs ${f(sum(v.costs))} is ${f(v.revenue - sum(v.costs))}, not EBITDA ${f(v.ebitda)}.`]);
+  v.costs.forEach((c, k) => {
+    if (c.parts && Math.abs(sum(c.parts) - c.value) > tol) out.push([`.costs.${k}.parts`, `the parts add up to ${f(sum(c.parts))}, not ${f(c.value)}.`]);
+  });
+  if (v.split && Math.abs(sum(v.split.parts) - v.revenue) > tol) out.push([".split.parts", `the split adds up to ${f(sum(v.split.parts))}, not revenue ${f(v.revenue)}.`]);
+  if (v.below) {
+    const pat = v.ebitda + sum(v.below.income ?? []) - sum(v.below.costs);
+    if (Math.abs(pat - v.below.pat) > tol) out.push([".below.pat", `EBITDA with other income less the costs below it is ${f(pat)}, not PAT ${f(v.below.pat)}.`]);
+  }
+  return out;
+}
 
 /**
  * A read, schema 4 (2026-12-16): schema 3 plus "The business", nine parts in a fixed order, every one present. The
@@ -882,6 +937,7 @@ export function checkReadV4(read: ReadV4, ctx: ReadContext): Reason[] {
     if (v.label && !read.business.some((b) => b.part === v.part && b.items.some((x) => x.label === v.label)))
       add("VISUAL_LABEL", `visuals.${i}.label`, `visuals.${i}: no item in ${v.part} has the sub-head "${v.label}".`);
     if (v.kind === "WATERFALL" && v.steps[0]?.kind !== "START") add("VISUAL_VALUES", `visuals.${i}.steps.0.kind`, `visuals.${i}: a waterfall starts with a START step.`);
+    if (v.kind === "MONEYFLOW") moneyFlowTies(v).forEach(([at, msg]) => add("VISUAL_VALUES", `visuals.${i}${at}`, `visuals.${i}${at}: ${msg}`));
     if (v.kind === "LINE")
       v.series.forEach((s, j) => {
         if (s.values.length !== v.categories.length) add("VISUAL_VALUES", `visuals.${i}.series.${j}.values`, `visuals.${i}.series.${j}.values: ${s.values.length} values for ${v.categories.length} categories.`);

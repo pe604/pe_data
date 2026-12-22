@@ -299,8 +299,10 @@ function BusinessBlock({ b, visuals, refs }: { b: BusinessPart; visuals: ReadVis
 /** Flows full width, the rest two to a row on a wide card so a diagram never fills a laptop screen on its own. */
 function VisualGroup({ list }: { list: ReadVisual[] }) {
   if (list.length === 0) return null;
-  const flows = list.filter((v) => v.kind === "FLOW");
-  const rest = list.filter((v) => v.kind !== "FLOW");
+  // Flows and money flows take the full width; the other charts sit two to a row.
+  const wide = (v: ReadVisual) => v.kind === "FLOW" || v.kind === "MONEYFLOW";
+  const flows = list.filter(wide);
+  const rest = list.filter((v) => !wide(v));
   return (
     <>
       {flows.map((v, i) => (
