@@ -191,6 +191,7 @@ Stages enum, in order:
   - ranked by prefix match (including first name), then substring, then small Levenshtein distance (≤1, or ≤2 for inputs of 4+ characters)
   - "keyurr" → Keyur
   - "ar" → Arjun, Arvind Sir
+  - every matching name is shown, in a list that scrolls, never only the first few (2026-12-22, the team: a cap of 7 hid everyone after the seventh name until something was typed)
 - Keyboard:
   - ↑/↓ moves through suggestions
   - Enter picks the top match

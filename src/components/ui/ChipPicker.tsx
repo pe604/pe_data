@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { norm, rankNames, titleCase } from "@/lib/domain/names";
+import { pickerItems } from "@/lib/domain/names";
 
 type Item = { t: "pick" | "new"; n: string };
 
@@ -26,15 +26,7 @@ export function ChipPicker({
   const [active, setActive] = useState(0);
   const inp = useRef<HTMLInputElement>(null);
 
-  const items = useMemo<Item[]>(() => {
-    const avail = pool.filter((n) => !value.some((v) => norm(v) === norm(n)));
-    const out: Item[] = rankNames(q.trim(), avail).slice(0, 7).map((n) => ({ t: "pick", n }));
-    const t = q.trim();
-    if (t && !pool.some((n) => norm(n) === norm(t)) && !value.some((v) => norm(v) === norm(t))) {
-      out.push({ t: "new", n: titleCase(t) });
-    }
-    return out;
-  }, [q, pool, value]);
+  const items = useMemo<Item[]>(() => pickerItems(q, pool, value), [q, pool, value]);
 
   const act = Math.min(active, Math.max(0, items.length - 1));
 
@@ -122,6 +114,8 @@ export function ChipPicker({
               key={it.t + it.n}
               role="option"
               aria-selected={i === act}
+              // Arrow keys can move past the visible part of the list: keep the chosen one in view.
+              ref={i === act ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
               className={(i === act ? "on " : "") + (it.t === "new" ? "new" : "")}
               onMouseDown={(e) => {
                 e.preventDefault();

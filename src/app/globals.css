@@ -257,7 +257,7 @@ table.grid{min-width:1240px}
 .chipper-input{flex:1;min-width:90px;border:0;outline:0;background:none;padding:3px 2px;font-size:13.5px}
 .chipper-list{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;list-style:none;margin:0;padding:4px;background:var(--surface);border:1px solid var(--rule);border-radius:8px;box-shadow:var(--shadow-pop);max-height:220px;overflow:auto}
 .chipper-list[hidden]{display:none}
-.pop .chipper-list{position:static;box-shadow:none;margin-top:6px;max-height:none}
+.pop .chipper-list{position:static;box-shadow:none;margin-top:6px;max-height:min(300px,45vh)}
 .chipper-list li{padding:7px 9px;border-radius:5px;font-size:13.5px;cursor:pointer}
 .chipper-list li.on{background:var(--green-soft)}
 .chipper-list li.new{color:var(--green);font-weight:500}
