@@ -426,6 +426,8 @@ A company moves to the **IPO** tab once, when it lists. Until then (filed, draft
 
 ## 11. Design system
 
+**Back buttons (2026-12-22, the team):** every way back (Back to Pipeline/Invested/…, the file reader's Back, Numbers' Back to Invested, All themes, All bankers) is one `back-btn`: an outlined, rounded button with a large ←, 15px semibold, never a plain link. Light on the dark band, dark on the page.
+
 **Name:** the tool is **Niveshaay PE Desk** (wordmark "Niveshaay", product label "PE Desk"). The Excel export uses the same name (§12). WhatsApp messages still say "the deal pipeline" in plain words.
 
 **World: Marine Drive deco** (2026-11-25). Taken from Mumbai's Art Deco financial district: a peacock-teal band, a cool white page (never cream), coral for primary actions, brass for P1, and sea-glass stages from pale aqua to deep teal. Light and dark themes (`prefers-color-scheme`); the band stays teal in both. Pass 2 (2026-11-25) carries the world across the company drawer, the Invested views, modals and popovers, Events, Funding and Thesis.

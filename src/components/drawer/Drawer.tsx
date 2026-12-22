@@ -377,8 +377,8 @@ function DrawerBody({
     <>
       <div className={"dh" + (folded && !editName ? " folded" : "")}>
         <div className="dh-top">
-          <button ref={closeBtn} className="btn-ghost dh-back" type="button" onClick={onClose}>
-            <span aria-hidden="true">←</span> Back to {backTo}
+          <button ref={closeBtn} className="back-btn dh-back" type="button" onClick={onClose}>
+            <span className="back-arrow" aria-hidden="true">←</span> Back to {backTo}
           </button>
           <span className="dh-mini" aria-hidden="true">
             {c.name || "Untitled"}

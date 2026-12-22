@@ -46,8 +46,8 @@ export function ThemePage({ code, rows, current, onBack }: { code: string; rows:
   const rejected = mine.filter((c) => c.status === "REJECTED").sort((a, b) => (b.exitAt ?? "").localeCompare(a.exitAt ?? ""));
 
   const back = (
-    <button className="linkbtn" type="button" onClick={onBack}>
-      All themes
+    <button className="back-btn" type="button" onClick={onBack}>
+      <span className="back-arrow" aria-hidden="true">←</span> All themes
     </button>
   );
   if (!theme) {
