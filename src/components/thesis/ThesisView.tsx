@@ -216,7 +216,7 @@ function Principles({ rows }: { rows: StoredThesisRow[] }) {
   );
 }
 
-/** "How the AI view works" (SPEC §17.3, §17.10): the six stages, the five reason kinds and the rules of §17.6 in short. */
+/** "How the AI view works" (SPEC §17.3, §17.10): the stages, the five reason kinds and the rules of §17.6 in short. */
 function HowItWorks() {
   return (
     <>
@@ -227,7 +227,7 @@ function HowItWorks() {
           deal is, and it is never a number.
         </p>
         <ul className="ev-list">
-          {VIEW_STAGES.map((s) => (
+          {VIEW_STAGES.filter((s) => s !== "MEDIUM").map((s) => (
             <li key={s} className="ev-row th-row">
               <div className="ev-date">
                 <StageChip stage={s} />

@@ -196,7 +196,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { capData, jsonBytes, MAX_RESULT_BYTES, pageOf, RESULT_NOTE, scrubText, trimToFit } from "@/lib/ask/result";
 import { askTools, inputJsonSchema, runTool, toolByName, ToolInputError, TOOLS, type Caller } from "@/lib/ask/tools";
-import { prioritySetBy } from "@/lib/ask/shape";
+import { filterCompanies, prioritySetBy } from "@/lib/ask/shape";
+import type { CompanyRow } from "@/lib/domain/types";
 import { AUTO_PRIORITY_NOTE } from "@/lib/domain/read";
 
 const caller: Caller = { userId: "u-test", via: "connector" };
@@ -284,6 +285,16 @@ describe("the registry", () => {
     await expect(call("list_companies", { priority: 9 })).rejects.toBeInstanceOf(ToolInputError);
     await expect(call("search", { text: "a" })).rejects.toBeInstanceOf(ToolInputError);
     await expect(call("get_company", {})).rejects.toThrow(/id or its exact name/);
+  });
+});
+
+describe("the AI view filter", () => {
+  it("MEDIUM finds every Medium; Medium high and Medium low find only themselves", () => {
+    const rows = ["HIGH", "MEDIUM_HIGH", "MEDIUM", "MEDIUM_LOW", "LOW"].map((stage) => ({ name: stage, status: "PIPELINE", priority: null, read: { stage, reason: null, stale: null, hidden: false } })) as unknown as CompanyRow[];
+    const names = (aiView: "MEDIUM" | "MEDIUM_HIGH" | "MEDIUM_LOW") => filterCompanies(rows, { tab: "Pipeline", aiView }).map((r) => r.name);
+    expect(names("MEDIUM")).toEqual(["MEDIUM_HIGH", "MEDIUM", "MEDIUM_LOW"]);
+    expect(names("MEDIUM_HIGH")).toEqual(["MEDIUM_HIGH"]);
+    expect(names("MEDIUM_LOW")).toEqual(["MEDIUM_LOW"]);
   });
 });
 
