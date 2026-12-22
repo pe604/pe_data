@@ -31,6 +31,9 @@ const SHORT: Record<(typeof STAGES)[number], string> = {
   DUE_DILIGENCE: "DD",
 };
 
+/** One stage at a time (2026-12-22, the team): a click picks that stage alone; a click on the picked one clears it. */
+const oneStage = (picked: readonly string[], s: string) => (picked.length === 1 && picked[0] === s ? [] : [s]);
+
 /** Six stage segments. Counts apply every filter except the stage filter (SPEC §5.3). */
 export function StagesBar({ rows, view, setView }: Props) {
   const base = useMemo(() => applyFilters(rows, view.f, "stage"), [rows, view.f]);
@@ -52,7 +55,7 @@ export function StagesBar({ rows, view, setView }: Props) {
                 aria-label={`${STAGE_LABELS[s]}: ${n}`}
                 title={`Show only ${STAGE_LABELS[s]}`}
                 style={{ "--c": `var(--s${i})`, "--tc": `var(--t${i})`, height: `${40 + i * 9}px` } as React.CSSProperties}
-                onClick={() => setView((v) => ({ ...v, f: { ...v.f, stage: toggle(v.f.stage, s) } }))}
+                onClick={() => setView((v) => ({ ...v, f: { ...v.f, stage: oneStage(v.f.stage, s) } }))}
               >
                 {n}
               </button>
@@ -79,7 +82,7 @@ export function StagesBar({ rows, view, setView }: Props) {
             aria-pressed={on}
             style={{ "--c": `var(--s${i})`, "--tc": `var(--t${i})` } as React.CSSProperties}
             title={`Show only ${STAGE_LABELS[s]}`}
-            onClick={() => setView((v) => ({ ...v, f: { ...v.f, stage: toggle(v.f.stage, s) } }))}
+            onClick={() => setView((v) => ({ ...v, f: { ...v.f, stage: oneStage(v.f.stage, s) } }))}
           >
             <span className="sn">{STAGE_LABELS[s]}</span>
             <span className="sc">{n}</span>

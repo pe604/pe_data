@@ -519,6 +519,13 @@ test("filters and search update the view and the URL", async ({ page }) => {
   await page.getByRole("button", { name: "Clear all" }).click();
   await page.locator(".strip-stages .seg").nth(2).click();
   await expect(page).toHaveURL(/stage=INTERNAL_DISCUSSION/);
+  // One stage at a time: another stage replaces it, and a second click clears it
+  await page.locator(".strip-stages .seg").nth(3).click();
+  await expect(page).toHaveURL(/stage=SCUTTLEBUTT(?!,)/);
+  await expect(page).not.toHaveURL(/INTERNAL_DISCUSSION/);
+  await expect(page.locator(".strip-stages .seg[aria-pressed=true]")).toHaveCount(1);
+  await page.locator(".strip-stages .seg").nth(3).click();
+  await expect(page).not.toHaveURL(/stage=/);
 });
 
 test("Excel export downloads", async ({ page }) => {
