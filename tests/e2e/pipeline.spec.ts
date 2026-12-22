@@ -95,6 +95,22 @@ test("under the Not Assigned filter, assigning PE keeps the row until the filter
   await expect(row(page, name)).toHaveCount(0);
 });
 
+test("an old page asks for a reload as soon as a newer version is live, before anything fails", async ({ page }) => {
+  await page.goto("/");
+  // The real server answers with this page's own build: no bar.
+  const own = await page.evaluate(async () => (await (await fetch("/api/version")).json()) as { build: string });
+  expect(own.build).toBeTruthy();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(300);
+  await expect(page.locator(".app-updated")).toHaveCount(0);
+  // Then a newer build goes live: coming back to the tab shows the bar.
+  await page.route("**/api/version", (route) => route.fulfill({ json: { build: "newer-build" } }));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const bar = page.locator(".app-updated");
+  await expect(bar).toContainText("A newer version of PE Desk is live. Please reload to use it.");
+  await expect(bar.getByRole("button", { name: "Reload" })).toBeVisible();
+});
+
 test("a save on a page a deploy left behind says to reload, not to check the connection", async ({ page }) => {
   const name = uniq("Deployed");
   await page.goto("/");
