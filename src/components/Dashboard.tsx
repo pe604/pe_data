@@ -54,7 +54,7 @@ import { PhoneMenu } from "./phone/PhoneMenu";
 import { TapTips } from "./phone/TapTips";
 import { FoldBar } from "./phone/FoldBar";
 import { SHEET_POP, sheetsOpen } from "./ui/sheet";
-import { APP_UPDATED, isAppUpdated } from "@/lib/domain/retry";
+import { APP_UPDATED, isAppUpdated, failedSave } from "@/lib/domain/retry";
 
 const SIDE_LABELS = { events: "Events", funding: "Funding", thesis: "Thesis", numbers: "Numbers" } as const;
 
@@ -278,6 +278,9 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     if (names.length) setTeam((t) => addNamesToTeam(t, names, role, previous));
   }, []);
 
+  // An old tab after a deploy (a phone keeps its tab for days): the server no longer has this page's actions.
+  const [appUpdated, setAppUpdated] = useState(false);
+
   const mutate = useCallback<Store["mutate"]>(
     async (id, patch, call) => {
       const before = rowsRef.current.find((c) => c.id === id);
@@ -293,9 +296,11 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
         setCompanies((list) => list.map((c) => (c.id === id ? before : c)));
         toast(r.error);
         return null;
-      } catch {
+      } catch (e) {
         setCompanies((list) => list.map((c) => (c.id === id ? before : c)));
-        toast("Could not save that change. Check your connection and try again.");
+        // Say why (2026-12-22): a deploy since the page opened (only a reload saves again), offline, or no answer.
+        if (isAppUpdated(e)) setAppUpdated(true);
+        toast(failedSave(e).error);
         return null;
       } finally {
         pending.current--;
@@ -345,8 +350,6 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   }, []);
 
   /** Reloads everything; `detail` also makes an open company file refetch. */
-  // An old tab after a deploy (a phone keeps its tab for days): the server no longer has this page's actions.
-  const [appUpdated, setAppUpdated] = useState(false);
   const load = useCallback(async (detail: boolean): Promise<"updated" | void> => {
     let gone = false;
     const r = await getDashboard().catch((e: unknown) => {
@@ -639,7 +642,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
       />
       <TapTips on={touch} />
       {phone && <OfflineBanner />}
-      {phone && appUpdated && (
+      {appUpdated && (
         <div className="offline-bar app-updated" role="status">
           PE Desk was updated.
           <button className="btn sm" type="button" onClick={() => window.location.reload()}>

@@ -27,6 +27,27 @@ export function isAppUpdated(e: unknown): boolean {
   return typeof err.message === "string" && /Server Action "?[^"]*"? was not found on the server|Failed to find Server Action/i.test(err.message);
 }
 
+/** What the person is told when they are offline: the call never left the device. */
+export const OFFLINE = "You're offline, so nothing was sent. Reconnect, then try again.";
+
+/**
+ * Why a call threw, in words (2026-12-22, the team: a failure must say its reason). The browser could not get an
+ * answer: PE Desk was updated since the page opened, the device is offline, or the server did not answer (restarting
+ * after an update, or busy). `online` is navigator.onLine, passed in so this stays pure.
+ */
+export function whyFailed(e: unknown, what: "save" | "load", online: boolean): string {
+  if (isAppUpdated(e)) return what === "save" ? "PE Desk was updated. Reload the page, then make that change again." : "PE Desk was updated. Reload the page.";
+  if (!online) return what === "save" ? OFFLINE : "You're offline. Reconnect, then try again.";
+  return what === "save"
+    ? "PE Desk didn't answer, so this wasn't saved. It may be restarting: wait a minute and try again."
+    : "PE Desk didn't answer. It may be restarting: wait a minute and try again.";
+}
+
+/** A thrown call as a failed result with its reason, for `action(...).catch(failedSave)`. */
+export const failedSave = (e: unknown): { ok: false; error: string } => ({ ok: false, error: whyFailed(e, "save", isOnline()) });
+export const failedLoad = (e: unknown): { ok: false; error: string } => ({ ok: false, error: whyFailed(e, "load", isOnline()) });
+const isOnline = () => (typeof navigator === "undefined" ? true : navigator.onLine !== false);
+
 const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
 /**
@@ -44,7 +65,7 @@ export async function loadWithRetry<T>(
     try {
       return await load();
     } catch (e) {
-      return { ok: false, error: isAppUpdated(e) ? APP_UPDATED : LOAD_THREW };
+      return { ok: false, error: isAppUpdated(e) ? APP_UPDATED : whyFailed(e, "load", isOnline()) };
     }
   };
   const first = await once();

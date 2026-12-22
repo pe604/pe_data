@@ -20,9 +20,15 @@ export async function uploadFile(
   try {
     const res = await fetch("/api/files", { method: "POST", body: fd });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) return { ok: false, error: body.error ?? "The upload failed. Try again." };
+    if (!res.ok) return { ok: false, error: body.error ?? (res.status === 413 ? "The file is too big to upload." : `The upload failed: PE Desk answered with error ${res.status}. Try again.`) };
     return { ok: true, file: body.file, jobId: body.jobId ?? null, reading: body.reading === true };
   } catch {
-    return { ok: false, error: "The upload failed. Check your connection and try again." };
+    // The bytes never reached PE Desk: say why (offline, or the server didn't answer).
+    return {
+      ok: false,
+      error: navigator.onLine === false
+        ? "You're offline, so the file wasn't sent. Reconnect, then try again."
+        : "PE Desk didn't answer, so the file wasn't uploaded. It may be restarting: wait a minute and try again.",
+    };
   }
 }

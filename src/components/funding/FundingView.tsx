@@ -21,7 +21,7 @@ import { echoLine, largestThemes, radarTiles, SIGNAL_LABEL, themeMomentum, type 
 import { BUSINESS_MODELS, INDIA_PULL_LABEL, isOtherSub, LEGACY_SECTORS, SORT_LABELS, sortRounds, subKey, type IndiaPull, type Region, type SortMode } from "@/lib/domain/fundingTaxonomy";
 import { customKey, customProblem, dayLabel, DEFAULT_RANGE, QUICK_RANGES } from "@/lib/domain/fundingRange";
 import { useToast } from "../ui/toast";
-import { loadFail, loadWithRetry, type LoadFail } from "@/lib/domain/retry";
+import { loadFail, loadWithRetry, type LoadFail, failedSave } from "@/lib/domain/retry";
 import { LoadFailed } from "../ui/LoadFailed";
 
 /** A share of the money: "<1%" rather than "0%" for a small one. */
@@ -1267,14 +1267,14 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
           : d,
       ),
     });
-    const r = await updateFundingDeal(id, p, before.period.key, before.region).catch(() => null);
+    const r = await updateFundingDeal(id, p, before.period.key, before.region).catch(failedSave);
     if (apply(r, "Could not save that change. Check your connection and try again.")) return true;
     setData(before);
     return false;
   };
   const act = (f: () => Promise<{ ok: true; data: Data } | { ok: false; error: string }>) => {
     void f()
-      .catch(() => null)
+      .catch(failedSave)
       .then((r) => apply(r, "Could not save that change. Check your connection and try again."));
   };
   const settle = (id: string, accept: boolean) => {

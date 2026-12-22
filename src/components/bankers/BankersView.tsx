@@ -1,6 +1,7 @@
 "use client";
 
 // Pipeline → Bankers (SPEC §15.23): firms that send us deals, their people, and how those deals went.
+import { failedSave, failedLoad } from "@/lib/domain/retry";
 import { useEffect, useState } from "react";
 import { confirmBankerCheck, dismissBankerCheck, getBankers, getFirm, getPerson, listBankerChecks, updateFirmContact, updatePersonContact } from "@/actions/bankers";
 import {
@@ -45,7 +46,7 @@ function useLoad<T>(load: () => Promise<ActionResult<T>>): [T | null, string | n
         if (r.ok) setData(r.data);
         else setError(r.error);
       })
-      .catch(() => live && setError("Could not load bankers. Check your connection and try again."));
+      .catch((e: unknown) => live && setError(failedLoad(e).error));
     return () => {
       live = false;
     };
@@ -316,8 +317,8 @@ function Contact<T extends ContactFields>({ value, save, onSaved }: { value: T; 
         onSaved(r.data);
         setEdit(false);
       } else toast(r.error);
-    } catch {
-      toast("Could not save that change. Check your connection and try again.");
+    } catch (e) {
+      toast(failedSave(e).error);
     } finally {
       setBusy(false);
     }
@@ -441,8 +442,8 @@ function CheckRow({ item, onDone }: { item: BankerCheckItem; onDone: () => void 
         toast(done);
         onDone();
       } else toast(r.error);
-    } catch {
-      toast("Could not save that change. Check your connection and try again.");
+    } catch (e) {
+      toast(failedSave(e).error);
     } finally {
       setBusy(false);
     }

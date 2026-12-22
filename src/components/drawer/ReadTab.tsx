@@ -1,5 +1,6 @@
 "use client";
 
+import { failedLoad, failedSave } from "@/lib/domain/retry";
 import { usePhone } from "../phone/useLayout";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { checkSweetSpot, getEarlierRead, getReadDetail, type ReadDetail, type ReadView } from "@/actions/read";
@@ -75,10 +76,10 @@ async function postReads(files: File[]): Promise<{ outcomes: LoadOutcome[] } | {
   try {
     const res = await fetch("/api/reads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reads.length === 1 ? reads[0] : reads) });
     const body = (await res.json().catch(() => null)) as { results?: LoadOutcome[]; error?: string } | null;
-    if (!res.ok || !body?.results) return { error: body?.error ?? "Could not load the read. Check your connection and try again." };
+    if (!res.ok || !body?.results) return { error: body?.error ?? `Could not load the read: PE Desk answered with error ${res.status}. Try again.` };
     return { outcomes: [...bad, ...body.results] };
-  } catch {
-    return { error: "Could not load the read. Check your connection and try again." };
+  } catch (e) {
+    return { error: failedSave(e).error.replace("this wasn't saved", "the read wasn't loaded").replace("nothing was sent", "the read wasn't sent") };
   }
 }
 
@@ -168,7 +169,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
   const phone = usePhone();
 
   const load = useCallback(async () => {
-    const r = await getReadDetail(c.id).catch(() => null);
+    const r = await getReadDetail(c.id).catch(failedLoad);
     if (!live.current) return;
     if (r?.ok) {
       fetched.set(c.id, r.data);
@@ -475,7 +476,7 @@ export function ReadTab({ c }: { c: CompanyRow }) {
                   className="linkbtn"
                   type="button"
                   onClick={async () => {
-                    const x = await getEarlierRead(c.id, e.id).catch(() => null);
+                    const x = await getEarlierRead(c.id, e.id).catch(failedLoad);
                     if (x?.ok) setEarlier(x.data);
                     else toast(x && !x.ok ? x.error : "Could not open that read.");
                   }}
