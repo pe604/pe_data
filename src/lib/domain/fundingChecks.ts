@@ -85,11 +85,15 @@ export function holdReason(d: HoldInput, opts: { wrongRegion?: boolean } = {}): 
   return null;
 }
 
-/** Two different companies with exactly the same amount in the same week: flagged for a person, not held. */
+/**
+ * Two different companies with exactly the same amount in the same week: flagged for a person, not held. Only odd
+ * figures of $5M or more count ($66.7M, the shape of a converted rupee figure): whole and half millions ($10M, $2.5M)
+ * are common round sizes, and small converted lakh figures ($0.4M) collide by chance.
+ */
 export function identicalAmounts(deals: Pick<FundingDealItem, "company" | "amountUsdM">[]): { amount: number; companies: string[] }[] {
   const by = new Map<number, { keys: Set<string>; companies: string[] }>();
   for (const d of deals) {
-    if (d.amountUsdM == null) continue;
+    if (d.amountUsdM == null || d.amountUsdM < 5 || Number.isInteger(d.amountUsdM * 2)) continue;
     const e = by.get(d.amountUsdM) ?? { keys: new Set<string>(), companies: [] };
     const key = fundingKey(d.company);
     if (!e.keys.has(key)) {

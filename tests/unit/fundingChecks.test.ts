@@ -71,6 +71,7 @@ describe("holds", () => {
   it("flags identical amounts across two companies", () => {
     expect(identicalAmounts([{ company: "Zorvex", amountUsdM: 66.7 }, { company: "Brightloop", amountUsdM: 66.7 }, { company: "Kelvo", amountUsdM: 5 }])).toEqual([{ amount: 66.7, companies: ["Zorvex", "Brightloop"] }]);
     expect(identicalAmounts([{ company: "Zorvex", amountUsdM: 66.7 }, { company: "Zorvex Pvt Ltd", amountUsdM: 66.7 }])).toEqual([]);
+    expect(identicalAmounts([{ company: "Zorvex", amountUsdM: 10 }, { company: "Brightloop", amountUsdM: 10 }])).toEqual([]); // a round size
   });
 });
 
