@@ -91,8 +91,8 @@ export function Toolbar({ rows, view, setView }: Props) {
       stage: STAGES.map((s) => [s, STAGE_LABELS[s]] as [string, string]),
       onedrive: [["linked", "Link saved"], ["missing", "Link missing"]] as [string, string][],
       sector: [...sectors].sort().map((s) => [s, s] as [string, string]),
-      // The six stages, then "No read" (SPEC §17.10). A filter, never a sort.
-      view: [...VIEW_STAGES.map((s) => [s, VIEW_STAGE_LABELS[s]] as [string, string]), [NO_READ, "No read"] as [string, string]],
+      // The stages, then "No read" (SPEC §17.10). Plain Medium only while a read still has it. A filter, never a sort.
+      view: [...VIEW_STAGES.filter((s) => s !== "MEDIUM" || f.view.includes(s) || rows.some((c) => c.read?.stage === s)).map((s) => [s, VIEW_STAGE_LABELS[s]] as [string, string]), [NO_READ, "No read"] as [string, string]],
       // Theme names in thesis order, then "No theme" (SPEC §17.10)
       highlight: [["H01", "Small qualified vendor"], ["H02", "Priority theme"]] as [string, string][],
       theme: [...companyThemes(themes).map((t) => [t.code, t.name] as [string, string]), [NO_THEME, "No theme"] as [string, string]],

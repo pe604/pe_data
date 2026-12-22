@@ -33,12 +33,15 @@ const SHORTHAND = /sweet[\s-]*spots?/i;
 
 // ─── The AI view (§17.7) ────────────────────────────────────────────────────
 
-export const VIEW_STAGES = ["VERY_HIGH", "HIGH", "MEDIUM", "LOW", "ON_HOLD", "UNSURE"] as const;
+/** Medium is split by the way it leans (2026-12-22). Plain MEDIUM stays for reads that never said which way. */
+export const VIEW_STAGES = ["VERY_HIGH", "HIGH", "MEDIUM_HIGH", "MEDIUM", "MEDIUM_LOW", "LOW", "ON_HOLD", "UNSURE"] as const;
 export type ViewStage = (typeof VIEW_STAGES)[number];
 export const VIEW_STAGE_LABELS: Record<ViewStage, string> = {
   VERY_HIGH: "Very high",
   HIGH: "High",
+  MEDIUM_HIGH: "Medium high",
   MEDIUM: "Medium",
+  MEDIUM_LOW: "Medium low",
   LOW: "Low",
   ON_HOLD: "On hold",
   UNSURE: "Unsure",
@@ -47,11 +50,14 @@ export const VIEW_STAGE_LABELS: Record<ViewStage, string> = {
 export const VIEW_STAGE_MEANINGS: Record<ViewStage, string> = {
   VERY_HIGH: "An exceptional business: a strong thesis match or a spike. It need not be timely.",
   HIGH: "A strong match, a spike or a clear clock.",
-  MEDIUM: "Some match and nothing urgent. This is also where a deal sits when nothing raises it.",
+  MEDIUM_HIGH: "A real strength and a real weakness, both on record, and the strength weighs more.",
+  MEDIUM: "An earlier read that did not say which way it leans.",
+  MEDIUM_LOW: "A real strength and a real weakness, both on record, and the weakness weighs more.",
   LOW: "Little was found to raise it. Never used because the reader did not understand the business, and never because a measure was missing.",
   ON_HOLD: "A fact blocks it until someone checks.",
   UNSURE: "The reader could not judge the business. A person should look.",
 };
+export const isMedium = (s: ViewStage) => s === "MEDIUM_HIGH" || s === "MEDIUM" || s === "MEDIUM_LOW";
 export const isViewStage = (s: string | null | undefined): s is ViewStage => !!s && (VIEW_STAGES as readonly string[]).includes(s);
 
 export const REASON_KINDS = ["CLOCK", "THESIS", "SPIKE", "TRIGGER", "BLOCKER"] as const;
@@ -86,11 +92,11 @@ export const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
 };
 
 /**
- * Steps for comparing the AI view with the team's priority (SPEC §17.7): Very high 1, High 2, Medium 3, Low 4.
+ * Steps for comparing the AI view with the team's priority (SPEC §17.7): Very high 1, High 2, any Medium 3, Low 4.
  * On hold and Unsure have no step.
  */
 export function viewStep(stage: ViewStage): number | null {
-  return stage === "VERY_HIGH" ? 1 : stage === "HIGH" ? 2 : stage === "MEDIUM" ? 3 : stage === "LOW" ? 4 : null;
+  return stage === "VERY_HIGH" ? 1 : stage === "HIGH" ? 2 : isMedium(stage) ? 3 : stage === "LOW" ? 4 : null;
 }
 
 /** Whether the AI view is hidden because the team has not set a priority yet (SPEC §17.9). */

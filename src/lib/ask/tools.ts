@@ -198,7 +198,7 @@ const listCompaniesInput = z.object({
   priority: z.union([z.number().int().min(1).max(5), z.literal("none")]).optional().describe("Team priority 1 to 5, or none"),
   person: short(80).optional().describe("A PE, Research or Via name"),
   hasRead: z.boolean().optional().describe("Has an analyst read"),
-  aiView: z.enum(VIEW_STAGES).optional().describe("AI view stage"),
+  aiView: z.enum(VIEW_STAGES).optional().describe("AI view stage; MEDIUM matches every Medium, high or low"),
   text: short(100).optional().describe("Matches the name, sector or sub-sector"),
   cursor,
 });

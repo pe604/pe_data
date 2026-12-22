@@ -9,6 +9,7 @@ import {
   SECOND_LOOK_LABELS,
   secondLook,
   STALE_LABELS,
+  isMedium,
   VIEW_STAGE_LABELS,
   WAITING_LABELS,
   waitingReason,
@@ -50,6 +51,9 @@ export interface AiViewOut {
   /** Why the read is out of date, or null */
   outOfDate: string | null;
 }
+
+/** Asking for MEDIUM finds every Medium, high or low; any other stage matches itself. */
+const matchesStage = (stage: ViewStage | undefined, wanted: ViewStage) => !!stage && (stage === wanted || (wanted === "MEDIUM" && isMedium(stage)));
 
 /** The AI view as the table shows it; null with no read, an earlier-format read, or while the view is hidden. */
 export function aiViewOf(c: CompanyRow): AiViewOut | null {
@@ -142,7 +146,7 @@ export function filterCompanies(rows: readonly CompanyRow[], f: CompanyFilter): 
       (f.priority === undefined || (f.priority === "none" ? c.priority === null : c.priority === f.priority)) &&
       (!person || [...c.pe, ...c.research, ...c.via].some((n) => n.toLowerCase().includes(person))) &&
       (f.hasRead === undefined || !!c.read === f.hasRead) &&
-      (!f.aiView || aiViewOf(c)?.stage === f.aiView) &&
+      (!f.aiView || matchesStage(aiViewOf(c)?.stage, f.aiView)) &&
       (!text || has(c.name, text) || has(c.subSector, text) || has(c.sector, text)),
   );
 }

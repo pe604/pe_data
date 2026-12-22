@@ -140,7 +140,7 @@ describe("checkRead: one passing and one failing case per rule (SPEC §17.6, §1
     expect(codes(edit((r) => (r.view.reasons = [])))).toContain("STAGE_HIGH");
   });
   it("Medium, Low and Unsure need no reason", () => {
-    for (const s of ["MEDIUM", "LOW", "UNSURE"] as const) expect(codes(edit((r) => ((r.view.stage = s), (r.view.reasons = []))))).toEqual([]);
+    for (const s of ["MEDIUM_HIGH", "MEDIUM", "MEDIUM_LOW", "LOW", "UNSURE"] as const) expect(codes(edit((r) => ((r.view.stage = s), (r.view.reasons = []))))).toEqual([]);
   });
   it("On hold needs a blocker; a blocker only with On hold, always sourced or from the deck", () => {
     expect(codes(edit((r) => ((r.view.stage = "ON_HOLD"), (r.view.reasons = [reason("BLOCKER")]))))).toEqual([]);
@@ -208,6 +208,9 @@ describe("checkRead: one passing and one failing case per rule (SPEC §17.6, §1
 });
 
 describe("the AI view beside the team's priority (SPEC §17.7, §17.9)", () => {
+  it("viewStep: Medium high and Medium low sit on Medium's step", () => {
+    expect([viewStep("MEDIUM_HIGH"), viewStep("MEDIUM_LOW")]).toEqual([3, 3]);
+  });
   it("viewStep: Very high 1 to Low 4; On hold and Unsure have none", () => {
     expect([viewStep("VERY_HIGH"), viewStep("HIGH"), viewStep("MEDIUM"), viewStep("LOW"), viewStep("ON_HOLD"), viewStep("UNSURE")]).toEqual([1, 2, 3, 4, null, null]);
   });

@@ -156,7 +156,7 @@ Stages enum, in order:
 | Sector & sub-sector | Two lines. Click to edit: the sector comes from the master list, with "Add a new sector…" as an option (admin only); the sub-sector is free text. |
 | Stage | A thin 6-segment progress rail above an inline dropdown. Any stage can be chosen (skipping is allowed). The Rejected and Invested tabs show "Stage at exit" read-only, or "Added directly" for direct-invested companies. |
 | Priority | Inline dropdown: Set / P1…P5. P1 is solid gold, P2 gold outline, P3 neutral outline, P4–P5 muted, and unset uses a dashed outline. |
-| AI view | Pipeline and Rejected tabs only (§17.10): the AI's stage in words (Very high, High, Medium, Low, On hold, Unsure) with its one-line reason beneath, an "Out of date" mark when it applies, "–" when there is no read (and "Set priority to see" only if §17.9's switch hides views without a priority; off since 2026-12-02). Clicking opens the company file on the Read tab. Not editable in the cell. |
+| AI view | Pipeline and Rejected tabs only (§17.10): the AI's stage in words (Very high, High, Medium high, Medium low, Low, On hold, Unsure) with its one-line reason beneath, an "Out of date" mark when it applies, "–" when there is no read (and "Set priority to see" only if §17.9's switch hides views without a priority; off since 2026-12-02). Clicking opens the company file on the Read tab. Not editable in the cell. |
 | Assigned PE | People chips. Click to edit with the chip picker. |
 | Assigned Research | Same as Assigned PE, with its own name list (6.3). |
 | Comment | The latest comment (2-line clamp) with author and date, plus "· N comments". Click opens the drawer on Comments. In the Rejected tab this column shows the rejection reason, the date and who rejected it instead. |
@@ -1375,7 +1375,7 @@ readAt: date         thesisLabel: "1.2"        author: who wrote it        deckF
 oneLine: what the company does, in the reader's own words
 type: "CONSUMER" | "INDUSTRIAL" | "DEEPTECH" | "PLATFORM" | "SERVICES" | "OTHER"       the kind of business (§17.6)
 view: {
-  stage:   "VERY_HIGH" | "HIGH" | "MEDIUM" | "LOW" | "ON_HOLD" | "UNSURE"
+  stage:   "VERY_HIGH" | "HIGH" | "MEDIUM_HIGH" | "MEDIUM" | "MEDIUM_LOW" | "LOW" | "ON_HOLD" | "UNSURE"
   reason:  the one line shown beside the stage
   why:     what drives the stage and what holds it back
   reasons: [{ kind ("CLOCK" | "THESIS" | "SPIKE" | "TRIGGER" | "BLOCKER"), text, sources: [source ids], deck: boolean }]
@@ -1454,7 +1454,8 @@ These bind whoever writes a read. The checks marked **(code)** are also enforced
 - **Stages**, as shown:
   - **Very high:** an exceptional business, shown by a strong thesis match or a spike. It does not need to be timely (2026-12-14: how good comes first; timing is shown separately).
   - **High:** a strong match, a spike or a clear clock.
-  - **Medium:** some match and nothing urgent. This is also where a deal sits when nothing raises it.
+  - **Medium high** and **Medium low** (2026-12-22, replacing Medium): a real strength and a real weakness, both on record. Medium high when the strength weighs more, Medium low when the weakness does.
+  - **Medium:** kept only for earlier reads that did not say which way they lean. The filter offers it only while such a read is in the list; the connector's `aiView: MEDIUM` finds all three.
   - **Low:** little was found to raise it. Never used because the reader did not understand the business, and never because a measure was missing.
   - **On hold:** a fact blocks it until someone checks.
   - **Unsure:** the reader could not judge the business. A person should look.
@@ -1463,8 +1464,8 @@ These bind whoever writes a read. The checks marked **(code)** are also enforced
   - HIGH needs at least one CLOCK, THESIS, SPIKE or TRIGGER reason.
   - ON_HOLD needs at least one BLOCKER reason. Every BLOCKER cites a source or has `deck: true`.
   - A BLOCKER reason is allowed only with ON_HOLD.
-  - MEDIUM, LOW and UNSURE need no reason; `view.why` says what was found.
-- **Steps for comparing with the team** (pure function `viewStep`): VERY_HIGH 1, HIGH 2, MEDIUM 3, LOW 4. ON_HOLD and UNSURE have no step.
+  - Every Medium, LOW and UNSURE need no reason; `view.why` says what was found.
+- **Steps for comparing with the team** (pure function `viewStep`): VERY_HIGH 1, HIGH 2, every Medium 3, LOW 4. ON_HOLD and UNSURE have no step.
 - **Confidence** says how much of the read rests on sources outside the company: HIGH, MEDIUM or LOW, with a reason. It is shown in the Read tab, not in the table.
 - **Out of date** (pure function `readStale`, unit-tested). A read is out of date when a deck or a model ("New model since the read", 2026-12-13) was uploaded after it was loaded, when the thesis version has changed since, or when `readAt` is more than 90 days ago. It is still shown, with the reason. Nothing is re-read automatically.
 - **The model in a read** (2026-12-13): a read of a company with a model reads the model as well as the deck (the brief, `thesis/READ_BRIEF.md`, says so; the connector's `get_file` already reads Excel sheets). The model's figures follow the same rule as the deck's: no number from a read appears in the app.
@@ -1598,7 +1599,7 @@ model AnalystRead {
 ```prisma
 // AnalystRead.overall becomes nullable: Decimal? @db.Decimal(3, 1). Schema 2 reads have none.
 // AnalystRead gains two columns, null on schema 1 reads:
-  /// VERY_HIGH, HIGH, MEDIUM, LOW, ON_HOLD or UNSURE (SPEC §17.7)
+  /// VERY_HIGH, HIGH, MEDIUM_HIGH, MEDIUM, MEDIUM_LOW, LOW, ON_HOLD or UNSURE (SPEC §17.7)
   stage  String?
   /// The one line shown beside the stage
   reason String?
