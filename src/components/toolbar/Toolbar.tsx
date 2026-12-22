@@ -21,10 +21,14 @@ import { IconCaret, IconSearch } from "../ui/icons";
 import { Popover } from "../ui/overlay";
 import { Sheet } from "../ui/sheet";
 import { usePhone } from "../phone/useLayout";
-import { applyFilters } from "@/lib/domain/view";
+import { applyFilters, pickPeople } from "@/lib/domain/view";
+
 import { useStore } from "../store";
 import { companyThemes } from "@/lib/domain/thesis";
 import { VIEW_STAGE_LABELS, VIEW_STAGES } from "@/lib/domain/read";
+
+/** PE, Research and Via: picking a person shows all their companies (pickPeople). */
+const isPeopleKey = (k: string): k is "pe" | "research" | "via" => k === "pe" || k === "research" || k === "via";
 
 type Props = { rows: CompanyRow[]; view: ViewState; setView: React.Dispatch<React.SetStateAction<ViewState>> };
 
@@ -206,7 +210,7 @@ export function Toolbar({ rows, view, setView }: Props) {
             <CheckList
               options={options[open.k]}
               selected={f[open.k]}
-              onChange={(sel) => setF({ [open.k]: sel } as Partial<Filters>)}
+              onChange={(sel) => setF(isPeopleKey(open.k) ? pickPeople(f, open.k, sel) : ({ [open.k]: sel } as Partial<Filters>))}
             />
           )}
         </Popover>
@@ -372,7 +376,7 @@ function PhoneToolbar({
                         </div>
                       </>
                     ) : (
-                      <CheckList options={options[k]} selected={f[k]} onChange={(sel) => setF({ [k]: sel } as Partial<Filters>)} />
+                      <CheckList options={options[k]} selected={f[k]} onChange={(sel) => setF(isPeopleKey(k) ? pickPeople(f, k, sel) : ({ [k]: sel } as Partial<Filters>))} />
                     )}
                   </div>
                 </details>
