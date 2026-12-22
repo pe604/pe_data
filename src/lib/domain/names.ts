@@ -49,6 +49,19 @@ export function rankNames(q: string, pool: string[]): string[] {
   return scored.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1])).map((x) => x[1]);
 }
 
+/**
+ * What a people picker offers for `q`: every matching name from `pool` not already chosen, best first, and "add as
+ * new" for a name not on the list. Never cut to the first few (2026-12-22, the team: names after the seventh were
+ * never offered); the list scrolls.
+ */
+export function pickerItems(q: string, pool: string[], value: string[]): { t: "pick" | "new"; n: string }[] {
+  const avail = pool.filter((n) => !value.some((v) => norm(v) === norm(n)));
+  const out: { t: "pick" | "new"; n: string }[] = rankNames(q.trim(), avail).map((n) => ({ t: "pick", n }));
+  const t = q.trim();
+  if (t && !pool.some((n) => norm(n) === norm(t)) && !value.some((v) => norm(v) === norm(t))) out.push({ t: "new", n: titleCase(t) });
+  return out;
+}
+
 /** Company name normalisation for duplicate detection. */
 export function normCompany(s: string | null | undefined): string {
   return String(s ?? "")

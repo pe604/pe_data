@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findDuplicate, isDuplicateName, levenshtein, normCompany, parseBulkNames, rankNames, titleCase } from "@/lib/domain/names";
+import { findDuplicate, isDuplicateName, levenshtein, normCompany, parseBulkNames, rankNames, titleCase, pickerItems } from "@/lib/domain/names";
 
 const TEAM = ["Keyur", "Arjun", "Arvind Sir", "Priya", "Rohan"];
 
@@ -56,5 +56,17 @@ describe("helpers", () => {
   });
   it("parseBulkNames strips bullets and numbering", () => {
     expect(parseBulkNames("1. Innovist\n- Mokobara\n• Theater\n\n2) Foo Bar\n  ")).toEqual(["Innovist", "Mokobara", "Theater", "Foo Bar"]);
+  });
+});
+
+describe("pickerItems: every name is offered", () => {
+  const pool = ["Asha", "Bina", "Chetan", "Dev", "Esha", "Farah", "Gopal", "Hema", "Ira", "Jai", "Kavi"];
+  it("lists all names, not only the first seven", () => {
+    expect(pickerItems("", pool, []).map((i) => i.n)).toEqual(pool);
+    expect(pickerItems("", pool, ["Asha"]).map((i) => i.n)).toEqual(pool.slice(1));
+  });
+  it("still ranks a typed name first and offers a new one", () => {
+    expect(pickerItems("kav", pool, [])[0]).toEqual({ t: "pick", n: "Kavi" });
+    expect(pickerItems("zoya", pool, []).at(-1)).toEqual({ t: "new", n: "Zoya" });
   });
 });
