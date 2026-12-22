@@ -125,7 +125,7 @@ Stages enum, in order:
 3. **Stages bar** (Pipeline tab only).
    - Six segments in stage order, each showing its name and count.
    - Colour intensity rises with stage (grey → light green → deep green).
-   - Clicking a segment shows that stage alone, one at a time (2026-12-22, the team): clicking another stage moves to it, and clicking the picked one clears it. Several stages together stay possible from the Stage filter in the toolbar.
+   - Clicking a segment shows that stage alone, one at a time (2026-12-22, the team): clicking another stage moves to it, and clicking the picked one clears it. Several stages together stay possible from the Stage filter in the toolbar. A row changed under any filter stays in the list (marked "No longer matches the filter") even when the change moves it out, until the filter or tab changes (2026-12-22, the team): assigning PE moves a Not Assigned deal to Call Pending, and the row must stay so Research can be assigned next.
 4. **PE team bar** (Pipeline tab only), directly under the Stages bar and always visible.
    - Left label: "PE team", with a **Manage** link.
    - One card per PE member in `peRank` order, each showing the name and a count of **pipeline** companies where that person is in Assigned PE. A company with two PE people counts for both.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CompanyRow } from "@/lib/domain/types";
-import { applyFilters, companyFromQuery, companyQuery, defaultSortFor, emptyFilters, filtersForTab, NO_READ, NO_THEME, queryToView, sortRows, sortsForTab, tabOf, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
+import { applyFilters, withKept, companyFromQuery, companyQuery, defaultSortFor, emptyFilters, filtersForTab, NO_READ, NO_THEME, queryToView, sortRows, sortsForTab, tabOf, thesisFromQuery, thesisQuery, viewToQuery } from "@/lib/domain/view";
 import type { ViewStage } from "@/lib/domain/read";
 
 describe("per-tab filters and sorts", () => {
@@ -259,5 +259,19 @@ describe("IPO tab (SPEC §10.3.1)", () => {
   it("keeps the tab in the URL", () => {
     expect(queryToView("?tab=ipo")).toMatchObject({ tab: "ipo", sort: "listed-new" });
     expect(viewToQuery(queryToView("?tab=ipo"))).toBe("?tab=ipo");
+  });
+});
+
+describe("withKept: an edited row stays in the filter it left", () => {
+  const a = row({ id: "a", stage: "NOT_ASSIGNED" });
+  const b = row({ id: "b", stage: "CALL_PENDING" });
+  const c = row({ id: "c", stage: "CALL_PENDING" });
+  const f = { ...emptyFilters(), stage: ["NOT_ASSIGNED"] };
+  it("adds back only kept rows that the filter drops", () => {
+    const filtered = applyFilters([a, b, c], f);
+    expect(withKept([a, b, c], filtered, new Set()).map((x) => x.id)).toEqual(["a"]);
+    expect(withKept([a, b, c], filtered, new Set(["b"])).map((x) => x.id)).toEqual(["a", "b"]);
+    expect(withKept([a, b, c], filtered, new Set(["a"])).map((x) => x.id)).toEqual(["a"]);
+    expect(withKept([a, c], filtered, new Set(["gone"])).map((x) => x.id)).toEqual(["a"]);
   });
 });

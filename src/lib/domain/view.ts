@@ -145,6 +145,18 @@ export function activeFilterCount(f: Filters): number {
   );
 }
 
+/**
+ * The filtered list plus the rows edited since this filter was set that no longer match it (2026-12-22, the team:
+ * assigning PE moves a Not Assigned deal to Call Pending, and the row must not vanish before Research is assigned).
+ * They stay until the filter or tab changes. Order of `all` is kept for them; the caller sorts.
+ */
+export function withKept(all: readonly CompanyRow[], filtered: CompanyRow[], kept: ReadonlySet<string>): CompanyRow[] {
+  if (!kept.size) return filtered;
+  const shown = new Set(filtered.map((c) => c.id));
+  const extra = all.filter((c) => kept.has(c.id) && !shown.has(c.id));
+  return extra.length ? [...filtered, ...extra] : filtered;
+}
+
 /** Apply every filter except `skip` (for cross-filtered bar counts). On the IPO tab the dates are listing dates. */
 export function applyFilters(list: CompanyRow[], f: Filters, skip?: "stage" | "pe" | null, tab?: Tab): CompanyRow[] {
   let out = f.fund ? list.map((c) => inFund(c, f.fund)).filter((c): c is CompanyRow => c !== null) : list;

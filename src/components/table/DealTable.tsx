@@ -5,7 +5,7 @@ import { updateCompany } from "@/actions/companies";
 import { STAGE_LABELS, STAGES, stageIndex, type PersonRole, type Stage } from "@/lib/domain/constants";
 import { ageClass, daysFor, fmtDate, todayISO } from "@/lib/domain/dates";
 import type { CompanyRow } from "@/lib/domain/types";
-import { applyFilters, emptyFilters, HEADER_SORTS, sortRows, type ViewState } from "@/lib/domain/view";
+import { applyFilters, emptyFilters, HEADER_SORTS, sortRows, withKept, type ViewState } from "@/lib/domain/view";
 import { fmtCr } from "@/lib/domain/money";
 import { portfolioSummary, splitParts, type FundSplit } from "@/lib/domain/portfolio";
 import { DatePopover, OneDrivePopover, PeoplePopover, SectorPopover } from "../cells/popovers";
@@ -41,12 +41,18 @@ const EMPTY_RESEARCH = {
 } as const;
 
 export function DealTable({ rows, view, setView, openId }: Props) {
-  const { mutate, openDrawer, openAdd, getRow, access } = useStore();
+  const { mutate, openDrawer, openAdd, getRow, access, kept } = useStore();
   // A Research login (SPEC §3.2) sees the cells but can't change them; the server refuses any change too.
   const ro = !access.edit;
   const [pop, setPop] = useState<Pop | null>(null);
   const today = todayISO();
-  const list = useMemo(() => sortRows(applyFilters(rows, view.f, null, view.tab), view.sort, today), [rows, view.f, view.tab, view.sort, today]);
+  const matching = useMemo(() => applyFilters(rows, view.f, null, view.tab), [rows, view.f, view.tab]);
+  const list = useMemo(() => sortRows(withKept(rows, matching, kept), view.sort, today), [rows, matching, kept, view.sort, today]);
+  // A row kept after an edit moved it out of the filter: shown, marked, until the filter changes.
+  const outside = useMemo(() => {
+    const m = new Set(matching.map((c) => c.id));
+    return new Set(list.filter((c) => !m.has(c.id)).map((c) => c.id));
+  }, [list, matching]);
   const exited = view.tab !== "pipeline";
   // Invested: no Priority, Stage at exit or Via; an Amount invested column instead.
   // IPO has the same columns, with the listing date in place of First invested.
@@ -113,6 +119,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
     <>
     <DealCards
       list={list}
+      outside={outside}
       today={today}
       openId={openId}
       onClear={() => setView((v) => ({ ...v, f: emptyFilters() }))}
@@ -163,7 +170,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                     onKeyDown: cellKey(kind, c.id),
                   };
             return (
-              <tr key={c.id} className={c.id === openId ? "open" : undefined}>
+              <tr key={c.id} className={(c.id === openId ? "open" : "") + (outside.has(c.id) ? " kept" : "") || undefined}>
                 <td className="c-co">
                   <div className="co-line">
                     <span className="idx">{i + 1}</span>
@@ -171,6 +178,7 @@ export function DealTable({ rows, view, setView, openId }: Props) {
                       {c.name || "Untitled"}
                     </button>
                   </div>
+                  {outside.has(c.id) && <KeptNote />}
                   {c.fileCount > 0 && (
                     <span className="co-sub">
                       {c.fileCount} file{c.fileCount > 1 ? "s" : ""}
@@ -334,6 +342,7 @@ const PAGE = 50;
 
 function DealCards({
   list,
+  outside,
   today,
   openId,
   onClear,
@@ -341,6 +350,7 @@ function DealCards({
   onPriority,
 }: {
   list: CompanyRow[];
+  outside: ReadonlySet<string>;
   today: string;
   openId: string | null;
   onClear: () => void;
@@ -395,7 +405,7 @@ function DealCards({
           <li
             key={c.id}
             data-id={c.id}
-            className={"drow dcard" + (c.id === openId ? " open" : "")}
+            className={"drow dcard" + (c.id === openId ? " open" : "") + (outside.has(c.id) ? " kept" : "")}
             onClick={(e) => {
               if ((e.target as Element).closest("button,a,select,input")) return;
               openDrawer(c.id);
@@ -405,6 +415,7 @@ function DealCards({
               <button className="co-name dr-name" type="button" onClick={() => openDrawer(c.id)}>
                 {c.name || "Untitled"}
               </button>
+              {outside.has(c.id) && <KeptNote />}
               {pipeline && (
                 <button
                   type="button"
@@ -555,6 +566,15 @@ function DealCards({
 }
 
 /** "Arjun Bhattar" → "AB", "Urvi" → "UR". */
+/** On a row an edit moved out of the filter: it stays until the filter changes, so the next field can be filled in. */
+function KeptNote() {
+  return (
+    <span className="kept-note" title="Stays here until you change the filter">
+      No longer matches the filter
+    </span>
+  );
+}
+
 function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "";
