@@ -8,6 +8,7 @@ import {
   SET_KEYS,
   activeFilterCount,
   applyFilters,
+  withKept,
   defaultSortFor,
   TAB_LABELS,
   tabOf,
@@ -57,6 +58,8 @@ import { SHEET_POP, sheetsOpen } from "./ui/sheet";
 import { APP_UPDATED, isAppUpdated, failedSave } from "@/lib/domain/retry";
 
 const SIDE_LABELS = { events: "Events", funding: "Funding", thesis: "Thesis", numbers: "Numbers" } as const;
+
+const NONE_KEPT: ReadonlySet<string> = new Set();
 
 export function Dashboard({ initial, query }: { initial: DashboardData; query: string }) {
   return (
@@ -281,10 +284,26 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
   // An old tab after a deploy (a phone keeps its tab for days): the server no longer has this page's actions.
   const [appUpdated, setAppUpdated] = useState(false);
 
+  // Rows edited under the current filter stay shown until the filter or tab changes (withKept): the set belongs to
+  // the filter it was made under, so a new filter starts empty without an effect.
+  const filterKey = JSON.stringify([view.tab, view.f]);
+  const filterKeyRef = useRef(filterKey);
+  useEffect(() => {
+    filterKeyRef.current = filterKey;
+  }, [filterKey]);
+  const [keptState, setKeptState] = useState<{ key: string; ids: ReadonlySet<string> }>(() => ({ key: "", ids: new Set() }));
+  // Any filter change empties it, even back to the same filter (set during render, React's pattern for this).
+  if (keptState.key !== filterKey && keptState.ids.size) setKeptState({ key: filterKey, ids: NONE_KEPT });
+  const kept = keptState.key === filterKey ? keptState.ids : NONE_KEPT;
   const mutate = useCallback<Store["mutate"]>(
     async (id, patch, call) => {
       const before = rowsRef.current.find((c) => c.id === id);
       if (!before) return null;
+      setKeptState((s) => {
+        const key = filterKeyRef.current;
+        if (s.key !== key) return { key, ids: new Set([id]) };
+        return s.ids.has(id) ? s : { key, ids: new Set(s.ids).add(id) };
+      });
       setCompanies((list) => list.map((c) => (c.id === id ? { ...c, ...patch } : c)));
       pending.current++;
       try {
@@ -423,6 +442,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
       syncRow,
       removeRow,
       mutate,
+      kept,
       addTeamNames,
       setTeam,
       refresh,
@@ -443,7 +463,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
       },
       openAdd: () => setAddOpen(true),
     }),
-    [initial, companies, sectors, themes, team, peMeta, bankerLinks, detailVersion, putRow, syncRow, removeRow, mutate, addTeamNames, refresh, toast, openDrawer, setTab],
+    [initial, companies, sectors, themes, team, peMeta, bankerLinks, detailVersion, putRow, syncRow, removeRow, mutate, kept, addTeamNames, refresh, toast, openDrawer, setTab],
   );
 
   const inTab = useMemo(() => companies.filter((c) => tabOf(c) === view.tab), [companies, view.tab]);
@@ -457,7 +477,7 @@ function Inner({ initial, query }: { initial: DashboardData; query: string }) {
     },
     [companies],
   );
-  const shownList = useMemo(() => (phone && view.tab === "pipeline" ? applyFilters(inTab, view.f) : []), [phone, inTab, view.f, view.tab]);
+  const shownList = useMemo(() => (phone && view.tab === "pipeline" ? withKept(inTab, applyFilters(inTab, view.f), kept) : []), [phone, inTab, view.f, view.tab, kept]);
   const bankersOn = view.tab === "pipeline" && pipeView === "bankers" && access.bankers;
   const showBars = view.tab === "pipeline" && counts.pipeline > 0 && !bankersOn;
 

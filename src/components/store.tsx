@@ -94,6 +94,8 @@ export interface Store {
    * Optimistic update: applies `patch` now, runs `call`, then replaces the row with the
    * server's version, or rolls back and shows a toast on failure.
    */
+  /** Rows edited under the current filter: they stay shown if the edit moved them out of it (withKept). */
+  kept: ReadonlySet<string>;
   mutate: (
     id: string,
     patch: Partial<CompanyRow>,

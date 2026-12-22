@@ -65,6 +65,36 @@ test("assigning PE moves Not Assigned to Call Pending, and new names can be adde
   await expect(r.locator(".stage-sel")).toHaveValue("CALL_PENDING");
 });
 
+test("under the Not Assigned filter, assigning PE keeps the row until the filter changes, so Research can be assigned", async ({ page }) => {
+  const name = uniq("Keeprow");
+  await page.goto("/");
+  await addByName(page, name);
+  await page.goto("/?stage=NOT_ASSIGNED");
+  const r = row(page, name);
+  await r.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await r.locator("td.c-pe").click();
+  const pop = page.locator(".pop");
+  const input = pop.getByRole("textbox", { name: "Assigned PE" });
+  await input.fill("keyurr");
+  await input.press("Enter");
+  await pop.getByRole("button", { name: "Done" }).click();
+  // Moved to Call Pending, still here, marked.
+  await expect(r.locator(".stage-sel")).toHaveValue("CALL_PENDING");
+  await expect(r.locator(".kept-note")).toHaveText("No longer matches the filter");
+  // Research can still be assigned on the same row.
+  await r.locator("td.c-re").click();
+  const rin = page.locator(".pop").getByRole("textbox", { name: "Assigned Research" });
+  const person = uniq("Keepres").replace(/\s/g, "");
+  await rin.fill(person.toLowerCase());
+  await page.locator(".pop").getByRole("option", { name: /Add .* as a new team member/ }).click();
+  await page.locator(".pop").getByRole("button", { name: "Done" }).click();
+  await expect(r.locator("td.c-re")).toContainText(person.charAt(0).toUpperCase() + person.slice(1).toLowerCase());
+  // A new filter drops it.
+  await page.locator(".strip-stages .seg", { hasText: "Internal Discussion" }).first().click();
+  await page.locator(".strip-stages .seg", { hasText: "Not Assigned" }).first().click();
+  await expect(row(page, name)).toHaveCount(0);
+});
+
 test("a save on a page a deploy left behind says to reload, not to check the connection", async ({ page }) => {
   const name = uniq("Deployed");
   await page.goto("/");
