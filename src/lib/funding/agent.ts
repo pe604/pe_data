@@ -34,7 +34,7 @@ import { loadLetter } from "./letterData";
 import { loadTaxonomy, taxonomyTick } from "./taxonomy";
 import { backfillUsWeek, collectUsRecent, readFormD } from "./us";
 
-// Funding tracker (SPEC §15.16, §15.16.1). Google News and SEC EDGAR are free; one cheap AI call reads 60 headlines;
+// Funding tracker (SPEC §15.16, §15.16.1). Google News and SEC EDGAR are free; one cheap AI call reads 60 headlines (India) or 150 (US);
 // the column costs about $0.20 a month and the weekly note about $0.05. The letter, notes and WhatsApp are India-only.
 // Logs counts, ids, tokens, cost and error codes only: never headlines, filings or AI output.
 
