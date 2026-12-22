@@ -1,5 +1,6 @@
 "use client";
 
+import { failedSave, failedLoad } from "@/lib/domain/retry";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getStatements, planDashboard, type StatementsData } from "@/actions/figures";
 import { listCompanyFiles } from "@/actions/files";
@@ -166,7 +167,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const [planning, setPlanning] = useState(false);
 
   const load = useCallback(async () => {
-    const r = await getStatements(state.companyId).catch(() => null);
+    const r = await getStatements(state.companyId).catch(failedLoad);
     if (r?.ok) setData({ id: state.companyId, d: r.data });
     else toast(r && !r.ok ? r.error : "Couldn't load the figures. Check your connection and try again.");
   }, [state.companyId, toast]);
@@ -367,13 +368,13 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
     };
   }, [d, lines, shown, cols, issues, allKpis, placed, plan, links, units, derivedTips, cashFlow, cfShown, cfYears, bsSetting, balance, figLines, pnlView]);
   const onLink = async (input: Parameters<typeof linkLine>[1]) => {
-    const r = await linkLine(state.companyId, input).catch(() => null);
+    const r = await linkLine(state.companyId, input).catch(failedSave);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
     toast("Linked.");
     setVersion((n) => n + 1);
   };
   const onUnlink = async (lineId: string) => {
-    const r = await unlinkLine(state.companyId, lineId).catch(() => null);
+    const r = await unlinkLine(state.companyId, lineId).catch(failedSave);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
     toast("Unlinked.");
     setVersion((n) => n + 1);
@@ -419,7 +420,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
   const drill = (r: { from: string; to: string }) => set({ grain: "M", picked: true, from: r.from, to: r.to });
   const planKpis = async () => {
     setPlanning(true);
-    const r = await planDashboard(state.companyId).catch(() => null);
+    const r = await planDashboard(state.companyId).catch(failedSave);
     setPlanning(false);
     if (!r?.ok) toast(r && !r.ok ? r.error : "The KPIs could not be picked. Check your connection and try again.");
     else setVersion((n) => n + 1);
@@ -770,7 +771,7 @@ export function NumbersPage({ state, setState, onBack }: { state: NumbersState; 
 function FilesTab({ companyId, onChanged }: { companyId: string; onChanged: () => void }) {
   const [files, setFiles] = useState<FileItem[] | null>(null);
   const reload = useCallback(async () => {
-    const r = await listCompanyFiles(companyId).catch(() => null);
+    const r = await listCompanyFiles(companyId).catch(failedLoad);
     if (r?.ok) setFiles(r.data);
     onChanged();
   }, [companyId, onChanged]);

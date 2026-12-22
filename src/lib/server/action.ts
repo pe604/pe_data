@@ -7,8 +7,10 @@ import { callerName, perfOn, traced } from "./perf";
 /** A message that is safe to show the user. */
 export class UserError extends Error {}
 
-export const SAVE_FAILED = "Could not save that change. Check your connection and try again.";
-export const LOAD_FAILED = "Couldn't load this. Try again.";
+export const SAVE_FAILED = "Something went wrong on the server, so this wasn't saved. It has been logged: try again, and say so if it keeps happening.";
+export const LOAD_FAILED = "Something went wrong on the server while loading this. It has been logged: try again, and say so if it keeps happening.";
+const DB_DOWN_SAVE = "PE Desk couldn't reach its database, so this wasn't saved. Try again in a minute.";
+const DB_DOWN_LOAD = "PE Desk couldn't reach its database. Try again in a minute.";
 
 // Prisma's connection codes (can't reach, timed out, closed, pool timeout), Node's socket codes and Postgres's
 // "admin shutdown" / "too many connections"; pg's own wording for the same.
@@ -48,8 +50,12 @@ async function wrap<T>(fn: () => Promise<T>, failed: string, tag: string): Promi
     const code = (e as { code?: string })?.code;
     if (code === "P2025") return { ok: false, error: "That company no longer exists. Reload the page." };
     // Codes only; for a connection failure also its text (no values, no SQL), so pool timeouts show in the logs.
-    if (isConnectionError(e)) console.error(`[${tag}] failed`, code ?? (e as Error)?.name, "connection:", safeErrorText(e));
-    else console.error(`[${tag}] failed`, code ?? (e as Error)?.name);
+    // The reason in words (2026-12-22, the team): the database couldn't be reached, or something else broke.
+    if (isConnectionError(e)) {
+      console.error(`[${tag}] failed`, code ?? (e as Error)?.name, "connection:", safeErrorText(e));
+      return { ok: false, error: failed === SAVE_FAILED ? DB_DOWN_SAVE : DB_DOWN_LOAD };
+    }
+    console.error(`[${tag}] failed`, code ?? (e as Error)?.name);
     return { ok: false, error: failed };
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { loadFail, loadWithRetry, type LoadFail } from "@/lib/domain/retry";
+import { loadFail, loadWithRetry, type LoadFail, failedSave } from "@/lib/domain/retry";
 import { LoadFailed } from "../ui/LoadFailed";
 import { confirmEventDates, deleteEvent, listEvents, saveEvent, setEventAssignee, setEventStatus, setSectorEnabled, setSectorPriority } from "@/actions/events";
 import { fmtDate, todayISO } from "@/lib/domain/dates";
@@ -378,7 +378,7 @@ export function EventsView() {
     const before = data;
     if (!before) return;
     setData({ ...before, list: before.list.map((x) => (x.id === e.id ? { ...x, status: next } : x)) });
-    const r = await setEventStatus(e.id, next).catch(() => null);
+    const r = await setEventStatus(e.id, next).catch(failedSave);
     if (r?.ok) return setData(r.data);
     setData(before);
     toast(r && !r.ok ? r.error : "Could not save that change. Check your connection and try again.");
@@ -387,7 +387,7 @@ export function EventsView() {
     const before = data;
     if (!before) return;
     setData({ ...before, sectors: before.sectors.map((s) => (s.name === name ? { ...s, [field]: on } : s)) });
-    const r = await (field === "enabled" ? setSectorEnabled(name, on) : setSectorPriority(name, on)).catch(() => null);
+    const r = await (field === "enabled" ? setSectorEnabled(name, on) : setSectorPriority(name, on)).catch(failedSave);
     if (r?.ok) return setData(r.data);
     setData(before);
     toast(r && !r.ok ? r.error : "Could not save that change. Check your connection and try again.");
@@ -396,7 +396,7 @@ export function EventsView() {
     const before = data;
     if (!before) return;
     setData({ ...before, list: before.list.map((x) => (x.id === e.id ? { ...x, assignee: name } : x)) });
-    const r = await setEventAssignee(e.id, name).catch(() => null);
+    const r = await setEventAssignee(e.id, name).catch(failedSave);
     if (r?.ok) {
       if (name) toast(`${name} will be reminded 7 days and 2 days before.`);
       return setData(r.data);
@@ -409,7 +409,7 @@ export function EventsView() {
     const before = data;
     if (!before) return;
     setData({ ...before, list: before.list.map((x) => (x.id === e.id ? { ...x, datesConfirmed: true } : x)) });
-    const r = await confirmEventDates(e.id).catch(() => null);
+    const r = await confirmEventDates(e.id).catch(failedSave);
     if (r?.ok) return setData(r.data);
     setData(before);
     toast(r && !r.ok ? r.error : "Could not save that change. Check your connection and try again.");

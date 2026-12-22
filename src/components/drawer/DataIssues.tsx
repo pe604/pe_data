@@ -1,5 +1,6 @@
 "use client";
 
+import { failedSave, failedLoad } from "@/lib/domain/retry";
 import { useCallback, useEffect, useState } from "react";
 import { fixIssue, listIssues, type IssueItem } from "@/actions/figures";
 import { fmtLineValue } from "@/lib/domain/misHistory";
@@ -25,7 +26,7 @@ export function DataIssues({ companyId, version, onFixed, startOpen = false }: {
   const [showClosed, setShowClosed] = useState(false);
 
   const load = useCallback(async () => {
-    const r = await listIssues(companyId).catch(() => null);
+    const r = await listIssues(companyId).catch(failedLoad);
     if (r?.ok) setItems(r.data);
   }, [companyId]);
   useEffect(() => {
@@ -42,7 +43,7 @@ export function DataIssues({ companyId, version, onFixed, startOpen = false }: {
 
   const fix = async (i: IssueItem, f: Parameters<typeof fixIssue>[2]) => {
     if (f.action === "use" && i.periods.length > 1 && !window.confirm(`Use this file's figures for all ${i.periods.length} periods?`)) return;
-    const r = await fixIssue(companyId, i.ids, f).catch(() => null);
+    const r = await fixIssue(companyId, i.ids, f).catch(failedSave);
     if (!r?.ok) return toast(r && !r.ok ? r.error : "Couldn't save that. Check your connection and try again.");
     toast("Fixed.");
     await load();

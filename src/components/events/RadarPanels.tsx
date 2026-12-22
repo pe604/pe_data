@@ -2,6 +2,7 @@
 
 // Events radar (SPEC §15.14.1): new top events in the next 30 days, the funds found at an event, the fund watchlist
 // and this month's image step.
+import { failedSave } from "@/lib/domain/retry";
 import { useMemo, useState } from "react";
 import { deleteWatchFund, saveWatchFund, setWatchFundStar } from "@/actions/events";
 import { fmtDate } from "@/lib/domain/dates";
@@ -158,7 +159,7 @@ function FundForm({ initial, groups, onSaved, onCancel }: { initial: WatchFundIt
         e.preventDefault();
         if (!f.name.trim()) return;
         setSaving(true);
-        const r = await saveWatchFund(initial?.id ?? null, { ...f, aliases: aliases.split(";").map((a) => a.trim()).filter(Boolean) }).catch(() => null);
+        const r = await saveWatchFund(initial?.id ?? null, { ...f, aliases: aliases.split(";").map((a) => a.trim()).filter(Boolean) }).catch(failedSave);
         setSaving(false);
         if (!r) return toast("Could not save that change. Check your connection and try again.");
         if (!r.ok) return toast(r.error);
@@ -219,7 +220,7 @@ export function Watchlist({ data, setData }: { data: Data; setData: (d: Data) =>
   const star = async (f: WatchFundItem) => {
     const before = data;
     setData({ ...before, watchlist: list.map((x) => (x.id === f.id ? { ...x, star: !f.star } : x)) });
-    const r = await setWatchFundStar(f.id, !f.star).catch(() => null);
+    const r = await setWatchFundStar(f.id, !f.star).catch(failedSave);
     if (r?.ok) return setData(r.data);
     setData(before);
     toast(r && !r.ok ? r.error : "Could not save that change. Check your connection and try again.");
@@ -230,7 +231,7 @@ export function Watchlist({ data, setData }: { data: Data; setData: (d: Data) =>
   };
   const remove = async (f: WatchFundItem) => {
     if (!window.confirm(`Remove ${f.name} from the watchlist? Events it was found at keep everything else.`)) return;
-    const r = await deleteWatchFund(f.id).catch(() => null);
+    const r = await deleteWatchFund(f.id).catch(failedSave);
     if (!r) return toast("Could not save that change. Check your connection and try again.");
     if (!r.ok) return toast(r.error);
     setData(r.data);

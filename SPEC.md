@@ -506,7 +506,7 @@ The full set (surface-2, hover, faint, soft fills, band tints, shadows, radii) l
 - Reads are never logged. `thesis/` (the confidential thesis seed and the read files) is git-ignored and never reaches the repository or the Docker image.
 - **Use a paid OpenRouter key with credits, never free (`:free`) models.** Free models and some providers may log or train on prompts, which is incompatible with NDA decks. Every request sets `provider.data_collection = "deny"`, so OpenRouter only routes to providers that don't store or train on data. Also turn off "prompt logging / training" in the OpenRouter account's privacy settings.
 - AuditLog entries for every field change, status change, file upload/remove and summary generate/edit.
-- Optimistic UI updates, with rollback and a toast on failure.
+- Optimistic UI updates, with rollback and a toast on failure. The toast says why it failed (2026-12-22), never only "try again": PE Desk was updated since the page opened (reload, then make the change again; a Reload bar shows on every screen), the device is offline, PE Desk didn't answer (restarting or busy), it couldn't reach its database, or something else went wrong on the server (logged). Uploads also name a file that is too big, and any other error code.
 
 ## 14. WhatsApp deck intake
 

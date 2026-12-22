@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { ActionResult } from "@/lib/domain/types";
-import { APP_UPDATED, LOAD_THREW, RETRY_DELAY_MS, isAppUpdated, loadFail, loadWithRetry } from "@/lib/domain/retry";
+import { APP_UPDATED, LOAD_THREW, RETRY_DELAY_MS, isAppUpdated, loadFail, loadWithRetry, whyFailed } from "@/lib/domain/retry";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/auth/session", () => ({
@@ -26,7 +26,8 @@ describe("runRead messages", () => {
   it("says the load failed, where run() says the save failed", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await runRead(fail(new Error("boom")))).toEqual({ ok: false, error: LOAD_FAILED });
-    expect(LOAD_FAILED).toBe("Couldn't load this. Try again.");
+    expect(LOAD_FAILED).toMatch(/^Something went wrong on the server while loading this/);
+    expect(SAVE_FAILED).toMatch(/so this wasn't saved/);
     expect(await run(fail(new Error("boom")))).toEqual({ ok: false, error: SAVE_FAILED });
   });
 
@@ -106,7 +107,8 @@ describe("loadWithRetry (the drawer and numbers panel)", () => {
     const load = vi.fn(async (): Promise<ActionResult<number>> => {
       throw new TypeError("Failed to fetch");
     });
-    expect(await loadWithRetry(load, () => true, RETRY_DELAY_MS, noWait)).toEqual({ ok: false, error: LOAD_THREW });
+    // The reason, not a bare "try again" (2026-12-22): here the server didn't answer.
+    expect(await loadWithRetry(load, () => true, RETRY_DELAY_MS, noWait)).toEqual({ ok: false, error: whyFailed(null, "load", true) });
     expect(load).toHaveBeenCalledTimes(2);
   });
 
@@ -172,5 +174,16 @@ describe("an old tab after a deploy", () => {
     expect(loadFail({ ok: false, error: LOAD_THREW })).toBe("failed");
     expect(loadFail({ ok: false, error: "Couldn't load this. Try again." })).toBe("failed");
     expect(loadFail({ ok: true, data: 1 })).toBeNull();
+  });
+});
+
+describe("whyFailed: every failure says its reason", () => {
+  const gone2 = Object.assign(new Error('Server Action "x" was not found on the server.'), { name: "UnrecognizedActionError" });
+  it("names a deploy, being offline, or no answer", () => {
+    expect(whyFailed(gone2, "save", true)).toBe("PE Desk was updated. Reload the page, then make that change again.");
+    expect(whyFailed(new TypeError("Failed to fetch"), "save", false)).toMatch(/^You're offline/);
+    expect(whyFailed(new TypeError("Failed to fetch"), "save", true)).toMatch(/didn't answer, so this wasn't saved/);
+    expect(whyFailed(new TypeError("Failed to fetch"), "load", true)).toMatch(/^PE Desk didn't answer\. It may be restarting/);
+    for (const m of [whyFailed(gone2, "load", true), whyFailed(null, "save", true)]) expect(m).not.toMatch(/connection/);
   });
 });
