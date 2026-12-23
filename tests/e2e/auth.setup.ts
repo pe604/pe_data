@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Client } from "pg";
 import { E2E_DB, E2E_DB_ENV, SLOT } from "../../playwright.config";
 import { dbConfig, pgSsl } from "../../src/lib/db-config";
+import { weekOf } from "../../src/lib/domain/funding";
 import { isOtherSub, otherSub, SEED_TAXONOMY } from "../../src/lib/domain/fundingTaxonomy";
 import { madeUpRead, madeUpReadV1, type Stage } from "./madeUpRead";
 import { testDbName } from "./slot";
@@ -87,6 +88,42 @@ async function resetTestDb() {
     sectors: [{ name: "Consumer", headline: "Food leads consumer", text: "[[Kiran Foods]] took $12M." }],
   };
   await db.query(`insert into "FundingNote"(period, kind, data, model, unchecked) values ($1, 'MONTH', $2, 'anthropic/claude-opus-5.5', '{}')`, [month, JSON.stringify(column)]);
+  // Letters v3 (SPEC §15.16.3), made up: a round held out of the figures, and a stored v3 weekly note.
+  await db.query(
+    `insert into "FundingDeal"(id, company, key, "amountUsdM", round, stage, kind, sector, lead, investors, date, sources, held, "updatedAt")
+     values ('e2e-fd-held', 'Orbix Fabrication', 'orbixfabrication', 900, 'Seed', 'SEED', 'EQUITY', 'Other', 'Fund Beta', '{}', $1::date, $2, 'Size does not fit the round: $900M for a Seed', now())`,
+    // Two months back, so clearing it ("Looks right") never changes the figures other tests check on last month.
+    [`${(() => { const d = new Date(last); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })()}-12`, JSON.stringify([{ outlet: "Inc42", url: "https://example.com/orbix" }])],
+  );
+  // An ordinary round in that month too: a month whose only round is held shows as empty.
+  await db.query(
+    `insert into "FundingDeal"(id, company, key, "amountUsdM", round, stage, kind, sector, lead, investors, date, sources, "updatedAt")
+     values ('e2e-fd-plain', 'Tessaro Mills', 'tessaromills', 2, 'Seed', 'SEED', 'EQUITY', 'Other', 'Fund Beta', '{}', $1::date, $2, now())`,
+    [`${(() => { const d = new Date(last); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })()}-13`, JSON.stringify([{ outlet: "Inc42", url: "https://example.com/tessaro" }])],
+  );
+  // Last week: the tab's week picker offers recent weeks only.
+  const week = weekOf(new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10));
+  const row = (id: string, company: string, amount: string) => ({ id, company, what: "", round: "Series B", amount, lead: "Fund Alpha", sector: "Deep tech and semiconductors", slug: "dt", icon: "microchip", domain: null, kind: "EQUITY", url: "https://example.com/" + id, date: `${month}-11`, flag: null });
+  const v3 = {
+    v: 3, kind: "WEEK", period: week, label: "Week 1, a made-up week", footer: "weekly funding note, week 1", shared: false,
+    headline: "Robots take the week, and [[Zentrix Robotics]] leads", standfirst: "An ordinary week by size.",
+    tiles: [{ icon: "flag", label: "India equity", value: "$60M", note: "3 rounds; median $12M" }],
+    argument: ["[[Zentrix Robotics]] raised the most."], forUs: [{ label: "Pipeline", text: "Look at robotics decks." }],
+    picks: [{ row: row("e2e-fd-0", "Zentrix Robotics", "$40M"), price: "Valuation not disclosed", previous: { text: "none on record", source: "none" }, why: "The largest round." }],
+    passed: [], pipeline: [], signals: [], cheques: [], trend: [], avg4: null, trendLabel: "Equity in rounds of $10M or more", dots: [], median: 12, dotsTitle: "Round sizes",
+    bars: [{ name: "Deep tech and semiconductors", slug: "dt", icon: "microchip", count: 1, amount: 40, share: 67 }],
+    sectors: [], everythingElse: null, themes: [], us: null, indiaTrend6: null,
+    held: [{ company: "Orbix Fabrication", amount: "$900M", region: "India", reason: "Size does not fit the round: $900M for a Seed" }],
+    checks: [], watch: ["More robots."], appendix: "Appendix: A, B, C, D.", unchecked: [], writer: "anthropic/claude-sonnet-5.5", writtenAt: "2026-12-22",
+    links: { "Zentrix Robotics": "https://example.com/zentrixrobotics" },
+  };
+  await db.query(`insert into "FundingNote"(period, kind, data, model, unchecked) values ($1, 'WEEK', $2, 'anthropic/claude-sonnet-5.5', '{}')`, [week, JSON.stringify({ v: 3, view: v3, template: {}, figures: {} })]);
+  // One round in that week, so the tab shows the week (a week with no rounds shows its empty state).
+  await db.query(
+    `insert into "FundingDeal"(id, company, key, "amountUsdM", round, stage, kind, sector, lead, investors, date, sources, "updatedAt")
+     values ('e2e-fd-lastweek', 'Quillon Works', 'quillonworks', 3, 'Seed', 'SEED', 'EQUITY', 'Other', 'Fund Beta', '{}', $1::date, $2, now())`,
+    [new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10), JSON.stringify([{ outlet: "Inc42", url: "https://example.com/quillon" }])],
+  );
   // Funding v2 (SPEC §15.16.1), made up: the seed sectors and sub-sectors (the wipe above removes the app's own),
   // sub-sectors on the India rounds, US rounds over four months for the radar, a Form D filing and this month's changes.
   for (const [i, s] of SEED_TAXONOMY.entries()) {

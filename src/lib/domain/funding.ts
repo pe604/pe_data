@@ -73,11 +73,27 @@ export function fundingKey(company: string): string {
   return k || company.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-/** Same company: the same key, or one key starting with the other when both are distinctive. */
-export function sameCompany(a: string, b: string): boolean {
+/** A name's distinctive words: lower case, punctuation off its ends, hyphenated words kept whole, suffix words dropped. */
+export function nameTokens(name: string): string[] {
+  return name
+    .toLowerCase()
+    .replace(/\.(ai|com|in|io|co)\b/g, " ")
+    .split(/\s+/)
+    .map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, ""))
+    .filter((w) => w.length >= 2 && !/^(private|pvt|limited|ltd|llp|inc|india|the|technologies|technology|tech|labs|solutions|ai|global|ventures|and|&)$/.test(w));
+}
+
+/**
+ * Same company (SPEC §15.16.3): the same key, or, when both names are given, every distinctive word of the shorter
+ * name is a whole word of the longer ("Tessolve" and "Tessolve Semiconductor"). A key starting another key is no
+ * longer enough: "SpaceX" and "SpaceX-inspired heat pump startup" are different companies.
+ */
+export function sameCompany(a: string, b: string, an?: string, bn?: string): boolean {
   if (a === b) return true;
-  const [s, l] = a.length < b.length ? [a, b] : [b, a];
-  return s.length >= 5 && l.startsWith(s);
+  if (!an || !bn) return false;
+  const [s, l] = nameTokens(an).length <= nameTokens(bn).length ? [nameTokens(an), nameTokens(bn)] : [nameTokens(bn), nameTokens(an)];
+  if (!s.length || s.join("").length < 4) return false;
+  return s.every((w) => l.includes(w));
 }
 
 // ─── Periods: "2026-10" for a month, "2026-W44" for an ISO week (Monday to Sunday) ───
@@ -148,6 +164,11 @@ export interface FundingSource {
   outlet: string;
   url: string;
   title?: string;
+  /** The RSS description, without HTML, at most 300 characters (from v3, SPEC §15.16.3) */
+  snippet?: string;
+  /** What this source reported, for the majority vote in mergeDeal (from v3) */
+  amountUsdM?: number | null;
+  round?: string;
 }
 export interface FundingDealItem {
   id: string;
@@ -178,6 +199,10 @@ export interface FundingDealItem {
   hidden: boolean;
   /** The company is in our own deal list ("deck seen"): its tab, e.g. "Rejected" */
   ours: string | null;
+  /** Why the round is held out of the figures (SPEC §15.16.3); hidden is true while it is */
+  held?: string | null;
+  /** The company's checked web domain, for its logo */
+  domain?: string | null;
   /** Facts from the round's news articles (new India rounds from 2026-12-13); null when not read */
   brief?: FundingBrief | null;
 }
@@ -512,6 +537,9 @@ export function rejectReason(x: ExtractedDeal, headline: string, region: Region 
   if (x.status !== "DONE") return "not_done";
   if (region === "IN" && !x.indian) return "not_indian";
   if (region === "US" && !x.us) return "not_us";
+  // The other region's flag (SPEC §15.16.3): an Indian company in a US run, or a US company in an India run.
+  if (region === "US" && x.indian) return "wrong_region";
+  if (region === "IN" && x.us) return "wrong_region";
   if (x.listed || (region === "IN" && LISTED_COMPANIES.has(fundingKey(x.company)))) return "listed";
   if (x.kind === "EQUITY" && !x.startup) return "not_startup";
   if (x.kind !== "ACQUISITION" && NOT_A_ROUND.test(headline)) return "not_a_round";
@@ -545,7 +573,7 @@ export interface DealRowData {
 }
 
 /** A stored deal row from what the model read (its tags already checked by cleanTags). */
-export function toDealRow(x: ExtractedDeal, src: { url: string; outlet: string | null; title: string; date: string }, region: Region = "IN"): DealRowData {
+export function toDealRow(x: ExtractedDeal, src: { url: string; outlet: string | null; title: string; date: string; snippet?: string }, region: Region = "IN"): DealRowData {
   const round = x.kind === "DEBT" ? "Debt" : x.kind === "ACQUISITION" ? "Acquisition" : cleanRound(x.round);
   const investors = [...new Set(x.investors.map((i) => i.trim()).filter(Boolean))].slice(0, 12);
   return {
@@ -566,7 +594,7 @@ export function toDealRow(x: ExtractedDeal, src: { url: string; outlet: string |
     lead: x.lead?.trim().slice(0, 80) || investors[0] || null,
     investors,
     date: src.date,
-    sources: [{ outlet: shortOutlet(src.outlet), url: src.url, title: src.title.slice(0, 200) }],
+    sources: [{ outlet: shortOutlet(src.outlet), url: src.url, title: src.title.slice(0, 200), ...(src.snippet ? { snippet: src.snippet.slice(0, 300) } : {}), amountUsdM: toUsdM(x.amount, x.currency), round }],
   };
 }
 
@@ -604,10 +632,12 @@ const nameLinks = (a: RoundId, b: RoundId) => {
  */
 export function sameRound(a: RoundId, b: RoundId): boolean {
   const g = gap(a.date, b.date);
-  const company = sameCompany(a.key, b.key);
+  const company = sameCompany(a.key, b.key, a.company, b.company);
   const sameAmount = a.amountUsdM != null && a.amountUsdM === b.amountUsdM;
+  // Two real rounds of one company within 30 days stay apart when both amounts are known and differ by more than 10%.
+  const close = a.amountUsdM == null || b.amountUsdM == null || Math.abs(a.amountUsdM - b.amountUsdM) <= 0.1 * Math.max(a.amountUsdM, b.amountUsdM);
   if (a.kind === b.kind) {
-    if (company && (g <= 30 || (sameAmount && g <= 180))) return true;
+    if (company && ((g <= 30 && close) || (sameAmount && g <= 180))) return true;
     if (sameAmount && a.sector === b.sector && g <= 10 && nameLinks(a, b)) return true;
     return sameAmount && g <= 30 && (headlineLinks(a, b) || headlineLinks(b, a));
   }
@@ -629,13 +659,22 @@ export function mergeDeal(
   for (const s of add.sources) if (sources.length < 6 && !sources.some((x) => x.url === s.url || (x.outlet === s.outlet && x.title === s.title))) sources.push(s);
   if (cur.edited) return { sources };
   const out: Partial<DealRowData> = { sources };
-  if (cur.amountUsdM == null && add.amountUsdM != null) out.amountUsdM = add.amountUsdM;
+  // The amount and the round most sources agree on win (each source carries what it reported); ties keep the existing.
+  const amount = majority(sources.map((s) => s.amountUsdM ?? null), cur.amountUsdM, (x, y) => Math.abs(x - y) <= 0.02 * Math.max(x, y));
+  if (cur.amountUsdM == null && add.amountUsdM != null && amount == null) out.amountUsdM = add.amountUsdM;
+  else if (amount != null && amount !== cur.amountUsdM) out.amountUsdM = amount;
   if (add.kind !== cur.kind) {
     // One round filed under two kinds: the stronger reading wins (kindRank).
     if (kindRank(add) > kindRank(cur)) Object.assign(out, { kind: add.kind, round: add.round, stage: add.stage });
   } else if (cur.round === "Undisclosed round" && add.round !== "Undisclosed round") {
     out.round = add.round;
     out.stage = add.stage;
+  } else if (cur.kind === "EQUITY") {
+    const round = majority(sources.map((s) => (s.round && s.round !== "Undisclosed round" ? s.round : null)), cur.round, (x, y) => x.toLowerCase() === y.toLowerCase());
+    if (round && round !== cur.round) {
+      out.round = round;
+      out.stage = stageFor(round);
+    }
   }
   if (!cur.lead && add.lead) out.lead = add.lead;
   if (!cur.what && add.what) out.what = add.what;
@@ -652,8 +691,29 @@ export function mergeDeal(
   const inv = [...new Set([...cur.investors, ...add.investors])].slice(0, 12);
   if (inv.length !== cur.investors.length) out.investors = inv;
   if (add.date < cur.date) out.date = add.date;
-  if (add.company.length < cur.company.length && sameCompany(fundingKey(add.company), cur.key)) out.company = add.company;
+  if (add.company.length < cur.company.length && sameCompany(fundingKey(add.company), cur.key, add.company, cur.company)) out.company = add.company;
   return out;
+}
+
+/**
+ * The value most sources agree on (`same` groups near values), or null when no value has a strict majority over the
+ * current one. Ties and too few votes keep `cur`.
+ */
+export function majority<T>(votes: (T | null)[], cur: T | null, same: (a: T, b: T) => boolean): T | null {
+  const groups: { v: T; n: number }[] = [];
+  for (const v of votes) {
+    if (v == null) continue;
+    const g = groups.find((x) => same(x.v, v));
+    if (g) g.n++;
+    else groups.push({ v, n: 1 });
+  }
+  if (!groups.length) return null;
+  groups.sort((a, b) => b.n - a.n);
+  const top = groups[0] as { v: T; n: number }; // non-empty
+  // The stored value counts as one vote even when its sources predate per-source amounts: one new source never overrides it.
+  const curN = cur == null ? 0 : Math.max(1, groups.find((g) => same(g.v, cur))?.n ?? 0);
+  if (top.n <= curN || (groups[1] && groups[1].n === top.n)) return cur;
+  return top.v;
 }
 
 export type StoredRound = DealRowData & { id: string; edited: boolean; hidden: boolean; origin: string; createdAt: string };
@@ -693,14 +753,21 @@ export type FillField = "company" | "amount" | "round" | "lead" | "what";
 
 const PLACE_WORDS = new Set(["indian", "india", "india-based", "homegrown", "domestic", "a", "an", "the", "us-based", "global", "bengaluru-based", "mumbai-based", "delhi-based", "gurugram-based", "pune-based", "chennai-based", "hyderabad-based", "noida-based"]);
 const GENERIC_NOUNS = /(firm|company|startup|start-up|platform|player|maker|brand|business|unit|entity|provider|operator|manufacturer|chain|group|venture|outfit)s?$/i;
+/** Words that only describe ("Unspecified", "Former SpaceX welder", "SpaceX-inspired heat pump startup"). */
+const NO_NAME = /^(unspecified|undisclosed|unnamed|unknown|stealth|n\/a|an?\s+unnamed)\b|^former\b|^(a|an)\s/i;
+const DESCRIBING = /-(inspired|based|backed|focused|founded|led|owned|born)\b|\b(stealth|former)\b/i;
 /**
- * A "company" the headline only described: "Indian consumer-focused firm", "a Bengaluru-based fintech startup". Every
- * word is lower case (place words like "Indian" aside) and it ends in a generic noun. A real name has a capital.
+ * A "company" the headline only described (SPEC §15.16.3): "Indian consumer-focused firm", "SpaceX-inspired heat pump
+ * startup", "Former SpaceX welder", "Unspecified". Case is ignored: a name is unnamed when it starts with a describing
+ * word, or ends in a generic noun ("startup", "company") and either every word is lower case (place words aside) or it
+ * carries a describing word ("-inspired", "-based"). "Bombay Shaving Company" stays a name.
  */
 export function unnamedCompany(name: string): boolean {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
+  if (NO_NAME.test(name.trim())) return true;
   if (!GENERIC_NOUNS.test(words[words.length - 1] ?? "")) return false;
+  if (DESCRIBING.test(name)) return true;
   return words.every((w) => PLACE_WORDS.has(w.toLowerCase()) || w === w.toLowerCase());
 }
 

@@ -1,5 +1,4 @@
 import "server-only";
-import { writeColumn, writeUsTake, writeWeekNote } from "@/lib/ai/fundingColumn";
 import { db } from "@/lib/db";
 import { Prisma } from "@/generated/prisma/client";
 import { todayISO } from "@/lib/domain/dates";
@@ -19,22 +18,23 @@ import {
   type Benchmark,
   type FundingColumn,
   type FundingWeekNote,
-  type PeriodStats,
 } from "@/lib/domain/funding";
 import { parseGoogleNewsRss } from "@/lib/domain/news";
-import { aiConfigured, appUrl, fundingModel, fundingWhatsappTo, whatsappConfigured } from "@/lib/env";
+import { aiConfigured, appUrl, fundingWhatsappTo, whatsappConfigured } from "@/lib/env";
 import { sendDocument, sendText } from "@/lib/whatsapp/evolution";
 import { addDaysISO, errCode, headlines, readAndStore } from "./collect";
-import { dealsBetween, ourSectorCounts } from "./data";
+import { dealsBetween } from "./data";
 import { briefNewRounds } from "./briefs";
 import { dedupeRounds } from "./dedupe";
 import { fillGaps } from "./fill";
 import { letterCaption, letterFileName, renderLetter } from "./letter";
 import { loadLetter } from "./letterData";
+import { loadV3, writeV3 } from "./letterV3";
+import { letterV3Caption, letterV3FileName, renderLetterV3 } from "./letterV3Pdf";
 import { loadTaxonomy, taxonomyTick } from "./taxonomy";
 import { backfillUsWeek, collectUsRecent, readFormD } from "./us";
 
-// Funding tracker (SPEC §15.16, §15.16.1). Google News and SEC EDGAR are free; one cheap AI call reads 60 headlines;
+// Funding tracker (SPEC §15.16, §15.16.1). Google News and SEC EDGAR are free; one cheap AI call reads 60 headlines (India) or 150 (US);
 // the column costs about $0.20 a month and the weekly note about $0.05. The letter, notes and WhatsApp are India-only.
 // Logs counts, ids, tokens, cost and error codes only: never headlines, filings or AI output.
 
@@ -89,62 +89,27 @@ async function findBenchmark(month: string): Promise<Benchmark | null> {
   return null;
 }
 
-/**
- * The US take for a note (SPEC §15.16, "The letter"). The team version writes it; the shareable version reuses the
- * team note's text (it carries none of our own data), so it is paid for once. Never blocks the note: on a failure
- * or too few US rounds the note goes without it.
- */
-async function usTake(period: string, label: string, range: [string, string], prevRange: [string, string], india: PeriodStats, shared: boolean): Promise<{ us?: string; unchecked: string[] }> {
-  if (shared) {
-    const note = await db.fundingNote.findUnique({ where: { period }, select: { data: true } });
-    const us = (note?.data as { us?: unknown } | null)?.us;
-    return typeof us === "string" ? { us, unchecked: [] } : { unchecked: [] };
-  }
-  try {
-    const [deals, prev] = await Promise.all([dealsBetween(...range, { region: "US" }), dealsBetween(...prevRange, { region: "US" })]);
-    const stats = periodStats(deals);
-    if (stats.count < 3) return { unchecked: [] };
-    const ps = periodStats(prev);
-    const r = await writeUsTake({ label, deals, stats, prevTotal: ps.count >= 3 ? ps.total : null, india });
-    return { us: r.text, unchecked: r.unchecked };
-  } catch (e) {
-    console.error("[funding] US take failed", errCode(e));
-    return { unchecked: [] };
-  }
-}
+/** What a v3 note stores (SPEC §15.16.3): the page built by code, the writer's template and the FIGURES it was filled from. */
+const v3Data = (r: NonNullable<Awaited<ReturnType<typeof writeV3>>>) => ({ v: 3, view: r.view, template: r.template, figures: r.figures }) as object;
 
-/** Writes the column for a finished month; `shared` writes the shareable version into the existing note. */
+/** Writes the letter for a finished month (v3); `shared` writes the shareable version into the existing note. */
 export async function writeMonth(month: string, shared = false): Promise<boolean> {
-  const [from, to] = monthRange(month);
-  const [deals, prev, counts, bench] = await Promise.all([dealsBetween(from, to), dealsBetween(...monthRange(addMonths(month, -1))), ourSectorCounts(), findBenchmark(month)]);
-  const stats = periodStats(deals);
-  if (stats.count < 10) return false; // too little read to write about
-  const ps = periodStats(prev);
-  const r = await writeColumn({ label: monthLabel(month), nextMonth: monthName(addMonths(month, 1)), deals, stats, prevTotal: ps.count >= 10 ? ps.total : null, prevCount: ps.count >= 10 ? ps.count : null, bench, ...counts, shared });
-  const sectors = new Set(stats.sectors.map((s) => s.name));
-  const u = await usTake(month, monthLabel(month), [from, to], monthRange(addMonths(month, -1)), stats, shared);
-  const data: FundingColumn = { ...r.data, sectors: r.data.sectors.filter((s) => sectors.has(s.name as never)), ...(u.us ? { us: u.us } : {}) };
-  const unchecked = [...r.unchecked, ...u.unchecked];
-  if (shared) return savePublic(month, data, unchecked);
-  await db.fundingNote.upsert({ where: { period: month }, create: { period: month, kind: "MONTH", data: data as object, model: fundingModel, unchecked }, update: { data: data as object, model: fundingModel, unchecked, sentAt: null } });
-  console.log(`[funding] column ${month} written, ${unchecked.length} unchecked figures`);
+  await findBenchmark(month); // stored for the tab, as before
+  const r = await writeV3(month, shared);
+  if (!r) return false; // too little read to write about
+  if (shared) return savePublic(month, v3Data(r), r.unchecked);
+  await db.fundingNote.upsert({ where: { period: month }, create: { period: month, kind: "MONTH", data: v3Data(r), model: r.model, unchecked: r.unchecked }, update: { data: v3Data(r), model: r.model, unchecked: r.unchecked, sentAt: null } });
+  console.log(`[funding] letter ${month} written, ${r.unchecked.length} sentences dropped`);
   return true;
 }
 
-/** Writes the note for a finished week; `shared` writes the shareable version into the existing note. */
+/** Writes the note for a finished week (v3); `shared` writes the shareable version into the existing note. */
 export async function writeWeek(week: string, shared = false): Promise<boolean> {
-  const [from, to] = weekRange(week);
-  const [deals, prev, counts] = await Promise.all([dealsBetween(from, to), dealsBetween(addDaysISO(from, -7), from), ourSectorCounts()]);
-  const stats = periodStats(deals);
-  if (stats.count < 3) return false;
-  const ps = periodStats(prev);
-  const r = await writeWeekNote({ label: weekLabel(week), deals, stats, prevTotal: ps.count >= 3 ? ps.total : null, prevCount: ps.count >= 3 ? ps.count : null, ...counts, shared });
-  const u = await usTake(week, weekLabel(week), [from, to], [addDaysISO(from, -7), from], stats, shared);
-  const data: FundingWeekNote = { ...r.data, ...(u.us ? { us: u.us } : {}) };
-  const unchecked = [...r.unchecked, ...u.unchecked];
-  if (shared) return savePublic(week, data, unchecked);
-  await db.fundingNote.upsert({ where: { period: week }, create: { period: week, kind: "WEEK", data: data as object, model: fundingModel, unchecked }, update: { data: data as object, model: fundingModel, unchecked, sentAt: null } });
-  console.log(`[funding] week ${week} written, ${unchecked.length} unchecked figures`);
+  const r = await writeV3(week, shared);
+  if (!r) return false;
+  if (shared) return savePublic(week, v3Data(r), r.unchecked);
+  await db.fundingNote.upsert({ where: { period: week }, create: { period: week, kind: "WEEK", data: v3Data(r), model: r.model, unchecked: r.unchecked }, update: { data: v3Data(r), model: r.model, unchecked: r.unchecked, sentAt: null } });
+  console.log(`[funding] week ${week} written, ${r.unchecked.length} sentences dropped`);
   return true;
 }
 
@@ -183,6 +148,14 @@ export async function sendFundingNotes(): Promise<number> {
     if (!taken.count) continue;
     const link = appUrl ? `${appUrl}/?view=funding` : null;
     try {
+      // v3 notes (SPEC §15.16.3): their stored page as the PDF, with the v3 caption.
+      const v3 = await loadV3(n.period, false);
+      const v3pdf = v3 ? await renderLetterV3(v3).catch((e) => (console.error("[funding] pdf failed", n.period, errCode(e)), null)) : null;
+      if (v3 && v3pdf) {
+        await sendDocument(fundingWhatsappTo, { data: v3pdf, fileName: letterV3FileName(v3), mime: "application/pdf", caption: letterV3Caption(v3) + (link ? `\n\n🔗 ${link}` : "") });
+        sent++;
+        continue;
+      }
       // The letter as a PDF, with a short caption; the plain text message only if the PDF can't be made.
       const letter = await loadLetter(n.period);
       const pdf = letter ? await renderLetter(letter).catch((e) => (console.error("[funding] pdf failed", n.period, errCode(e)), null)) : null;

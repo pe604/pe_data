@@ -131,3 +131,37 @@ test("funding: a round's brief opens on tap, and a secondary sale is left out", 
   await expect(page.locator(".fd-brief")).toHaveCount(0);
   await expect(page.getByText("Secondary sale, left out").first()).toBeVisible();
 });
+
+test("funding v3: a held round counts nowhere until someone says it looks right", async ({ page }) => {
+  // The held round is two months back (the seed keeps last month's figures for the other tests).
+  const m = new Date();
+  m.setUTCDate(1);
+  m.setUTCMonth(m.getUTCMonth() - 2);
+  await page.goto(`/?view=funding&period=${m.toISOString().slice(0, 7)}`);
+  const kpis = page.getByRole("region", { name: "Key figures" });
+  await expect(kpis).toBeVisible();
+  await expect(kpis).not.toContainText("$900M"); // held out
+  const held = page.locator(".fd-held", { hasText: "Size does not fit the round" }).first();
+  await held.scrollIntoViewIfNeeded();
+  await expect(held).toBeVisible();
+  const row = page.locator("tr", { has: held });
+  await row.getByRole("button", { name: "Looks right" }).click();
+  await expect(page.locator(".fd-held")).toHaveCount(0);
+  await expect(kpis).toContainText("$900M");
+});
+
+test("funding v3: a stored v3 note shows its page in the tab, with its PDF", async ({ page }) => {
+  // Last week, as the seed wrote it (ISO week of the day 7 days ago).
+  const t = new Date(Date.now() - 7 * 86_400_000);
+  t.setUTCHours(0, 0, 0, 0);
+  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7) + 3);
+  const jan4 = new Date(Date.UTC(t.getUTCFullYear(), 0, 4));
+  const wk = 1 + Math.round(((t.getTime() - jan4.getTime()) / 86_400_000 - 3 + ((jan4.getUTCDay() + 6) % 7)) / 7);
+  await page.goto(`/?view=funding&period=${t.getUTCFullYear()}-W${String(wk).padStart(2, "0")}`);
+  const note = page.getByRole("region", { name: "Weekly funding note" });
+  await expect(note).toBeVisible();
+  await expect(note.getByRole("heading", { level: 1 })).toContainText("Robots take the week");
+  await expect(note.getByRole("link", { name: "Zentrix Robotics" }).first()).toHaveAttribute("href", "https://example.com/zentrixrobotics");
+  await expect(note).toContainText("Size does not fit the round: $900M for a Seed");
+  await expect(page.getByRole("link", { name: "Note (PDF)" })).toBeVisible();
+});

@@ -2,6 +2,7 @@
 
 // Funding tracker. SPEC §15.16, §15.16.1, §15.16.2.
 import { z } from "zod";
+import { audit } from "@/lib/server/company";
 import { currentUser, requireFundingViewer, requireRole } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { DEAL_KINDS, fundingKey, stageFor } from "@/lib/domain/funding";
@@ -45,7 +46,7 @@ const patch = z
 /** A correction by the team. The deal is then marked edited, so later reads only add sources to it. */
 export async function updateFundingDeal(id: string, data: z.input<typeof patch>, period: string, region: string = "IN") {
   return run<FundingView>(async () => {
-    await requireRole();
+    const me = await requireRole();
     const p = patch.parse(data);
     const dealId = ID.parse(id);
     // Sector and sub-sector must be on the current list (SPEC §15.16.1).
@@ -65,8 +66,27 @@ export async function updateFundingDeal(id: string, data: z.input<typeof patch>,
       ...(p.round ? { stage: stageFor(p.round) } : {}),
       ...(p.lead !== undefined ? { lead: p.lead || null } : {}),
     };
-    const r = await db.fundingDeal.updateMany({ where: { id: dealId }, data: { ...p, ...extra, edited: true } });
+    // An edit by a person also settles a hold (SPEC §15.16.3, "Fix").
+    const was = await db.fundingDeal.findUnique({ where: { id: dealId }, select: { held: true } });
+    const r = await db.fundingDeal.updateMany({ where: { id: dealId }, data: { ...p, ...extra, edited: true, held: null, ...(was?.held ? { checkedAt: new Date() } : {}) } });
     if (!r.count) throw new UserError("That deal no longer exists. Reload the page.");
+    if (was?.held) await db.$transaction((tx) => audit(tx, null, me.id, [{ note: `Funding round ${dealId} hold settled by an edit (was: ${was.held})` }]));
+    return viewFor(PERIOD.parse(period), region);
+  });
+}
+
+/** "Looks right" on a held round (SPEC §15.16.3): the hold is cleared for good and the round counts again. */
+export async function clearFundingHold(id: string, period: string, region: string = "IN") {
+  return run<FundingView>(async () => {
+    const me = await requireRole();
+    const dealId = ID.parse(id);
+    const row = await db.fundingDeal.findUnique({ where: { id: dealId }, select: { held: true } });
+    if (!row) throw new UserError("That deal no longer exists. Reload the page.");
+    if (row.held)
+      await db.$transaction(async (tx) => {
+        await tx.fundingDeal.update({ where: { id: dealId }, data: { held: null, checkedAt: new Date() } });
+        await audit(tx, null, me.id, [{ note: `Funding round ${dealId} hold cleared: looks right (was: ${row.held})` }]);
+      });
     return viewFor(PERIOD.parse(period), region);
   });
 }

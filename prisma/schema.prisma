@@ -670,6 +670,16 @@ model FundingDeal {
   brief      Json?
   /// When the articles were tried (once a round, new rounds only)
   briefAt    DateTime?
+  /// Card reads tried so far (SPEC §15.16.3): briefAt is set after a success or the third failure
+  briefTries   Int?
+  /// When the last card read was tried (one try a day)
+  briefTriedAt DateTime?
+  /// Why the round is held out of every figure until a person clears it (SPEC §15.16.3); null when it counts
+  held       String?
+  /// When a person said a held round looks right: it is never held again
+  checkedAt  DateTime?
+  /// The company's own web domain, from its articles and checked against the page title (for its logo)
+  domain     String?
   hidden     Boolean  @default(false)
   /// True once someone on the team has changed it; later reads then only add sources
   edited     Boolean  @default(false)

@@ -84,8 +84,9 @@ function schemaFor(sectors: string[]) {
 
 const COMMON = [
   "Only money put into the company counts. An order, a contract, revenue, a valuation, an IPO or anchor allotment, a grant, or shares bought from existing shareholders (a secondary sale) is not a funding deal: skip it.",
-  "key: the headline's key. company: the company that received the money, as named.",
-  "round: as stated (Pre-seed, Seed, Pre-Series A, Series A, Series B, Pre-IPO, Unspecified).",
+  "Each line is a headline, then || and the feed's snippet when there is one. Read both.",
+  "key: the headline's key. company: the company that received the money, as named. If neither the headline nor the snippet names the company (it only describes it: \"SpaceX-inspired heat pump startup\", \"former SpaceX welder\"), skip the entry. Never return a description as a name.",
+  "round: only as stated (Pre-seed, Seed, Pre-Series A, Series A, Series B, Pre-IPO). If the round is not stated, return \"Undisclosed round\". Never infer the round from the size or the stage.",
   "kind: EQUITY for a funding round; DEBT for loans, venture debt, bonds or NCDs; ACQUISITION when a fund or company buys control or a majority, or acquires the company.",
   "status: DONE if raised, closed or announced; TALKS if in talks, planning, set to or looking to raise.",
   "startup: true for a startup or a privately held growth company; false for a large established corporate, a conglomerate subsidiary, a joint venture between companies, a bank, an insurer, a PSU or a government body.",
@@ -99,15 +100,15 @@ const SYSTEM: Record<Region, string[]> = {
   IN: [
     "You extract funding deals from news headlines about Indian companies. Return one entry per headline that reports a specific investment into a named company. Skip fund launches, weekly or monthly roundups, reports, layoffs, earnings, IPO news and opinion.",
     ...COMMON,
-    "amount: the number as stated. currency: USD for dollars with amount in millions; INR_CR for rupees with amount in crore (convert lakh to crore); EUR in millions; NONE if undisclosed, with amount null.",
+    "amount: only a number written in the headline or snippet, for money put into the company: never a valuation, a target, a revenue figure or a fund size. currency: USD for dollars with amount in millions; INR_CR for rupees with amount in crore (convert lakh to crore); EUR in millions; NONE if undisclosed, with amount null.",
     "indian: true if the company is Indian or mainly operates in India. listed: true if the company is listed on a stock exchange (e.g. Swiggy, Eternal, Lenskart, Meesho, Pine Labs, Groww, Ola Electric) or the deal is a share sale, block deal, QIP, anchor book or secondary sale.",
-    "us: false. hq, indiaPull and indiaNote: null.",
+    "us: true if the company is headquartered in the United States (it is then left out), else false. hq, indiaPull and indiaNote: null.",
   ],
   US: [
     "You extract funding deals from news headlines about US startups. Return one entry per headline that reports a specific investment into a named company. Keep US-headquartered companies only. Skip fund launches, roundups, reports, layoffs, earnings, IPO news and opinion.",
     ...COMMON,
-    "amount: the number as stated. currency: USD for dollars with amount in millions; EUR in millions; NONE if undisclosed, with amount null.",
-    "us: true only if the company is headquartered in the United States. indian: false. listed: true if the company is listed on a stock exchange or the deal is a share sale or secondary sale.",
+    "amount: only a number written in the headline or snippet, for money put into the company: never a valuation, a target, a revenue figure or a fund size. currency: USD for dollars with amount in millions; EUR in millions; NONE if undisclosed, with amount null.",
+    "us: true only if the company is headquartered in the United States. indian: true if the company is Indian or mainly operates in India (it is then left out), else false. listed: true if the company is listed on a stock exchange or the deal is a share sale or secondary sale.",
     "hq: the headquarters city and state if the headline says (\"Austin, TX\"), else null.",
     "indiaPull: how well this business could be built or served from India. HIGH: a physical product or supply chain India can make or serve; MEDIUM: the model travels to India with changes; LOW: specific to the US. null if unclear.",
     "indiaNote: why, in at most 14 words, with no figures; null if indiaPull is null.",
@@ -125,10 +126,10 @@ export function subSectorList(t: Taxonomy): string {
 }
 
 /** One batch of headlines (keys like "H12"); tags checked against the current list. */
-export async function extractDeals(headlines: { key: string; title: string }[], opts: { region: Region; taxonomy: Taxonomy }): Promise<ExtractedDeal[]> {
+export async function extractDeals(headlines: { key: string; title: string; snippet?: string }[], opts: { region: Region; taxonomy: Taxonomy }): Promise<ExtractedDeal[]> {
   const sectors = activeSectors(opts.taxonomy).map((s) => s.name);
   const system = [...SYSTEM[opts.region], "", "Sub-sectors by sector:", subSectorList(opts.taxonomy)].join("\n");
-  const prompt = headlines.map((h) => `[${h.key}] ${h.title}`).join("\n");
+  const prompt = headlines.map((h) => `[${h.key}] ${h.title}${h.snippet ? ` || ${h.snippet}` : ""}`).join("\n");
   const raw = await aiProvider().generateJson({ purpose: "funding_news", system, prompt, jsonSchema: schemaFor(sectors), model: FUNDING_DEALS_MODEL, maxTokens: 32000 }); // room for a 150-headline US batch
   return answer.parse(JSON.parse(raw)).deals.map((d) => ({ ...d, ...cleanTags(d, opts.taxonomy, opts.region) }));
 }
