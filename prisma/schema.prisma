@@ -1724,3 +1724,29 @@ model BankerCheck {
   @@index([bankerId])
   @@index([fileId])
 }
+
+/// Timing lines (PERF_LOG, SPEC §15.27): one row per page, action or route while PERF_LOG is on, kept 14 days, so a
+/// deploy no longer loses them. Names, counts and durations only: never a value, a filter or a row.
+model PerfLog {
+  id        String   @id @default(cuid())
+  at        DateTime @default(now())
+  /// The page, action or route ("page /", "updateFundingDeal", "GET /api/files/[id]")
+  name      String
+  totalMs   Int
+  dbMs      Int
+  queries   Int
+  /// The longest run of queries one after another
+  chain     Int
+  /// The slowest query's model and operation ("fundingDeal.findMany"), and its time
+  slowest   String?
+  slowestMs Int?
+  /// Queries repeated more than twice ("company.findUnique×12, …")
+  repeats   String?
+  /// The response size in KB, when measured
+  kb        Float?
+  /// The unit threw
+  failed    Boolean  @default(false)
+
+  @@index([at])
+  @@index([name, at])
+}
