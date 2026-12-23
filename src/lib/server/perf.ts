@@ -57,7 +57,60 @@ export interface PerfResult {
   header: string;
 }
 
-function report(t: Trace, kb: number | null): PerfResult {
+// ─── Kept in the database (SPEC §15.27): a deploy no longer loses the timings ───
+
+export interface PerfRow {
+  name: string;
+  totalMs: number;
+  dbMs: number;
+  queries: number;
+  chain: number;
+  slowest: string | null;
+  slowestMs: number | null;
+  repeats: string | null;
+  kb: number | null;
+  failed: boolean;
+  at: Date;
+}
+const FLUSH_MS = 30_000;
+const FLUSH_AT = 200;
+const KEEP_DAYS = 14;
+const pending: PerfRow[] = [];
+let timer: NodeJS.Timeout | null = null;
+let lastPrune = 0;
+
+/** Writes the waiting rows in one batch, outside any traced unit, and prunes rows older than 14 days once an hour. */
+async function flush(): Promise<void> {
+  timer = null;
+  const rows = pending.splice(0, pending.length);
+  if (!rows.length) return;
+  try {
+    // Loaded on use: the database client imports this file (its timing extension).
+    const { db } = await import("@/lib/db");
+    await db.perfLog.createMany({ data: rows });
+    if (Date.now() - lastPrune > 3_600_000) {
+      lastPrune = Date.now();
+      await db.perfLog.deleteMany({ where: { at: { lt: new Date(Date.now() - KEEP_DAYS * 86_400_000) } } });
+    }
+  } catch (e) {
+    console.error(`[perf] could not save ${rows.length} timing rows`, (e as { code?: string }).code ?? "error");
+  }
+}
+
+/** Queues one row; the batch is written every 30 seconds, or at once when 200 are waiting. */
+function keep(row: PerfRow): void {
+  pending.push(row);
+  // Scheduled outside the traced unit, so the write's own queries are never counted in it.
+  als.exit(() => {
+    if (pending.length >= FLUSH_AT) void flush();
+    else if (!timer) {
+      timer = setTimeout(() => void flush(), FLUSH_MS);
+      timer.unref?.();
+    }
+  });
+}
+
+function report(t: Trace, kb: number | null, failed = false): PerfResult {
   const total = performance.now() - t.start;
   const dbMs = t.queries.reduce((s, q) => s + (q.end - q.start), 0);
   const slow = t.queries.reduce<Query | null>((m, q) => (!m || q.end - q.start > m.end - m.start ? q : m), null);
@@ -76,6 +129,19 @@ function report(t: Trace, kb: number | null): PerfResult {
     kb !== null ? `kb=${kb.toFixed(1)}` : null,
   ].filter(Boolean);
   console.log(`[perf] ${t.name} ${parts.join(" ")}`);
+  keep({
+    name: t.name.slice(0, 200),
+    totalMs: Math.round(total),
+    dbMs: Math.round(dbMs),
+    queries: t.queries.length,
+    chain: longestChain(t.queries),
+    slowest: slow ? slow.what.slice(0, 120) : null,
+    slowestMs: slow ? Math.round(slow.end - slow.start) : null,
+    repeats: repeats.length ? repeats.join(",").slice(0, 500) : null,
+    kb: kb === null ? null : Math.round(kb * 10) / 10,
+    failed,
+    at: new Date(),
+  });
   const header = [
     `total;dur=${total.toFixed(1)}`,
     `db;dur=${dbMs.toFixed(1)};desc="${t.queries.length} queries"`,
@@ -108,7 +174,7 @@ export async function traced<T>(name: string, fn: () => Promise<T>, sized: (r: T
       const result = await fn();
       return { result, perf: report(t, sizeKb(sized(result))) };
     } catch (e) {
-      report(t, null);
+      report(t, null, true);
       throw e;
     }
   });

@@ -105,6 +105,7 @@ A third role for the research team: they sign in the same way (§3.1) and see on
 - **Sector**: id, name, sortOrder. Seed list (section 8).
 - **DeletionLog**: id, companyName, reason, byId, at
 - **Funding** (§15.16–15.16.1): `FundingDeal` (company, key, amountUsdM, round, stage, kind, sector, subSector, businessModel, legacySector, region `IN`/`US`, indiaPull, indiaNote, hq, origin `NEWS`/`FORM_D`/`BOTH`, secAccession (unique when set), suggestion, what, lead, investors, date, sources (each `{ outlet, url, title, snippet }`), brief (the deal card from v3, §15.16.3), briefAt, briefTries, briefTriedAt, held (a hold reason), checkedAt (a person cleared the hold), domain (the company's checked web domain), hidden, edited), `FundingSeen`, `FundingNote`, `FundingSector` (name, slug (colour token), icon, status `ACTIVE`/`MERGED`, mergedInto, locked, order), `FundingSubSector` (name, sector, status `ACTIVE`/`NEW`/`RETIRED`/`MERGED`, mergedInto, parent, locked, firstSeen, createdBy `SEED`/`REVIEW`/user id; unique per sector and name), `FundingTaxonomyChange` (month, kind `SPLIT`/`ADD`/`MERGE`/`RETIRE`/`SECTOR_PROPOSAL`, from, to, roundsMoved, reason, appliedAt, appliedBy)
+- **PerfLog** (§15.27): at, name, totalMs, dbMs, queries, chain, slowest, slowestMs, repeats, kb, failed. Written only while `PERF_LOG` is on; kept 14 days.
 - **Thesis and analyst read** (§17): `ThesisRow`, `ThesisVersion`, `AnalystRead`, `FitInput` (team scores, withdrawn 2026-11-28); on **Company**: `themeCode`, `themeEdited`, `activeReadId`. `FitRating`, `FitJob` and `activeFitId` are left from version 1 and unused (§17.13).
 
 Stages enum, in order:
@@ -1293,6 +1294,13 @@ The Today tab (phones and tablets, mobile Phase 6) opens on what the signed-in p
 - Founder: "Decisions due" (P1, Allocation, Due Diligence; furthest stage first; days at the stage from the change log, from the date received when the log has none); "This week" (new deals, stage moves, rejections of the last 7 days, read by the `todayMoves` action, Admin and Editor only); "Your deals".
 - Shared: priority 1, waiting longest, new this week, events.
 - View as (founder and shared): a list of the PE and Research names; picking one shows that person's pipeline and portfolio, with "Viewing as <name>" and "Back to your view". It is kept for the tab (sessionStorage), so a reload or a fold keeps it.
+
+### 15.27 Timing lines kept in the database (2026-12-23, Dushyant)
+**Why.** With `PERF_LOG=1` the app prints one `[perf]` line per page, action and route to the service log, but only someone with Easypanel access can read that log, and every deploy wipes it. The team wants the timings recorded where they can be read and analysed without IT.
+- **What is kept:** while `PERF_LOG` is on, every traced unit is also saved as one `PerfLog` row: name, total time, database time, query count, the longest chain of queries one after another, the slowest query (model and operation) and its time, queries repeated more than twice, response size, and whether it failed. Names, counts and durations only: never a value, a filter, a row or a person.
+- **How:** rows are buffered in memory and written in one batch every 30 seconds (or when 200 are waiting), outside the traced request, so saving never adds to a page's time or to its query count. A failed write is dropped and logged as a count only. With `PERF_LOG` off nothing is buffered or written.
+- **How long:** 14 days; older rows are deleted at most once an hour, by the same writer.
+- **Reading it:** `npx tsx --conditions=react-server scripts/perf-report.mts [--days 7]` prints, read only, each name with its count, median, 90th percentile and worst total time, median database time, queries and chain, the most common slowest query, and the slowest single units. No AI cost.
 
 ## 16. Non-goals (for now)
 

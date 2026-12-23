@@ -24,6 +24,8 @@ export const ORDER = [
   "BankerFirm", "Banker", "DealFirm", "DealBanker", "BankerCheck",
   // Results v2 (company defaults, a quarter's own format) and the WhatsApp results number (SPEC §15.25), 2026-12-14
   "ResultFormatDefault", "ResultQuarterFormat", "WaGroup", "WaMessage", "WaUnknown", "WaReview", "WaLog",
+  // Timing lines (SPEC §15.27), 2026-12-23
+  "PerfLog",
 ];
 
 // Sign-in (SPEC §3.1): sessions and codes are short-lived secrets, never copied between databases. After an import
