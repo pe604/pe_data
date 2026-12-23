@@ -210,7 +210,10 @@ class OpenRouterProvider implements AiProvider {
         if (signal?.aborted) throw new AiError("cancelled", "Cancelled");
         throw e;
       }
-      return { res, body: (await res.json().catch(() => null)) as Body };
+      const body = (await res.json().catch(() => null)) as Body;
+      // The time limit can run out while the answer is still arriving: say so, not "came back empty".
+      if (!body && signal?.aborted) throw new AiError("cancelled", "The AI answer took too long and was stopped.");
+      return { res, body };
     };
 
     // A model OpenRouter no longer serves (404: retired, or no private provider left for it) moves on to the next one

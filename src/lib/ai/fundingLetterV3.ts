@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { letterModel } from "@/lib/env";
 import { fillOrDrop, mapStrings, textProblems, type Figures } from "@/lib/domain/fundingV3";
-import { aiProvider } from "./provider";
+import { AiError, aiProvider } from "./provider";
 
 // The weekly note and the monthly letter, v3 (SPEC §15.16.3, part B). The writer never types a money figure, count or
 // percentage: it writes placeholders that code fills from FIGURES. A placeholder that does not resolve, or a figure
@@ -128,7 +128,16 @@ export function letterRequest(p: LetterPrompt): { system: string; prompt: string
 export async function writeLetterV3(p: LetterPrompt): Promise<Written> {
   const { system } = letterRequest(p);
   let model = letterModel;
+  // One more try when a request stalls (a timed-out or empty answer): seen twice on the November trial, then fine in 37s.
   const call = async (text: string) => {
+    try {
+      return await once(text);
+    } catch (e) {
+      if (!(e instanceof AiError) || (e.code !== "cancelled" && e.code !== "empty")) throw e;
+      return once(text);
+    }
+  };
+  const once = async (text: string) => {
     const raw = await aiProvider().generateJson({
       purpose: "funding_column",
       system,
@@ -138,7 +147,8 @@ export async function writeLetterV3(p: LetterPrompt): Promise<Written> {
       // Thinking is kept low (models.ts: funding_column): OpenRouter ignored a 2,000-token budget for this model in the
       // W51 trial (17,900 tokens out, the answer cut off), while low effort used 3,200 in all.
       maxTokens: p.month ? 16000 : 8000,
-      signal: AbortSignal.timeout(400_000),
+      // The monthly letter runs in the background job: give a slow route time rather than fail (4 of 5 November trials stalled past 5 minutes).
+      signal: AbortSignal.timeout(p.month ? 900_000 : 300_000),
       onModel: (m) => (model = m),
     });
     return letterAnswer.parse(JSON.parse(raw));
