@@ -212,11 +212,14 @@ export const BUSINESS_PART_TITLES: Record<BusinessPart, string> = {
   MARKET: "The market",
   POSITION: "Where it stands",
   MOAT: "The moat",
-  QUALITY: "Is it a good business",
+  QUALITY: "The numbers",
   INDUSTRY_CALLS: "What the industry's calls say",
   DEAL_EXIT: "The deal, the price and the exit",
   DECK_VS_PUBLIC: "Where the deck and the record differ",
 };
+/** The numbers' sub-heads that come before its scorecard (2026-12-23): the deciding numbers, shown as cards, then the money flow. */
+export const DECIDING_NUMBERS = "The numbers that decide it";
+export const BEFORE_SCORECARD: readonly string[] = [DECIDING_NUMBERS, "Where the money goes"];
 /** A deck check in DECK_VS_PUBLIC: it matches the record, it does not, or the deck leaves it out. */
 export const DECK_MARKS = ["OK", "MISMATCH", "MISSING"] as const;
 export type DeckMark = (typeof DECK_MARKS)[number];
@@ -498,7 +501,7 @@ export const readV4Z = readV3Z.extend({
     .array(
       z.strictObject({
         part: z.enum(BUSINESS_PARTS),
-        items: z.array(pointZ.extend({ mark: z.enum(DECK_MARKS).optional(), label: str(40).optional() })).max(14).default([]),
+        items: z.array(pointZ.extend({ mark: z.enum(DECK_MARKS).optional(), label: str(40).optional(), figure: str(16).optional() })).max(14).default([]),
         table: readTableZ.optional(),
         read: str(300).optional(),
         gap: str(200).optional(),
@@ -676,6 +679,7 @@ export type ReasonCode =
   | "PART_TABLE"
   | "PART_READ"
   | "PART_MARK"
+  | "PART_FIGURE"
   | "CODE_IN_TEXT"
   | "VISUAL_VALUES"
   | "VISUAL_LABEL"
@@ -933,6 +937,8 @@ export function checkReadV4(read: ReadV4, ctx: ReadContext): Reason[] {
     b.items.forEach((x, j) => {
       if (b.part === "DECK_VS_PUBLIC" && !x.mark) add("PART_MARK", `${at}.items.${j}.mark`, `${at}: every deck check has a mark: ${DECK_MARKS.join(", ")}.`);
       if (b.part !== "DECK_VS_PUBLIC" && x.mark) add("PART_MARK", `${at}.items.${j}.mark`, `${at}: a mark is allowed only in DECK_VS_PUBLIC.`);
+      if (x.figure && (b.part !== "QUALITY" || x.label !== DECIDING_NUMBERS)) add("PART_FIGURE", `${at}.items.${j}.figure`, `${at}: a figure is allowed only in QUALITY, under "${DECIDING_NUMBERS}".`);
+      else if (x.figure && !x.text.includes(x.figure)) add("PART_FIGURE", `${at}.items.${j}.figure`, `${at}: a figure is written exactly as it is in the item's text.`);
     });
     if (b.items.length > 8 && !b.items.every((x) => x.label)) add("PART_ITEMS", `${at}.items`, `${at}: more than eight items only when every item has a sub-head label.`);
     checkTable(b.table, `${at}.table`, add);

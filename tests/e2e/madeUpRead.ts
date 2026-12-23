@@ -153,7 +153,7 @@ export function madeUpReadV3(company: string) {
   };
 }
 
-type MadeUpItem = { text: string; sources: string[]; deck: boolean; mark?: string };
+type MadeUpItem = { text: string; sources: string[]; deck: boolean; mark?: string; label?: string; figure?: string };
 type MadeUpPart = { part: string; items: MadeUpItem[]; table?: { columns: string[]; rows: string[][] }; read?: string; gap?: string };
 
 /** A made-up read in schema 4 (2026-12-16): schema 3 plus the nine parts of the business. */
