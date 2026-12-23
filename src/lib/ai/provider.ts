@@ -31,6 +31,8 @@ export interface GenerateRequest {
    * caching with the deck, so later calls on the same file pay about a tenth for both (SPEC §15.22).
    */
   shared?: string;
+  /** Told which model actually answered (a fallback may have), so the note saves the real writer */
+  onModel?: (model: string) => void;
 }
 
 /** Models whose OpenRouter endpoints refuse `temperature` (with require_parameters they return "No endpoints found"). */
@@ -157,7 +159,7 @@ type ContentPart =
 
 /** OpenRouter chat completions (SPEC §2, §9, §13). Never logs deck content. */
 class OpenRouterProvider implements AiProvider {
-  async generateJson({ purpose, system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2, shared }: GenerateRequest): Promise<string> {
+  async generateJson({ purpose, system, prompt, deck, jsonSchema, signal, model, maxTokens, temperature = 0.2, shared, onModel }: GenerateRequest): Promise<string> {
     checkRunCap();
     const useModel = model ?? aiModel;
     const content: ContentPart[] = [];
@@ -208,7 +210,10 @@ class OpenRouterProvider implements AiProvider {
         if (signal?.aborted) throw new AiError("cancelled", "Cancelled");
         throw e;
       }
-      return { res, body: (await res.json().catch(() => null)) as Body };
+      const body = (await res.json().catch(() => null)) as Body;
+      // The time limit can run out while the answer is still arriving: say so, not "came back empty".
+      if (!body && signal?.aborted) throw new AiError("cancelled", "The AI answer took too long and was stopped.");
+      return { res, body };
     };
 
     // A model OpenRouter no longer serves (404: retired, or no private provider left for it) moves on to the next one
@@ -237,6 +242,7 @@ class OpenRouterProvider implements AiProvider {
       console.warn("[ai] empty answer", body?.choices?.[0]?.finish_reason, body?.choices?.[0]?.native_finish_reason, body?.usage?.completion_tokens);
       throw new AiError("empty", "The summary came back empty.");
     }
+    onModel?.(used);
     return text;
   }
 

@@ -153,35 +153,6 @@ async function write<T>(system: string, prompt: string, schema: unknown, parse: 
   return still.length <= bad.length ? { data: second, unchecked: still } : { data: first, unchecked: bad };
 }
 
-/**
- * A short take on the US rounds of the same period (SPEC §15.16, "The letter"): what US money backed and what it
- * says for India. Written once per note and shared by both versions (it carries none of our own data). Figures are
- * checked against the US rounds and the India total, with one corrective retry.
- */
-export async function writeUsTake(c: { label: string; deals: FundingDealItem[]; stats: PeriodStats; prevTotal: number | null; india: PeriodStats }): Promise<{ text: string; unchecked: string[] }> {
-  const eq = c.deals.filter((d) => d.kind === "EQUITY" && !d.hidden).slice(0, 60);
-  const prompt = [
-    `Period: ${c.label}.`,
-    "US FIGURES:",
-    `Equity total ${money(c.stats.total)} across ${c.stats.count} rounds. Median round ${money(c.stats.median)}.`,
-    `By sector: ${c.stats.sectors.slice(0, 8).map((x) => `${x.name} ${money(x.amount)}, ${x.count} rounds`).join("; ")}.`,
-    ...(c.prevTotal != null ? [`Previous period: ${money(c.prevTotal)}.`] : []),
-    `India for comparison: ${money(c.india.total)} across ${c.india.count} rounds; top sectors ${c.india.sectors.slice(0, 4).map((x) => `${x.name} ${money(x.amount)}`).join("; ")}.`,
-    "",
-    "US EQUITY ROUNDS, largest first (date | company | sector | sub-sector | round | US$ | lead):",
-    ...eq.map((d) => `${d.date} | ${d.company} | ${d.sector} | ${d.subSector ?? "-"} | ${d.round} | ${d.amountUsdM == null ? "undisclosed" : `$${d.amountUsdM}M`} | ${d.lead ?? "-"}`),
-    "",
-    "Return JSON. text: 3 to 4 sentences, under 90 words: the one idea that explains US money this period, the rounds that show it, and what it signals for Indian founders or investors (a theme likely to reach India, or one India already leads). Wrap each company name in [[ ]] exactly as in the data.",
-  ].join("\n");
-  const system = `You are the senior editor of a respected Indian financial newspaper's private markets desk, writing a short note on US startup funding for growth-stage investors in India. Never mention any particular fund, its portfolio or its pipeline.\n${voiceRules}`;
-  const allowed = allowedFigures(c.deals, c.stats, c.prevTotal, null);
-  allowed.dollars.push(c.india.total);
-  const r = await write(system, prompt, usSchema, (raw) => usAnswer.parse(JSON.parse(raw)), (t) => [t.text], { ...allowed, rupees: [] }, 1500);
-  return { text: r.data.text, unchecked: r.unchecked };
-}
-const usSchema = { type: "object", additionalProperties: false, required: ["text"], properties: { text: str } };
-const usAnswer = z.object({ text: z.string() });
-
 /** The monthly column with a take on every sector that had equity rounds. */
 export async function writeColumn(c: ColumnContext): Promise<{ data: FundingColumn; unchecked: string[] }> {
   const sectors = c.stats.sectors.map((s) => s.name);

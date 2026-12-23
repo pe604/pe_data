@@ -186,7 +186,7 @@ const gapDays = (a: string, b: string) => Math.abs(Date.parse(a + "T00:00:00Z") 
 /** Days within which a Form D filing and a news round are the same deal. */
 export const FORM_D_MATCH_DAYS = 45;
 /** A Form D filing and a news round are the same deal: same company, dates at most 45 days apart. */
-export const formDMatch = (a: { key: string; date: string }, b: { key: string; date: string }) => sameCompany(a.key, b.key) && gapDays(a.date, b.date) <= FORM_D_MATCH_DAYS;
+export const formDMatch = (a: { key: string; date: string; company?: string }, b: { key: string; date: string; company?: string }) => sameCompany(a.key, b.key, a.company, b.company) && gapDays(a.date, b.date) <= FORM_D_MATCH_DAYS;
 export const formDKey = (name: string) => fundingKey(issuerName(name));
 
 /** What a Form D-only round shows as. */

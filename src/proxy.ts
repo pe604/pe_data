@@ -11,7 +11,8 @@ export function proxy(request: NextRequest) {
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
     // Inline style attributes (style={{…}}) are used throughout the UI.
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' blob: data:",
+    // Company logos in the funding letters (SPEC §15.16.3): Google's favicon service, which redirects to gstatic.
+    "img-src 'self' blob: data: https://www.google.com https://*.gstatic.com",
     "font-src 'self'",
     "connect-src 'self'",
     // The file viewer shows PDFs from our own /api/files route in an iframe.

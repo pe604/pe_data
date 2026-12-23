@@ -11,9 +11,9 @@ const STATUS_LABEL = { PIPELINE: "In our pipeline", REJECTED: "Rejected by us", 
 const day = (iso: string) => new Date(iso + "T00:00:00Z");
 
 /** Our own companies by name key, for the "deck seen" mark. */
-async function ourCompanies(): Promise<{ key: string; label: string }[]> {
+async function ourCompanies(): Promise<{ key: string; name: string; label: string }[]> {
   const rows = await db.company.findMany({ select: { name: true, status: true } });
-  return rows.map((r) => ({ key: fundingKey(r.name), label: STATUS_LABEL[r.status] }));
+  return rows.map((r) => ({ key: fundingKey(r.name), name: r.name, label: STATUS_LABEL[r.status] }));
 }
 
 type Row = Awaited<ReturnType<typeof db.fundingDeal.findMany>>[number];
@@ -28,7 +28,7 @@ function asSuggestion(v: unknown, t: Taxonomy): Suggestion {
 }
 
 /** A stored row as the tab shows it: old, merged and retired sector and sub-sector names mapped to the current list. */
-export function toItem(r: Row, ours: { key: string; label: string }[], t: Taxonomy): FundingDealItem {
+export function toItem(r: Row, ours: { key: string; name?: string; label: string }[], t: Taxonomy): FundingDealItem {
   const key = r.key;
   const sector = resolveSector(r.sector, t);
   return {
@@ -53,9 +53,12 @@ export function toItem(r: Row, ours: { key: string; label: string }[], t: Taxono
     investors: r.investors,
     date: r.date.toISOString().slice(0, 10),
     sources: ((r.sources as unknown as FundingSource[]) ?? []).map((s) => ({ outlet: s.outlet, url: s.url })).filter((s) => /^https?:\/\//.test(s.url)),
-    hidden: r.hidden,
+    // A held round counts nowhere until a person clears it (SPEC §15.16.3): to every figure it is a left-out round.
+    hidden: r.hidden || !!r.held,
+    held: r.held,
+    domain: r.domain,
     brief: asBrief(r.brief),
-    ours: key.length >= 3 ? (ours.find((o) => o.key === key || sameCompany(o.key, key))?.label ?? null) : null,
+    ours: key.length >= 3 ? (ours.find((o) => o.key === key || sameCompany(o.key, key, o.name, r.company))?.label ?? null) : null,
   };
 }
 
@@ -63,7 +66,7 @@ export function toItem(r: Row, ours: { key: string; label: string }[], t: Taxono
 export async function dealsBetween(from: string, to: string, opts: { withHidden?: boolean; region?: Region; taxonomy?: Taxonomy } = {}): Promise<FundingDealItem[]> {
   const [rows, ours, t] = await Promise.all([
     db.fundingDeal.findMany({
-      where: { region: opts.region ?? "IN", date: { gte: day(from), lt: day(to) }, ...(opts.withHidden ? {} : { hidden: false }) },
+      where: { region: opts.region ?? "IN", date: { gte: day(from), lt: day(to) }, ...(opts.withHidden ? {} : { hidden: false, held: null }) },
       orderBy: [{ amountUsdM: { sort: "desc", nulls: "last" } }, { company: "asc" }],
     }),
     ourCompanies(),

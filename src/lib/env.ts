@@ -199,6 +199,8 @@ export const misPdfModel = env.OPENROUTER_MIS_PDF_MODEL || MIS_PDF_MODEL;
 export const aiRunCapUsd = process.env.NEXT_RUNTIME ? null : env.AI_RUN_CAP_USD;
 /** The funding column and weekly note (SPEC §15.16, §15.22): the top tier, Sonnet 5.5 (was Opus 5.5, twice the price). */
 export const fundingModel = env.OPENROUTER_FUNDING_MODEL || "anthropic/claude-sonnet-5.5";
+/** The funding letters from v3 (SPEC §15.16.3): pinned, not overridable, so the letters stay comparable week to week. */
+export const letterModel = "anthropic/claude-sonnet-5.5";
 /**
  * The dashboard plan (SPEC §15.17 phase 3): how a company makes money and how its numbers should be shown. A strong
  * model, once per company and when its lines change; it reads line names only, never figures.

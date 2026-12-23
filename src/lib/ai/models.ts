@@ -47,6 +47,8 @@ const THINKING: Partial<Record<AiPurpose, Thinking>> = {
   events_vision: "off",
   themes: "off",
   mis_read: "low",
+  // The funding letters (SPEC §15.16.3): low, so thinking never eats the answer's room (it did with no limit set).
+  funding_column: "low",
 };
 export const thinkingFor = (purpose: AiPurpose): Thinking | undefined => THINKING[purpose];
 
