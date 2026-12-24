@@ -142,7 +142,8 @@ export function FlowSankey({
             top: 18,
             bottom: 10,
             nodeWidth: nar ? 10 : 14,
-            nodeGap: maxCol > 3 ? (nar ? 26 : 30) : nar ? 14 : 18,
+            // In a read's shorter chart thin boxes sit close, so the gap alone must hold a two-line label
+            nodeGap: compact ? (nar ? 30 : 36) : maxCol > 3 ? (nar ? 26 : 30) : nar ? 14 : 18,
             layoutIterations: 0,
             draggable: false,
             data: graph.nodes.map((n) => ({
