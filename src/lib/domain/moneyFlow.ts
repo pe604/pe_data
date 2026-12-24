@@ -700,6 +700,8 @@ export interface FlowLink {
   value: number;
 }
 export const LOSS_NAME = "Loss, funded by investors";
+/** What is left of other income after the costs below EBITDA, when EBITDA itself is a loss: it narrows the loss, it is not PAT. */
+export const OFFSET_NAME = "Narrows the loss";
 
 /**
  * Revenue on the left (opened into its split when "rev" is open), each block peeling off (opened into its parts when
@@ -795,7 +797,7 @@ export function flowGraph(f: Flow, open: ReadonlySet<string>): { nodes: FlowNode
     }
     const profit = A - C;
     if (profit > SPECK) {
-      const n = uniq("PAT");
+      const n = uniq(avail < -SPECK ? OFFSET_NAME : "PAT");
       nodes.push({ name: n, depth, kind: "pat", value: profit });
       for (const s of ins) link(s.name, n, (s.v / A) * profit);
     }

@@ -219,21 +219,29 @@ const listCompanies = tool({
   },
 });
 
+/** A company's files as every tool lists them: never the storage key. */
+const filesOut = (files: Awaited<ReturnType<typeof loadCompanyDetail>>["files"]) =>
+  files.map((f) => ({ id: f.id, name: f.originalName, kind: FILE_KIND_LABELS[f.kind as FileKind] ?? f.kind, uploadedOn: f.uploadedAt.slice(0, 10), quarter: f.quarter }));
+
 const getCompanyInput = z
-  .object({ id: id.optional(), name: short(200).optional().describe("Exact company name, case ignored") })
+  .object({ id: id.optional(), name: short(200).optional().describe("Exact company name, case ignored"), only: z.literal("files").optional().describe("\"files\" returns just the list of files, never trimmed") })
   .refine((v) => !!v.id || !!v.name, "Give the company's id or its exact name");
 
 const getCompany = tool({
   name: "get_company",
   title: "Get a company file",
   description:
-    "One company's file, by id or exact name (case ignored; several matches are listed, none guessed): fields, stage, priority and prioritySetBy, people, the deck summary as markdown, the analyst read as the Read tab shows it (AI view and research, no score), comments, files (id, name, kind, date; get_file reads one), the last 30 history lines, the rejection reason. For an Invested company also its rounds (type, pre-money, post-money, round size, valuation for secondaries, stake), holding by fund, quarterly tracker, meetings, company updates and contacts (names and designations only). Amounts in INR crore.",
+    "One company's file, by id or exact name (case ignored; several matches are listed, none guessed): fields, stage, priority and prioritySetBy, people, the deck summary as markdown, the analyst read as the Read tab shows it (AI view and research, no score), comments, files (id, name, kind, date; get_file reads one), the last 30 history lines, the rejection reason. For an Invested company also its rounds (type, pre-money, post-money, round size, valuation for secondaries, stake), holding by fund, quarterly tracker, meetings, company updates and contacts (names and designations only). A long read can push the file list out of the result: only \"files\" returns that list alone. Amounts in INR crore.",
   input: getCompanyInput,
   readOnly: true,
   async run(input: z.output<typeof getCompanyInput>) {
     const found = await findCompany(input);
     if ("matches" in found) return { data: { matches: found.matches, note: "Several companies have that name. Ask again with one of these ids." }, companies: found.matches };
     const cid = found.id;
+    if (input.only === "files") {
+      const c = await loadCompanyDetail(cid);
+      return { data: { id: c.row.id, name: c.row.name, files: filesOut(c.files) }, companies: [{ id: c.row.id, name: c.row.name }] };
+    }
     const [detail, history, w, read, checks, meetings, updates] = await Promise.all([
       loadCompanyDetail(cid),
       loadHistory(cid, null),
@@ -271,7 +279,7 @@ const getCompany = tool({
       exitStage: row.exitStage,
       directInvested: row.directInvested,
       read: readOut,
-      files: detail.files.map((f) => ({ id: f.id, name: f.originalName, kind: FILE_KIND_LABELS[f.kind as FileKind] ?? f.kind, uploadedOn: f.uploadedAt.slice(0, 10), quarter: f.quarter })),
+      files: filesOut(detail.files),
       ...(invested
         ? {
             rounds: detail.rounds.map((x) => {

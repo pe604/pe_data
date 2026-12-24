@@ -54,6 +54,13 @@ describe("schema 4 reads (2026-12-16)", () => {
       expect(codes((r) => { delete part(r, p).table; part(r, p).gap = "No peer figures."; })).toEqual([]);
     }
   });
+  it("a figure sits only under the deciding numbers, written as in the text", () => {
+    const put = (p: "QUALITY" | "PEOPLE", label: string, figure: string) => codes((r) => (part(r, p).items = [{ text: "Margin was 12% last year.", sources: [], deck: true, label, figure }] as Part["items"]));
+    expect(put("QUALITY", "The numbers that decide it", "12%")).toEqual([]);
+    expect(put("QUALITY", "The numbers that decide it", "13%")).toEqual(["PART_FIGURE"]);
+    expect(put("QUALITY", "Is the plan on track", "12%")).toEqual(["PART_FIGURE"]);
+    expect(put("PEOPLE", "The numbers that decide it", "12%")).toEqual(["PART_FIGURE"]);
+  });
   it("a mark sits on every deck check and nowhere else", () => {
     expect(codes((r) => delete part(r, "DECK_VS_PUBLIC").items[0]?.mark)).toContain("PART_MARK");
     expect(codes((r) => ((part(r, "PEOPLE").items[0] as Part["items"][number]).mark = "OK"))).toContain("PART_MARK");

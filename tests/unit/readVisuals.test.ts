@@ -277,4 +277,11 @@ describe("a read's money flow", () => {
     const g = flowGraph(readFlow(loss as Parameters<typeof readFlow>[0]), new Set());
     expect(g.nodes.find((n) => n.kind === "loss")?.value).toBe(30);
   });
+  it("never calls what is left of other income PAT when EBITDA is a loss", () => {
+    const loss = { ...mf, costs: [{ name: "Costs", value: 130 }], ebitda: -30, split: undefined, below: { income: [{ name: "Other income", value: 12 }], costs: [{ name: "Tax", value: 2 }], pat: -20 } };
+    expect(load([loss])).toEqual([]);
+    const g = flowGraph(readFlow(loss as Parameters<typeof readFlow>[0]), new Set());
+    expect(g.nodes.some((n) => n.name === "PAT")).toBe(false);
+    expect(g.nodes.find((n) => n.kind === "pat")).toMatchObject({ name: "Narrows the loss", value: 10 });
+  });
 });

@@ -398,6 +398,13 @@ test("read: a schema 4 read shows the business before what decides the deal", as
   };
   await page.goto("/");
   const read = madeUpReadV4(VOLTARIS);
+  const label = "The numbers that decide it";
+  read.business.find((b) => b.part === "QUALITY")!.items = [
+    { text: "Margins held at 12% for three years.", sources: ["s4"], deck: false, label, figure: "12%" },
+    { text: "Order cover is not given.", sources: [], deck: true, label },
+    { text: "Costs take the rest.", sources: [], deck: true, label: "Where the money goes" },
+    { text: "Stock is paid for in advance.", sources: [], deck: true, label: "Does profit turn into cash" },
+  ];
   expect(await post({ ...read, business: read.business.slice(0, 8) })).toMatchObject({ ok: false, reasons: [{ code: "SHAPE", at: "business" }] });
   expect(await post(read)).toMatchObject({ ok: true });
 
@@ -416,7 +423,7 @@ test("read: a schema 4 read shows the business before what decides the deal", as
     "Where it stands",
     "The moat",
     "The people",
-    "Is it a good business",
+    "The numbers",
     "The deal, the price and the exit",
     "Where the deck and the record differ",
   ]);
@@ -433,6 +440,11 @@ test("read: a schema 4 read shows the business before what decides the deal", as
   await expect(parts.nth(2).locator(".ck-gap")).toHaveText("Not found: No listed rival discusses enclosures.");
   await expect(parts.nth(8).locator(".ck-mark")).toHaveText(["✓", "✗", "?"]);
   await expect(parts.nth(8).getByRole("img", { name: "not in deck" })).toBeVisible();
+  // The numbers: the deciding ones as cards, the scorecard after the money flow, then the other sub-heads
+  const numbers = parts.nth(6);
+  await expect(numbers.locator(".ck-nums > li")).toHaveCount(2);
+  await expect(numbers.locator(".ck-nums strong")).toHaveText(["12%"]);
+  await expect(numbers.locator("h5, table")).toHaveText(["The numbers that decide it", "Where the money goes", /Gross margin/, "Does profit turn into cash"]);
   await expect(tab.locator(".ck-q")).toHaveCount(2);
 
   // A tile and the bar that stays on screen both jump to a part

@@ -374,6 +374,12 @@ describe("every tool on made-up data", () => {
     expect(r.companies).toEqual([{ id: "c-inv1", name: "Orrin Looms" }]);
   });
 
+  it("get_company with only files returns the list alone, never trimmed", async () => {
+    const d = await dataOf("get_company", { id: "c-inv1", only: "files" });
+    expect(Object.keys(d).sort()).toEqual(["files", "id", "name"]);
+    expect(d.files).toEqual([{ id: "file1", name: "made-up-deck.pdf", kind: expect.any(String), uploadedOn: "2026-10-01", quarter: null }]);
+  });
+
   it("get_company by name lists several matches and guesses none", async () => {
     db.company.findMany.mockResolvedValueOnce([
       { id: "a", name: "Twin Co", status: "PIPELINE" },
