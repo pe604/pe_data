@@ -157,31 +157,58 @@ async function judgeOnce(today: string, items: EventCandidate[], tracked: Tracke
 
 // ─── Dates from an organiser's own site (2026-12-11) ───────────────────────────────────────────────────────────
 
-const siteSchema = {
+const pageSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["start_date", "end_date", "city", "venue"],
+  required: ["page_is", "start_date", "end_date", "month", "city", "venue"],
   properties: {
+    page_is: { type: "string", enum: ["EVENT", "ORGANISER", "OTHER"] },
     start_date: { type: ["string", "null"] },
     end_date: { type: ["string", "null"] },
+    month: { type: ["string", "null"] },
     city: { type: ["string", "null"] },
     venue: { type: ["string", "null"] },
   },
 };
-const siteFound = z.object({ start_date: z.string().nullable(), end_date: z.string().nullable(), city: z.string().nullable(), venue: z.string().nullable() });
-export type SiteDates = z.infer<typeof siteFound>;
+const pageRead = z.object({
+  page_is: z.enum(["EVENT", "ORGANISER", "OTHER"]),
+  start_date: z.string().nullable(),
+  end_date: z.string().nullable(),
+  month: z.string().nullable(),
+  city: z.string().nullable(),
+  venue: z.string().nullable(),
+});
+export type PageRead = z.infer<typeof pageRead>;
 
 /**
- * Reads the dates of a tracked event's next edition from its organiser's page (text around each date, siteDateText).
- * Only what the page states; the code then checks the dates are not over and match the year in the name.
+ * The organiser check (SPEC §15.14.2): is this page the event's own site (or its organiser's own site), and what dates
+ * does it give for the next edition? Only what the page states; the code then checks the edition (not over, the year
+ * in the name). Cheap model, text only (organiserText). Never logs the page or the answer.
  */
-export async function datesFromSite(today: string, event: { name: string; city: string | null }, pageText: string, opts: { signal?: AbortSignal } = {}): Promise<SiteDates> {
+export async function readOrganiserPage(
+  today: string,
+  event: { name: string; organiser: string | null; city: string | null; venue: string | null },
+  pageUrl: string,
+  pageText: string,
+  opts: { signal?: AbortSignal } = {},
+): Promise<PageRead> {
   const system = [
-    "You read an event organiser's web page and give the dates of the event's next edition: the one that has not ended on the given day.",
-    "start_date and end_date: YYYY-MM-DD, only if the page states them for that edition. Pages also show past editions: never give those. If the page states no date for the next edition, both null. Never guess or work out a date.",
-    "A single-day event: end_date null. city and venue: as stated for that edition, else null.",
+    "You check an event against a web page.",
+    "page_is: EVENT if the page is the event's own official website or the organiser's own page for this event; ORGANISER if it is the official website of the organiser of this event (or its page for an earlier edition) but says nothing about this edition; OTHER for anything else: a news article, a listing, directory or calendar site, a ticket reseller, a social network, or a different event with a similar name (a different city or organiser usually means a different event).",
+    "Dates only when page_is is EVENT, and only for this event's next edition, the one that has not ended on the given day. start_date and end_date as YYYY-MM-DD, only when the page states the day. If it states only a month and year, give month as YYYY-MM and both dates null. Pages also show past editions: never give those. Never guess or work out a date. A one-day event: end_date null.",
+    "city and venue: as the page states them for that edition, else null.",
   ].join("\n");
-  const prompt = [`Today: ${today}`, `Event: ${event.name}${event.city ? ` (usually in ${event.city})` : ""}`, "", "From the organiser's page:", pageText].join("\n");
-  const raw = await aiProvider().generateJson({ purpose: "events", system, prompt, jsonSchema: siteSchema, model: MODEL, signal: opts.signal, maxTokens: 400 });
-  return siteFound.parse(JSON.parse(raw));
+  const prompt = [
+    `Today: ${today}`,
+    `Event: ${event.name}`,
+    event.organiser ? `Organiser (as we have it): ${event.organiser}` : "",
+    event.city || event.venue ? `Place (as we have it): ${[event.venue, event.city].filter(Boolean).join(", ")}` : "",
+    `Page address: ${pageUrl}`,
+    "",
+    pageText,
+  ]
+    .filter((l) => l !== "")
+    .join("\n");
+  const raw = await aiProvider().generateJson({ purpose: "events", system, prompt, jsonSchema: pageSchema, model: MODEL, signal: opts.signal, maxTokens: 300 });
+  return pageRead.parse(JSON.parse(raw));
 }

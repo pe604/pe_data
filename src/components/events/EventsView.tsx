@@ -278,8 +278,13 @@ function EventRow({ e, pe, onStatus, onAssign, onConfirm, onEdit, onDelete }: { 
           {!e.datesConfirmed &&
             e.kind !== "OWN" &&
             (e.startDate ? (
-              <button className="ev-check-tag" type="button" title="Only events with confirmed dates go to WhatsApp. Click once you've checked the dates with the organiser." onClick={onConfirm}>
-                Check dates
+              <button
+                className="ev-check-tag"
+                type="button"
+                title={`${e.checkNote ?? "Not yet checked on the organiser's site."} Only dates from the organiser go to WhatsApp. Click once you've checked them with the organiser.`}
+                onClick={onConfirm}
+              >
+                Not verified
               </button>
             ) : (
               <span className="ev-check-tag">No date yet</span>
@@ -287,6 +292,8 @@ function EventRow({ e, pe, onStatus, onAssign, onConfirm, onEdit, onDelete }: { 
         </div>
         <div className="ev-meta">{[EVENT_KIND_LABELS[e.kind], e.sector, e.city, e.venue, e.organiser].filter(Boolean).join(" · ")}</div>
         {e.dateNote && !e.startDate && <div className="ev-meta">{e.dateNote}</div>}
+        {e.kind !== "OWN" && !e.datesConfirmed && e.checkNote && e.checkNote !== e.dateNote && <div className="ev-meta">{e.checkNote}</div>}
+        {e.datesConfirmed && e.checkedAt && !e.checkNote && <div className="ev-meta">Dates from the organiser&apos;s site</div>}
         <FundTags funds={e.funds ?? []} />
         {e.logosNotRead && <div className="ev-meta">Logos not read: this month&apos;s image cap was reached.</div>}
         {e.description && <div className="ev-why">{e.description}</div>}

@@ -528,12 +528,17 @@ model Event {
   radarAt        DateTime?
   /// The image step was skipped because the month's cap was reached (shown as "Logos not read")
   logosNotRead   Boolean   @default(false)
+  /// The organiser check (SPEC §15.14.2): when the organiser's site was last looked at, and what it found when the
+  /// dates are not confirmed (e.g. "Not verified: the organiser's site wasn't found"). Null note = dates from the organiser
+  checkedAt      DateTime?
+  checkNote      String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   funds          EventFund[]
   sources        EventSource[]
 
   @@index([startDate])
+  @@index([checkedAt])
 }
 
 /// A fund on the team's watchlist (SPEC §15.14.1), loaded from its CSV and edited in the Events tab. Matched in event

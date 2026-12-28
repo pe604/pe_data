@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseEventbrite, parseEventsEye, parseTradeIndia, usableListings, type ListingItem } from "@/lib/domain/eventListings";
 import { eventSectorFor, eventSectorForDeal, fundingText, heldByDeals, hotThemes, keepFound, planHot, PRIORITY_SECTORS, rankSectors, sectorRegex, STARTER_SECTORS, updatedSector, vetProposals } from "@/lib/domain/eventSectors";
-import { eventDateLabel, eventDigestText, eventReminderDue, eventReminderText, isSoon, eventNewsUrl, eventText, EVENT_KINDS, EVENT_SECTORS, groupEvents, isScanDue, looksLikeEvent, mentionsTracked, notOver, organiserSite, siteDateText, roundRobin, safeEventUrl, sameEvent, type EventItem } from "@/lib/domain/events";
+import { eventDateLabel, eventDigestText, eventReminderDue, eventReminderText, isSoon, eventNewsUrl, eventText, EVENT_KINDS, EVENT_SECTORS, groupEvents, isScanDue, looksLikeEvent, mentionsTracked, notOver, roundRobin, safeEventUrl, sameEvent, type EventItem } from "@/lib/domain/events";
 import { EVENT_SEEDS } from "@/lib/domain/eventSeeds";
 
 const ev = (p: Partial<EventItem>): EventItem => ({
@@ -319,30 +319,6 @@ describe("events under way, organiser sites (SPEC §15.14, 2026-12-11)", () => {
     expect(notOver(null, null, "2026-12-11")).toBe(true);
   });
 
-  it("reads only an organiser's own site, never news or listing links", () => {
-    expect(organiserSite("https://www.ivcaconclave.com/")).toBe("https://www.ivcaconclave.com/");
-    expect(organiserSite("https://news.google.com/rss/articles/abc")).toBeNull();
-    expect(organiserSite("https://www.eventbrite.com/e/x-123")).toBeNull();
-    expect(organiserSite("https://www.tradeindia.com/tradeshows/1/x.html")).toBeNull();
-    expect(organiserSite("javascript:alert(1)")).toBeNull();
-    expect(organiserSite(null)).toBeNull();
-  });
-
-  it("takes the title and the text around each date from a page", () => {
-    const html = `<html><head><title>Example Conclave 2027 - 18-19 Feb, Mumbai</title><script>var x="1 Jan 2020"</script></head>
-      <body><h1>Example Conclave</h1><p>The 16th edition: 18 and 19 February 2027, Mumbai.</p><p>Last year: 10 and 11 March 2026.</p>
-      <p>Defence show 3rd &ndash; 4th February 2027 at the convention centre</p></body></html>`;
-    const t = siteDateText(html);
-    expect(t).toContain("Page title: Example Conclave 2027 - 18-19 Feb, Mumbai");
-    expect(t).toContain("18 and 19 February 2027");
-    expect(t).toContain("10 and 11 March 2026");
-    expect(t).toContain("3rd – 4th February 2027");
-    expect(t).not.toContain("1 Jan 2020"); // scripts are not read
-  });
-
-  it("spends nothing on a page with no date", () => {
-    expect(siteDateText("<html><title>Home</title><body>Investment banking and advisory</body></html>")).toBe("");
-  });
 });
 
 describe("cyber security sector (SPEC §15.15, 2026-12-11)", () => {

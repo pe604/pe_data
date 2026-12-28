@@ -98,6 +98,8 @@ async function view(): Promise<EventsView> {
           return url ? [{ url, site: x.site, foundAt: x.foundAt.toISOString() }] : [];
         }),
         logosNotRead: e.logosNotRead,
+        checkedAt: e.checkedAt?.toISOString() ?? null,
+        checkNote: e.checkNote,
         radarAt: e.radarAt?.toISOString() ?? null,
         createdAt: e.createdAt.toISOString(),
       }),
