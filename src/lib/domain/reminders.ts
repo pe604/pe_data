@@ -75,14 +75,41 @@ export function briefLines(b: AssignmentBrief | null | undefined): string[] {
   return out;
 }
 
-/** The WhatsApp message to a Research person newly added to a company (SPEC §15.8). Blocks separated by a blank line. */
-export function assignmentText(p: { name: string; company: string; sector: string | null; pe: string[]; deck: boolean; brief?: AssignmentBrief | null }): string {
+/** File kinds sent with an assignment (SPEC §15.8): the deal's own files, not the quarterly portfolio ones. */
+export const SENT_KINDS = ["DECK", "MODEL", "OTHER"] as const;
+/** At most this many files go with one assignment message. */
+export const MAX_SENT_FILES = 10;
+
+/**
+ * The files sent with an assignment message (SPEC §15.8, all of them since 2026-12-28): decks first, then models, then
+ * other files, newest first within each, at most MAX_SENT_FILES. Quarterly MIS and result notes are left out.
+ */
+export function filesToSend<T extends { kind: string; uploadedAt: Date }>(files: readonly T[]): T[] {
+  const rank = (k: string) => (SENT_KINDS as readonly string[]).indexOf(k);
+  return files
+    .filter((f) => rank(f.kind) >= 0)
+    .sort((a, b) => rank(a.kind) - rank(b.kind) || b.uploadedAt.getTime() - a.uploadedAt.getTime())
+    .slice(0, MAX_SENT_FILES);
+}
+
+/** The line saying what is attached: the deck alone, several files, other files before any deck, or nothing yet. */
+function attachedLine(deck: boolean, files: number): string {
+  if (!files) return "We'll share the deck as soon as we have it.";
+  if (!deck) return `We'll share the deck as soon as we have it. ${files === 1 ? "The file we have is" : `The ${files} files we have are`} attached below.`;
+  return files === 1 ? "The deck is attached below." : `The deck and the other files, ${files} in all, are attached below.`;
+}
+
+/**
+ * The WhatsApp message to a Research person newly added to a company (SPEC §15.8). Blocks separated by a blank line.
+ * `files` is how many files go with it (the deck alone when left out).
+ */
+export function assignmentText(p: { name: string; company: string; sector: string | null; pe: string[]; deck: boolean; files?: number; brief?: AssignmentBrief | null }): string {
   const first = p.name.split(" ")[0];
   const what = `*${p.company}*${p.sector ? ` (${p.sector})` : ""}`;
   const team = p.pe.length
     ? `${andList(p.pe)} from the PE team will be working on it with you.`
     : "The PE team will be in touch with you on it.";
-  const deck = p.deck ? "The deck is attached below." : "We'll share the deck as soon as we have it.";
+  const deck = attachedLine(p.deck, p.files ?? (p.deck ? 1 : 0));
   const brief = briefLines(p.brief);
   return [
     `Hi ${first},`,
@@ -104,12 +131,13 @@ export type Team = (typeof TEAMS)[number];
 export const TEAM_LABELS: Record<Team, string> = { SCUTTLEBUTT: "Scuttlebutt" };
 
 /** The WhatsApp message to a team head when members of their team are assigned a company (SPEC §15.9). */
-export function headAlertText(p: { head: string; team: Team; members: string[]; company: string; sector: string | null; pe: string[]; deck: boolean }): string {
+export function headAlertText(p: { head: string; team: Team; members: string[]; company: string; sector: string | null; pe: string[]; deck: boolean; files?: number }): string {
   const first = p.head.split(" ")[0];
   const who = `${andList(p.members)} from the ${TEAM_LABELS[p.team]} team ${p.members.length === 1 ? "has" : "have"} been assigned`;
   const what = `*${p.company}*${p.sector ? ` (${p.sector})` : ""}`;
   const pe = p.pe.length ? ` PE: ${p.pe.join(", ")}.` : " No PE assigned yet.";
-  const deck = p.deck ? " The deck is attached below." : "";
+  const files = p.files ?? (p.deck ? 1 : 0);
+  const deck = !files ? "" : files === 1 ? (p.deck ? " The deck is attached below." : " The file is attached below.") : ` ${p.deck ? "The deck and the other files" : "The files"}, ${files} in all, are attached below.`;
   return `Hi ${first}, ${who} ${what} on the deal pipeline.${pe}${deck}`;
 }
 

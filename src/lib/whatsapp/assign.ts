@@ -2,13 +2,13 @@ import "server-only";
 import { summarySchema } from "@/lib/ai/schema";
 import { db } from "@/lib/db";
 import { nameKey } from "@/lib/domain/names";
-import { type AssignmentBrief, assignmentText, headAlertText, TEAM_LABELS, TEAMS } from "@/lib/domain/reminders";
+import { type AssignmentBrief, assignmentText, filesToSend, headAlertText, SENT_KINDS, TEAM_LABELS, TEAMS } from "@/lib/domain/reminders";
 import { whatsappConfigured } from "@/lib/env";
 import { audit, peopleOf } from "@/lib/server/company";
 import { storage } from "@/lib/storage";
 import { sendDocument, sendText } from "./evolution";
 
-// WhatsApp to Research people newly assigned to a company, with its deck (SPEC §15.8), and to the head of their
+// WhatsApp to Research people newly assigned to a company, with all its files (SPEC §15.8), and to the head of their
 // team (e.g. Scuttlebutt) when team members are assigned (SPEC §15.9).
 // Runs after the assignment is saved and never blocks or fails it. Logs ids and error codes only; the outcome for
 // each person goes in the company's History.
@@ -31,9 +31,34 @@ async function send(companyId: string, names: string[], actorId: string) {
   const parsed = summarySchema.safeParse(c.activeSummary?.json ?? null);
   const brief: AssignmentBrief | null = parsed.success ? parsed.data : null;
   const people = await peopleOf(db, companyId);
-  const deck = await db.file.findFirst({ where: { companyId, kind: "DECK" }, orderBy: { uploadedAt: "desc" } });
+  // Every deck, model and other file (SPEC §15.8, 2026-12-28): a person gets all of them, not just the newest deck.
+  const files = filesToSend(await db.file.findMany({ where: { companyId, kind: { in: [...SENT_KINDS] } } }));
+  const deck = files.some((f) => f.kind === "DECK");
   const members = await db.teamMember.findMany({ where: { nameKey: { in: names.map(nameKey) } } });
-  let deckData: Buffer | null = null;
+  // Each file is read from storage once, however many people get it.
+  const bytes = new Map<string, Promise<Buffer>>();
+  const read = (f: (typeof files)[number]) => {
+    let b = bytes.get(f.id);
+    if (!b) bytes.set(f.id, (b = storage().read(f.storageKey)));
+    return b;
+  };
+  /** Sends every file; the names that went and the names that failed, for History. */
+  const sendAll = async (to: string, who: string) => {
+    const sent: string[] = [];
+    const failed: string[] = [];
+    for (const f of files) {
+      try {
+        await sendDocument(to, { data: await read(f), fileName: f.originalName, mime: f.mime });
+        sent.push(f.originalName);
+      } catch (e) {
+        console.error("[assign] file failed", companyId, who, f.id, (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40));
+        failed.push(f.originalName);
+      }
+    }
+    return { sent, failed };
+  };
+  const filesNote = (r: { sent: string[]; failed: string[] }) =>
+    (r.sent.length ? ` and ${andNames(r.sent)}` : "") + (r.failed.length ? `, but ${andNames(r.failed)} failed to send` : "");
 
   const notes: string[] = [];
   for (const name of names) {
@@ -44,24 +69,13 @@ async function send(companyId: string, names: string[], actorId: string) {
     }
     if (!m.remindersOn) continue;
     try {
-      await sendText(m.whatsappNumber, assignmentText({ name: m.name, company: c.name, sector: c.sector?.name ?? null, pe: people.PE, deck: !!deck, brief }));
+      await sendText(m.whatsappNumber, assignmentText({ name: m.name, company: c.name, sector: c.sector?.name ?? null, pe: people.PE, deck, files: files.length, brief }));
     } catch (e) {
       console.error("[assign] text failed", companyId, m.id, (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40));
       notes.push(`WhatsApp to ${m.name} failed`);
       continue;
     }
-    if (!deck) {
-      notes.push(`WhatsApp sent to ${m.name}: assignment message`);
-      continue;
-    }
-    try {
-      deckData ??= await storage().read(deck.storageKey);
-      await sendDocument(m.whatsappNumber, { data: deckData, fileName: deck.originalName, mime: deck.mime });
-      notes.push(`WhatsApp sent to ${m.name}: assignment message and ${deck.originalName}`);
-    } catch (e) {
-      console.error("[assign] deck failed", companyId, m.id, (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40));
-      notes.push(`WhatsApp sent to ${m.name}: assignment message, but the deck failed to send`);
-    }
+    notes.push(`WhatsApp sent to ${m.name}: assignment message${filesNote(await sendAll(m.whatsappNumber, m.id))}`);
   }
 
   // SPEC §15.9: tell each team's head when members of their team are newly assigned (not about themselves).
@@ -76,30 +90,24 @@ async function send(companyId: string, names: string[], actorId: string) {
       continue;
     }
     if (!head.remindersOn) continue;
-    // A head who is also on this company already has (or is getting) the deck.
-    const withDeck = !!deck && !people.RESEARCH.some((n) => nameKey(n) === head.nameKey);
+    // A head who is also on this company already has (or is getting) the files.
+    const withFiles = files.length > 0 && !people.RESEARCH.some((n) => nameKey(n) === head.nameKey);
     try {
       await sendText(
         head.whatsappNumber,
-        headAlertText({ head: head.name, team, members: assigned, company: c.name, sector: c.sector?.name ?? null, pe: people.PE, deck: withDeck }),
+        headAlertText({ head: head.name, team, members: assigned, company: c.name, sector: c.sector?.name ?? null, pe: people.PE, deck: withFiles && deck, files: withFiles ? files.length : 0 }),
       );
     } catch (e) {
       console.error("[assign] head text failed", companyId, head.id, (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40));
       notes.push(`WhatsApp to ${label} failed`);
       continue;
     }
-    if (!withDeck || !deck) {
+    if (!withFiles) {
       notes.push(`WhatsApp sent to ${label}: ${andNames(assigned)} assigned`);
       continue;
     }
-    try {
-      deckData ??= await storage().read(deck.storageKey);
-      await sendDocument(head.whatsappNumber, { data: deckData, fileName: deck.originalName, mime: deck.mime });
-      notes.push(`WhatsApp sent to ${label}: ${andNames(assigned)} assigned, with ${deck.originalName}`);
-    } catch (e) {
-      console.error("[assign] head deck failed", companyId, head.id, (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40));
-      notes.push(`WhatsApp sent to ${label}: ${andNames(assigned)} assigned, but the deck failed to send`);
-    }
+    const r = await sendAll(head.whatsappNumber, head.id);
+    notes.push(`WhatsApp sent to ${label}: ${andNames(assigned)} assigned` + (r.sent.length ? `, with ${andNames(r.sent)}` : "") + (r.failed.length ? `, but ${andNames(r.failed)} failed to send` : ""));
   }
   // Plain insert, not a transaction: after a long send the pool can be slow to start one.
   if (notes.length) await audit(db, companyId, actorId, notes.map((note) => ({ note })));
