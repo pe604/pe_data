@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignmentText, fmtWhatsapp, headAlertText, newlyAdded, normaliseWhatsapp, reminderDue, reminderText } from "@/lib/domain/reminders";
+import { assignmentText, filesToSend, fmtWhatsapp, headAlertText, MAX_SENT_FILES, newlyAdded, normaliseWhatsapp, reminderDue, reminderText } from "@/lib/domain/reminders";
 
 describe("reminderDue (SPEC §15.7)", () => {
   it("waits 7 days from the last activity", () => {
@@ -128,5 +128,42 @@ describe("team head alerts (SPEC §15.9)", () => {
     expect(headAlertText({ head: "Rohit", team: "SCUTTLEBUTT", members: ["Diya", "Hardik"], company: "A", sector: null, pe: [], deck: false })).toBe(
       "Hi Rohit, Diya and Hardik from the Scuttlebutt team have been assigned *A* on the deal pipeline. No PE assigned yet.",
     );
+  });
+});
+describe("all the files go with an assignment (SPEC §15.8, 2026-12-28)", () => {
+  const at = (d: string) => new Date(`2026-12-${d}T10:00:00Z`);
+
+  it("sends every deck, model and other file, decks first, newest first, and leaves quarterly files out", () => {
+    const files = [
+      { id: "o", kind: "OTHER", uploadedAt: at("20") },
+      { id: "d-old", kind: "DECK", uploadedAt: at("18") },
+      { id: "mis", kind: "MIS", uploadedAt: at("21") },
+      { id: "m", kind: "MODEL", uploadedAt: at("19") },
+      { id: "d-new", kind: "DECK", uploadedAt: new Date(at("18").getTime() + 1000) }, // same minute, a second later
+      { id: "rn", kind: "RESULT_NOTE", uploadedAt: at("22") },
+    ];
+    expect(filesToSend(files).map((f) => f.id)).toEqual(["d-new", "d-old", "m", "o"]);
+  });
+
+  it("stops at the cap", () => {
+    const many = Array.from({ length: MAX_SENT_FILES + 3 }, (_, i) => ({ id: String(i), kind: "DECK", uploadedAt: new Date(2026, 11, 1 + i) }));
+    expect(filesToSend(many)).toHaveLength(MAX_SENT_FILES);
+  });
+
+  it("says what is attached: one deck, several files, files with no deck, or nothing yet", () => {
+    const base = { name: "Riya", company: "A", sector: null, pe: [] as string[] };
+    expect(assignmentText({ ...base, deck: true, files: 1 })).toContain("The deck is attached below.");
+    expect(assignmentText({ ...base, deck: true, files: 3 })).toContain("The deck and the other files, 3 in all, are attached below.");
+    expect(assignmentText({ ...base, deck: false, files: 1 })).toContain("We'll share the deck as soon as we have it. The file we have is attached below.");
+    expect(assignmentText({ ...base, deck: false, files: 2 })).toContain("The 2 files we have are attached below.");
+    expect(assignmentText({ ...base, deck: false, files: 0 })).toContain("We'll share the deck as soon as we have it.");
+    expect(assignmentText({ ...base, deck: true })).toContain("The deck is attached below.");
+  });
+
+  it("tells the team head about every file too", () => {
+    const base = { head: "Rohit", team: "SCUTTLEBUTT" as const, members: ["Diya"], company: "Zooto", sector: null, pe: [] as string[] };
+    expect(headAlertText({ ...base, deck: true, files: 2 })).toMatch(/The deck and the other files, 2 in all, are attached below\.$/);
+    expect(headAlertText({ ...base, deck: true, files: 1 })).toMatch(/The deck is attached below\.$/);
+    expect(headAlertText({ ...base, deck: false, files: 0 })).not.toContain("attached");
   });
 });
