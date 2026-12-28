@@ -1,8 +1,10 @@
 // Letters v3 (SPEC §15.16.3): what the page shows, built once by code when the note is written and stored with it,
 // so the tab, the HTML preview and the PDF show the same words and numbers. Pure: no React, no Prisma.
-import { money, periodStats, sectorInfo, type FundingDealItem, type PeriodStats, type SectorLook } from "./funding";
-import { asCard } from "./fundingBrief";
+import { money, periodStats, sectorInfo, weekOf, type FundingDealItem, type PeriodStats, type SectorLook } from "./funding";
+import { nearDuplicates } from "./fundingChecks";
+import { asCard, factKey, fmtFact, monYear } from "./fundingBrief";
 import { FILED_ROUND } from "./formD";
+import { largestRound, type WritingRules } from "./fundingWriting";
 import {
   big,
   buildFigures,
@@ -164,6 +166,11 @@ export interface LetterContext {
   people: string[];
   counts: { decks: { sector: string; count: number }[]; portfolio: { sector: string; count: number }[] };
   looks: SectorLook[];
+  /** Last period's note, for continuity (Prompt 19.1); null when there is none in v3 */
+  last?: { headline: string; argument: string[]; watch: string[] } | null;
+  /** Team version: pipeline decks and recent rejections, and our holdings, by name with our sector */
+  decks?: { name: string; sector: string; status: "PIPELINE" | "REJECTED"; date: string | null }[];
+  holdings?: { name: string; sector: string }[];
 }
 
 export interface Prepared {
@@ -180,6 +187,8 @@ export interface Prepared {
   cheques: ReturnType<typeof chequeWriters>;
   folded: string[];
   sectors: string[];
+  /** What the writing checks need (Prompt 19.1) */
+  rules: WritingRules;
 }
 
 /** Everything code works out before the writer is called (FIGURES, ids, candidates, signals). */
@@ -190,7 +199,7 @@ export function prepare(ctx: LetterContext): Prepared {
   const usStats = usAnnounced.filter((d) => d.kind === "EQUITY").length >= 3 ? periodStats(usAnnounced, ctx.looks) : null;
   const usEq = usAnnounced.filter((d) => d.kind === "EQUITY" && !d.hidden).sort((a, b) => (b.amountUsdM ?? -1) - (a.amountUsdM ?? -1));
   const usShown = [...usEq.slice(0, 60), ...usEq.slice(60).filter((d) => d.indiaPull === "HIGH")];
-  const folded = foldedSectors(stats);
+  const folded = foldedSectors(stats, ctx.india);
   const sectors = stats.sectors.map((s) => s.name).filter((n) => !folded.includes(n));
   // Ids: this period's India rows, US rows shown, then candidates as they are listed.
   const order = [...ctx.india, ...usShown];
@@ -224,7 +233,16 @@ export function prepare(ctx: LetterContext): Prepared {
   });
   figures["in.big.threshold"] = "$10M";
   const visible = ctx.india.filter((d) => !d.hidden);
-  return { ctx, stats, usStats, usEq: usShown, formD, figures, ids, candidates, echo, signals: findSignals(visible), cheques: chequeWriters(visible), folded, sectors };
+  const cheques = chequeWriters(visible);
+  const eqNow = visible.filter((d) => d.kind === "EQUITY");
+  const rules: WritingRules = {
+    shared: ctx.shared,
+    largest: largestRound(eqNow),
+    hasLast: !!ctx.last,
+    names: ctx.shared ? [] : [...(ctx.decks ?? []).map((x) => x.name), ...(ctx.holdings ?? []).map((x) => x.name), ...cheques.map((c) => c.name)],
+    noValuation: eqNow.filter((d) => !asCard(d.brief)?.facts?.valuation).map((d) => d.company),
+  };
+  return { ctx, stats, usStats, usEq: usShown, formD, figures, ids, candidates, echo, signals: findSignals(visible), cheques, folded, sectors, rules };
 }
 
 /** The rows and lists the writer is given (ids, never database ids). */
@@ -234,7 +252,11 @@ export function promptBlocks(p: Prepared): { title: string; lines: string[] }[] 
   const card = (d: FundingDealItem) => {
     const c = asCard(d.brief);
     if (!c) return "";
-    const f = (["valuation", "revenue", "profit", "primarySecondary", "useOfFunds", "earlier", "quote"] as const).filter((k) => c[k]).map((k) => `${k} {card:${id(d)}.${k}}: ${c[k]}`);
+    // Figures as placeholders only (Prompt 19.1): the writer sees the formatted value, code inserts it.
+    const f = (["valuation", "revenue", "profit", "secondary"] as const).flatMap((k) => {
+      const x = c.facts?.[k];
+      return x ? [`${factKey(k, x)} {card:${id(d)}.${factKey(k, x)}} = ${fmtFact(x)}${x.basis ? ` (${x.basis})` : ""}${k === "revenue" && x.growthPct != null ? `; growth {card:${id(d)}.growth} = ${x.growthPct}%` : ""}`] : [];
+    });
     return [f.join("; "), c.leadIsNew === false ? "lead is an existing investor" : c.leadIsNew ? "lead is new to the company" : "", c.instrument !== "equity" && c.instrument !== "not stated" ? `instrument: ${c.instrument}` : ""].filter(Boolean).join("; ");
   };
   const row = (d: FundingDealItem) =>
@@ -259,10 +281,20 @@ export function promptBlocks(p: Prepared): { title: string; lines: string[] }[] 
       : [
           { title: "OUR DATA (counts only):", lines: [`Invested portfolio by sector: ${ctx.counts.portfolio.map((x) => `${x.sector} ${x.count}`).join(", ") || "not given"}.`, `Decks received in the last 90 days by sector: ${ctx.counts.decks.map((x) => `${x.sector} ${x.count}`).join(", ") || "not given"}.`] },
         ]),
+    ...(ctx.last
+      ? [{ title: "LAST PERIOD'S NOTE (open the argument by saying whether this period confirms, extends or breaks it; check off or carry forward its watch items):", lines: [`Headline: ${ctx.last.headline}`, ...ctx.last.argument.map((x) => `Argument: ${x}`), ...ctx.last.watch.map((x) => `Watch: ${x}`)] }]
+      : []),
+    ...(p.rules.largest ? [{ title: `LARGEST INDIA EQUITY ROUND (the argument must address it): [[${p.rules.largest}]]`, lines: [] }] : []),
+    ...(ctx.shared
+      ? []
+      : [
+          { title: "OUR DECKS (pipeline, and rejected in the last 60 days; name | our sector | status | date): name them in For us: Pipeline", lines: (ctx.decks ?? []).map((x) => `${x.name} | ${x.sector} | ${x.status === "PIPELINE" ? "pipeline" : "rejected"} | ${x.date ?? "-"}`) },
+          { title: "OUR HOLDINGS (name | our sector): name them in For us: Portfolio marks", lines: (ctx.holdings ?? []).map((x) => `${x.name} | ${x.sector}`) },
+        ]),
     { title: "INDIA ROUNDS (id | date | company | sector / sub-sector | round | amount | lead | what | articles):", lines: visible.filter((d) => d.kind === "EQUITY").map(row) },
     { title: "INDIA, NOT EQUITY (acquisitions and debt: for contrast, never in a total):", lines: visible.filter((d) => d.kind !== "EQUITY").map(row) },
     ...p.sectors.map((s) => ({ title: `LINK CANDIDATES for ${s} (id | date | company | amount | round | what | why listed):`, lines: (p.candidates[s] ?? []).map((c) => `${c.id} | ${c.date} | ${c.company} | ${c.amount} | ${c.round} | ${c.what} | ${c.why}`) })),
-    { title: `FOLDED into "Everything else" by code (write nothing for these): ${p.folded.join("; ") || "none"}`, lines: [] },
+    { title: `FOLDED into "Everything else" by code (write nothing for these, unless you pick one of their rounds for picks: then write that sector's entry too): ${p.folded.join("; ") || "none"}`, lines: [] },
     { title: "WHO WROTE CHEQUES (built by code):", lines: p.cheques.map((c) => `${c.name}: ${c.role === "led" ? "led" : `${c.rounds.length} rounds`} (${c.rounds.map((r) => ctx.india.find((d) => d.id === r)?.company ?? "").join(", ")})`) },
     { title: "SIGNALS (key | what code found):", lines: p.signals.map((s) => `${s.key} | ${s.label} | ${s.fact}`) },
     { title: "US ROUNDS, largest first (id | date | company | sector / sub-sector | round | amount | lead | what | India pull | note | articles):", lines: p.usEq.map((d) => `${row(d)} | India pull: ${d.indiaPull ?? "-"} | ${d.indiaNote ?? ""}`) },
@@ -313,24 +345,43 @@ export function assemble(p: Prepared, a: Answer, meta: { unchecked: string[]; wr
   const top = stats.sectors[0];
   const bigDeals = ctx.india.filter(big);
   const f = p.figures;
-  const patternIds = [...new Set(a.pattern.ids)].filter((i) => dealOf(i));
+  // A pattern named after a signal code found counts only the rounds that carry it (Prompt 19.1: a "with secondaries"
+  // tile once counted a whole sector).
+  const SIGNAL_WORDS: [RegExp, string][] = [[/secondar/i, "secondary"], [/extension|extended/i, "extension"], [/convertible|no price/i, "convertible"], [/insider|existing investor/i, "insider"]];
+  const sigKind = SIGNAL_WORDS.find(([re]) => re.test(a.pattern.label))?.[1];
+  const sigDeals = sigKind ? new Set(p.signals.filter((s) => s.kind === sigKind).flatMap((s) => s.deals)) : null;
+  const patternIds = [...new Set(a.pattern.ids)].filter((i) => dealOf(i) && (!sigDeals || sigDeals.has((dealOf(i) as FundingDealItem).id)));
   const tiles: Tile[] = [
     { icon: "flag", label: "India equity", value: f["in.total"] ?? "", note: `${f["in.count"]} rounds; median ${f["in.median"]}` },
     { icon: "trending-up", label: "Rounds of $10M+", value: f["in.big.total"] ?? "", note: [f["in.big.vsAvg4"] ? `${f["in.big.vsAvg4"]} the ${ctx.kind === "WEEK" ? "4-week" : "4-month"} avg` : null, f["in.big.lo12"] ? `${f["in.big.weeks"]}-${ctx.kind === "WEEK" ? "week" : "month"} range ${f["in.big.lo12"]} to ${f["in.big.hi12"]}` : null].filter(Boolean).join("; ") || `${bigDeals.length} rounds` },
     ...(top ? [{ icon: sectorIcon(top.name, sectorInfo(top.name, looks).icon), label: top.name, value: money(top.amount), note: `${Math.round(top.share)}% of the ${ctx.kind === "WEEK" ? "week" : "month"}, ${top.count} rounds` }] : []),
-    ...(patternIds.length && a.pattern.label ? [{ icon: "handshake", label: a.pattern.label, value: String(patternIds.length), note: a.pattern.note }] : []),
+    ...(patternIds.length && a.pattern.label ? [{ icon: "handshake", label: a.pattern.label, value: String(patternIds.length), note: patternNote(patternIds.map((i) => dealOf(i)).filter((x): x is FundingDealItem => !!x)) }] : []),
   ];
+
+  /** The pattern tile's note, built by code: the rounds' span and disclosed money (Prompt 19.1). */
+  function patternNote(ds: FundingDealItem[]): string {
+    const sum = ds.reduce((t, x) => t + (x.amountUsdM ?? 0), 0);
+    const undisclosed = ds.filter((x) => !x.amountUsdM).length;
+    const dates = ds.map((x) => x.date).filter(Boolean).sort();
+    const since = dates.length && dates[0] < ctx.start ? `since ${monYear(dates[0]) ?? dates[0]}` : `this ${ctx.kind === "WEEK" ? "week" : "month"}`;
+    const amt = sum > 0 ? `${money(sum)} disclosed` : "amounts undisclosed";
+    return `${ds.length} rounds ${since}; ${amt}${sum > 0 && undisclosed ? `, ${undisclosed} undisclosed` : ""}`;
+  }
 
   const earlierBox = (ids: string[], note: string, allowed: Candidate[]): EarlierBox | null => {
     const ok = ids.filter((i) => allowed.some((c) => c.id === i)).map((i) => dealOf(i)).filter((d): d is FundingDealItem => !!d);
     if (!ok.length) return null;
     return {
-      cards: ok.map((d) => ({ ...R(d), when: dayMonthYear(d.date).replace(/ \d{4}$/, ""), whatHappened: d.kind === "ACQUISITION" ? `bought by ${d.lead ?? "a buyer"}, ${money(d.amountUsdM)}` : `${d.what ? `${d.what}, ` : ""}${money(d.amountUsdM)}${d.lead ? `, ${d.lead}` : ""}` })),
+      cards: ok.map((d) => ({ ...R(d), when: dayMonthYear(d.date).replace(/ \d{4}$/, ""), whatHappened: d.kind === "ACQUISITION" ? `bought by ${d.lead ?? "a buyer"}, ${d.amountUsdM == null ? "undisclosed" : money(d.amountUsdM)}` : `${d.what ? `${d.what}, ` : ""}${d.amountUsdM == null ? "undisclosed" : money(d.amountUsdM)}${d.lead ? `, ${d.lead}` : ""}` })),
       note,
     };
   };
 
-  const sectors = p.sectors.map((name) => {
+  // A folded sector comes back when one of its rounds is a round to know and the writer wrote its entry.
+  const pickedSectors = new Set(a.picks.flatMap((x) => (p.ids.byId.get(x.id) ? [(p.ids.byId.get(x.id) as FundingDealItem).sector] : [])));
+  const unfolded = p.folded.filter((n) => pickedSectors.has(n) && a.sectors.some((x) => x.name === n && x.text));
+  const folded = p.folded.filter((n) => !unfolded.includes(n));
+  const sectors = [...p.sectors, ...unfolded].map((name) => {
     const s = stats.sectors.find((x) => x.name === name);
     const w = a.sectors.find((x) => x.name === name);
     const look = sectorInfo(name, looks);
@@ -343,7 +394,8 @@ export function assemble(p: Prepared, a: Answer, meta: { unchecked: string[]; wr
       slug: look.slug,
       icon: sectorIcon(name, look.icon),
       headline: w?.headline ?? name,
-      pills: s ? [`${money(s.amount)} raised`, `${s.count} round${s.count === 1 ? "" : "s"}`, `${Math.round(s.share)}% of the ${ctx.kind === "WEEK" ? "week" : "month"}`] : [],
+      // An undisclosed amount is never "$0": no amount pill and no share then (Prompt 19.1).
+      pills: s ? [s.amount > 0 ? `${money(s.amount)} raised` : "Amounts undisclosed", `${s.count} round${s.count === 1 ? "" : "s"}`, ...(s.amount > 0 ? [`${Math.round(s.share)}% of the ${ctx.kind === "WEEK" ? "week" : "month"}`] : [])] : [],
       text: w?.text ?? "",
       earlier: w ? earlierBox(w.earlier, w.earlierNote, p.candidates[name] ?? []) : null,
       tagNote: w?.tagNote ?? "",
@@ -352,9 +404,12 @@ export function assemble(p: Prepared, a: Answer, meta: { unchecked: string[]; wr
       spark: ctx.sectorSpark?.[name] ?? null,
     };
   });
-  const foldedRows = ctx.india.filter((d) => p.folded.includes(d.sector) && !d.hidden);
+  const foldedRows = ctx.india.filter((d) => folded.includes(d.sector) && !d.hidden);
   const foldedEq = foldedRows.filter((d) => d.kind === "EQUITY");
-  const everythingElse = p.folded.length ? { names: p.folded, amount: money(Math.round(foldedEq.reduce((t, d) => t + (d.amountUsdM ?? 0), 0) * 10) / 10), count: foldedEq.length, rounds: foldedRows.map(R) } : null;
+  const foldedKnown = foldedEq.filter((d) => d.amountUsdM != null);
+  // The pill as written: "$12M raised", "$12M raised, plus 2 undisclosed", or "Amounts undisclosed".
+  const foldedAmount = foldedKnown.length ? `${money(Math.round(foldedKnown.reduce((t, d) => t + (d.amountUsdM as number), 0) * 10) / 10)} raised${foldedKnown.length < foldedEq.length ? `, plus ${foldedEq.length - foldedKnown.length} undisclosed` : ""}` : "Amounts undisclosed";
+  const everythingElse = folded.length ? { names: folded, amount: foldedAmount, count: foldedEq.length, rounds: foldedRows.map(R) } : null;
 
   const signals = a.signals.flatMap((s) => {
     const sig = p.signals.find((x) => x.key === s.key);
@@ -385,7 +440,7 @@ export function assemble(p: Prepared, a: Answer, meta: { unchecked: string[]; wr
           }))
           .filter((l) => l.companies.length),
         picks: a.usPicks.map((x) => ({ d: dealOf(x.id), why: x.why })).filter((x): x is { d: FundingDealItem; why: string } => isUsEq(x.d)).slice(0, 3).map(({ d, why }) => ({ row: R(d), why, sub: d.subSector ?? d.sector })),
-        bars: usStats.sectors.slice(0, 8).map((s) => ({ name: s.name, slug: s.slug, icon: sectorIcon(s.name, sectorInfo(s.name, looks).icon), count: s.count, amount: s.amount, share: s.share })),
+        bars: usStats.sectors.filter((s) => s.amount > 0).slice(0, 8).map((s) => ({ name: s.name, slug: s.slug, icon: sectorIcon(s.name, sectorInfo(s.name, looks).icon), count: s.count, amount: s.amount, share: s.share })),
         trend: ctx.usTrend,
         mirror: ctx.kind === "MONTH" && (a.mirror.gap || a.mirror.builds) ? a.mirror : null,
       }
@@ -414,7 +469,8 @@ export function assemble(p: Prepared, a: Answer, meta: { unchecked: string[]; wr
       return d ? [{ row: R(d), line: h.line }] : [];
     }),
     signals,
-    cheques: p.cheques.map((c) => ({
+    // Kept short (Prompt 19.1): at most 8 investors. We hold no investor logos, so it is a plain list.
+    cheques: p.cheques.slice(0, 8).map((c) => ({
       name: c.name,
       detail: c.role === "led" ? "led" : `${c.rounds.length} rounds:`,
       companies: c.rounds.map((r) => ctx.india.find((d) => d.id === r)).filter((d): d is FundingDealItem => !!d).map((d) => ({ name: d.company, url: d.sources[0]?.url ?? null })),
@@ -428,14 +484,18 @@ export function assemble(p: Prepared, a: Answer, meta: { unchecked: string[]; wr
     dots: eqDots,
     median: stats.median,
     dotsTitle: top3.length === 3 && top3Share >= 25 ? `${words[3]} rounds took ${top3Share}% of the ${week ? "week" : "month"}'s money` : `Round sizes: median ${money(stats.median)}`,
-    bars: stats.sectors.map((s) => ({ name: s.name, slug: s.slug, icon: sectorIcon(s.name, sectorInfo(s.name, looks).icon), count: s.count, amount: s.amount, share: s.share })),
+    bars: stats.sectors.filter((s) => s.amount > 0).map((s) => ({ name: s.name, slug: s.slug, icon: sectorIcon(s.name, sectorInfo(s.name, looks).icon), count: s.count, amount: s.amount, share: s.share })),
     sectors,
     everythingElse,
     themes: a.themes.map((t) => ({ name: t.name, text: t.text, rounds: t.companies.map((i) => dealOf(i)).filter(isIndiaEq).map(R) })).filter((t) => t.rounds.length),
     us,
     indiaTrend6: ctx.indiaTrend6,
     held: ctx.held.map((h) => ({ company: h.company, amount: money(h.amountUsdM), region: h.region === "US" ? "US" : "India", reason: h.held })),
-    checks: p.signals.filter((s) => s.kind === "identical").map((s) => s.fact),
+    checks: [
+      ...p.signals.filter((s) => s.kind === "identical").map((s) => s.fact),
+      // The same company spelt two ways in one week (Prompt 19.1): a person confirms before they are merged.
+      ...nearDuplicates(ctx.india.filter((d) => !d.hidden), weekOf).map(({ a, b }) => `${a.company} and ${b.company} may be one company (${a.sector}; ${b.sector}): confirm`),
+    ],
     watch: a.watch.filter(Boolean),
     appendix: week ? "Appendix: A. The week in numbers. B. Sector by sector. C. The US: lessons for India. D. Held back and checks." : "Appendix: A. The month in numbers. B. Sector by sector. C. The US: lessons for India. D. Held back and checks.",
     unchecked: meta.unchecked,

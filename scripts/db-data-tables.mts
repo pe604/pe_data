@@ -26,6 +26,8 @@ export const ORDER = [
   "ResultFormatDefault", "ResultQuarterFormat", "WaGroup", "WaMessage", "WaUnknown", "WaReview", "WaLog",
   // Timing lines (SPEC §15.27), 2026-12-23
   "PerfLog",
+  // Funding letter logos (Prompt 19.1), 2026-12-28
+  "FundingLogo",
 ];
 
 // Sign-in (SPEC §3.1): sessions and codes are short-lived secrets, never copied between databases. After an import

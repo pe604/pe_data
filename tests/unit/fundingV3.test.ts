@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FundingDealItem } from "@/lib/domain/funding";
-import { chequeWriters, cleanReason, fillOrDrop, fillText, findSignals, foldedSectors, linkCandidates, mapStrings, ourHistory, previousRound, priceLine, textProblems } from "@/lib/domain/fundingV3";
+import { chequeWriters, cleanReason, fillOrDrop, fillText, findSignals, foldedSectors, lastRoundLine, linkCandidates, mapStrings, ourHistory, PRICE_MAX, previousRound, priceLine, textProblems } from "@/lib/domain/fundingV3";
+import type { CardFact, DealCard } from "@/lib/domain/fundingBrief";
 import { periodStats } from "@/lib/domain/funding";
 import { sectorIcon } from "@/lib/domain/fundingV3View";
 
@@ -81,11 +82,26 @@ describe("previous round", () => {
   it("takes our tape first, then the card, else none on record", () => {
     const now = deal({ company: "Brightloop", date: "2026-12-15" });
     const earlier = deal({ company: "Brightloop", round: "Seed", amountUsdM: 2, date: "2026-09-10", lead: "Kelp Ventures" });
-    expect(previousRound(now, [earlier, now])).toEqual({ text: "Seed, Sep 2026: $2M led by Kelp Ventures", source: "tape" });
-    const withCard = deal({ brief: { money: "new", sources: [], card: { leadIsNew: true, investors: [], instrument: "equity", previousRound: { date: "Apr 2022", round: "Series B", amount: "$16M", lead: "Kelp", valuation: "about $127M post (Example est.)" } } } });
-    expect(previousRound(withCard, [withCard])).toEqual({ text: "Series B, Apr 2022: $16M, led by Kelp, about $127M post (Example est.)", source: "articles" });
+    expect(previousRound(now, [earlier, now])).toEqual({ text: "Seed, Sep 2026: $2M, led by Kelp Ventures", source: "tape" });
+    const f = (value: number, unit: "Rs crore" | "USD million", o: Partial<CardFact> = {}): CardFact => ({ value, unit, estimate: false, loss: false, ...o });
+    const withCard = deal({ brief: { money: "new", sources: [], card: { leadIsNew: true, investors: [], instrument: "equity", previousRound: { date: "Apr 2022", round: "Series B", lead: "Kelp", amountF: f(16, "USD million"), valuationF: f(127, "USD million", { estimate: true, source: "Example" }) } } } });
+    expect(previousRound(withCard, [withCard])).toEqual({ text: "Series B, Apr 2022: $16M, ~$127M post (Example est.)", source: "articles" });
+    // An older card's free text is never pasted; a missing round or date is said.
+    const oldText = deal({ brief: { money: "new", sources: [], card: { leadIsNew: null, investors: [], instrument: "equity", previousRound: { amount: "Rs 50 crore, Rs 500 crore" } } } });
+    expect(previousRound(oldText, [oldText])).toEqual({ text: "none on record", source: "none" });
+    expect(lastRoundLine({ amount: "Rs 30 Cr" })).toBe("Earlier round, date not stated: Rs 30 Cr");
     expect(previousRound(deal(), [])).toEqual({ text: "none on record", source: "none" });
     expect(priceLine(deal())).toBe("Valuation not disclosed");
+  });
+  it("writes the price line from figures: two facts, at most 70 characters", () => {
+    const f = (value: number, o: Partial<CardFact> = {}): CardFact => ({ value, unit: "Rs crore", estimate: false, loss: false, ...o });
+    const card = (facts: NonNullable<DealCard["facts"]>) => deal({ brief: { money: "new", sources: [], card: { leadIsNew: null, investors: [], instrument: "equity", facts } } });
+    const both = priceLine(card({ revenue: f(180, { period: "FY26", growthPct: 47.2 }), profit: f(21.5, { loss: true, period: "FY26" }), valuation: f(640, { estimate: true, source: "Example Daily" }) }));
+    expect(both).toBe("Rev Rs 180 Cr FY26, +47%; val ~Rs 640 Cr (Example Daily est.)");
+    expect(priceLine(card({ revenue: f(38.25, { period: "FY26" }), profit: f(4.36, { loss: true, period: "FY26" }) }))).toBe("Rev Rs 38 Cr FY26; Loss Rs 4.4 Cr FY26");
+    expect(priceLine(card({ profit: f(4.36, { loss: true }) }))).toBe("Loss Rs 4.4 Cr");
+    const long = priceLine(card({ revenue: f(180, { period: "FY26 consolidated operating, audited and restated", growthPct: 47 }), valuation: f(640, { estimate: true, source: "a long-named outlet that estimates" }) }));
+    expect(long.length).toBeLessThanOrEqual(PRICE_MAX);
   });
 });
 
@@ -121,9 +137,16 @@ describe("built by code", () => {
     const kinds = findSignals([e2, sec, debt, eq, ...twins]).map((s) => s.kind);
     expect(kinds).toEqual(expect.arrayContaining(["extension", "convertible", "secondary", "insider", "debt", "identical"]));
   });
-  it("folds sectors with one round and under 2% of the money", () => {
-    const s = periodStats([deal({ amountUsdM: 100, sector: "Fintech" }), deal({ amountUsdM: 1, sector: "Other" }), deal({ amountUsdM: 30, sector: "Consumer brands" })]);
-    expect(foldedSectors(s)).toEqual(["Other"]);
+  it("keeps a sector's own section only with 5% of the money and 2 disclosed rounds", () => {
+    const rows = [
+      deal({ amountUsdM: 100, sector: "Fintech" }),
+      deal({ amountUsdM: 40, sector: "Fintech" }),
+      deal({ amountUsdM: 30, sector: "Consumer brands" }), // one disclosed round, 17%
+      deal({ amountUsdM: null, sector: "Consumer brands" }),
+      deal({ amountUsdM: 6, sector: "Healthcare" }),
+      deal({ amountUsdM: 2, sector: "Healthcare" }), // two rounds, but 4%
+    ];
+    expect(foldedSectors(periodStats(rows), rows).sort()).toEqual(["Consumer brands", "Healthcare"]);
   });
   it("draws sector icons by name, a stored Lucide name first, shapes otherwise", () => {
     expect(sectorIcon("Fintech")).toBe("landmark");

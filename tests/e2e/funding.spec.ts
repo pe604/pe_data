@@ -165,3 +165,27 @@ test("funding v3: a stored v3 note shows its page in the tab, with its PDF", asy
   await expect(note).toContainText("Size does not fit the round: $900M for a Seed");
   await expect(page.getByRole("link", { name: "Note (PDF)" })).toBeVisible();
 });
+
+test("funding v3.1: two spellings in one week are merged only after someone confirms", async ({ page }) => {
+  const m = new Date();
+  m.setUTCDate(1);
+  m.setUTCMonth(m.getUTCMonth() - 3);
+  await page.goto(`/?view=funding&period=${m.toISOString().slice(0, 7)}`);
+  await expect(page.getByRole("region", { name: "Key figures" })).toBeVisible();
+  const chipA = page.locator(".fd-held", { hasText: /Check: same as Velorant Gears?\?/ }).first();
+  await chipA.scrollIntoViewIfNeeded();
+  await expect(chipA).toBeVisible();
+  await chipA.getByRole("button", { name: "Same company" }).click();
+  await expect(page.locator(".fd-held", { hasText: /same as Velorant/ })).toHaveCount(0);
+
+  const chipB = page.locator(".fd-held", { hasText: /Check: same as Quillar[ya] Foods\?/ }).first();
+  await chipB.getByRole("button", { name: "Not the same" }).click();
+  await expect(page.locator(".fd-held", { hasText: /same as Quillar/ })).toHaveCount(0);
+
+  // Both choices are saved: after a reload neither pair is asked about again, and both Quillar rows stay counted.
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Key figures" })).toBeVisible();
+  await expect(page.locator(".fd-held", { hasText: /Check: same as/ })).toHaveCount(0);
+  await expect(page.getByText("Quillary Foods").first()).toBeVisible();
+  await expect(page.getByText("Quillara Foods").first()).toBeVisible();
+});

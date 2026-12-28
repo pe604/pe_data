@@ -1760,3 +1760,11 @@ model PerfLog {
   @@index([at])
   @@index([name, at])
 }
+
+/// A company logo for the funding letter's PDF (SPEC §15.16.3, Prompt 19.1), fetched once per domain as PNG.
+/// png null: none was found; tried again after 30 days.
+model FundingLogo {
+  domain    String   @id
+  png       Bytes?
+  fetchedAt DateTime @default(now())
+}

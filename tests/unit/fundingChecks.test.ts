@@ -128,14 +128,15 @@ describe("the amount most sources agree on", () => {
   });
 });
 
+const fact = (value: number, unit: "Rs crore" | "USD million", o: Partial<{ period: string; basis: string; source: string; estimate: boolean; loss: boolean; growthPct: number }> = {}) => ({ value, unit, period: o.period ?? null, basis: o.basis ?? null, source: o.source ?? null, estimate: o.estimate ?? false, loss: o.loss ?? false, growthPct: o.growthPct ?? null });
 describe("the deal card", () => {
   const answer: CardAnswer = {
     amount: "$12 million",
     round: "Series A",
-    valuation: "post-money $80 million, per people aware",
-    revenue: "FY26 revenue Rs 40 crore",
-    profit: "made a profit of Rs 99 crore", // not in the text: dropped
-    primarySecondary: null,
+    valuation: fact(80, "USD million", { basis: "post-money" }),
+    revenue: fact(40, "Rs crore", { period: "FY26", basis: "revenue", growthPct: 59 }), // growth not in the text: dropped
+    profit: fact(99, "Rs crore"), // not in the text: dropped
+    secondary: null,
     leadIsNew: true,
     useOfFunds: "hiring and new cities",
     earlier: null,
@@ -144,7 +145,8 @@ describe("the deal card", () => {
     what: "Payments software for small grocers across India and the Gulf region today",
     website: "https://www.brightloop.in/about",
     quote: null,
-    previousRound: { date: "March 2024", round: "Seed", amount: "$2 million", lead: null, valuation: null },
+    previousRound: { date: "March 2024", round: "Seed", amount: fact(2, "USD million"), lead: null, valuation: null },
+    recipient: null,
     instrument: "equity",
     money: "new",
   };
@@ -156,7 +158,8 @@ describe("the deal card", () => {
     expect(brief.card.what?.split(" ").length).toBe(12);
     expect(brief.card.website).toBe("brightloop.in");
     expect(brief.card.investors).toEqual(["Acme Capital", "Kelp Ventures"]);
-    expect(brief.card.previousRound).toEqual({ date: "March 2024", round: "Seed", amount: "$2 million" });
+    expect(brief.card.previousRound).toMatchObject({ date: "Mar 2024", round: "Seed", amount: "$2.0M".replace(".0", "") });
+    expect(brief.card.facts?.revenue).toEqual({ value: 40, unit: "Rs crore", period: "FY26", basis: "revenue", estimate: false, loss: false });
     expect(brief.valuation).toMatch(/80/);
     expect(asCard(brief)?.leadIsNew).toBe(true);
     expect(cleanDomain("not a domain")).toBeNull();

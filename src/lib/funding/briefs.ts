@@ -3,9 +3,9 @@ import { readCard } from "@/lib/ai/fundingCard";
 import { aiUsage } from "@/lib/ai/provider";
 import { systemUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { stageFor, weekOf, type FundingSource } from "@/lib/domain/funding";
+import { fundingKey, stageFor, weekOf, type FundingSource } from "@/lib/domain/funding";
 import { checkCard } from "@/lib/domain/fundingBrief";
-import { cardCorrection, textAmounts, titleNames } from "@/lib/domain/fundingChecks";
+import { cardCorrection, subsidiaryOf, textAmounts, titleNames } from "@/lib/domain/fundingChecks";
 import { audit } from "@/lib/server/company";
 import { getPage, readArticles } from "./articles";
 
@@ -73,18 +73,20 @@ const weekStart = (w: string) => {
 };
 
 /** The company's domain for its logo: the card's website, kept only when that page's title names the company. Cached per company key. */
-async function checkedDomain(row: Row, site: string | undefined): Promise<string | null> {
+async function checkedDomain(row: Row, sites: (string | undefined)[]): Promise<string | null> {
   const cached = await db.fundingDeal.findFirst({ where: { key: row.key, domain: { not: null } }, select: { domain: true } });
   if (cached?.domain) return cached.domain;
-  if (!site) return null;
-  try {
-    const html = await getPage(`https://${site}`);
-    const title = html?.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, " ").trim() ?? "";
-    const og = html?.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)/i)?.[1] ?? "";
-    return titleNames(`${title} ${og}`, row.company) ? site : null;
-  } catch {
-    return null;
+  for (const site of [...new Set(sites.filter((x): x is string => !!x))].slice(0, 3)) {
+    try {
+      const html = await getPage(`https://${site}`);
+      const title = html?.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/\s+/g, " ").trim() ?? "";
+      const og = html?.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)/i)?.[1] ?? "";
+      if (titleNames(`${title} ${og}`, row.company)) return site;
+    } catch {
+      // try the next one
+    }
   }
+  return null;
 }
 
 /** Cards for due rounds. `dryRun` reads nothing and returns the count due. */
@@ -104,38 +106,15 @@ export async function briefNewRounds(opts: { limit?: number; sinceDate?: Date; d
       out.tried++;
       const final = () => (tries >= TRIES ? db.fundingDeal.update({ where: { id: r.id }, data: { briefAt: new Date() } }) : null);
       try {
-        const articles = await readArticles((r.sources as unknown as FundingSource[]) ?? []);
-        if (!articles.length) {
+        const r1 = await cardOne(r, me);
+        if (r1 === "no-articles") {
           await final();
           continue;
         }
-        const answer = await readCard(r.company, articles);
-        const { brief } = checkCard(answer, articles.map((a) => a.text).join("\n"), articles.map((a) => ({ outlet: a.outlet, url: a.url })));
-        const domain = await checkedDomain(r, brief.card.website);
-        const fix = r.edited ? { notes: [] as string[] } : cardCorrection({ amountUsdM: r.amountUsdM, round: r.round, kind: r.kind, sources: (r.sources as unknown as FundingSource[]) ?? [] }, { amountUsdM: brief.card.amount ? (textAmounts(brief.card.amount)[0] ?? null) : null, round: brief.card.round ?? null });
-        const held = "hold" in fix && fix.hold && !r.checkedAt ? fix.hold : undefined;
-        await db.$transaction(async (tx) => {
-          await tx.fundingDeal.update({
-            where: { id: r.id },
-            data: {
-              brief: brief as object,
-              briefAt: new Date(),
-              ...(domain && !r.domain ? { domain } : {}),
-              ...("amountUsdM" in fix && fix.amountUsdM != null ? { amountUsdM: fix.amountUsdM } : {}),
-              ...("round" in fix && fix.round ? { round: fix.round, stage: stageFor(fix.round) } : {}),
-              ...(held ? { held } : {}),
-            },
-          });
-          if (fix.notes.length) await audit(tx, null, me.id, [{ note: `Funding round ${r.id} corrected from its articles: ${fix.notes.join("; ")}` }]);
-          if (held) await audit(tx, null, me.id, [{ note: `Funding round ${r.id} held: ${held}` }]);
-        });
         out.written++;
-        if (fix.notes.length) out.corrected++;
-        if (held) out.held++;
-        if (brief.money === "secondary") {
-          const n = await db.fundingDeal.updateMany({ where: { id: r.id, edited: false }, data: { hidden: true } });
-          out.secondary += n.count;
-        }
+        if (r1.corrected) out.corrected++;
+        if (r1.held) out.held++;
+        out.secondary += r1.secondary;
       } catch (e) {
         console.error("[funding] card failed", r.id, errCode(e));
         await final();
@@ -146,4 +125,44 @@ export async function briefNewRounds(opts: { limit?: number; sinceDate?: Date; d
   out.cost = aiUsage.costUsd - costBefore;
   if (out.tried) console.log(`[funding] cards: ${out.tried} tried, ${out.written} written, ${out.corrected} corrected, ${out.held} held, ${out.secondary} secondary left out, US$${out.cost.toFixed(4)}`);
   return out;
+}
+
+type CardRow = Row;
+/**
+ * Reads one round's articles, saves its card, and applies the card's rules to the row (correct, hold, subsidiary,
+ * secondary). Shared by the daily run and scripts/funding-recard.mts (Prompt 19.1). Never logs text.
+ */
+export async function cardOne(r: CardRow, me: { id: string }): Promise<"no-articles" | { corrected: boolean; held: boolean; secondary: number }> {
+const articles = await readArticles((r.sources as unknown as FundingSource[]) ?? [], 2, r.date, r.company);
+if (!articles.length) return "no-articles";
+const answer = await readCard(r.company, articles);
+const { brief } = checkCard(answer, articles.map((a) => a.text).join("\n"), articles.map((a) => ({ outlet: a.outlet, url: a.url })));
+const domain = await checkedDomain(r, [brief.card.website ?? undefined, ...articles.flatMap((a) => a.links ?? [])]);
+const fix = r.edited ? { notes: [] as string[] } : cardCorrection({ amountUsdM: r.amountUsdM, round: r.round, kind: r.kind, date: r.date, sources: (r.sources as unknown as FundingSource[]) ?? [] }, { amountUsdM: brief.card.amount ? (textAmounts(brief.card.amount)[0] ?? null) : null, round: brief.card.round ?? null });
+// Money that went to a subsidiary or unit is stored against it and held until a person confirms (Prompt 19.1).
+const sub = r.edited || r.checkedAt ? null : subsidiaryOf(r.company, brief.card.recipient);
+const held = sub?.hold ?? ("hold" in fix && fix.hold && !r.checkedAt ? fix.hold : undefined);
+await db.$transaction(async (tx) => {
+  await tx.fundingDeal.update({
+    where: { id: r.id },
+    data: {
+      brief: brief as object,
+      briefAt: new Date(),
+      ...(domain && !r.domain ? { domain } : {}),
+      ...("amountUsdM" in fix && fix.amountUsdM != null ? { amountUsdM: fix.amountUsdM } : {}),
+      ...("round" in fix && fix.round ? { round: fix.round, stage: stageFor(fix.round) } : {}),
+      ...(held ? { held } : {}),
+      ...(sub ? { company: sub.company, key: fundingKey(sub.company) } : {}),
+    },
+  });
+  if (sub) await audit(tx, null, me.id, [{ note: `Funding round ${r.id} moved to its subsidiary from the articles` }]);
+  if (fix.notes.length) await audit(tx, null, me.id, [{ note: `Funding round ${r.id} corrected from its articles: ${fix.notes.join("; ")}` }]);
+  if (held) await audit(tx, null, me.id, [{ note: `Funding round ${r.id} held: ${held}` }]);
+});
+let secondary = 0;
+if (brief.money === "secondary") {
+  const n = await db.fundingDeal.updateMany({ where: { id: r.id, edited: false }, data: { hidden: true } });
+  secondary = n.count;
+}
+return { corrected: fix.notes.length > 0, held: !!held, secondary };
 }

@@ -101,6 +101,21 @@ async function resetTestDb() {
      values ('e2e-fd-plain', 'Tessaro Mills', 'tessaromills', 2, 'Seed', 'SEED', 'EQUITY', 'Other', 'Fund Beta', '{}', $1::date, $2, now())`,
     [`${(() => { const d = new Date(last); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })()}-13`, JSON.stringify([{ outlet: "Inc42", url: "https://example.com/tessaro" }])],
   );
+  // Prompt 19.1, made up: two pairs of near-identical names in one week, three months back (away from the held round's
+  // month): one pair is merged in the test, the other marked "Not the same".
+  {
+    const d3 = (() => { const d = new Date(last); d.setUTCMonth(d.getUTCMonth() - 2); return d.toISOString().slice(0, 7); })();
+    const twin = (id: string, company: string, amount: number) =>
+      db.query(
+        `insert into "FundingDeal"(id, company, key, "amountUsdM", round, stage, kind, sector, lead, investors, date, sources, "updatedAt")
+         values ($1, $2, $3, $4, 'Seed', 'SEED', 'EQUITY', 'Other', 'Fund Beta', '{}', $5::date, $6, now())`,
+        [id, company, company.toLowerCase().replace(/[^a-z0-9]/g, ""), amount, `${d3}-10`, JSON.stringify([{ outlet: "Inc42", url: `https://example.com/${id}` }])],
+      );
+    await twin("e2e-tw-a1", "Velorant Gears", 3);
+    await twin("e2e-tw-a2", "Velorant Gear", 3);
+    await twin("e2e-tw-b1", "Quillary Foods", 1);
+    await twin("e2e-tw-b2", "Quillara Foods", 2);
+  }
   // Last week: the tab's week picker offers recent weeks only.
   const week = weekOf(new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10));
   const row = (id: string, company: string, amount: string) => ({ id, company, what: "", round: "Series B", amount, lead: "Fund Alpha", sector: "Deep tech and semiconductors", slug: "dt", icon: "microchip", domain: null, kind: "EQUITY", url: "https://example.com/" + id, date: `${month}-11`, flag: null });

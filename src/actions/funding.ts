@@ -91,6 +91,42 @@ export async function clearFundingHold(id: string, period: string, region: strin
   });
 }
 
+/**
+ * "Same company" on a near-duplicate pair (Prompt 19.1): the second row's sources join the first, and the second is
+ * left out of every figure. Both are marked checked. Audit-logged.
+ */
+export async function mergeFundingDuplicate(keepId: string, dropId: string, period: string, region: string = "IN") {
+  return run<FundingView>(async () => {
+    const me = await requireRole();
+    const keep = ID.parse(keepId);
+    const drop = ID.parse(dropId);
+    if (keep === drop) throw new UserError("Pick two different rounds.");
+    const [k, d] = await Promise.all([db.fundingDeal.findUnique({ where: { id: keep }, select: { sources: true } }), db.fundingDeal.findUnique({ where: { id: drop }, select: { sources: true } })]);
+    if (!k || !d) throw new UserError("That deal no longer exists. Reload the page.");
+    const sources = [...((k.sources as unknown[]) ?? []), ...((d.sources as unknown[]) ?? [])];
+    const now = new Date();
+    await db.$transaction(async (tx) => {
+      await tx.fundingDeal.update({ where: { id: keep }, data: { sources: sources as object[], checkedAt: now } });
+      await tx.fundingDeal.update({ where: { id: drop }, data: { hidden: true, edited: true, held: null, checkedAt: now } });
+      await audit(tx, null, me.id, [{ note: `Funding round ${drop} merged into ${keep}: same company` }]);
+    });
+    return viewFor(PERIOD.parse(period), region);
+  });
+}
+
+/** "Not the same" on a near-duplicate pair (Prompt 19.1): both rows are marked checked and not flagged again. */
+export async function dismissFundingDuplicate(aId: string, bId: string, period: string, region: string = "IN") {
+  return run<FundingView>(async () => {
+    const me = await requireRole();
+    const ids = [ID.parse(aId), ID.parse(bId)];
+    await db.$transaction(async (tx) => {
+      await tx.fundingDeal.updateMany({ where: { id: { in: ids } }, data: { checkedAt: new Date() } });
+      await audit(tx, null, me.id, [{ note: `Funding rounds ${ids.join(" and ")}: not the same company` }]);
+    });
+    return viewFor(PERIOD.parse(period), region);
+  });
+}
+
 // ─── Sub-sectors and sector proposals (SPEC §15.16.1) ───
 
 const after = (period: string, region: string) => viewFor(PERIOD.parse(period), region);

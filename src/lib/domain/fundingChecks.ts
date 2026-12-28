@@ -1,6 +1,6 @@
 // Checks on a stored round before it can reach a total, a chart or a letter (SPEC §15.16.3). Pure: no React or Prisma.
 // A held row stays stored, out of every figure, until a person clears it ("Looks right") or edits it.
-import { fundingKey, INR_PER_USD, money, normFill, unnamedCompany, type DealKind, type FundingDealItem, type FundingSource } from "./funding";
+import { fundingKey, INR_PER_USD, money, normFill, staleUrl, unnamedCompany, type DealKind, type FundingDealItem, type FundingSource } from "./funding";
 import type { Region } from "./fundingTaxonomy";
 
 const num = (s: string) => Number(s.replace(/,/g, ""));
@@ -135,11 +135,13 @@ export function titleNames(title: string, company: string): boolean {
  * `cardAmountUsdM` is the card's amount read with textAmounts (the first figure it states).
  */
 export function cardCorrection(
-  row: { amountUsdM: number | null; round: string; kind: string; sources: FundingSource[] },
+  row: { amountUsdM: number | null; round: string; kind: string; sources: FundingSource[]; date?: string | Date },
   card: { amountUsdM: number | null; round: string | null },
 ): { amountUsdM?: number; round?: string; hold?: string; notes: string[] } {
   const out: { amountUsdM?: number; round?: string; hold?: string; notes: string[] } = { notes: [] };
   if (row.kind !== "EQUITY") return out;
+  // A dated link far from the round is an old story about another round: it never counts as agreement (Prompt 19.1).
+  row = { ...row, sources: row.sources.filter((s) => !staleUrl(s.url, row.date)) };
   const texts = row.sources.flatMap((s) => [s.title ?? "", s.snippet ?? ""]).filter(Boolean);
   const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.05, 0.02 * Math.max(a, b));
   const c = card.amountUsdM;
@@ -150,13 +152,90 @@ export function cardCorrection(
       out.notes.push(`amount ${money(row.amountUsdM)} → ${money(c)} (article card)`);
     } else out.hold = `Card and row disagree: the articles say ${money(c)}, the headline ${money(row.amountUsdM)}`;
   }
-  const r = card.round?.trim();
-  if (r && !/^(undisclosed|unspecified|not stated)/i.test(r) && r.toLowerCase() !== row.round.toLowerCase()) {
-    const agree = texts.some((t) => t.toLowerCase().includes(r.toLowerCase()));
+  const r = roundLabel(card.round ?? "");
+  if (r && roundForm(r) !== roundForm(row.round)) {
+    const agree = texts.some((t) => roundForm(t).includes(roundForm(r)));
     if (agree || row.round === "Undisclosed round") {
       out.round = r.slice(0, 40);
       out.notes.push(`round ${row.round} → ${r} (article card)`);
     } else out.hold ??= `Card and row disagree: the articles say ${r}, the headline ${row.round}`;
   }
   return out;
+}
+
+/** A round written the same way for comparison: "Pre-seed round" and "pre seed" are one round. */
+export function roundForm(r: string): string {
+  return r.toLowerCase().replace(/\b(funding|round|of|investment)\b/g, " ").replace(/[^a-z0-9+]+/g, "").trim();
+}
+
+/**
+ * A card's round, tidied to a label the tab uses ("Pre-seed", "Series A", "Pre-Series A", "Bridge", "Extended Series A"),
+ * or null when it is not a recognisable stage ("Second round of funding", "Equity"): those never replace the row's.
+ */
+export function roundLabel(raw: string): string | null {
+  const t = raw.trim().toLowerCase().replace(/\s+/g, " ").replace(/\b(funding |investment )?round\b/g, "").replace(/\bfunding\b/g, "").trim();
+  if (!t || /^(undisclosed|unspecified|not stated|unknown)/.test(t)) return null;
+  const ext = /\b(extended|extension)\b/.test(t) ? "Extended " : "";
+  const s = t.replace(/\b(extended|extension)\b/g, "").trim();
+  let m: RegExpMatchArray | null;
+  if ((m = s.match(/^pre[- ]?series[- ]([a-j])\d?$/))) return `${ext}Pre-Series ${(m[1] as string).toUpperCase()}`;
+  if ((m = s.match(/^series ([a-j])(\d?)$/))) return `${ext}Series ${(m[1] as string).toUpperCase()}${m[2] ?? ""}`;
+  if (/^pre[- ]?seed$/.test(s)) return `${ext}Pre-seed`;
+  if (/^seed$/.test(s)) return `${ext}Seed`;
+  if (/^angel$/.test(s)) return "Angel";
+  if (/^bridge$/.test(s)) return "Bridge";
+  if (/^pre[- ]?ipo$/.test(s)) return "Pre-IPO";
+  return null;
+}
+
+// ─── Near duplicates (Prompt 19.1): the same company spelt two ways in one week ───
+
+/** Levenshtein distance, stopping early once it passes `max`. */
+export function editDistance(a: string, b: string, max = 3): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min((prev[j] as number) + 1, (cur[j - 1] as number) + 1, (prev[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur.push(v);
+      best = Math.min(best, v);
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length] as number;
+}
+
+/**
+ * Pairs of rows in the same week whose company keys differ by one or two letters ("Velorant" and "Velarant"): flagged
+ * "check", merged only after a person confirms. Keys under 5 letters are skipped (too many short names are close);
+ * a pair where both rows were checked by a person is not flagged again.
+ */
+export function nearDuplicates<T extends { id: string; company: string; date: string; checked?: boolean }>(rows: T[], weekOf: (iso: string) => string): { a: T; b: T }[] {
+  const out: { a: T; b: T }[] = [];
+  for (let i = 0; i < rows.length; i++)
+    for (let j = i + 1; j < rows.length; j++) {
+      const a = rows[i] as T, b = rows[j] as T;
+      if (a.checked && b.checked) continue;
+      if (weekOf(a.date) !== weekOf(b.date)) continue;
+      const ka = fundingKey(a.company), kb = fundingKey(b.company);
+      if (ka === kb || Math.min(ka.length, kb.length) < 5) continue;
+      const dist = editDistance(ka, kb, 2);
+      if (dist >= 1 && dist <= 2) out.push({ a, b });
+    }
+  return out;
+}
+
+/**
+ * When a card says the money went to a subsidiary or a named unit (Prompt 19.1), the round is stored against that
+ * entity and held until a person confirms it and its sector. Null when the recipient is the company itself.
+ */
+export function subsidiaryOf(company: string, recipient: string | null | undefined): { company: string; hold: string } | null {
+  const r = recipient?.replace(/\s+/g, " ").trim();
+  if (!r || r.length < 3) return null;
+  const kc = fundingKey(company), kr = fundingKey(r);
+  if (!kr || kr === kc) return null;
+  return { company: r, hold: `Subsidiary: the articles say the money went to ${r}, part of ${company}; confirm the company and its sector` };
 }
