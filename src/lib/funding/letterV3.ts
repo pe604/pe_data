@@ -35,7 +35,9 @@ export async function letterContext(period: string, shared: boolean): Promise<Le
   const first = month ? monthRange(keys[0] as string)[0] : weekRange(keys[0] as string)[0];
   const poolFrom = daysBefore(range[0], 190);
   const t = await loadTaxonomy();
-  const [india, prev, span, pool, us, usSpan, heldRows, ours, people, counts, sectors] = await Promise.all([
+  const lastPeriod = month ? addMonths(period, -1) : weekOf(dayBefore(range[0]));
+  const recent = new Date(Date.parse(range[1] + "T00:00:00Z") - 60 * 86_400_000);
+  const [india, prev, span, pool, us, usSpan, heldRows, ours, people, counts, sectors, last, mine] = await Promise.all([
     dealsBetween(...range, { taxonomy: t }),
     dealsBetween(...prevRange, { taxonomy: t }),
     dealsBetween(first < poolFrom ? first : poolFrom, range[1], { taxonomy: t }),
@@ -47,6 +49,16 @@ export async function letterContext(period: string, shared: boolean): Promise<Le
     shared ? Promise.resolve([]) : db.teamMember.findMany({ select: { name: true } }),
     shared ? Promise.resolve({ decks: [], portfolio: [] }) : ourSectorCounts(),
     db.fundingSector.findMany({ select: { name: true, slug: true, icon: true } }),
+    loadV3(lastPeriod, shared),
+    // Team version (Prompt 19.1): For us names a deck or a holding.
+    shared
+      ? Promise.resolve([])
+      : db.company.findMany({
+          where: { OR: [{ status: { in: ["PIPELINE", "INVESTED"] } }, { status: "REJECTED", exitAt: { gte: recent } }] },
+          select: { name: true, status: true, dateReceived: true, exitAt: true, sector: { select: { name: true } } },
+          orderBy: { dateReceived: "desc" },
+          take: 400,
+        }),
   ]);
   const bucket = (d: FundingDealItem) => (month ? monthOf(d.date) : weekOf(d.date));
   const trend: TrendPoint[] = keys
@@ -90,6 +102,9 @@ export async function letterContext(period: string, shared: boolean): Promise<Le
     people: people.map((p) => p.name),
     counts,
     looks: sectors.map((s) => ({ name: s.name, slug: s.slug, icon: s.icon })).map((s) => ({ ...s, ...sectorInfo(s.name, sectors) })),
+    last: last ? { headline: last.headline, argument: last.argument, watch: last.watch } : null,
+    decks: mine.flatMap((c) => (c.status === "PIPELINE" || c.status === "REJECTED" ? [{ name: c.name, sector: c.sector?.name ?? "-", status: c.status, date: (c.status === "REJECTED" ? c.exitAt : c.dateReceived)?.toISOString().slice(0, 10) ?? null }] : [])).slice(0, 150),
+    holdings: mine.flatMap((c) => (c.status === "INVESTED" ? [{ name: c.name, sector: c.sector?.name ?? "-" }] : [])),
   };
 }
 
@@ -98,7 +113,7 @@ export async function writeV3(period: string, shared: boolean): Promise<{ view: 
   const ctx = await letterContext(period, shared);
   const p = prepare(ctx);
   if (p.stats.count < (ctx.kind === "MONTH" ? 10 : 3)) return null;
-  const w = await writeLetterV3({ shared, month: ctx.kind === "MONTH", label: ctx.label, nextPeriod: ctx.nextPeriod, figures: p.figures, blocks: promptBlocks(p), sectors: p.sectors });
+  const w = await writeLetterV3({ shared, month: ctx.kind === "MONTH", label: ctx.label, nextPeriod: ctx.nextPeriod, figures: p.figures, blocks: promptBlocks(p), sectors: p.sectors, rules: p.rules, period });
   const view = assemble(p, w.filled, { unchecked: w.unchecked, writer: w.model, writtenAt: new Date().toISOString().slice(0, 10) });
   return { view, template: w.data, figures: p.figures, unchecked: w.unchecked, model: w.model };
 }

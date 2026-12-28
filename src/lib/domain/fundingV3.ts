@@ -2,7 +2,7 @@
 // fillNote() resolves from one FIGURES map. Also the link candidates, the previous round, our own history with a
 // company, who wrote cheques and the signals. No React, no Prisma.
 import { change, fundingKey, money, periodStats, sameCompany, type FundingDealItem, type PeriodStats } from "./funding";
-import { asCard, type DealCard } from "./fundingBrief";
+import { asCard, factKey, fmtAmount, fmtFact, type CardFact, type DealCard } from "./fundingBrief";
 import { identicalAmounts } from "./fundingChecks";
 
 // ─── The FIGURES map ───
@@ -80,7 +80,8 @@ export function buildFigures(f: FigureInput): Figures {
   out["in.big.count"] = String(bigNow.length);
   put("in.big", bigTotal, window.map((t) => t.bigTotal), before.map((t) => t.bigTotal));
   for (const x of s.sectors) {
-    out[`sector:${x.name}.amount`] = money(x.amount);
+    // An undisclosed amount is never "$0" (Prompt 19.1).
+    out[`sector:${x.name}.amount`] = x.amount > 0 ? money(x.amount) : "an undisclosed amount";
     out[`sector:${x.name}.share`] = pctText(x.share);
     out[`sector:${x.name}.count`] = String(x.count);
   }
@@ -95,7 +96,7 @@ export function buildFigures(f: FigureInput): Figures {
       out["us.exTop"] = money(Math.round((u.total - u.largest.amountUsdM) * 10) / 10);
     }
     for (const x of u.sectors) {
-      out[`ussector:${x.name}.amount`] = money(x.amount);
+      out[`ussector:${x.name}.amount`] = x.amount > 0 ? money(x.amount) : "an undisclosed amount";
       out[`ussector:${x.name}.share`] = pctText(x.share);
       out[`ussector:${x.name}.count`] = String(x.count);
     }
@@ -104,8 +105,12 @@ export function buildFigures(f: FigureInput): Figures {
   out["formd.total"] = money(f.formD.total);
   for (const [id, d] of f.ids) {
     if (d.amountUsdM != null) out[`deal:${id}.amount`] = money(d.amountUsdM);
+    // Card figures go in formatted by code ("Rs 44 Cr, FY26"), never as the article's sentence (Prompt 19.1).
     const c = asCard(d.brief);
-    if (c) for (const [k, v] of Object.entries(c)) if (typeof v === "string") out[`card:${id}.${k}`] = v;
+    for (const [k, f] of Object.entries(c?.facts ?? {})) if (f) out[`card:${id}.${factKey(k, f)}`] = fmtFact(f);
+    if (c?.what) out[`card:${id}.what`] = c.what;
+    const g = c?.facts?.revenue?.growthPct;
+    if (g != null) out[`card:${id}.growth`] = `${Math.round(Math.abs(g))}%`;
   }
   return out;
 }
@@ -218,28 +223,52 @@ export function previousRound(d: FundingDealItem, tape: FundingDealItem[]): Prev
   const earlier = tape
     .filter((x) => x.id !== d.id && x.kind === "EQUITY" && x.date < d.date && sameCompany(fundingKey(x.company), fundingKey(d.company), x.company, d.company))
     .sort((a, b) => b.date.localeCompare(a.date))[0];
-  if (earlier) {
-    const parts = [`${earlier.round === "Undisclosed round" ? "Round" : earlier.round}, ${monthYear(earlier.date)}`, earlier.amountUsdM != null ? money(earlier.amountUsdM) : null, earlier.lead ? `led by ${earlier.lead}` : null];
-    return { text: parts.filter(Boolean).join(": ").replace(/: led by/, " led by"), source: "tape" };
-  }
+  if (earlier)
+    return { text: lastRoundLine({ round: earlier.round === "Undisclosed round" ? undefined : earlier.round, date: monthYear(earlier.date), amount: earlier.amountUsdM != null ? money(earlier.amountUsdM) : undefined, lead: earlier.lead ?? undefined }), source: "tape" };
   const p = asCard(d.brief)?.previousRound;
-  if (p && (p.round || p.amount || p.date)) {
-    const head = [p.round, p.date].filter(Boolean).join(", ");
-    const tail = [p.amount, p.lead ? `led by ${p.lead}` : null, p.valuation].filter(Boolean).join(", ");
-    return { text: [head, tail].filter(Boolean).join(": "), source: "articles" };
-  }
+  // Only parts (Prompt 19.1): an older card's free text is not pasted in.
+  if (p && (p.round || p.amountF || p.date))
+    return { text: lastRoundLine({ round: p.round, date: p.date, amount: p.amountF ? fmtAmount(p.amountF) : undefined, lead: p.lead, valuation: p.valuationF }), source: "articles" };
   return { text: "none on record", source: "none" };
 }
+/**
+ * The last-round line, every number labelled (Prompt 19.1): "<Round>, <Mon YYYY>: <amount>[, led by <lead>]
+ * [, <valuation> post (<source>)]". A missing round or date is said, never left blank.
+ */
+export function lastRoundLine(p: { round?: string; date?: string; amount?: string; lead?: string; valuation?: CardFact }): string {
+  const head = `${p.round || "Earlier round"}, ${p.date || "date not stated"}`;
+  const val = p.valuation ? `${p.valuation.estimate ? "~" : ""}${fmtAmount(p.valuation)} ${/pre/i.test(p.valuation.basis ?? "") ? "pre" : "post"}${p.valuation.source ? ` (${p.valuation.source}${p.valuation.estimate ? " est." : ""})` : p.valuation.estimate ? " (est.)" : ""}` : null;
+  const line = (lead?: string) => `${head}: ${[p.amount ?? "amount not stated", lead ? `led by ${lead}` : null, val].filter(Boolean).join(", ")}`;
+  // Fits two card lines without the PDF squeezing it (Prompt 19.1): the first lead only, then no lead, then a word cut.
+  const first = p.lead?.split(/,| and | & /)[0]?.trim();
+  for (const s of [line(p.lead), line(first), line()]) if (s.length <= LAST_MAX) return s;
+  const s = line();
+  return `${s.slice(0, s.lastIndexOf(" ", LAST_MAX - 1))}…`;
+}
+export const LAST_MAX = 60;
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const monthYear = (iso: string) => `${MON[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
 export const dayMonthYear = (iso: string) => `${Number(iso.slice(8, 10))} ${MON[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
 
-/** The price line on a round-to-know card, from the card only: valuation, revenue, profit, a secondary part. */
+export const PRICE_MAX = 70;
+/**
+ * The price line on a round-to-know card (Prompt 19.1): at most two facts and 70 characters, built by code from the
+ * card's figures. Valuation when known (with revenue, or else profit, beside it); otherwise revenue with growth and
+ * period; otherwise profit or loss. "Rev Rs 180 Cr FY26, +47%; val ~Rs 640 Cr (Example Daily est.)"
+ */
 export function priceLine(d: FundingDealItem): string {
-  const c = asCard(d.brief);
-  if (!c) return d.kind === "ACQUISITION" ? "Acquisition; price not disclosed" : "Valuation not disclosed";
-  const parts = [c.revenue, c.profit, c.primarySecondary ? `part secondary: ${c.primarySecondary}` : null, c.valuation ?? (d.kind === "ACQUISITION" ? "price not disclosed" : "valuation not disclosed")];
-  return parts.filter(Boolean).join("; ");
+  const f = asCard(d.brief)?.facts ?? {};
+  const per = (x: CardFact) => (x.period ? ` ${x.period}` : "");
+  const rev = f.revenue ? `Rev ${fmtAmount(f.revenue)}${per(f.revenue)}${f.revenue.growthPct != null ? `, ${f.revenue.growthPct >= 0 ? "+" : "−"}${Math.round(Math.abs(f.revenue.growthPct))}%` : ""}` : null;
+  const pl = f.profit ? `${f.profit.loss ? "Loss" : "Profit"} ${fmtAmount(f.profit)}${per(f.profit)}` : null;
+  const val = f.valuation
+    ? `val ${f.valuation.estimate ? "~" : ""}${fmtAmount(f.valuation)}${f.valuation.estimate ? ` (${f.valuation.source ? `${f.valuation.source} ` : ""}est.)` : /pre/i.test(f.valuation.basis ?? "") ? " pre" : " post"}`
+    : null;
+  const parts = (val ? [rev ?? pl, val] : [rev, pl]).filter((x): x is string => !!x);
+  if (!parts.length) return d.kind === "ACQUISITION" ? "Price not disclosed" : "Valuation not disclosed";
+  let line = parts.join("; ");
+  if (line.length > PRICE_MAX && parts.length > 1) line = parts[parts.length - 1] as string;
+  return line.length > PRICE_MAX ? `${line.slice(0, PRICE_MAX - 1)}…` : line;
 }
 
 // ─── Our own history with a company (B2a, team version only) ───
@@ -356,8 +385,8 @@ export function findSignals(deals: FundingDealItem[], cardOf: (d: FundingDealIte
   const ext = eq.filter((d) => /\b(series\s+[a-h][1-9]|[a-h][1-9]\b|extension|bridge)\b/i.test(d.round));
   if (ext.length) out.push({ key: "extension", kind: "extension", label: SIGNAL_TAGS.extension, deals: ext.map((d) => d.id), fact: ext.map((d) => `${d.company}: ${d.round}${d.amountUsdM != null ? `, ${money(d.amountUsdM)}` : ""}`).join("; ") });
   const conv = eq.filter((d) => cardOf(d)?.instrument === "convertible");
-  if (conv.length) out.push({ key: "convertible", kind: "convertible", label: SIGNAL_TAGS.convertible, deals: conv.map((d) => d.id), fact: conv.map((d) => `${d.company}: a convertible${cardOf(d)?.previousRound?.valuation ? `; last priced round ${cardOf(d)?.previousRound?.valuation}` : ""}`).join("; ") });
-  const sec = eq.filter((d) => !!cardOf(d)?.primarySecondary || d.brief?.money === "mixed");
+  if (conv.length) out.push({ key: "convertible", kind: "convertible", label: SIGNAL_TAGS.convertible, deals: conv.map((d) => d.id), fact: conv.map((d) => `${d.company}: a convertible${cardOf(d)?.previousRound?.valuationF ? `; last priced round ${fmtFact(cardOf(d)?.previousRound?.valuationF as CardFact)}` : ""}`).join("; ") });
+  const sec = eq.filter((d) => !!cardOf(d)?.facts?.secondary || d.brief?.money === "mixed");
   if (sec.length) out.push({ key: "secondary", kind: "secondary", label: SIGNAL_TAGS.secondary, deals: sec.map((d) => d.id), fact: sec.map((d) => `${d.company}: part of the round was existing shares sold`).join("; ") });
   const ins = eq.filter((d) => cardOf(d)?.leadIsNew === false);
   if (ins.length) out.push({ key: "insider", kind: "insider", label: SIGNAL_TAGS.insider, deals: ins.map((d) => d.id), fact: ins.map((d) => `${d.company}: led by an existing investor${d.lead ? ` (${d.lead})` : ""}`).join("; ") });
@@ -378,8 +407,14 @@ export function findSignals(deals: FundingDealItem[], cardOf: (d: FundingDealIte
 }
 
 /** Sectors folded into "Everything else": one round and under 2% of the money (code writes that block, no AI). */
-export function foldedSectors(s: PeriodStats): string[] {
-  return s.sectors.filter((x) => x.count <= 1 && x.share < 2).map((x) => x.name);
+/**
+ * Sectors folded into "Everything else" (Prompt 19.1): a sector keeps its own section only with at least 5% of the
+ * money and at least 2 rounds with a disclosed amount. (A folded sector whose round the writer picks for Rounds to
+ * know gets its section back when the letter is put together.)
+ */
+export function foldedSectors(s: PeriodStats, deals: FundingDealItem[]): string[] {
+  const disclosed = (name: string) => deals.filter((d) => d.sector === name && d.kind === "EQUITY" && !d.hidden && d.amountUsdM != null).length;
+  return s.sectors.filter((x) => !(x.share >= 5 && disclosed(x.name) >= 2)).map((x) => x.name);
 }
 
 /** Short ids the writer sees ("D1", "D2" …), stable within one letter. */

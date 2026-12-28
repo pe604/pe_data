@@ -57,6 +57,7 @@ export function toItem(r: Row, ours: { key: string; name?: string; label: string
     hidden: r.hidden || !!r.held,
     held: r.held,
     domain: r.domain,
+    checked: r.checkedAt != null,
     brief: asBrief(r.brief),
     ours: key.length >= 3 ? (ours.find((o) => o.key === key || sameCompany(o.key, key, o.name, r.company))?.label ?? null) : null,
   };

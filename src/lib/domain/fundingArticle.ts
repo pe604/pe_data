@@ -1,3 +1,4 @@
+import { fundingKey, urlDate } from "./funding";
 // Reading a news article's text from its page (SPEC §15.16, 2026-12-13). Pure: no fetching here.
 
 const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", quot: '"', apos: "'", rsquo: "'", lsquo: "'", ldquo: '"', rdquo: '"', ndash: "–", mdash: "–", hellip: "…", rupee: "₹" };
@@ -84,3 +85,55 @@ export function openableUrl(raw: string): URL | null {
 
 /** The article id in a Google News link, or null for a publisher's own link. */
 export const googleNewsId = (url: string) => url.match(/^https:\/\/news\.google\.com\/(?:rss\/)?articles\/([A-Za-z0-9_-]+)/)?.[1] ?? null;
+
+/**
+ * When an article was published, from its meta tags, JSON-LD, a <time> tag or a dated URL. Null when none is found.
+ * Prompt 19.1: a card must never read an old article about an earlier round of the same company.
+ */
+export function publishedDate(html: string, url: string): string | null {
+  const pats = [
+    /<meta[^>]+(?:property|name|itemprop)=["'](?:article:published_time|og:published_time|datePublished|publish[-_]?date|pubdate|date)["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name|itemprop)=["'](?:article:published_time|og:published_time|datePublished|publish[-_]?date|pubdate)["']/i,
+    /"datePublished"\s*:\s*"([^"]+)"/i,
+    /<time[^>]+datetime=["']([^"']+)["']/i,
+  ];
+  for (const re of pats) {
+    const m = html.match(re)?.[1]?.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  }
+  return urlDate(url);
+}
+
+/** True when an article's date is too far from the round's: over 60 days before it or 45 days after. Unknown dates pass. */
+export function staleArticle(published: string | null, roundDate: string | Date): boolean {
+  if (!published) return false;
+  const p = Date.parse(published);
+  const r = typeof roundDate === "string" ? Date.parse(roundDate) : roundDate.getTime();
+  if (Number.isNaN(p) || Number.isNaN(r)) return false;
+  const days = (p - r) / 86_400_000;
+  return days < -60 || days > 45;
+}
+
+const NOT_COMPANY = /(^|\.)(google|facebook|twitter|x|linkedin|instagram|youtube|wikipedia|apple|play|bit|t|wa|whatsapp|medium|crunchbase|tracxn|entrackr|inc42|yourstory|economictimes|indiatimes|livemint|moneycontrol|business-standard|thehindubusinessline|vccircle|techcrunch|reuters|bloomberg|forbes|cnbc|ndtv|news18|financialexpress|businesstoday|thehindu|hindustantimes|amazon|flipkart)\.[a-z.]+$/;
+
+/**
+ * Websites an article links to whose name matches the company ("Brandco" → brandco.in): candidates for its logo. Never a
+ * guess from the name: only addresses the article itself links, and the caller still checks the page title (Prompt 19.1).
+ */
+export function linkedDomains(html: string, company: string): string[] {
+  const key = fundingKey(company).replace(/[^a-z0-9]/g, "");
+  if (key.length < 3) return [];
+  const out = new Set<string>();
+  for (const m of html.matchAll(/<a[^>]+href=["'](https?:\/\/[^"'#?]+)/gi)) {
+    let host: string;
+    try {
+      host = new URL(m[1] ?? "").hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      continue;
+    }
+    if (NOT_COMPANY.test(host)) continue;
+    const label = (host.split(".")[0] ?? "").replace(/[^a-z0-9]/g, "");
+    if (label.length >= 3 && (label === key || (key.startsWith(label) && label.length >= 4) || (label.startsWith(key) && label.length - key.length <= 6))) out.add(host);
+  }
+  return [...out].slice(0, 3);
+}

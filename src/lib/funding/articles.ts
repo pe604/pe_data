@@ -1,5 +1,5 @@
 import "server-only";
-import { articleText, googleNewsId, openableUrl } from "@/lib/domain/fundingArticle";
+import { articleText, googleNewsId, linkedDomains, openableUrl, publishedDate, staleArticle } from "@/lib/domain/fundingArticle";
 
 // Opening the news articles behind a round (SPEC §15.16, 2026-12-13). Free: plain web requests. The text is only
 // handed to the brief reader: never stored, never logged.
@@ -51,23 +51,28 @@ async function resolveGoogle(id: string): Promise<string | null> {
   return m?.[1] ? m[1].replace(/\\\\u003d/g, "=").replace(/\\\\u0026/g, "&") : null;
 }
 
-export type Article = { outlet: string; url: string; text: string };
+export type Article = { outlet: string; url: string; text: string; links?: string[] };
 
 /**
  * Up to `want` readable articles (500+ characters each) from a round's sources, in their stored order. Each source is
- * tried once; failures are skipped quietly (paywalls, blocks, timeouts).
+ * tried once; failures are skipped quietly (paywalls, blocks, timeouts). With `near` (the round's date), an article
+ * published far from it is skipped: an old story about an earlier round must never feed this one (Prompt 19.1).
  */
-export async function readArticles(sources: { outlet: string; url: string }[], want = 2): Promise<Article[]> {
+export async function readArticles(sources: { outlet: string; url: string }[], want = 2, near?: string | Date, company?: string): Promise<Article[]> {
   const out: Article[] = [];
-  for (const s of sources) {
+  // Direct links first: Google News links need a decoding call, and Google rate-limits a busy address (Prompt 19.1
+  // found most of a week's Google links refused with its "unusual traffic" page).
+  const ordered = [...sources.filter((s) => !googleNewsId(s.url)), ...sources.filter((s) => googleNewsId(s.url))];
+  for (const s of ordered) {
     if (out.length >= want) break;
     try {
       const id = googleNewsId(s.url);
       const url = id ? await resolveGoogle(id) : s.url;
       if (!url || out.some((a) => a.url === url)) continue;
       const html = await getPage(url);
+      if (html && near && staleArticle(publishedDate(html, url), near)) continue;
       const text = html ? articleText(html) : "";
-      if (text.length >= 500) out.push({ outlet: s.outlet, url, text });
+      if (text.length >= 500) out.push({ outlet: s.outlet, url, text, ...(company && html ? { links: linkedDomains(html, company) } : {}) });
     } catch {
       // skip this source
     }

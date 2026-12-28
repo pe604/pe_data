@@ -36,16 +36,21 @@ import { openableUrl } from "@/lib/domain/fundingArticle";
 // new page; a footer on every page.
 
 const FONTS = path.join(process.cwd(), "assets", "fonts");
+const WEIGHTS = [400, 500, 600, 700] as const;
+/**
+ * The font files the PDF uses. Plex's Latin set has no ₹ (U+20B9), so the extended Latin set (same face, OFL,
+ * bundled) follows it in every text style: react-pdf takes each character from the first font that has it.
+ */
+export const PDF_FONT_FILES = {
+  Plex: WEIGHTS.map((w) => path.join(FONTS, `plex-${w}.woff`)),
+  PlexExt: WEIGHTS.map((w) => path.join(FONTS, `plex-ext-${w}.woff`)),
+};
+export const PDF_FONT_STACK = ["Plex", "PlexExt"];
 let registered = false;
-function registerFonts(Font: typeof RP.Font) {
+export function registerFonts(Font: typeof RP.Font) {
   if (registered) return;
-  Font.register({
-    family: "Plex",
-    fonts: [400, 500, 600, 700].map((w) => ({
-      src: path.join(FONTS, `plex-${w}.woff`),
-      fontWeight: w,
-    })),
-  });
+  for (const [family, files] of Object.entries(PDF_FONT_FILES))
+    Font.register({ family, fonts: files.map((src, i) => ({ src, fontWeight: WEIGHTS[i] })) });
   Font.registerHyphenationCallback((w) => [w]);
   registered = true;
 }
@@ -108,7 +113,7 @@ const money = (u: number) =>
 
 const s = {
   page: {
-    fontFamily: "Plex",
+    fontFamily: PDF_FONT_STACK,
     fontSize: 8.4,
     color: C.ink,
     paddingTop: 24,
@@ -128,8 +133,10 @@ const s = {
     fontSize: 8.4,
   },
   foot: {
+    // From the top, not the bottom: with the page's lineHeight, react-pdf 4.9 drops a fixed footer placed by `bottom`
+    // (Prompt 19.1 found no footer on any page). A4 is 841.9pt tall; this sits 16pt above its edge.
     position: "absolute",
-    bottom: 16,
+    top: 816,
     left: 32,
     right: 32,
     flexDirection: "row",
@@ -213,6 +220,8 @@ const s = {
     marginRight: 3,
   },
 } satisfies Styles;
+/** The page and footer styles, for the footer test (Prompt 19.1). */
+export const PAGE_STYLES = { page: s.page, foot: s.foot };
 
 // ─── Icons: Lucide's own shapes (letterIconNodes.ts) ───
 
@@ -323,30 +332,49 @@ function Chip({
   );
 }
 
-// ─── Logos: fetched on the server, 2 seconds each; a monogram otherwise ───
+// ─── Logos: fetched on the server, 3 seconds each, as PNG; a monogram otherwise (Prompt 19.1) ───
 
-type Logos = Map<string, Buffer | null>;
+export type Logos = Map<string, Buffer | null>;
+const isPng = (b: Buffer) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+const isJpg = (b: Buffer) => b[0] === 0xff && b[1] === 0xd8;
+/**
+ * A company's logo from its own domain, as PNG bytes, or null. Redirects are followed here, on the server: react-pdf's
+ * own image loader does not follow Google's 301 reliably, which left every logo a monogram. Anything that is not PNG
+ * or JPEG is converted with sharp; Google's "not found" answer (an error status) and tiny blanks give null.
+ */
+export async function fetchLogo(domain: string): Promise<Buffer | null> {
+  const u = openableUrl(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`);
+  if (!u) return null;
+  try {
+    const res = await fetch(u, { redirect: "follow", signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return null;
+    let buf: Buffer = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 300) return null;
+    if (!isPng(buf) && !isJpg(buf)) {
+      const sharp = (await import("sharp")).default;
+      buf = await sharp(buf).png().toBuffer();
+    }
+    return buf;
+  } catch {
+    return null;
+  }
+}
 async function fetchLogos(domains: string[]): Promise<Logos> {
   const out: Logos = new Map();
-  await Promise.all(
-    [...new Set(domains)].map(async (d) => {
-      const u = openableUrl(
-        `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=128`,
-      );
-      try {
-        if (!u) throw new Error("bad");
-        const res = await fetch(u, { signal: AbortSignal.timeout(2000) });
-        const buf = res.ok ? Buffer.from(await res.arrayBuffer()) : null;
-        // PNG or JPEG only (react-pdf draws nothing else), and not Google's 16px blank fallback.
-        const png = buf && buf[0] === 0x89 && buf[1] === 0x50;
-        const jpg = buf && buf[0] === 0xff && buf[1] === 0xd8;
-        out.set(d, buf && (png || jpg) && buf.length > 300 ? buf : null);
-      } catch {
-        out.set(d, null);
-      }
-    }),
-  );
+  await Promise.all([...new Set(domains)].map(async (d) => out.set(d, await fetchLogo(d))));
   return out;
+}
+/** Every company domain the page shows, for the logo lookup. */
+export function letterDomains(d: LetterV3): string[] {
+  const rows: { domain: string | null }[] = [
+    ...d.picks.map((p) => p.row),
+    ...d.passed.map((p) => p.row),
+    ...d.pipeline.map((p) => p.row),
+    ...d.sectors.flatMap((x) => [...x.rounds, ...(x.earlier?.cards ?? [])]),
+    ...(d.everythingElse?.rounds ?? []),
+    ...(d.us ? [...d.us.picks.map((p) => p.row), ...d.us.lessons.flatMap((l) => [...l.companies, ...(l.echo?.cards ?? [])])] : []),
+  ];
+  return [...new Set(rows.flatMap((r) => (r.domain ? [r.domain] : [])))];
 }
 const initials = (name: string) =>
   name
@@ -1021,7 +1049,8 @@ function Foot({ d }: { d: LetterV3 }) {
   );
 }
 
-function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
+/** `k` scales the round-to-know text up a step when page 1 would leave space at the bottom (Prompt 19.1). */
+function Letter({ d, logos, k = 1 }: { d: LetterV3; logos: Logos; k?: number }) {
   const L = d.links;
   const week = d.kind === "WEEK";
   const lesson1 = d.us?.lessons[0];
@@ -1079,7 +1108,7 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
             <View style={{ flexDirection: "row", gap: 4 }}>
               {d.picks.map((p) => (
                 <Card key={p.row.id} row={p.row} logos={logos}>
-                  <Text style={{ fontSize: 8.6, fontWeight: 700 }}>
+                  <Text style={{ fontSize: 8.6 * k, fontWeight: 700 }}>
                     {p.row.url ? (
                       <Link src={p.row.url} style={s.co}>
                         {p.row.company}
@@ -1088,13 +1117,18 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
                       p.row.company
                     )}
                   </Text>
-                  <Text style={{ fontSize: 6.6, color: C.muted }}>
+                  <Text style={{ fontSize: 6.6 * k, color: C.muted }}>
                     {p.row.round}
                     {p.row.lead ? `, led by ${p.row.lead}` : ""}
                   </Text>
+                  {/* Two lines at most, the same height on every card (Prompt 19.1). */}
                   <Text
                     style={{
-                      fontSize: 6.4,
+                      fontSize: 6.4 * k,
+                      lineHeight: 1.3,
+                      minHeight: 6.4 * k * 1.3 * 2 + 4,
+                      maxLines: 2,
+                      textOverflow: "ellipsis",
                       color: C.green,
                       backgroundColor: C.tint,
                       borderRadius: 3,
@@ -1114,7 +1148,7 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
                   >
                     <Text
                       style={{
-                        fontSize: 5.6,
+                        fontSize: 5.6 * k,
                         color: C.muted,
                         fontWeight: 700,
                         letterSpacing: 0.4,
@@ -1124,7 +1158,11 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
                     </Text>
                     <Text
                       style={{
-                        fontSize: 6.3,
+                        fontSize: 6.3 * k,
+                        lineHeight: 1.3,
+                        minHeight: 6.3 * k * 1.3 * 2,
+                        maxLines: 2,
+                        textOverflow: "ellipsis",
                         color: p.previous.source === "none" ? C.muted : C.ink,
                       }}
                     >
@@ -1135,7 +1173,7 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
                     text={p.why}
                     links={L}
                     style={{
-                      fontSize: 6.9,
+                      fontSize: 6.9 * k,
                       borderTopWidth: 0.6,
                       borderTopColor: C.rule,
                       paddingTop: 2,
@@ -1171,7 +1209,7 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
                   <Text style={{ fontWeight: 700 }}>{p.row.company}</Text>{" "}
                   raised{" "}
                   {p.row.amount === "undisclosed"
-                    ? "an undisclosed"
+                    ? "an undisclosed amount"
                     : p.row.amount}{" "}
                   ({p.row.round}
                   {p.row.lead ? `, led by ${p.row.lead}` : ""}).{" "}
@@ -1194,7 +1232,7 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
                   <Text style={{ fontWeight: 700 }}>{p.row.company}</Text>{" "}
                   raised{" "}
                   {p.row.amount === "undisclosed"
-                    ? "an undisclosed"
+                    ? "an undisclosed amount"
                     : p.row.amount}
                   . <Text style={{ color: C.brick }}>{p.line}</Text>
                 </Text>
@@ -1397,7 +1435,9 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
               />
             )}
             {x.tagNote ? (
-              <Text
+              <Rich
+                text={x.tagNote}
+                links={L}
                 style={{
                   fontSize: 7.6,
                   color: C.brick,
@@ -1406,9 +1446,7 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
                   padding: 4,
                   marginVertical: 3,
                 }}
-              >
-                {x.tagNote}
-              </Text>
+              />
             ) : null}
             <Rounds rows={x.rounds} label={x.tableLabel} logos={logos} />
           </View>
@@ -1434,7 +1472,7 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
                 </Text>
                 <Text style={s.h3}>Everything else</Text>
                 <View style={{ flexDirection: "row" }}>
-                  <Text style={s.pill}>{d.everythingElse.amount} raised</Text>
+                  <Text style={s.pill}>{d.everythingElse.amount}</Text>
                   <Text style={s.pill}>
                     {d.everythingElse.count} round
                     {d.everythingElse.count === 1 ? "" : "s"}
@@ -1605,7 +1643,7 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
               </View>
             </View>
           )}
-          <View style={[s.chart, { marginTop: 8 }]}>
+          <View style={[s.chart, { marginTop: 8 }]} wrap={false}>
             <Text style={s.h3}>Where US money went</Text>
             <Text style={[s.cap, { marginBottom: 4 }]}>
               Equity by sector, US$ million. Top 8 sectors. Form D filings
@@ -1692,29 +1730,42 @@ function Letter({ d, logos }: { d: LetterV3; logos: Logos }) {
 }
 
 /** The v3 note as PDF bytes (logos fetched first, 2 seconds each). */
-export async function renderLetterV3(d: LetterV3): Promise<Buffer> {
+/** The PDF. The app passes logos from its cache (funding/logos.ts); without them each is fetched here. */
+export async function renderLetterV3(d: LetterV3, cached?: Logos): Promise<Buffer> {
   const { Font, renderToBuffer } = await import("@react-pdf/renderer");
   registerFonts(Font);
-  const rows: { domain: string | null }[] = [
-    ...d.picks.map((p) => p.row),
-    ...d.passed.map((p) => p.row),
-    ...d.pipeline.map((p) => p.row),
-    ...d.sectors.flatMap((x) => [...x.rounds, ...(x.earlier?.cards ?? [])]),
-    ...(d.everythingElse?.rounds ?? []),
-    ...(d.us
-      ? [
-          ...d.us.picks.map((p) => p.row),
-          ...d.us.lessons.flatMap((l) => [
-            ...l.companies,
-            ...(l.echo?.cards ?? []),
-          ]),
-        ]
-      : []),
-  ];
-  const logos = await fetchLogos(
-    rows.flatMap((r) => (r.domain ? [r.domain] : [])),
-  );
-  return renderToBuffer(<Letter d={d} logos={logos} />);
+  const logos = cached ?? (await fetchLogos(letterDomains(d)));
+  // Page 1 fill (Prompt 19.1): a weekly note's page 1 never leaves more than 15% blank at the bottom. Draw, measure
+  // where page 1's content ends, and raise the round-to-know text a step while page 1 still holds everything it had.
+  let pdf = await renderToBuffer(<Letter d={d} logos={logos} />);
+  if (d.kind !== "WEEK") return pdf;
+  const first = await pageOneFill(pdf);
+  if (!first || first.blank <= 0.15) return pdf;
+  for (const k of [1.08, 1.16, 1.24]) {
+    const next = await renderToBuffer(<Letter d={d} logos={logos} k={k} />);
+    const m = await pageOneFill(next);
+    if (!m || m.pages !== first.pages || !m.endsWithAppendix) break;
+    pdf = next;
+    if (m.blank <= 0.15) break;
+  }
+  return pdf;
+}
+
+/** How much of page 1 is blank below its content (the footer aside), and whether page 1 still ends with the appendix line. */
+async function pageOneFill(pdf: Buffer): Promise<{ blank: number; pages: number; endsWithAppendix: boolean } | null> {
+  try {
+    const { getDocumentProxy } = await import("unpdf");
+    const doc = await getDocumentProxy(new Uint8Array(pdf));
+    const page = await doc.getPage(1);
+    const [, , , height] = page.view as [number, number, number, number];
+    const items = (await page.getTextContent()).items as { str: string; transform: number[] }[];
+    // The footer sits in the bottom margin (below 30pt; the page's bottom padding is 36pt): leave it out.
+    const body = items.filter((i) => i.str.trim() && (i.transform[5] ?? 0) > 30);
+    const lowest = Math.min(...body.map((i) => i.transform[5] ?? height));
+    return { blank: Math.max(0, lowest - 36) / height, pages: doc.numPages, endsWithAppendix: body.some((i) => i.str.startsWith("Appendix")) };
+  } catch {
+    return null;
+  }
 }
 
 /** "Niveshaay weekly funding note Week 51, 14 to 20 December 2026.pdf" */

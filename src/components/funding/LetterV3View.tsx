@@ -426,7 +426,7 @@ export function LetterV3View({ d, tab }: { d: LetterV3; tab?: boolean }) {
                 <div className="lv-pp" key={p.row.id}>
                   <Logo row={p.row} size={30} />
                   <div>
-                    <b>{p.row.company}</b> raised {p.row.amount === "undisclosed" ? "an undisclosed" : p.row.amount} ({p.row.round}
+                    <b>{p.row.company}</b> raised {p.row.amount === "undisclosed" ? "an undisclosed amount" : p.row.amount} ({p.row.round}
                     {p.row.lead ? `, led by ${p.row.lead}` : ""}). <span className="lv-why">{p.line}</span>
                   </div>
                 </div>
@@ -440,7 +440,7 @@ export function LetterV3View({ d, tab }: { d: LetterV3; tab?: boolean }) {
                     <div className="lv-pp" key={p.row.id}>
                       <Logo row={p.row} size={30} />
                       <div>
-                        <b>{p.row.company}</b> raised {p.row.amount === "undisclosed" ? "an undisclosed" : p.row.amount} ({p.row.round}). <span className="lv-why">{p.line}</span>
+                        <b>{p.row.company}</b> raised {p.row.amount === "undisclosed" ? "an undisclosed amount" : p.row.amount} ({p.row.round}). <span className="lv-why">{p.line}</span>
                       </div>
                     </div>
                   ))}
@@ -580,7 +580,7 @@ export function LetterV3View({ d, tab }: { d: LetterV3; tab?: boolean }) {
               </p>
             )}
             {s.earlier && <Earlier box={s.earlier} links={L} title="Earlier in this space" />}
-            {s.tagNote && <p className="lv-fix">{s.tagNote}</p>}
+            {s.tagNote && <p className="lv-fix"><Rich text={s.tagNote} links={L} /></p>}
             <Rounds rows={s.rounds} label={s.tableLabel} />
           </section>
         ))}
@@ -592,7 +592,7 @@ export function LetterV3View({ d, tab }: { d: LetterV3; tab?: boolean }) {
                 <p className="lv-eye lv-grey">{d.everythingElse.names.join(", ")}</p>
                 <h3>Everything else</h3>
                 <div className="lv-pills">
-                  <span>{d.everythingElse.amount} raised</span>
+                  <span>{d.everythingElse.amount}</span>
                   <span>
                     {d.everythingElse.count} round{d.everythingElse.count === 1 ? "" : "s"}
                   </span>

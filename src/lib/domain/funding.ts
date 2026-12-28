@@ -203,6 +203,8 @@ export interface FundingDealItem {
   held?: string | null;
   /** The company's checked web domain, for its logo */
   domain?: string | null;
+  /** A person has checked the row (a hold cleared, or "not the same company"): no near-duplicate flag on it */
+  checked?: boolean;
   /** Facts from the round's news articles (new India rounds from 2026-12-13); null when not read */
   brief?: FundingBrief | null;
 }
@@ -783,6 +785,21 @@ export function gapsOf(d: Pick<DealRowData, "company" | "amountUsdM" | "round" |
 }
 
 /** One search result as the model saw it. */
+/** A date written in a link ("/2021/10/27/", "-2021-10-27"), or null. Prompt 19.1: old stories must not feed a new round. */
+export function urlDate(url: string): string | null {
+  const u = url.match(/[/_-](20\d{2})[/_-](\d{2})[/_-](\d{2})(?=[/_.-]|$)/);
+  return u ? `${u[1]}-${u[2]}-${u[3]}` : null;
+}
+
+/** True when a dated link is over 60 days before the round or 45 days after it. Undated links pass. */
+export function staleUrl(url: string, roundDate: string | Date | undefined): boolean {
+  const d = urlDate(url);
+  if (!d || !roundDate) return false;
+  const r = typeof roundDate === "string" ? Date.parse(roundDate) : roundDate.getTime();
+  const days = (Date.parse(d) - r) / 86_400_000;
+  return days < -60 || days > 45;
+}
+
 export interface FillResult {
   url: string;
   title: string;
@@ -869,8 +886,10 @@ const numbersIn = (s: string) => [...normFill(s).matchAll(/\d+(?:\.\d+)?/g)].map
 export function fillPatch(
   d: Pick<DealRowData, "company" | "amountUsdM" | "round" | "lead" | "what" | "investors" | "sources">,
   a: FillAnswer,
-  results: FillResult[],
+  allResults: FillResult[],
+  roundDate?: string,
 ): { patch: Partial<DealRowData>; filled: FillField[] } {
+  const results = allResults.filter((r) => !staleUrl(r.url, roundDate));
   const patch: Partial<DealRowData> = {};
   const filled: FillField[] = [];
   const investorsOf = (extra: string[] = []) => [...d.investors, d.lead ?? "", ...extra].map((n) => normFill(n)).filter((n) => n.length >= 3);

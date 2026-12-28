@@ -7,9 +7,15 @@
 import "dotenv/config";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { aiUsage } from "../src/lib/ai/provider";
 import type { LetterV3 } from "../src/lib/domain/fundingV3View";
 import { writeV3 } from "../src/lib/funding/letterV3";
+import { db } from "../src/lib/db";
+const runStart = new Date();
+/** What this run has spent, from the AiCall log (the in-memory counter can sit in another module copy under tsx). */
+async function spentSince(t: Date): Promise<{ calls: number; tokensIn: number; tokensOut: number; costUsd: number }> {
+  const s = await db.aiCall.aggregate({ where: { createdAt: { gte: t } }, _count: true, _sum: { costUsd: true, tokensIn: true, tokensOut: true } });
+  return { calls: s._count, tokensIn: s._sum.tokensIn ?? 0, tokensOut: s._sum.tokensOut ?? 0, costUsd: Number(s._sum.costUsd ?? 0) };
+}
 
 const arg = (k: string) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : undefined);
 const period = arg("--week") ?? arg("--month");
@@ -35,6 +41,7 @@ else {
   }
   view = r.view;
   writeFileSync(`${name}.json`, JSON.stringify(view, null, 1));
+  const aiUsage = await spentSince(runStart);
   console.log(`Written by ${r.model} in ${Math.round((Date.now() - t0) / 1000)}s: ${aiUsage.calls} calls, ${aiUsage.tokensIn} tokens in, ${aiUsage.tokensOut} out, US$${aiUsage.costUsd.toFixed(3)}. ${r.unchecked.length} sentences dropped by the figure check.`);
 }
 

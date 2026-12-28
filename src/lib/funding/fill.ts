@@ -42,7 +42,7 @@ export async function fillGaps(today: string, limit = FILL_PER_RUN): Promise<{ t
     tried++;
     try {
       const { answer, results } = await searchRound({ ...deal, date: r.date.toISOString().slice(0, 10) });
-      const { patch, filled: got } = fillPatch(deal, answer, results);
+      const { patch, filled: got } = fillPatch(deal, answer, results, r.date.toISOString().slice(0, 10));
       if (got.length) {
         // Only while no one has edited it: a team edit since the search wins.
         const n = await db.fundingDeal.updateMany({

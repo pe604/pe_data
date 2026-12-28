@@ -108,14 +108,38 @@ export const CARD_INSTRUMENTS = ["equity", "convertible", "debt", "not stated"] 
 export type CardInstrument = (typeof CARD_INSTRUMENTS)[number];
 
 const s = z.string().nullable();
-/** What the model returns: every field copied from the articles, or null. */
+/** The units a card figure may be in (Prompt 19.1): anything else is not kept. */
+export const FACT_UNITS = ["Rs crore", "Rs lakh", "USD million", "USD billion", "other"] as const;
+export type FactUnit = (typeof FACT_UNITS)[number];
+/**
+ * One figure as an article states it, split into parts (Prompt 19.1), so a letter inserts the formatted value
+ * ("Rs 44 Cr, FY26") and never the article's sentence. `loss` marks a loss; `growthPct` a stated growth rate.
+ */
+const factAnswer = z
+  .object({ value: z.number(), unit: z.enum(FACT_UNITS), period: s, basis: s, source: s, estimate: z.boolean(), loss: z.boolean(), growthPct: z.number().nullable() })
+  .nullable();
+export type FactAnswer = z.infer<typeof factAnswer>;
+export interface CardFact {
+  value: number;
+  unit: Exclude<FactUnit, "other">;
+  /** "FY26", "H1 FY27", "2025" */
+  period?: string;
+  /** "consolidated operating revenue", "post-money", "net loss" */
+  basis?: string;
+  /** Who stated it when not the company ("Example Daily") */
+  source?: string;
+  estimate: boolean;
+  loss: boolean;
+  growthPct?: number;
+}
+/** What the model returns: every field copied from the articles, or null. Figures come as parts (CardFact). */
 export const cardAnswer = z.object({
   amount: s,
   round: s,
-  valuation: s,
-  revenue: s,
-  profit: s,
-  primarySecondary: s,
+  valuation: factAnswer,
+  revenue: factAnswer,
+  profit: factAnswer,
+  secondary: factAnswer,
   leadIsNew: z.boolean().nullable(),
   useOfFunds: s,
   earlier: s,
@@ -124,24 +148,31 @@ export const cardAnswer = z.object({
   what: s,
   website: s,
   quote: s,
-  previousRound: z.object({ date: s, round: s, amount: s, lead: s, valuation: s }).nullable(),
+  previousRound: z.object({ date: s, round: s, amount: factAnswer, lead: s, valuation: factAnswer }).nullable(),
+  recipient: s,
   instrument: z.enum(CARD_INSTRUMENTS),
   money: z.enum(BRIEF_MONEY),
 });
 export type CardAnswer = z.infer<typeof cardAnswer>;
 
 const ns = { type: ["string", "null"] };
+const factSchema = {
+  type: ["object", "null"],
+  additionalProperties: false,
+  required: ["value", "unit", "period", "basis", "source", "estimate", "loss", "growthPct"],
+  properties: { value: { type: "number" }, unit: { type: "string", enum: [...FACT_UNITS] }, period: ns, basis: ns, source: ns, estimate: { type: "boolean" }, loss: { type: "boolean" }, growthPct: { type: ["number", "null"] } },
+};
 export const cardSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["amount", "round", "valuation", "revenue", "profit", "primarySecondary", "leadIsNew", "useOfFunds", "earlier", "investors", "lead", "what", "website", "quote", "previousRound", "instrument", "money"],
+  required: ["amount", "round", "valuation", "revenue", "profit", "secondary", "leadIsNew", "useOfFunds", "earlier", "investors", "lead", "what", "website", "quote", "previousRound", "recipient", "instrument", "money"],
   properties: {
     amount: ns,
     round: ns,
-    valuation: ns,
-    revenue: ns,
-    profit: ns,
-    primarySecondary: ns,
+    valuation: factSchema,
+    revenue: factSchema,
+    profit: factSchema,
+    secondary: factSchema,
     leadIsNew: { type: ["boolean", "null"] },
     useOfFunds: ns,
     earlier: ns,
@@ -154,8 +185,9 @@ export const cardSchema = {
       type: ["object", "null"],
       additionalProperties: false,
       required: ["date", "round", "amount", "lead", "valuation"],
-      properties: { date: ns, round: ns, amount: ns, lead: ns, valuation: ns },
+      properties: { date: ns, round: ns, amount: factSchema, lead: ns, valuation: factSchema },
     },
+    recipient: ns,
     instrument: { type: "string", enum: [...CARD_INSTRUMENTS] },
     money: { type: "string", enum: [...BRIEF_MONEY] },
   },
@@ -177,10 +209,66 @@ export interface DealCard {
   what?: string;
   website?: string;
   quote?: string;
-  previousRound?: { date?: string; round?: string; amount?: string; lead?: string; valuation?: string };
+  previousRound?: { date?: string; round?: string; amount?: string; lead?: string; valuation?: string; amountF?: CardFact; valuationF?: CardFact };
   instrument: CardInstrument;
+  /** The subsidiary or unit that got the money, when the articles say it was not the named company (Prompt 19.1) */
+  recipient?: string | null;
+  /** Figures as parts (Prompt 19.1); cards read before it carry the text fields only */
+  facts?: { valuation?: CardFact; revenue?: CardFact; profit?: CardFact; secondary?: CardFact };
+}
+export const FACT_FIELDS = ["valuation", "revenue", "profit", "secondary"] as const;
+export type FactField = (typeof FACT_FIELDS)[number];
+
+// ─── Formatting a figure (Prompt 19.1): code writes every figure a letter shows ───
+
+const num = (v: number) => (Math.abs(v) >= 10 ? Math.round(v).toLocaleString("en-IN") : String(Math.round(v * 10) / 10));
+/** "Rs 38 Cr", "Rs 40 lakh", "$9.1M", "$1.6bn" */
+export function fmtAmount(f: Pick<CardFact, "value" | "unit">): string {
+  const v = Math.abs(f.value);
+  if (f.unit === "Rs crore") return `Rs ${num(v)} Cr`;
+  if (f.unit === "Rs lakh") return v >= 100 ? `Rs ${num(v / 100)} Cr` : `Rs ${num(v)} lakh`;
+  if (f.unit === "USD billion") return `$${num(v)}bn`;
+  return `$${num(v)}M`;
+}
+/**
+ * The value a letter's placeholder inserts, written to sit inside a sentence: "Rs 38 Cr (FY26)", an estimate
+ * "~Rs 640 Cr (FY26, Example Daily est.)". A loss carries no "loss" word: its placeholder is named .loss, so the sentence
+ * says it ("a loss of {card:x.loss}"), never twice (Prompt 19.1).
+ */
+export function fmtFact(f: CardFact): string {
+  const notes = [f.period, f.estimate ? `${f.source ? `${f.source} ` : ""}est.` : ""].filter(Boolean);
+  return `${f.estimate ? "~" : ""}${fmtAmount(f)}${notes.length ? ` (${notes.join(", ")})` : ""}`;
+}
+/** The placeholder name for a card fact: a profit that is a loss is `.loss`. */
+export const factKey = (k: string, f: CardFact): string => (k === "profit" && f.loss ? "loss" : k);
+/** A fact from the model, kept only when its number is written in the articles (growth dropped when it is not). */
+function checkFact(a: FactAnswer, have: Set<number>): CardFact | undefined {
+  if (!a || a.unit === "other" || !Number.isFinite(a.value) || a.value <= 0) return undefined;
+  if (!have.has(Math.abs(a.value))) return undefined;
+  const t = (x: string | null) => (x ? x.replace(/\s+/g, " ").trim().slice(0, 60) || undefined : undefined);
+  const f: CardFact = { value: a.value, unit: a.unit, estimate: a.estimate, loss: a.loss };
+  const period = t(a.period);
+  const basis = t(a.basis);
+  const source = t(a.source);
+  if (period) f.period = period;
+  if (basis) f.basis = basis;
+  if (source) f.source = source;
+  if (a.growthPct != null && have.has(Math.abs(a.growthPct))) f.growthPct = a.growthPct;
+  return f;
+}
+/** "2026-03" or "March 2026" as "Mar 2026"; anything else as written, or undefined. */
+export function monYear(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const iso = /^(\d{4})-(\d{2})/.exec(raw);
+  if (iso) return `${MON[Number(iso[2]) - 1] ?? ""} ${iso[1]}`.trim();
+  const m = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{4})\b/i.exec(raw);
+  if (m?.[1] && m[2]) return `${m[1][0]?.toUpperCase()}${m[1].slice(1, 3).toLowerCase()} ${m[2]}`;
+  return /\d{4}/.test(raw) ? raw : undefined;
 }
 export const CARD_TEXT_FIELDS = ["amount", "round", "valuation", "revenue", "profit", "primarySecondary", "useOfFunds", "earlier", "lead", "what", "quote"] as const;
+/** The text fields the model still returns as text (the figures come as parts). */
+const ANSWER_TEXT_FIELDS = ["amount", "round", "useOfFunds", "earlier", "lead", "what", "quote"] as const;
 export type CardField = (typeof CARD_TEXT_FIELDS)[number];
 
 const words = (t: string, n: number) => t.split(/\s+/).filter(Boolean).slice(0, n).join(" ");
@@ -203,7 +291,7 @@ export function checkCard(a: CardAnswer, articles: string, sources: FundingBrief
   };
   let dropped = 0;
   const card: DealCard = { leadIsNew: a.leadIsNew, investors: [...new Set(a.investors.map((i) => i.trim()).filter(Boolean))].slice(0, 15), instrument: a.instrument };
-  for (const f of CARD_TEXT_FIELDS) {
+  for (const f of ANSWER_TEXT_FIELDS) {
     const raw = a[f];
     if (!raw) continue;
     const v = ok(f === "what" ? words(raw, 12) : f === "quote" ? words(raw, 25) : raw);
@@ -212,11 +300,37 @@ export function checkCard(a: CardAnswer, articles: string, sources: FundingBrief
   }
   const site = cleanDomain(a.website);
   if (site) card.website = site;
+  // Always written (null when the company itself raised it), so a card in the new shape can be told apart.
+  card.recipient = ok(a.recipient)?.slice(0, 80) ?? null;
+  const facts: NonNullable<DealCard["facts"]> = {};
+  for (const k of FACT_FIELDS) {
+    const f = checkFact(a[k], have);
+    if (f) facts[k] = f;
+    else if (a[k]) dropped++;
+  }
+  if (Object.keys(facts).length) card.facts = facts;
+  // The text fields older readers use (the tab), written from the parts by code.
+  if (facts.valuation) card.valuation = `${fmtFact(facts.valuation)}${facts.valuation.basis ? ` ${facts.valuation.basis}` : ""}`;
+  if (facts.revenue) card.revenue = `revenue ${fmtFact(facts.revenue)}${facts.revenue.growthPct != null ? `, ${facts.revenue.growthPct >= 0 ? "+" : ""}${facts.revenue.growthPct}%` : ""}`;
+  if (facts.profit) card.profit = `${facts.profit.loss ? "loss" : "profit"} ${fmtFact({ ...facts.profit, loss: false })}`;
+  if (facts.secondary) card.primarySecondary = `${fmtAmount(facts.secondary)} secondary`;
   if (a.previousRound) {
     const p: NonNullable<DealCard["previousRound"]> = {};
-    for (const k of ["date", "round", "amount", "lead", "valuation"] as const) {
-      const v = ok(a.previousRound[k]);
-      if (v) p[k] = v;
+    const date = monYear(ok(a.previousRound.date));
+    const round = ok(a.previousRound.round);
+    const lead = ok(a.previousRound.lead);
+    if (date) p.date = date;
+    if (round) p.round = round;
+    if (lead) p.lead = lead;
+    const amountF = checkFact(a.previousRound.amount, have);
+    const valuationF = checkFact(a.previousRound.valuation, have);
+    if (amountF) {
+      p.amountF = amountF;
+      p.amount = fmtAmount(amountF);
+    }
+    if (valuationF) {
+      p.valuationF = valuationF;
+      p.valuation = fmtFact(valuationF);
     }
     if (Object.keys(p).length) card.previousRound = p;
   }
@@ -243,9 +357,33 @@ export function asCard(b: unknown): DealCard | null {
   };
   for (const f of CARD_TEXT_FIELDS) if (str(o[f])) card[f] = str(o[f]);
   if (str(o.website)) card.website = str(o.website);
+  if ("recipient" in o) card.recipient = str(o.recipient) ?? null;
   if (o.previousRound && typeof o.previousRound === "object") {
     const p = o.previousRound as Record<string, unknown>;
     card.previousRound = { date: str(p.date), round: str(p.round), amount: str(p.amount), lead: str(p.lead), valuation: str(p.valuation) };
+    const af = asFact(p.amountF);
+    const vf = asFact(p.valuationF);
+    if (af) card.previousRound.amountF = af;
+    if (vf) card.previousRound.valuationF = vf;
+  }
+  if (o.facts && typeof o.facts === "object") {
+    const fs: NonNullable<DealCard["facts"]> = {};
+    for (const k of FACT_FIELDS) {
+      const f = asFact((o.facts as Record<string, unknown>)[k]);
+      if (f) fs[k] = f;
+    }
+    if (Object.keys(fs).length) card.facts = fs;
   }
   return card;
+}
+
+/** A stored fact, or undefined. */
+function asFact(v: unknown): CardFact | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.value !== "number" || !["Rs crore", "Rs lakh", "USD million", "USD billion"].includes(o.unit as string)) return undefined;
+  const f: CardFact = { value: o.value, unit: o.unit as CardFact["unit"], estimate: o.estimate === true, loss: o.loss === true };
+  for (const k of ["period", "basis", "source"] as const) if (typeof o[k] === "string" && o[k]) f[k] = o[k] as string;
+  if (typeof o.growthPct === "number") f.growthPct = o.growthPct;
+  return f;
 }

@@ -4,6 +4,8 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useSta
 import {
   applyFundingProposal,
   clearFundingHold,
+  dismissFundingDuplicate,
+  mergeFundingDuplicate,
   dismissFundingProposal,
   getFunding,
   lockFundingItem,
@@ -15,7 +17,8 @@ import {
 } from "@/actions/funding";
 import { fmtDate, todayISO } from "@/lib/domain/dates";
 import { FILED_ROUND } from "@/lib/domain/formD";
-import { change, DEAL_KINDS, INR_PER_USD, linkPieces, money, periodStats, sectorInfo, shortDate, type FundingDealItem, type PeriodStats, type SectorStat } from "@/lib/domain/funding";
+import { change, DEAL_KINDS, INR_PER_USD, linkPieces, money, periodStats, sectorInfo, shortDate, weekOf, type FundingDealItem, type PeriodStats, type SectorStat } from "@/lib/domain/funding";
+import { nearDuplicates } from "@/lib/domain/fundingChecks";
 import { BRIEF_FIELDS, BRIEF_LABELS, briefHasFacts, type FundingBrief } from "@/lib/domain/fundingBrief";
 import { briefCoverage, dealFor, fundUses, investorLines, secondariesOut, themeFigures, tractionRows, type LetterTheme, type RoundPick } from "@/lib/domain/fundingLetter";
 import { echoLine, largestThemes, radarTiles, SIGNAL_LABEL, themeMomentum, type ThemeRow } from "@/lib/domain/fundingRadar";
@@ -31,6 +34,9 @@ const pct = (share: number) => (share > 0 && share < 1 ? "<1%" : `${Math.round(s
 
 /** "Looks right" on a held round (SPEC §15.16.3), given to every round table without threading a prop through. */
 const HoldContext = createContext<(id: string) => void>(() => undefined);
+/** Near-duplicate pairs (Prompt 19.1): the other row of a row's pair, and the two answers. */
+type Twins = { of: (id: string) => FundingDealItem | null; merge: (keep: string, drop: string) => void; dismiss: (a: string, b: string) => void };
+const TwinContext = createContext<Twins>({ of: () => null, merge: () => undefined, dismiss: () => undefined });
 
 const KIND_LABEL = { EQUITY: "Equity round", DEBT: "Debt", ACQUISITION: "Acquisition" } as const;
 type Patch = Parameters<typeof updateFundingDeal>[1];
@@ -899,6 +905,7 @@ function DealTable({
   const [editing, setEditing] = useState<string | null>(null);
   const [reading, setReading] = useState<string | null>(null);
   const clearHold = useContext(HoldContext);
+  const twins = useContext(TwinContext);
   const readOnly = data.readOnly;
   const us = data.region === "US";
   const cols = 6 + Number(showSector) + Number(!readOnly);
@@ -944,6 +951,26 @@ function DealTable({
                   ) : (
                     d.hidden && <span className="fd-ours muted">{d.brief?.money === "secondary" ? "Secondary sale, left out" : "Left out"}</span>
                   )}
+                  {(() => {
+                    const t = twins.of(d.id);
+                    if (!t) return null;
+                    return (
+                      <span className="fd-held" title="Two spellings in one week: confirm before they are merged">
+                        Check: same as {t.company}?
+                        {!readOnly && (
+                          <>
+                            {" "}
+                            <button className="btn-ghost sm" type="button" onClick={() => twins.merge(d.id, t.id)} title={`Keep ${d.company}; ${t.company} is left out and its sources join this row`}>
+                              Same company
+                            </button>
+                            <button className="btn-ghost sm" type="button" onClick={() => twins.dismiss(d.id, t.id)}>
+                              Not the same
+                            </button>
+                          </>
+                        )}
+                      </span>
+                    );
+                  })()}
                   {us && d.hq && <span className="fd-hq">{d.hq}</span>}
                   {(d.what || d.businessModel) && (
                     <span className="fd-w">
@@ -1316,6 +1343,19 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
   const clearHold = (id: string) => {
     if (data) act(() => clearFundingHold(id, data.period.key, data.region));
   };
+  const pairs = useMemo(() => (data ? nearDuplicates(data.deals.filter((d) => !d.hidden), weekOf) : []), [data]);
+  const twins: Twins = {
+    of: (id) => {
+      const p = pairs.find((x) => x.a.id === id || x.b.id === id);
+      return p ? (p.a.id === id ? p.b : p.a) : null;
+    },
+    merge: (keep, drop) => {
+      if (data) act(() => mergeFundingDuplicate(keep, drop, data.period.key, data.region));
+    },
+    dismiss: (a, b) => {
+      if (data) act(() => dismissFundingDuplicate(a, b, data.period.key, data.region));
+    },
+  };
   const pickTheme = (sector: string, sub: string) => {
     setMode("sector");
     setOpen(sector);
@@ -1376,6 +1416,7 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
 
   return (
     <HoldContext.Provider value={clearHold}>
+    <TwinContext.Provider value={twins}>
     <div className={`fd${loading ? " fd-loading" : ""}`}>
       <div className="fd-head">
         <div>
@@ -1568,6 +1609,7 @@ export function FundingView({ region, setRegion, period, setPeriod }: { region: 
         Acquisitions and debt are kept out of every figure and chart; investor totals credit each round in full to its lead, because reports rarely give each investor&apos;s share.{data.readOnly ? "" : " Use Edit or Leave out to correct a round; figures update at once."}
       </p>
     </div>
+    </TwinContext.Provider>
     </HoldContext.Provider>
   );
 }
