@@ -20,9 +20,11 @@ import {
 } from "lucide-react";
 import { fmtDate } from "@/lib/domain/dates";
 import {
+  BEFORE_SCORECARD,
   BUSINESS_PART_TITLES,
   BUSINESS_TYPE_LABELS,
   CONFIDENCE_LABELS,
+  DECIDING_NUMBERS,
   DECK_MARK_LABELS,
   STALE_LABELS,
   VIEW_STAGE_LABELS,
@@ -257,6 +259,17 @@ function BusinessBlock({ b, visuals, refs }: { b: BusinessPart; visuals: ReadVis
   const title = BUSINESS_PART_TITLES[b.part];
   const s = statusOf(b);
   const subheads = subheadsOf(b);
+  // The numbers' scorecard sits after the deciding numbers and the money flow; every other table follows its sub-heads.
+  const early = b.part === "QUALITY" ? subheads.filter((g) => BEFORE_SCORECARD.includes(g.label)) : [];
+  const rest = subheads.filter((g) => !early.includes(g));
+  const table = b.table && <ReadTableView t={b.table} label={title} />;
+  const sub = (g: (typeof subheads)[number], i: number) => (
+    <div key={i} className="ck-sub">
+      <h5>{g.label}</h5>
+      {b.part === "QUALITY" && g.label === DECIDING_NUMBERS ? <NumberCards items={g.items} refs={refs} /> : <Points list={g.items} refs={refs} short />}
+      <VisualGroup list={visuals.filter((v) => v.label === g.label)} />
+    </div>
+  );
   return (
     <section className={`ck-part g-${group}`} aria-labelledby={partId(b)}>
       <header>
@@ -280,17 +293,15 @@ function BusinessBlock({ b, visuals, refs }: { b: BusinessPart; visuals: ReadVis
         </p>
       )}
       {subheads.length > 0 ? (
-        subheads.map((g, i) => (
-          <div key={i} className="ck-sub">
-            <h5>{g.label}</h5>
-            <Points list={g.items} refs={refs} short />
-            <VisualGroup list={visuals.filter((v) => v.label === g.label)} />
-          </div>
-        ))
+        <>
+          {early.map(sub)}
+          {early.length > 0 && table}
+          {rest.map(sub)}
+        </>
       ) : (
         b.items.length > 0 && (b.part === "DECK_VS_PUBLIC" ? <DeckChecks items={b.items} refs={refs} /> : <Points list={b.items} refs={refs} short />)
       )}
-      {b.table && <ReadTableView t={b.table} label={title} />}
+      {early.length === 0 && table}
       <VisualGroup list={visuals.filter((v) => !subheads.some((g) => g.label === v.label))} />
     </section>
   );
@@ -316,6 +327,22 @@ function VisualGroup({ list }: { list: ReadVisual[] }) {
         </div>
       )}
     </>
+  );
+}
+
+/** The numbers that decide the deal, a card each: the item's figure large when it has one, then its text. */
+function NumberCards({ items, refs }: { items: BusinessPart["items"]; refs: Refs }) {
+  return (
+    <ul className="ck-nums">
+      {items.map((p, i) => (
+        <li key={i}>
+          {p.figure && <strong>{p.figure}</strong>}
+          <span>
+            {p.text} {p.deck ? <DeckTag short /> : null} {refs(p.sources)}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

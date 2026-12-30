@@ -2936,6 +2936,9 @@ label.field .mf-short{display:block;margin:4px 0 0}
 .ck-sub:first-of-type{border-top:0;padding-top:2px}
 .ck-sub h5{margin:0 0 6px;font:600 12px/1.2 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--ck-accent)}
 .ck-sub .viz{margin-top:14px}
+.ck-nums{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;margin:0;padding:0}
+.ck-nums>li{display:flex;flex-direction:column;gap:6px;padding:14px 16px;border:1px solid var(--ck-rule);border-radius:12px;background:var(--ck-panel);font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.ck-nums strong{font:700 28px/1.1 var(--ck-display);color:var(--ck-strong)}
 .viz-tm{display:grid;gap:18px;container-type:inline-size}
 .viz-tm2{grid-template-columns:repeat(2,minmax(0,1fr))}.viz-tm3{grid-template-columns:repeat(3,minmax(0,1fr))}
 @container (max-width:560px){.viz-tm2,.viz-tm3{grid-template-columns:minmax(0,1fr)}}
