@@ -1,16 +1,18 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { datesFromSite, judgeEvents, type EventCandidate, type JudgeSector } from "@/lib/ai/events";
+import { judgeEvents, type EventCandidate, type JudgeSector } from "@/lib/ai/events";
 import { todayISO } from "@/lib/domain/dates";
+import { isThirdParty } from "@/lib/domain/eventCheck";
 import { usableListings, type ListingItem } from "@/lib/domain/eventListings";
 import { EVENT_FEEDS, fundQuery, looksLikeGathering, radarRelevant, fundsForToday, istMonth, keepRadar, parseWpFeed, RADAR_QUERIES, radarTier, type FundHit } from "@/lib/domain/eventRadar";
 import { heldByDeals, HOT_DAYS, hotThemes, LISTINGS_READ, NO_VC_TRACTION, planHot, PRIORITY_SECTORS, sectorRegex, STARTER_SECTORS, THEME_SETUPS, updatedSector, type HotState } from "@/lib/domain/eventSectors";
-import { EVENT_LINKEDIN_PAGES, INVESTOR_QUERIES, PRIORITY_QUERIES, eventReminderDue, eventReminderText, eventNewsUrl, eventText, isScanDue, isSoon, looksLikeEvent, mentionsTracked, notOver, organiserSite, roundRobin, safeEventUrl, sameEvent, siteDateText, type EventKind, type EventTier } from "@/lib/domain/events";
+import { EVENT_LINKEDIN_PAGES, INVESTOR_QUERIES, PRIORITY_QUERIES, eventReminderDue, eventReminderText, eventNewsUrl, eventText, isScanDue, isSoon, looksLikeEvent, mentionsTracked, notOver, roundRobin, safeEventUrl, sameEvent, type EventKind, type EventTier } from "@/lib/domain/events";
 import { EVENT_SEEDS } from "@/lib/domain/eventSeeds";
 import { parseGoogleNewsRss, type RawItem } from "@/lib/domain/news";
 import { aiConfigured, apifyConfigured, eventsWhatsappTo, whatsappConfigured } from "@/lib/env";
 import { fetchLinkedinPosts } from "@/lib/news/agent";
 import { sendText } from "@/lib/whatsapp/evolution";
+import { checkEvents } from "./check";
 import { fundingTick } from "./funding";
 import { fetchListings } from "./listings";
 import { bingNews, findFunds, fundsFromLogos, loadWatch, readBeforeJudging, type Watch } from "./radar";
@@ -40,6 +42,8 @@ const BACKFILL = "events:priority-backfill:v1";
 const BACKFILL_DAYS = 45;
 const errCode = (e: unknown) => (e as { status?: number }).status ?? (e as Error).message?.slice(0, 40);
 const day = (iso: string) => new Date(iso + "T00:00:00Z");
+/** An event's main link is only ever the organiser's own (SPEC §15.14.2): a news or listing page is a source. */
+const ownLink = (u: string | null | undefined) => (isThirdParty(u) ? null : safeEventUrl(u));
 const isoOrNull = (s: string | null) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null);
 
 async function claim(key: string): Promise<boolean> {
@@ -247,12 +251,11 @@ async function judgeAndAdd(todo: EventCandidate[], known: Known[], sectors: Judg
             venue: match.venue ?? venue,
             description: match.description ?? description,
             organiser: match.organiser ?? v.organiser,
-            url: match.url ?? safeEventUrl(item.url),
+            url: match.url ?? ownLink(item.url),
           };
-          // Dates found: a top event is posted now (sendFoundAlerts), and every event 10 days before (sendSoonAlerts).
-          // A listing site's dates count as confirmed (2026-12-11).
-          const tell = match.tier === "TOP" && match.status !== "SKIPPED";
-          await db.event.update({ where: { id: match.id }, data: { ...data, soonAlertedAt: null, ...(item.listing ? { datesConfirmed: true } : {}), ...(tell ? { alertPending: true } : {}) } });
+          // Dates found, not yet verified: the organiser check (SPEC §15.14.2) confirms them, and only then does the
+          // group hear about them (a top event at once, every event 10 days before). It looks at this event next.
+          await db.event.update({ where: { id: match.id }, data: { ...data, soonAlertedAt: null, checkedAt: null } });
           Object.assign(match, data);
         }
         continue;
@@ -270,10 +273,11 @@ async function judgeAndAdd(todo: EventCandidate[], known: Known[], sectors: Judg
           description,
           organiser: v.organiser?.trim().slice(0, 150) || null,
           why: v.why.trim().slice(0, 300) || null,
-          url: safeEventUrl(item.url),
+          // Only an organiser's own link: a news or listing page stays a source ("Found in") (SPEC §15.14.2).
+          url: ownLink(item.url),
           source: item.source,
-          // A listing site's own dates count as confirmed (2026-12-11); dates the AI read from news still need a check.
-          datesConfirmed: !!item.listing,
+          // Never confirmed from a listing or the news: the organiser check confirms the dates (2026-12-28).
+          datesConfirmed: false,
           // A new top event is posted to the PE Events group at once (2026-12-11); a quiet read posts nothing.
           alertPending: !opts.quiet && tier === "TOP",
           radarAt: now,
@@ -310,7 +314,7 @@ export async function sendFoundAlerts(now = new Date()): Promise<number> {
   for (const e of due) {
     const startDate = asISO(e.startDate);
     const endDate = asISO(e.endDate);
-    const confirmed = e.datesConfirmed || e.source === "LISTING";
+    const confirmed = e.datesConfirmed; // only the organiser's dates, or a person's check (2026-12-28)
     const tell = e.status !== "SKIPPED" && e.tier === "TOP" && notOver(startDate, endDate, today);
     const soon = tell && confirmed && isSoon(startDate, today);
     const taken = await db.event.updateMany({ where: { id: e.id, alertPending: true }, data: { alertPending: false, ...(tell ? { alertedAt: now } : {}), ...(soon ? { soonAlertedAt: now } : {}) } });
@@ -329,50 +333,6 @@ export async function sendFoundAlerts(now = new Date()): Promise<number> {
 }
 
 /**
- * Tracked events with no dates yet: their organiser's own page is read for the next edition's dates (2026-12-11).
- * Free up to the AI step, which runs only on a page that names a date. Official dates count as confirmed.
- */
-export async function checkOrganiserSites(now = new Date()): Promise<number> {
-  const today = todayISO(now);
-  const undated = await db.event.findMany({ where: { startDate: null, status: { not: "SKIPPED" }, url: { not: null } } });
-  let found = 0;
-  for (const e of undated) {
-    const site = organiserSite(e.url);
-    if (!site) continue;
-    try {
-      const res = await fetch(site, { headers: { "User-Agent": "Mozilla/5.0 (compatible; NiveshaayPipeline/1.0)", Accept: "text/html" }, signal: AbortSignal.timeout(20_000) });
-      const text = res.ok ? siteDateText(await res.text()) : "";
-      await new Promise((r) => setTimeout(r, 1000));
-      if (!text) continue;
-      const d = await datesFromSite(today, e, text);
-      const start = isoOrNull(d.start_date);
-      const end = isoOrNull(d.end_date);
-      const nameYear = /\b(20\d{2})\b/.exec(e.name)?.[1];
-      // Only the edition the row is about: not over, and the year in its name when it has one.
-      if (!start || (end && end < start) || !notOver(start, end, today) || (nameYear && start.slice(0, 4) !== nameYear)) continue;
-      const tell = e.tier === "TOP";
-      await db.event.update({
-        where: { id: e.id },
-        data: {
-          startDate: day(start),
-          endDate: end && end !== start ? day(end) : null,
-          dateNote: null,
-          datesConfirmed: true,
-          city: e.city ?? (d.city?.trim().slice(0, 100) || null),
-          venue: e.venue ?? (d.venue?.trim().slice(0, 200) || null),
-          soonAlertedAt: null,
-          ...(tell ? { alertPending: true } : {}),
-        },
-      });
-      found++;
-    } catch (err) {
-      console.error("[events] organiser site failed", e.id, errCode(err));
-    }
-  }
-  return found;
-}
-
-/**
  * The 10-day message to the PE Events group (SPEC §15.14, 2026-11-17): 10 days before it starts, from
  * 09:00 IST, once per event and date, and only when its dates are confirmed. Skipped events are left out.
  */
@@ -382,8 +342,8 @@ export async function sendSoonAlerts(now = new Date()): Promise<number> {
   if (hour < 9) return 0;
   const today = todayISO(now);
   const due = await db.event.findMany({
-    // A listing site's own dates count as confirmed (2026-12-11), so these don't wait for someone to click Check dates.
-    where: { soonAlertedAt: null, OR: [{ datesConfirmed: true }, { source: "LISTING" }], status: { not: "SKIPPED" }, startDate: { gte: day(today), lte: day(addDaysISO(today, 10)) } },
+    // Only dates from the organiser (or a person's check) count as confirmed (SPEC §15.14.2, 2026-12-28).
+    where: { soonAlertedAt: null, datesConfirmed: true, status: { not: "SKIPPED" }, startDate: { gte: day(today), lte: day(addDaysISO(today, 10)) } },
     orderBy: { startDate: "asc" },
     include: { funds: { select: { fund: { select: { name: true, star: true } } } } },
   });
@@ -452,10 +412,12 @@ async function dailyScan(now: Date): Promise<void> {
   const newlyHot = await followFunding(now);
   const r = await scanEvents();
   const l = await scanListings(newlyHot.length ? { quiet: false, cap: REJUDGE_LISTINGS, rejudge: sectorRegex(newlyHot) } : { quiet: false, cap: SCAN_LISTINGS });
-  const dated = await checkOrganiserSites(now);
+  // The organiser check (SPEC §15.14.2): the day's new events first, then those due again.
+  const checks = await checkEvents({ now });
+  const dated = checks.filter((c) => c.patch.datesConfirmed).length;
   const sum = { items: r.items + l.items, judged: r.judged + l.judged, added: r.added + l.added.length };
   await saveLastScan(now, sum);
-  console.log(`[events] scan: ${r.items} new links, ${l.items} new listings, ${sum.judged} judged, ${sum.added} added, ${dated} dated from organiser sites`);
+  console.log(`[events] scan: ${r.items} new links, ${l.items} new listings, ${sum.judged} judged, ${sum.added} added, ${checks.length} checked on organiser sites, ${dated} with the organiser's dates`);
 }
 
 const HOT = "events:hot-sectors";
@@ -562,11 +524,6 @@ export async function eventsTick(now = new Date()): Promise<void> {
     const cyber = await db.eventSector.findMany({ where: { name: "Cybersecurity" }, select: { name: true, keywords: true } });
     const l = await scanListings({ quiet: true, cap: REJUDGE_LISTINGS, rejudge: sectorRegex([...newlyHot, ...cyber]) });
     console.log(`[events] hot themes: ${newlyHot.length} now priority; ${l.judged} listings judged again, ${l.added.length} added`);
-  }
-  // Once, straight after the 2026-12-11 deploy: undated events get their dates from their organiser sites.
-  if (aiConfigured && (await claim("events:organiser-sites:v1"))) {
-    const n = await checkOrganiserSites(now);
-    console.log(`[events] organiser sites: ${n} dated`);
   }
   const told = await sendFoundAlerts(now);
   if (told) console.log(`[events] ${told} found-event messages sent`);
